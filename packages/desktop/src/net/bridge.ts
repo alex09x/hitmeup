@@ -18,7 +18,7 @@
 
 import { admin, messages } from "@hitmeup/client";
 import { Live, session } from "@hitmeup/desktop-core";
-import { type Cmd, type Event, no, ok } from "../protocol.ts";
+import { type BoardLink, type Cmd, type Event, no, ok } from "../protocol.ts";
 import { handleAgent } from "./agent.ts";
 import { load, loadOpen } from "./load.ts";
 import { handleGroups, handleMenu } from "./menu.ts";
@@ -105,8 +105,26 @@ export class Bridge {
         return;
       case "board":
         void admin.webLink(net.client, c.next).then(
-          (r) => net.send({ e: "board", result: ok(String((r as { url: unknown }).url)) }),
-          (e) => net.send({ e: "board", result: no(said(net, e)) }),
+          (r) => {
+            const url = (r as { url?: unknown } | null)?.url;
+            // An answer without a link is a failure, never a link of nothing.
+            if (typeof url !== "string" || url.trim() === "") {
+              net.send({ e: "board_link", result: no("The server gave no board link.") });
+              return;
+            }
+            // The server and CA of the client that asked for the link.
+            const link: BoardLink = { url, server: net.client.server };
+            // The very CA the client read and trusts (never the file read again: it may change).
+            const ca = net.client.ca;
+            if (ca !== undefined) link.ca = new TextDecoder().decode(ca.pem);
+            net.send({ e: "board_link", result: ok(link) });
+          },
+          (e) => {
+            // said() still asks for a new sign-in when that is why; the page is told a fixed
+            // why of its own, never the server's words (they could carry the link).
+            said(net, e);
+            net.send({ e: "board_link", result: no("The server did not give a board link.") });
+          },
         );
         return;
       case "ack":

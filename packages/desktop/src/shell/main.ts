@@ -20,6 +20,8 @@ import { existsSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { app, BrowserWindow, clipboard, dialog, type IpcMainEvent, ipcMain, shell } from "electron";
 import { closeBoard, openBoard } from "./board.ts";
+import { takeBoard } from "./board-url.ts";
+import { DeskIds } from "./desk-ids.ts";
 import { LineGate } from "./gate.ts";
 
 /**
@@ -50,7 +52,7 @@ function stopOf(line: string): "why" | "none" | undefined {
   }
 }
 
-function startNet(win: BrowserWindow, gate: LineGate): ChildProcess {
+function startNet(win: BrowserWindow, gate: LineGate, desks: DeskIds): ChildProcess {
   const [program, args] = netCommand();
   const net = spawn(program, args, { stdio: ["pipe", "pipe", "inherit"] });
   let buf = "";
@@ -71,7 +73,12 @@ function startNet(win: BrowserWindow, gate: LineGate): ChildProcess {
         if (said) continue;
         said = true;
       }
-      gate.line(line);
+      // An answer for a desk the page no longer runs goes nowhere.
+      const page = desks.toPage(line);
+      if (page === undefined) continue;
+      // The board's link is opened here, from the network process's own answer; the page only
+      // learns whether it opened.
+      gate.line(takeBoard(page, openBoard));
     }
   });
   // (One that fails before the page listens is held by the gate.)
@@ -133,22 +140,30 @@ function open(): void {
   const gate = new LineGate((line) => {
     if (!win.isDestroyed()) win.webContents.send("hitmeup:from-net", line);
   });
-  const net = startNet(win, gate);
-  const fromPage = (e: IpcMainEvent, line: unknown) => {
+  const desks = new DeskIds();
+  const net = startNet(win, gate, desks);
+  const toNet = (lines: string[]) => {
     // Its input broken (or closed): nothing more is written to it.
-    if (e.sender === win.webContents && typeof line === "string" && net.stdin?.writable === true)
-      net.stdin.write(`${line}\n`);
+    for (const l of lines) if (net.stdin?.writable === true) net.stdin.write(`${l}\n`);
+  };
+  const fromPage = (e: IpcMainEvent, line: unknown) => {
+    if (e.sender !== win.webContents || typeof line !== "string") return;
+    // One line is one command, for the network process and for the shell's desk numbers alike.
+    if (/[\r\n]/.test(line)) return;
+    toNet(desks.toNet(line));
   };
   const listening = (e: IpcMainEvent) => {
     if (e.sender === win.webContents) gate.open();
   };
+  // The page replaced (a reload in place: did-navigate is the main frame's only) or its renderer
+  // gone: its desks stop, and nothing of them reaches the next page. Until then the outgoing
+  // document is the page, and its desks are live.
+  win.webContents.on("did-navigate", () => toNet(desks.reset()));
+  win.webContents.on("render-process-gone", () => toNet(desks.reset()));
   ipcMain.on("hitmeup:to-net", fromPage);
   ipcMain.on("hitmeup:listening", listening);
   ipcMain.handle("hitmeup:open-url", (_e: unknown, url: unknown) => {
     if (typeof url === "string" && webPage(url)) void shell.openExternal(url);
-  });
-  ipcMain.handle("hitmeup:open-board", (_e: unknown, url: unknown) => {
-    if (typeof url === "string") openBoard(url);
   });
   ipcMain.handle("hitmeup:copy", (_e: unknown, text: unknown) => {
     if (typeof text === "string") clipboard.writeText(text);
@@ -163,16 +178,13 @@ function open(): void {
   win.webContents.on("will-navigate", (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.on("closed", () => {
-    // The board needs the app's sign-in and network side: it goes with the main window.
+    // The board needs the app's sign-in and network side: it goes with the main window, and no
+    // answer still on its way opens it again (no desk runs any more).
+    desks.reset();
     closeBoard();
     ipcMain.off("hitmeup:to-net", fromPage);
     ipcMain.off("hitmeup:listening", listening);
-    for (const ch of [
-      "hitmeup:open-url",
-      "hitmeup:open-board",
-      "hitmeup:copy",
-      "hitmeup:pick-file",
-    ])
+    for (const ch of ["hitmeup:open-url", "hitmeup:copy", "hitmeup:pick-file"])
       ipcMain.removeHandler(ch);
     net.stdin?.end();
   });

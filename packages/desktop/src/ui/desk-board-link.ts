@@ -10,7 +10,8 @@
 
 // The sidebar's Board: the project's web board (Requests, Tickets, the Team)
 // in a window of the app. The network side asks the server for a one-time
-// link with this app's sign-in; the shell opens it (src/shell/board.ts).
+// link with this app's sign-in; the shell opens it (src/shell/board.ts) and
+// the page learns only whether it opened.
 
 import type { Res } from "../protocol.ts";
 import type { Desk } from "./desk.ts";
@@ -28,10 +29,11 @@ export function askBoard(d: Desk): void {
   d.notify();
 }
 
-/** The link came, or why it did not. */
-export function onBoard(d: Desk, r: Res<string>): void {
-  if (r.ok) {
-    d.boardNote = undefined;
-    d.shell.openBoard?.(r.value);
-  } else d.boardNote = `The board did not open: ${r.why}`;
+/**
+ * The board opened, or why it did not. The shell opens the link itself, from
+ * the network process's answer (src/shell/board-url.ts takeBoard): the page
+ * never holds it.
+ */
+export function onBoard(d: Desk, r: Res<null>): void {
+  d.boardNote = r.ok ? undefined : `The board did not open: ${r.why}`;
 }

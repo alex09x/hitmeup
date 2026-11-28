@@ -27,6 +27,7 @@ declare module "electron" {
         isMainFrame?: boolean,
       ) => void,
     ): void;
+    on(event: "render-process-gone" | "did-navigate", f: () => void): void;
     setWindowOpenHandler(f: (details: { url: string }) => { action: "deny" }): void;
   }
   export class BrowserWindow {
@@ -59,6 +60,31 @@ declare module "electron" {
   };
   export const contextBridge: { exposeInMainWorld(key: string, api: unknown): void };
   export const shell: { openExternal(url: string): Promise<void> };
+  /** A server's certificate as Chromium gives it: PEM, and the one that issued it. */
+  export interface Certificate {
+    data: string;
+    issuerCert?: Certificate;
+  }
+  export interface CertificateVerifyRequest {
+    hostname: string;
+    certificate: Certificate;
+    /** `net::OK` when Chromium's own check trusts it. */
+    verificationResult: string;
+  }
+  export interface Session {
+    closeAllConnections(): Promise<void>;
+    clearStorageData(): Promise<void>;
+    clearCache(): Promise<void>;
+    webRequest: {
+      onBeforeRequest(
+        f: ((details: { url: string }, done: (answer: { cancel: boolean }) => void) => void) | null,
+      ): void;
+    };
+    setCertificateVerifyProc(
+      proc: ((req: CertificateVerifyRequest, answer: (code: number) => void) => void) | null,
+    ): void;
+  }
+  export const session: { fromPartition(partition: string): Session };
   export const clipboard: { writeText(text: string): void };
   export const dialog: {
     showOpenDialog(

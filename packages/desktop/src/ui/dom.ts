@@ -29,8 +29,6 @@ export type Shell = {
   openUrl: (url: string) => void;
   copy: (text: string) => void;
   now: () => number;
-  /** Open the web board at a one-time link, in a window of the app. */
-  openBoard?: (url: string) => void;
   /** Pick a file to attach: its path and size, or nothing. */
   pickFile?: () => Promise<{ path: string; name: string; size: number } | undefined>;
 };

@@ -152,8 +152,22 @@ export type Event =
   | { e: "you_acted"; generation: number; result: Res<null> }
   | { e: "member_acted"; project: string; generation: number; result: Res<null> }
   | { e: "agent"; project: string; agent: string; generation: number; view: Res<unknown> }
-  /** The board's link asked for, or why there is none. */
-  | { e: "board"; result: Res<string> };
+  /**
+   * The network process to the shell only: the board's link asked for, or
+   * why there is none. The shell opens it and tells the page `board` in its
+   * place (src/shell/board-url.ts takeBoard): the page never gets the link.
+   */
+  | { e: "board_link"; result: Res<BoardLink> }
+  /** The shell to the page: the board opened, or why not. */
+  | { e: "board"; result: Res<null> };
+
+/**
+ * A one-time link to the web board, with the sign-in's own server (the board
+ * window opens only links of it) and the CA (PEM) that sign-in's client read
+ * from its CA file and trusts besides the system's, if any (the board window
+ * trusts it for that server only).
+ */
+export type BoardLink = { url: string; server: string; ca?: string };
 
 /** What the first run asks (signin_net.rs SignInCmd). */
 export type SignInCmd =
