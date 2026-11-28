@@ -27,6 +27,7 @@ import * as device from "./routes/device.ts";
 import { devicePage } from "./routes/device-page.ts";
 import * as fed from "./routes/fed.ts";
 import * as fedDelegate from "./routes/fed-delegate.ts";
+import * as fedDm from "./routes/fed-dm.ts";
 import * as fedGroups from "./routes/fed-groups.ts";
 import * as fedPropose from "./routes/fed-propose.ts";
 import * as groupMembers from "./routes/group-members.ts";
@@ -190,6 +191,9 @@ export function router(state: AppState): Hono<Env> {
   app.post("/fed/v1/:p/groups/:g/seats", (c) => fedGroups.seats(c, state));
   app.post("/fed/v1/:p/groups/:g/fence", (c) => fedGroups.fence(c, state));
   app.post("/fed/v1/:p/groups/:g/propose", (c) => fedPropose.propose(c, state));
+  app.post("/fed/v1/:p/dms/resolve", (c) => fedDm.resolve(c, state));
+  app.post("/fed/v1/:p/dms/:t/deliver", (c) => fedDm.deliver(c, state));
+  app.post("/fed/v1/:p/dms/:t/submit", (c) => fedDm.submit(c, state));
   app.get("/", (c) => pages.home(c, state));
   app.get("/setup/:token", (c) => pages.setup(c, state));
   app.get("/invite/:token", (c) => pages.invite(c, state));

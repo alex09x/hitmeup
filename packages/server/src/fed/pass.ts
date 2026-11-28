@@ -24,6 +24,7 @@ import { getProjectDb } from "../projects.ts";
 import { type AppState, now } from "../state.ts";
 import { fencePending } from "./admission.ts";
 import { pushAll } from "./delegation.ts";
+import { pushDms } from "./dm.ts";
 import { sendAll } from "./proposals.ts";
 import { pullOnce } from "./replica.ts";
 import { sendSeats } from "./replica-seats.ts";
@@ -70,6 +71,8 @@ async function run(st: AppState): Promise<number> {
     n += await replicas(st, db);
     // Members' posts into replicas (and DMs kept elsewhere) go to their keepers.
     await sendAll(st, db);
+    // This project's DM copies go to the peers.
+    await pushDms(st, db);
     await pushAll(st, p, db);
     // Imported wakes held for a full inbox come when it has room; a failure is not "no work".
     try {

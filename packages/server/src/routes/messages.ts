@@ -28,6 +28,7 @@ import { authority as answerAuthority, INLINE_MAX } from "../a2a/answer.ts";
 import { actor, resolveActor } from "../actor.ts";
 import { jsonBody } from "../body.ts";
 import { invalid } from "../errors.ts";
+import { openDm } from "../fed/dm.ts";
 import { notify } from "../hub.ts";
 import { idemKey, opRecord, reply } from "../idem.ts";
 import { checkAttachments, mayReadBlob } from "../messaging/attach.ts";
@@ -43,15 +44,6 @@ import { type AppState, now as stNow } from "../state.ts";
 import { COLLECT_MAX_MS, lifetime, SendReq, validate } from "./send-req.ts";
 
 type Json = Record<string, unknown>;
-
-/** Opening a new DM with another project's member asks the peer: that comes with the federation client. */
-const openRemote = (alias: string, name: string): Promise<string> =>
-  Promise.reject(
-    new ApiError(
-      "feature.unavailable",
-      `Opening a DM with @${alias}/${name} isn't available on this server yet.`,
-    ),
-  );
 
 /** The message as it is stored once the transaction commits. */
 const asStored = (m: NewMessage, seq: number): Message => ({
@@ -89,7 +81,7 @@ export async function send(c: Context, st: AppState): Promise<Response> {
   checkAttachments(req.attachments, limits.attachmentsPerMessage);
   const ip = resolveActor(st, who, c.req.param("p") ?? "");
   // `dm:@alias/name`: the DM with a linked project's member (its thread), only for a valid post by a caller who may DM.
-  req = await openCrossDm(ip, req, openRemote);
+  req = await openCrossDm(ip, req, (alias, name) => openDm(st, ip.db, ip.me, alias, name));
   const idem = idemKey(c.req.raw.headers, req);
   const now = stNow(st);
   // The credential's ceiling first (a replay never leaks across them).
