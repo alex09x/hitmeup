@@ -13,42 +13,63 @@
 // accounts and approves device codes without a browser or a passkey. For
 // tests only: nothing in the server imports it.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ulid } from "@hitmeup/proto";
-import { close } from "@hitmeup/store";
+import { close, type ServerDb } from "@hitmeup/store";
 import { type Account, createAccount } from "@hitmeup/store/src/server/accounts.ts";
+import { insertBrowserSession, type Scope } from "@hitmeup/store/src/server/browser-sessions.ts";
 import { decideDeviceCode } from "@hitmeup/store/src/server/device-codes.ts";
+import { createDevice } from "@hitmeup/store/src/server/devices.ts";
 import { openServer } from "@hitmeup/store/src/server/index.ts";
 import { router } from "./app.ts";
-import { systemClock } from "./clock.ts";
-import { DEFAULT_CONFIG } from "./config.ts";
+import { type Clock, systemClock } from "./clock.ts";
+import { DEFAULT_CONFIG, sessionCookieName } from "./config.ts";
 import { closeAll } from "./projects.ts";
-import { normalizeUserCode } from "./secret.ts";
+import { hash, newSecret, normalizeUserCode } from "./secret.ts";
 import { type AppState, newState, now } from "./state.ts";
 import { websocket } from "./stream-socket.ts";
+
+/** A browser session made without a passkey: its cookie and CSRF token. */
+export interface BrowserLogin {
+  cookie: string;
+  csrf: string;
+}
 
 /** A running test server. */
 export interface TestHmud {
   /** `http://127.0.0.1:<port>`, also the server's public URL. */
   url: string;
-  /** Its data folder, removed by `stop`. */
+  /** Its data folder, removed by `stop` unless the caller gave it. */
   dataDir: string;
   state: AppState;
+  db: ServerDb;
+  clock: Clock;
   /** Create an account (`display_name` = `username`). */
   createAccount(username: string): Account;
+  /** A full or recovery browser session of `accountId`, made without a passkey. */
+  browserLogin(accountId: string, scope?: Scope): BrowserLogin;
   /** Approve a pending device code (as typed, dashes optional) as `accountId`, as the browser decision does. */
   approve(userCode: string, accountId: string): void;
   /** Deny a pending device code as `accountId`. */
   deny(userCode: string, accountId: string): void;
-  /** Stop listening, close the databases and remove the data folder. */
+  /** Stop listening and close the databases; remove the data folder it made. */
   stop(): Promise<void>;
 }
 
-/** Start hmud on 127.0.0.1:0 with a fresh data folder and the system clock. */
-export function startTestHmud(): TestHmud {
-  const dataDir = mkdtempSync(join(tmpdir(), "hmud-e2e-"));
+export interface TestHmudOptions {
+  /** A data folder to use (and keep), e.g. to start again on the same data. */
+  dataDir?: string;
+  /** The clock; the system clock by default. */
+  clock?: Clock;
+}
+
+/** Start hmud on 127.0.0.1:0 with a fresh (or the given) data folder. */
+export function startTestHmud(opts: TestHmudOptions = {}): TestHmud {
+  const owned = opts.dataDir === undefined;
+  const dataDir = opts.dataDir ?? mkdtempSync(join(tmpdir(), "hmud-e2e-"));
+  const clock = opts.clock ?? systemClock;
   let app: ReturnType<typeof router> | null = null;
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -59,17 +80,18 @@ export function startTestHmud(): TestHmud {
     idleTimeout: 0,
   });
   const url = `http://127.0.0.1:${server.port}`;
-  let db: ReturnType<typeof openServer>;
+  let db: ServerDb;
   let state: AppState;
   try {
+    mkdirSync(dataDir, { recursive: true });
     db = openServer(join(dataDir, "server.db"));
     const config = { ...DEFAULT_CONFIG, egress_allow: [], data_dir: dataDir, public_url: url };
-    state = newState(config, db, systemClock);
+    state = newState(config, db, clock);
     app = router(state);
   } catch (e) {
     // A server that cannot start leaves no port or folder behind.
     server.stop(true);
-    rmSync(dataDir, { recursive: true, force: true });
+    if (owned) rmSync(dataDir, { recursive: true, force: true });
     throw e;
   }
   const decide = (userCode: string, ok: boolean, accountId: string) =>
@@ -78,6 +100,34 @@ export function startTestHmud(): TestHmud {
     url,
     dataDir,
     state,
+    db,
+    clock,
+    browserLogin(accountId, scope = "full") {
+      const at = now(state);
+      const device = {
+        id: ulid(),
+        account_id: accountId,
+        name: "test browser",
+        client: "test",
+        kind: "browser" as const,
+        created_at: at,
+        last_seen_at: at,
+        revoked_at: null,
+      };
+      createDevice(db, device);
+      const token = newSecret();
+      const csrf = newSecret();
+      insertBrowserSession(db, {
+        session_hash: hash(token),
+        account_id: accountId,
+        device_id: device.id,
+        scope,
+        csrf_hash: hash(csrf),
+        created_at: at,
+        expires_at: at + 24 * 60 * 60 * 1000,
+      });
+      return { cookie: `${sessionCookieName(state.config)}=${token}`, csrf };
+    },
     createAccount(username) {
       const a = {
         id: ulid(),
@@ -96,7 +146,7 @@ export function startTestHmud(): TestHmud {
       await server.stop(true);
       closeAll(state.projects);
       close(db);
-      rmSync(dataDir, { recursive: true, force: true });
+      if (owned) rmSync(dataDir, { recursive: true, force: true });
     },
   };
 }

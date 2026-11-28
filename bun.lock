@@ -22,6 +22,10 @@
         "commander": "14.0.1",
         "zod": "4.1.12",
       },
+      "devDependencies": {
+        "@hitmeup/server": "workspace:*",
+        "@hitmeup/store": "workspace:*",
+      },
     },
     "packages/client": {
       "name": "@hitmeup/client",
