@@ -8,117 +8,125 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-/* The boards: Settings, You, Appearance, Servers, All projects, the agent's profile and its DM panel. */
+/* The boards around the desk: Settings (its sections, Members, Invites,
+   Messages and files), You, Appearance, Servers, all projects, the agent DM
+   panel and the agent's profile (style.css and desk.css have the rest). */
 
-button {
-  text-align: left;
+.board,
+.settings > .grow {
+  max-width: 860px;
+}
+.board {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 .semibold {
   font-weight: 600;
 }
+.between {
+  justify-content: space-between;
+}
+.end {
+  justify-content: flex-end;
+}
 .tint {
   color: var(--hmu-tint);
 }
-.violet {
-  color: var(--hmu-violet);
+.name {
+  width: 200px;
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.amber {
-  color: var(--hmu-amber);
+.plain {
+  padding: 0;
+  text-align: left;
 }
-.row.between {
-  justify-content: space-between;
+
+/* A small choice: a role, a lifetime, a section, an order. */
+.pill {
+  padding: 5px 12px;
+  border: 1px solid var(--hmu-field-border);
+  border-radius: 9px;
+  color: var(--hmu-soft);
+  text-align: left;
 }
-.row.end {
-  justify-content: flex-end;
+.pill.on {
+  border-color: var(--hmu-tint);
+  color: var(--hmu-text);
+}
+.pill:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+.chip {
+  padding: 3px 10px;
+  border-radius: 8px;
+  background: var(--hmu-sidebar);
+  color: var(--hmu-tint);
 }
 .heading {
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.04em;
   color: var(--hmu-dim);
 }
-.board,
+.profile-name {
+  font-size: 22px;
+  font-weight: 800;
+}
+.key {
+  width: 110px;
+  flex: none;
+}
+
+/* Settings: the sections on the left, the section beside them. */
 .settings {
   display: flex;
-  flex-direction: column;
-  gap: 14px;
+  gap: 24px;
+  align-items: flex-start;
 }
-
-/* A small choice, and the one chosen. */
-.pill {
-  width: fit-content;
-  padding: 5px 12px;
-  border: 1px solid var(--hmu-field-border);
-  border-radius: 999px;
-  color: var(--hmu-soft);
-}
-.pill:hover {
-  background: var(--hmu-selected);
-}
-.pill.on {
-  background: var(--hmu-tint);
-  border-color: transparent;
-  color: var(--hmu-on-tint);
-  font-weight: 700;
-}
-/* A choice with a line saying what it does: a box, the line readable when chosen. */
-.pill:has(div) {
-  border-radius: 12px;
-  padding: 8px 12px;
-}
-.pill.on :is(.note, .muted, .dim) {
-  color: inherit;
-  font-weight: 400;
-  opacity: 0.85;
-}
-.nav {
+.settings > .nav {
+  width: 220px;
+  flex: none;
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--hmu-border);
+  flex-direction: column;
+  gap: 4px;
 }
-.chip {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: var(--hmu-chip);
-  color: var(--hmu-soft);
-  font-size: 12px;
+.settings > .grow {
+  flex: 1;
+  min-width: 0;
 }
-
-/* Settings: what is not saved yet, an invite just made. */
+.words {
+  width: 80px;
+}
 .unsaved {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 10px 12px;
+  padding: 12px;
   border: 1px solid var(--hmu-pink);
   border-radius: 10px;
-  background: var(--hmu-for-you-row);
 }
 .made {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 12px;
+  padding: 12px;
+  border: 1px solid var(--hmu-tint);
   border-radius: 10px;
-  background: var(--hmu-chip);
-  overflow-wrap: anywhere;
 }
 
-/* Appearance. */
+/* Appearance: each choice with a preview of its surfaces. */
 .choice {
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 12px;
+  padding: 14px;
   border: 1px solid var(--hmu-border);
-  border-radius: 12px;
-  cursor: pointer;
-}
-.choice:hover {
-  background: var(--hmu-selected);
+  border-radius: 14px;
+  text-align: left;
 }
 .choice.on {
   border-color: var(--hmu-tint);
@@ -128,85 +136,82 @@ button {
   border: 1px solid var(--hmu-border);
 }
 
-/* All projects: cards or a dense list. */
+/* All projects: cards (or a dense list), each with its star. */
 .cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px;
-}
-.accent-tint {
-  --acc: var(--hmu-tint);
-}
-.accent-violet {
-  --acc: var(--hmu-violet);
-}
-.accent-amber {
-  --acc: var(--hmu-amber);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
 }
 .project-card {
+  width: 360px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 14px;
+  padding: 18px;
   border: 1px solid var(--hmu-border);
-  border-top: 3px solid var(--acc, var(--hmu-tint));
-  border-radius: 12px;
+  border-top-width: 2px;
+  border-radius: 14px;
   background: var(--hmu-sidebar);
   cursor: pointer;
 }
-.project-card:hover,
-.project-line:hover {
-  background: var(--hmu-selected);
+.project-card.accent-tint {
+  border-top-color: var(--hmu-tint);
 }
-.initial {
+.project-card.accent-violet {
+  border-top-color: var(--hmu-violet);
+}
+.project-card.accent-amber {
+  border-top-color: var(--hmu-amber);
+}
+.project-card .initial {
   width: 36px;
   height: 36px;
   flex: none;
   display: grid;
   place-items: center;
   border-radius: 10px;
-  background: var(--acc, var(--hmu-tint));
+  background: var(--hmu-tint);
   color: var(--hmu-on-tint);
-  font-weight: 800;
+  font-weight: 700;
+}
+.project-card.accent-violet .initial {
+  background: var(--hmu-violet);
+}
+.project-card.accent-amber .initial {
+  background: var(--hmu-amber);
 }
 .project-line {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
-  border-radius: 8px;
+  border-bottom: 1px solid var(--hmu-border);
   cursor: pointer;
 }
-.project-line .name {
-  min-width: 120px;
+.badge.pink {
+  background: var(--hmu-pink);
+  color: var(--hmu-on-tint);
 }
 .star {
-  font-size: 16px;
-  color: var(--hmu-dim);
-}
-.star.on {
   color: var(--hmu-amber);
+  font-size: 16px;
 }
 
-/* The agent DM's panel beside the transcript: the profile link stays, the rest scrolls. */
+/* The agent DM panel beside the transcript: its profile link, then what scrolls. */
 .agent-panel {
-  width: 320px;
+  width: 340px;
   flex: none;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  gap: 10px;
+  padding: 20px;
   background: var(--hmu-sidebar);
   border-left: 1px solid var(--hmu-border);
 }
 .agent-panel > .link {
-  height: 56px;
-  flex: none;
-  display: flex;
-  align-items: center;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--hmu-border);
   color: var(--hmu-tint);
-  font-weight: 700;
+  text-align: left;
 }
 .agent-panel > .scroll {
   flex: 1;
@@ -214,27 +219,40 @@ button {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 12px 16px 16px;
+  gap: 10px;
 }
-.agent-panel .heading {
-  margin-top: 10px;
+.service {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--hmu-service-bg);
+}
+.service > .bold {
+  color: var(--hmu-service);
 }
 .device {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--hmu-field-border);
+  border-radius: 10px;
 }
 .dot {
   width: 8px;
   height: 8px;
   flex: none;
-  border-radius: 50%;
+  border-radius: 4px;
   background: var(--hmu-dim);
 }
 .dot.on {
   background: var(--hmu-tint);
 }
-.md-para {
-  margin: 0 0 4px;
+.board ~ .link,
+.pane-body > .link {
+  color: var(--hmu-accent);
+  text-align: left;
 }

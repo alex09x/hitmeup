@@ -43,7 +43,7 @@ function runsCard(d: Desk): HTMLElement | null {
       doc,
       "div",
       { class: "row" },
-      h(doc, "div", { class: "muted label" }, k),
+      h(doc, "div", { class: "muted key" }, k),
       h(doc, "div", { class: "grow" }, v),
     );
   return card(
@@ -120,7 +120,7 @@ export function profileView(d: Desk): HTMLElement[] {
       doc,
       "div",
       { class: "col" },
-      h(doc, "div", { class: "title" }, p.name),
+      h(doc, "div", { class: "profile-name" }, p.name),
       h(doc, "div", { class: "muted" }, p.line),
       p.paused
         ? h(
