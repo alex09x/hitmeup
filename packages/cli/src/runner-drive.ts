@@ -1,0 +1,193 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The Run of a claim (crates/hmu/src/runner/drive.rs): the agent chosen, the
+// build while the claim is renewed, the activity reported apart from it, the
+// end kept and settled.
+
+import type { Client } from "@hitmeup/client";
+import { at } from "./json.ts";
+import { choose, RefusedError } from "./route.ts";
+import { streams } from "./run-activity.ts";
+import type { Pass, Runner } from "./runner.ts";
+import { build, handoffDenied } from "./runner-build.ts";
+import { Job } from "./runner-job.ts";
+import { forget, renew, settle } from "./runner-settle.ts";
+import * as kept from "./runner-state.ts";
+import type { Watch } from "./runner-watch.ts";
+
+/** Report the agent's activity in order, apart from the Run; the first report is the route. */
+function poster(r: Runner, k: kept.Kept, route: unknown) {
+  const path = `${r.project}/${kept.isShape(k) ? "shape-runs" : "runs"}/${kept.keptId(k)}/activity`;
+  const fence = at(k.handoff.run, "fence");
+  const queue: Record<string, unknown>[] = route === undefined ? [] : [{ fence, route }];
+  let refused: string | undefined;
+  let wake = () => {};
+  let closed = false;
+  const task = (async () => {
+    for (;;) {
+      const body = queue.shift();
+      if (body === undefined) {
+        if (closed) return refused;
+        await new Promise<void>((r) => {
+          wake = r;
+        });
+        continue;
+      }
+      const c: Client = r.own.client;
+      const sent = await Promise.race([
+        c.call("POST", path, { body }).then(
+          () => "ok",
+          (e: Error) => e.message,
+        ),
+        Bun.sleep(5000).then(() => "no answer in 5 s"),
+      ]);
+      if (sent !== "ok") refused ??= sent;
+    }
+  })();
+  return {
+    send: (source: unknown, entries: unknown[]) => {
+      queue.push(source !== undefined ? { fence, source, entries } : { fence, entries });
+      wake();
+    },
+    close: () => {
+      closed = true;
+      wake();
+      return task;
+    },
+  };
+}
+
+export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass> {
+  const name = kept.keptName(k);
+  const id = kept.keptId(k);
+  const denied = handoffDenied(r.cfg, k.handoff);
+  if (denied !== undefined) {
+    r.say(`run ${id} of ${name}: ${denied}`);
+    k.end = { failed: denied };
+    kept.keep(r.state, k);
+    await settle(r, k);
+    return "ran";
+  }
+  let chosen: Awaited<ReturnType<typeof choose>>;
+  try {
+    chosen = await choose(r.cfg.command, k.handoff, r.env.now());
+  } catch (e) {
+    if (!(e instanceof RefusedError)) throw e;
+    r.say(`run ${id} of ${name}: ${e.refused.said}`);
+    k.end = { failed: `Waiting for an agent: ${e.refused.kept}` };
+    kept.keep(r.state, k);
+    await settle(r, k, e.refused.said);
+    // Not at once again: the Ticket waits and the poll paces it.
+    return "idle";
+  }
+  try {
+    const rt = chosen.route;
+    if (rt !== undefined) {
+      const how =
+        rt.source === "jev" && rt.confidence !== undefined
+          ? `chosen by Jev, confidence ${rt.confidence.toFixed(2)}`
+          : "the first suitable agent's fallback model";
+      r.say(
+        `run ${id} of ${name}: started with ${rt.tool} ${rt.model}${rt.effort !== undefined ? ` effort ${rt.effort}` : ""} (${how})`,
+      );
+    } else r.say(`run ${id} of ${name}: started`);
+    const cfg = { ...r.cfg };
+    if (chosen.acp && !streams(chosen.argv)) cfg.protocol = "acp";
+    const post = poster(r, k, chosen.route);
+    let cancel: (why: string) => void = () => {};
+    const ended = new Promise<string>((res) => {
+      cancel = res;
+    });
+    const managed = r.env.var("HMU_WORKER_RECOVER_ONLY") !== undefined;
+    const job = new Job({
+      cfg,
+      state: r.state,
+      addr: r.addr,
+      handoff: k.handoff,
+      argv: chosen.argv,
+      limits: r.env.configDir,
+      managed,
+      activity: post.send,
+      ...(chosen.want ? { want: chosen.want } : {}),
+      cancel: ended,
+    });
+    const built = build(job).then((r) => ({ kind: "built" as const, r }));
+    type Out =
+      | { kind: "built"; r: Awaited<ReturnType<typeof build>> }
+      | { kind: "quit" | "gone" | "unconfirmed" };
+    let out: Out | undefined;
+    while (out === undefined) {
+      const step = await Promise.race([
+        built,
+        r.stop.stopped().then(() => ({ kind: "quit" as const })),
+        Bun.sleep(Math.max(watch.deadline - performance.now(), 0)).then(() => ({
+          kind: "unconfirmed" as const,
+        })),
+        r.env.sleep(watch.every).then(() => ({ kind: "tick" as const })),
+      ]);
+      if (step.kind !== "tick") {
+        out = step;
+        break;
+      }
+      const asked = performance.now();
+      const renewed = await Promise.race([
+        renew(r, k).then(
+          (v) => (v ? ("yes" as const) : ("no" as const)),
+          () => "word" as const,
+        ),
+        r.stop.stopped().then(() => "quit" as const),
+        Bun.sleep(Math.max(watch.deadline - performance.now(), 0)).then(() => "late" as const),
+      ]);
+      if (renewed === "yes") watch.confirmed(asked);
+      else if (renewed === "no") out = { kind: "gone" };
+      else if (renewed === "quit") out = { kind: "quit" };
+      else if (renewed === "late") out = { kind: "unconfirmed" };
+    }
+    if (out.kind !== "built") {
+      // Whatever the Run runs ends now, with its process group.
+      cancel(
+        out.kind === "quit"
+          ? "the Runner was stopped during the Run"
+          : "its claim could not be renewed in time",
+      );
+      await built.catch(() => {});
+    }
+    const refused =
+      out.kind === "built" || out.kind === "quit"
+        ? await Promise.race([post.close(), Bun.sleep(10_000).then(() => undefined)])
+        : (post.close(), undefined);
+    if (refused !== undefined)
+      r.say(`run ${id}: the activity list was not fully taken (${refused}); the Run goes on`);
+    if (out.kind === "gone") {
+      const item = kept.isShape(k) ? "Request" : "Ticket";
+      r.say(
+        `run ${id} of ${name}: stopped (the ${item} was moved or taken, or this device may not run); nothing is sent`,
+      );
+      await forget(r, k);
+      return "ran";
+    }
+    if (out.kind === "unconfirmed") {
+      r.say(
+        `run ${id} of ${name}: stopped (its claim could not be renewed in time); the record is kept`,
+      );
+      return "ran";
+    }
+    const end =
+      out.kind === "built" ? out.r[0] : { failed: "the Runner was stopped during the Run" };
+    if (chosen.route !== undefined) end.route = chosen.route;
+    k.end = end;
+    kept.keep(r.state, k);
+    await settle(r, k);
+    return out.kind === "quit" ? "quit" : "ran";
+  } finally {
+    chosen.release?.();
+  }
+}
