@@ -289,11 +289,11 @@ export function events(c: Context, st: AppState): Response {
     try {
       await s.writeSSE({ event: "ready", data: "{}" });
       while (!s.aborted && !st.stopping) {
-        await new Promise<void>((done) => {
-          const t = setTimeout(done, 15_000);
+        const timedOut = await new Promise<boolean>((done) => {
+          const t = setTimeout(() => done(true), 15_000);
           wake = () => {
             clearTimeout(t);
-            done();
+            done(false);
           };
         });
         wake = null;
@@ -308,7 +308,7 @@ export function events(c: Context, st: AppState): Response {
         old = current;
         if (changed.length > 0)
           await s.writeSSE({ event: "wake", data: JSON.stringify({ projects: changed }) });
-        else await s.write(": keep-alive\n\n");
+        else if (timedOut) await s.write(": keep-alive\n\n");
       }
     } finally {
       stop();

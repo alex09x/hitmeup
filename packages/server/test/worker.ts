@@ -12,10 +12,11 @@
 
 import { expect } from "bun:test";
 import type { KeyObject } from "node:crypto";
-import { signingString } from "@hitmeup/proto";
-import { publicKey, sign } from "./agent.ts";
+import { createHash } from "node:crypto";
+import { canonicalJson, signingString } from "@hitmeup/proto";
+import { key, publicKey, sign } from "./agent.ts";
 import { post, type TestServer } from "./support.ts";
-import { call, type Json } from "./team.ts";
+import { call, type Json, ok } from "./team.ts";
 
 /** `method path` as `token` (none when empty), with a JSON body. */
 export function request(s: TestServer, method: string, path: string, token: string, body: unknown) {
@@ -76,3 +77,52 @@ export const machine = (
   token: string,
   body?: unknown,
 ) => call(s, method, path, token, body);
+
+/** A machine of `owner` (key `seed`) that reported five `codex` recipes and the `rust` template: its id and session token. */
+export async function teamMachine(
+  s: TestServer,
+  owner: string,
+  seed: number,
+): Promise<[string, string]> {
+  const k = key(seed);
+  const w = await ok(
+    call(s, "POST", "/v1/me/workers", owner, { name: `mac-${seed}`, public_key: publicKey(k) }),
+  );
+  const id = String(w.id);
+  const token = await machineSession(s, id, k);
+  const checks = [["mitts", "test"]];
+  const digest = createHash("sha256")
+    .update(canonicalJson({ checks, timeout_s: 600 }))
+    .digest("hex");
+  const recipes = ["shape", "build", "review", "queue", "chat"].map((role) => ({
+    role,
+    recipe: role,
+    family: "gpt",
+    tool: "codex",
+    model: "gpt-6",
+  }));
+  const body = {
+    recipes,
+    templates: [{ name: "rust", checks, timeout_s: 600, digest }],
+    slot: 1,
+    active: null,
+  };
+  expect((await call(s, "PUT", "/v1/worker/report", token, body)).status).toBe(204);
+  return [id, token];
+}
+
+/** A worker-team body for machine `id`. */
+export const setup = (id: string): Json => ({
+  worker_id: id,
+  repo: {
+    name: "main",
+    url: "https://example.com/org/repo.git",
+    base: "main",
+    author: { name: "Test Owner", email: "owner@example.org" },
+  },
+  template: "rust",
+});
+
+/** A new project `name` of `token`: its id. */
+export const project = async (s: TestServer, token: string, name: string) =>
+  String((await ok(call(s, "POST", "/v1/projects", token, { name }))).id);
