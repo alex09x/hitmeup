@@ -21,6 +21,7 @@ import { fail } from "./failure.ts";
 import { type HookEvent, runHook } from "./hook.ts";
 import { wakePolicy } from "./hook-policy.ts";
 import * as runtime from "./hook-runtime.ts";
+import { serveHost } from "./host.ts";
 import { serveMcp, stdinLines } from "./mcp.ts";
 import type { Context } from "./program.ts";
 import { watch } from "./watch.ts";
@@ -169,6 +170,22 @@ export function attachCommand(root: Command, env: Env, context: () => Context): 
       if (c.as === undefined)
         throw fail("client.usage", "which agent? `hmu --as project/agent attach <harness>`.");
       await attach(env, c.as, harness, o.dir, o.timeoutS);
+    });
+}
+
+/** Add `hmu host`. */
+export function hostCommand(root: Command, env: Env, context: () => Context): void {
+  root
+    .command("host")
+    .description(
+      "answer the messages of the agent named with --as with the program of its host policy, no terminal open",
+    )
+    .option("--once", "handle one message (or none when nothing waits), then stop")
+    .action(async (o: { once?: boolean }) => {
+      const c = context();
+      if (c.as === undefined)
+        throw fail("client.usage", "which agent? `hmu --as project/agent host`.");
+      await serveHost(env, c.as, o.once === true);
     });
 }
 

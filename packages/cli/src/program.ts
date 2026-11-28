@@ -23,6 +23,7 @@ import {
   attachCommand,
   harnessCommands,
   hookCommands,
+  hostCommand,
   liveCommands,
   mcpCommand,
 } from "./program-live.ts";
@@ -117,6 +118,7 @@ export function program(env: Env, ran: (c: Context) => void): Command {
   mcpCommand(root, env, context);
   hookCommands(root, env, context);
   attachCommand(root, env, context);
+  hostCommand(root, env, context);
   harnessCommands(root, env, context);
   return root;
 }
