@@ -22,6 +22,7 @@ import { event } from "./events.ts";
 import { remoteTx } from "./fed-dm.ts";
 import { BY_RETENTION } from "./group-log.ts";
 import { holdFullWakesTx, type ImportLimits } from "./held-wakes.ts";
+import { intAt, textAt } from "./json-at.ts";
 import { authoredTx, redactTx, type Shown } from "./proposal-proof.ts";
 import { intentAt } from "./proposals.ts";
 
@@ -92,24 +93,6 @@ const WAKE_OK = `(NOT EXISTS (SELECT 1 FROM sender_policies sp WHERE sp.agent_id
                 JOIN principals op2 ON op2.account_id = o2.owner_account_id AND op2.removed_at IS NULL
                 JOIN group_members om ON om.principal_id = op2.id AND om.group_id = g2.id AND om.left_at IS NULL
                 WHERE o2.agent_id = s.id AND o2.until IS NULL)))))))`;
-
-const jsonAt = (tx: Database, body: string, path: string) =>
-  tx
-    .query<{ v: string | number | null }, [string, string]>("SELECT json_extract(?1, ?2) AS v")
-    .get(body, path)?.v ?? null;
-const textAt = (tx: Database, body: string, path: string) => {
-  const v = jsonAt(tx, body, path);
-  return v === null ? null : String(v);
-};
-
-/** An integer the body must have (as rusqlite's i64 read: anything else is a database error). */
-function intAt(tx: Database, body: string, path: string): number {
-  const v = jsonAt(tx, body, path);
-  if (typeof v !== "number" || !Number.isInteger(v)) {
-    throw new StoreError({ kind: "sqlite", message: `Invalid column type at ${path}` });
-  }
-  return v;
-}
 
 /**
  * A creation's copy, logged at `gseq`. `id` is the entry's message id (the
