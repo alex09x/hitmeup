@@ -106,8 +106,12 @@ export class BoardsState {
 
   /** Settings › Servers: the root could not use the CA file (why). */
   caRefused(why: string): void {
+    this.caWhy = why;
     caRefused(this.d, why);
   }
+
+  /** Why Settings › Servers did not take the last CA file, as the root said it. */
+  caWhy: string | undefined;
 
   /** Every 15 s (the desk's refresh): what failed to read is read again; a shown profile and agent panel are read again. */
   tick(): void {

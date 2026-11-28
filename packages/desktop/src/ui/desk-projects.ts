@@ -55,6 +55,8 @@ export class ProjectsState {
   /** Why the last form or favorite failed. */
   note: string | undefined;
   seq = 0;
+  /** Stars asked and not answered yet. */
+  starring = 0;
 }
 
 const state = (d: Desk) => d.boards.projects;
@@ -103,20 +105,24 @@ export function setDense(d: Desk, dense: boolean): void {
 
 /** Star or unstar project `id`: changed in the favorites file by the network process; a failure is said, the star stays for this run. */
 export async function toggleFavorite(d: Desk, id: string): Promise<void> {
+  const s = state(d);
   const on = !d.boards.favorites.has(id);
-  state(d).note = undefined;
+  // Shown at once, so a second click before the answer toggles back (never the same star twice).
+  if (on) d.boards.favorites.add(id);
+  else d.boards.favorites.delete(id);
+  s.note = undefined;
+  s.starring += 1;
+  d.notify();
   let r: Res<string[]>;
   try {
     r = await d.starter.star(id, on);
   } catch (e) {
     r = { ok: false, why: e instanceof Error ? e.message : String(e) };
   }
-  if (r.ok) d.boards.favorites = new Set(r.value);
-  else {
-    state(d).note = `Favorites are not kept: ${r.why}`;
-    if (on) d.boards.favorites.add(id);
-    else d.boards.favorites.delete(id);
-  }
+  s.starring -= 1;
+  // The network process changes the file in the order asked: the last answer has every star; an earlier one is not shown over a later click.
+  if (!r.ok) s.note = `Favorites are not kept: ${r.why}`;
+  else if (s.starring === 0) d.boards.favorites = new Set(r.value);
   d.notify();
 }
 
