@@ -18,7 +18,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, type IpcMainEvent, ipcMain, shell } from "electron";
 
 /** The network process: `HITMEUP_NET` (a program, or a script run by Bun), else the one beside the app. */
 function netCommand(): [string, string[]] {
@@ -73,7 +73,7 @@ function open(): void {
     },
   });
   const net = startNet(win);
-  const fromPage = (e: Electron.IpcMainEvent, line: unknown) => {
+  const fromPage = (e: IpcMainEvent, line: unknown) => {
     if (e.sender === win.webContents && typeof line === "string") net.stdin?.write(`${line}\n`);
   };
   ipcMain.on("hitmeup:to-net", fromPage);

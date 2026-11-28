@@ -252,3 +252,6 @@
   padding: 10px 16px;
   border-top: 1px solid var(--hmu-border);
 }
+.jump .note {
+  padding: 8px 16px;
+}

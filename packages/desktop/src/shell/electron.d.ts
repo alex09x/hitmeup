@@ -13,10 +13,8 @@
 // not a dependency of the workspace.
 
 declare module "electron" {
-  export namespace Electron {
-    interface IpcMainEvent {
-      sender: WebContents;
-    }
+  export interface IpcMainEvent {
+    sender: WebContents;
   }
   interface WebContents {
     send(channel: string, ...args: unknown[]): void;
@@ -36,8 +34,8 @@ declare module "electron" {
     quit(): void;
   };
   export const ipcMain: {
-    on(channel: string, f: (e: Electron.IpcMainEvent, ...args: unknown[]) => void): void;
-    off(channel: string, f: (e: Electron.IpcMainEvent, ...args: unknown[]) => void): void;
+    on(channel: string, f: (e: IpcMainEvent, ...args: unknown[]) => void): void;
+    off(channel: string, f: (e: IpcMainEvent, ...args: unknown[]) => void): void;
     handle(channel: string, f: (e: unknown, ...args: unknown[]) => unknown): void;
     removeHandler(channel: string): void;
   };
