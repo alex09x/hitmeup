@@ -11,7 +11,6 @@
 // Stream edge cases (hitmeup-server tests/stream_robust.rs): credentials
 // ending under an open socket, one frame per event, backlogs over a page,
 // round-tripping subscription names, and projects joined while streaming.
-// The logout case comes with the passkey routes.
 
 import { expect, test } from "bun:test";
 import { ulid } from "@hitmeup/proto";
@@ -40,8 +39,20 @@ test("revoking the device closes its stream", async () => {
   await closed(bob);
 });
 
-test("browser session expiry closes the stream", async () => {
+test("browser logout and expiry close the stream", async () => {
   const t = await team();
+  const out = t.srv.browserLogin(t.accounts[0] ?? "", "full");
+  const first = await open(t.srv, out);
+  if (typeof first === "number") throw new Error(`refused ${first}`);
+  await subscribe(first, ["inbox"]);
+  const r = await t.srv.send("/v1/auth/logout", {
+    method: "POST",
+    headers: { "Hmu-Version": "1", cookie: out.cookie, "hmu-csrf": out.csrf },
+  });
+  expect(r.status).toBe(204);
+  expect(((await recv(first)).error as Json).code).toBe("auth.invalid");
+  await closed(first);
+
   const b = t.srv.browserLogin(t.accounts[0] ?? "", "full");
   const ws = await open(t.srv, b);
   if (typeof ws === "number") throw new Error(`refused ${ws}`);

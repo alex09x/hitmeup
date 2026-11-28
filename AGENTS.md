@@ -23,6 +23,9 @@ replaces it).
   - Hono for HTTP on Bun, with zod validation of requests;
   - bun:sqlite with the same SQL schema files, no ORM;
   - commander for the CLI;
+  - @simplewebauthn/server (pinned to an exact version) for the passkey
+    ceremonies; passkeys are stored in the webauthn-rs JSON the Rust server
+    wrote, and converted at the edge;
   - bun:test for tests; plain objects and functions over classes, except
     where a class is the plain choice (an error type).
 - Same API v1: the same routes, JSON shapes and error codes, so the web UI
