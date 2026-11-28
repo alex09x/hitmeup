@@ -13,6 +13,7 @@
 
 import { type Command, InvalidArgumentError } from "commander";
 import { load, parseAddress } from "./agentkey.ts";
+import { attach, WAIT_TIMEOUT_S } from "./attach.ts";
 import type { Env } from "./env.ts";
 import { fail } from "./failure.ts";
 import { type HookEvent, runHook } from "./hook.ts";
@@ -149,5 +150,22 @@ export function hookCommands(root: Command, env: Env, context: () => Context): v
         throw fail("client.usage", "--allow, --any and --nobody exclude each other");
       }
       await wakePolicy(env, agent("wake-policy"), allow, o.any === true, o.nobody === true);
+    });
+}
+
+/** Add `hmu attach`. */
+export function attachCommand(root: Command, env: Env, context: () => Context): void {
+  root
+    .command("attach <harness>")
+    .description(
+      "connect a harness to the agent named with --as: claude, codex, gemini or opencode",
+    )
+    .option("--dir <dir>", "where to write it (default for claude: under the config directory)")
+    .option("--timeout-s <s>", "the wake-up hook's timeout, seconds", count, WAIT_TIMEOUT_S)
+    .action(async (harness: string, o: { dir?: string; timeoutS: number }) => {
+      const c = context();
+      if (c.as === undefined)
+        throw fail("client.usage", "which agent? `hmu --as project/agent attach <harness>`.");
+      await attach(env, c.as, harness, o.dir, o.timeoutS);
     });
 }

@@ -19,7 +19,7 @@ import { Failure, fail } from "./failure.ts";
 import { printJson, VERSION } from "./io.ts";
 import * as account from "./login.ts";
 import { adminCommands } from "./program-admin.ts";
-import { hookCommands, liveCommands, mcpCommand } from "./program-live.ts";
+import { attachCommand, hookCommands, liveCommands, mcpCommand } from "./program-live.ts";
 import { messageCommands, scoped } from "./program-messages.ts";
 import { workCommands } from "./program-work.ts";
 
@@ -110,6 +110,7 @@ export function program(env: Env, ran: (c: Context) => void): Command {
   liveCommands(root, env, context);
   mcpCommand(root, env, context);
   hookCommands(root, env, context);
+  attachCommand(root, env, context);
   return root;
 }
 
