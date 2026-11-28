@@ -10,8 +10,8 @@
 
 // The server's background work on a timer (hitmeup-server app_ticks.rs).
 // Each pass is a function of its own, so a test runs one pass when it wants
-// it instead of waiting for the timer. The replica, webhook and A2A passes
-// come with those parts; the agent connection checks with worker_machine.
+// it instead of waiting for the timer. The replica and A2A passes come with
+// those parts; the agent connection checks with worker_machine.
 
 import { autoRevokeUnusedDevices } from "@hitmeup/store/src/server/devices.ts";
 import { UNUSED_DEVICE_MS } from "./auth.ts";
@@ -19,10 +19,13 @@ import { collect } from "./routes/blobs.ts";
 import { closeDue } from "./routes/collections.ts";
 import { run as retention } from "./routes/retention.ts";
 import { type AppState, now as stNow } from "./state.ts";
+import { deliverDue } from "./webhooks/deliver.ts";
 import { startRunSweep } from "./work/sweep.ts";
 
 /** The sweep's period. */
 export const SWEEP_MS = 60_000;
+/** How often due webhooks get a worker. */
+export const WEBHOOK_MS = 2_000;
 
 /** One step of the sweep: its count, or the failure logged (a failed step never stops the others). */
 function step(name: string, what: string, f: () => number): void {
@@ -59,8 +62,18 @@ export function startTicks(st: AppState): () => void {
   }, SWEEP_MS);
   // The board sweeps its own claims more often.
   const stopRuns = startRunSweep(st);
+  // Outbound webhooks: each due one gets its own worker.
+  const hooks = setInterval(() => {
+    if (st.stopping) return;
+    try {
+      deliverDue(st);
+    } catch (e) {
+      console.warn("webhook delivery failed:", e);
+    }
+  }, WEBHOOK_MS);
   return () => {
     clearInterval(sweep);
+    clearInterval(hooks);
     stopRuns();
   };
 }

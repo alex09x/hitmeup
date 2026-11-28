@@ -42,6 +42,7 @@ import * as retention from "./routes/retention.ts";
 import * as setup from "./routes/setup.ts";
 import * as stream from "./routes/stream.ts";
 import * as style from "./routes/style.ts";
+import * as webhooks from "./routes/webhooks.ts";
 import type { AppState } from "./state.ts";
 import { WEB_VERSION_HEADER, webVersion } from "./web-version.ts";
 import { workRoutes } from "./work/routes.ts";
@@ -94,6 +95,10 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("PUT", "/projects/:p/retention", retention.setProject);
   on("GET", "/projects/:p/chats/:chat/retention", retention.chat);
   on("PUT", "/projects/:p/chats/:chat/retention", retention.setChat);
+  on("POST", "/projects/:p/webhooks", webhooks.create);
+  on("GET", "/projects/:p/webhooks", webhooks.list);
+  on("DELETE", "/projects/:p/webhooks/:id", webhooks.remove);
+  on("POST", "/projects/:p/webhooks/:id/resume", webhooks.resume);
   on("GET", "/projects/:p/style", style.get);
   on("PUT", "/projects/:p/style", style.set);
   on("POST", "/projects/:p/messages", messages.send);
