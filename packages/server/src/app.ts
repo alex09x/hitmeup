@@ -46,6 +46,7 @@ import * as webhooks from "./routes/webhooks.ts";
 import type { AppState } from "./state.ts";
 import { WEB_VERSION_HEADER, webVersion } from "./web-version.ts";
 import { workRoutes } from "./work/routes.ts";
+import { workerRoutes } from "./worker/routes.ts";
 
 /** The variables a handler finds on its context. */
 export interface Env {
@@ -135,6 +136,7 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("POST", "/agent-auth/session", agentSessions.session);
   on("POST", "/agent-auth/renew", agentSessions.renew);
   workRoutes(on);
+  workerRoutes(on);
 }
 
 /**

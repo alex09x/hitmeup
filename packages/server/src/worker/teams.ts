@@ -1,0 +1,317 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// A machine's team in a project (hitmeup-server worker_machine/projects.rs
+// and projects/stream.rs):
+// - `GET` and `PUT /v1/projects/{p}/worker-team`: an admin binds one of its
+//   own machines to the project with a repository, an approved template and
+//   one recipe per role; a seat and a device per role are provisioned;
+// - `GET /v1/worker/grants`: the machine's teams in every project, with
+//   whether each role has work now;
+// - `GET /v1/worker/events`: an event stream that wakes the machine when its
+//   grants or the work visible to its roles change.
+
+import { createHash } from "node:crypto";
+import { ApiError, canonicalJson, GitAuthor, parseName, type WorkerReport } from "@hitmeup/proto";
+import { agentOwner } from "@hitmeup/store/src/project/agents.ts";
+import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
+import { listPrincipals, principal } from "@hitmeup/store/src/project/principals.ts";
+import { workRepos } from "@hitmeup/store/src/project/work-setup.ts";
+import {
+  provisionWorkerTeam,
+  WORKER_ROLES,
+  type WorkerRecipe,
+  type WorkerRole,
+  type WorkerTeamRead,
+  workerReadyHint,
+  workerTeams,
+} from "@hitmeup/store/src/project/worker-team.ts";
+import { listMemberships } from "@hitmeup/store/src/server/projects.ts";
+import { worker } from "@hitmeup/store/src/server/workers.ts";
+import type { Context } from "hono";
+import { streamSSE } from "hono/streaming";
+import { z } from "zod";
+import { accountCaller, isLive } from "../auth.ts";
+import { jsonBody } from "../body.ts";
+import { invalid } from "../errors.ts";
+import { notify, subscribe } from "../hub.ts";
+import { isAdmin, resolve, resolveMember } from "../projects.ts";
+import { argument, name, profileView, validateChecks } from "../routes/work-setup.ts";
+import { hash } from "../secret.ts";
+import { type AppState, now as stNow } from "../state.ts";
+import { type WorkerCaller, workerCaller, workerLive } from "./auth.ts";
+import { BODY_MAX } from "./machines.ts";
+
+type Json = Record<string, unknown>;
+
+const WIRE: Record<WorkerRole, string> = {
+  coordinator: "shape",
+  builder: "build",
+  reviewer: "review",
+  queue: "queue",
+  "chat-host": "chat",
+};
+
+function view(
+  db: ProjectDb,
+  t: WorkerTeamRead,
+  devices: boolean,
+  report: WorkerReport | null,
+): Json {
+  const roles = t.team.grants.map((g) => {
+    const agent = principal(db, g.agent_id);
+    if (agent === null) throw ApiError.addressNotFound("agent");
+    const v: Json = {
+      role: WIRE[g.role],
+      recipe: g.label,
+      agent: agent.name,
+      agent_id: g.agent_id,
+      family: g.family,
+    };
+    // Only an older machine binds a recipe to a tool; a catalog's Runs say theirs in their routes.
+    const recipe = report?.recipes.find(
+      (r) =>
+        r.role === WIRE[g.role] && r.recipe === g.label && r.family === g.family && r.tool !== "",
+    );
+    if (recipe !== undefined) v.provider = { tool: recipe.tool, model: recipe.model };
+    if (devices) v.device_id = g.device_id;
+    return v;
+  });
+  const repo: Json = { name: t.team.repo.name, base: t.team.repo.base };
+  let profile: Json = { name: t.team.profile.name, rev: t.team.profile.rev };
+  if (devices) {
+    Object.assign(repo, { url: t.team.repo.url, author: t.team.repo.author });
+    profile = profileView(t.team.profile);
+  }
+  return {
+    mode: "team",
+    worker_id: devices ? t.worker_id : null,
+    group: t.group,
+    repo,
+    profile,
+    roles,
+  };
+}
+
+const Setup = z.strictObject({
+  worker_id: z.string(),
+  group: z.string().nullish(),
+  repo: z.strictObject({
+    author: GitAuthor.nullish(),
+    name: z.string(),
+    url: z.string(),
+    base: z.string(),
+  }),
+  template: z.string(),
+  adopt: z.record(z.string(), z.string()).default(() => ({})),
+  overrides: z.record(z.string(), z.string()).default(() => ({})),
+  rebind_template: z.boolean().default(false),
+});
+
+/** `PUT /v1/projects/{p}/worker-team`. */
+export async function set(c: Context, st: AppState): Promise<Response> {
+  const who = accountCaller(c.req.raw.headers, st);
+  const req = await jsonBody(c, Setup, BODY_MAX);
+  const repoName = name(req.repo.name, "repo");
+  const url = argument(req.repo.url, "url", 500);
+  const base = argument(req.repo.base, "base", 100);
+  const template = name(req.template, "template");
+  const group = req.group ?? null;
+  if (group !== null) {
+    try {
+      parseName(group);
+    } catch (e) {
+      throw invalid((e as Error).message);
+    }
+  }
+  const wires = Object.values(WIRE);
+  for (const k of [...Object.keys(req.adopt), ...Object.keys(req.overrides)]) {
+    if (!wires.includes(k)) throw invalid("Unknown worker role.");
+  }
+  if (!isLive(st, who)) throw ApiError.authInvalid();
+  const ip = resolve(st.db, st.projects, who.account_id, c.req.param("p") ?? "");
+  if (ip.project.state !== "active" || !isAdmin(ip.me) || ip.me.paused_at !== null)
+    throw ApiError.scopeForbidden();
+  const w = worker(st.db, req.worker_id);
+  if (w === null || w.account_id !== who.account_id || w.revoked_at !== null)
+    throw ApiError.scopeForbidden();
+  const report = w.report;
+  if (report === null) throw invalid("The worker must report its recipes and templates first.");
+  const templates = report.templates.filter((t) => t.name === template);
+  const [tpl] = templates;
+  if (templates.length !== 1 || tpl === undefined) throw invalid("Select one reported template.");
+  validateChecks(tpl.checks, tpl.timeout_s);
+  const digest = createHash("sha256")
+    .update(canonicalJson({ checks: tpl.checks, timeout_s: tpl.timeout_s }))
+    .digest("hex");
+  if (tpl.digest !== digest) throw invalid("Template digest does not match approved checks.");
+  const recipes: WorkerRecipe[] = WORKER_ROLES.map((role) => {
+    const key = WIRE[role];
+    const mine = report.recipes.filter((r) => r.role === key);
+    const want = req.overrides[key] ?? key;
+    const r =
+      mine.find((x) => x.recipe === want) ??
+      (!(key in req.overrides) && mine.length === 1 ? mine[0] : undefined);
+    if (r === undefined) throw invalid(`Select an approved recipe for ${key}.`);
+    const a = req.adopt[key];
+    const adopt = a === undefined ? null : principal(ip.db, a) !== null ? { id: a } : { name: a };
+    return { role, label: r.recipe, family: r.family, adopt, override_role: key in req.overrides };
+  });
+  // Replays pin the team's revision even if a newer profile was published.
+  const existing = workerTeams(ip.db, who.account_id, w.id);
+  const rev =
+    existing.find((t) => t.team.repo.name === repoName && t.team.profile.name === template)?.team
+      .profile.rev ?? null;
+  provisionWorkerTeam(
+    ip.db,
+    {
+      owner_account: who.account_id,
+      actor: ip.me.id,
+      worker_id: w.id,
+      public_key: w.public_key,
+      group_name: group,
+      repo: repoName,
+      repo_url: url,
+      author: req.repo.author ?? null,
+      base,
+      profile: template,
+      profile_rev: rev,
+      checks: JSON.stringify(tpl.checks),
+      timeout_s: tpl.timeout_s,
+      rebind_template: req.rebind_template,
+      recipes,
+    },
+    stNow(st),
+  );
+  notify(st.hub, ip.project.id);
+  const t = workerTeams(ip.db, who.account_id, w.id).find((x) => x.team.repo.name === repoName);
+  if (t === undefined) throw new Error("Missing provisioned team");
+  return c.json(view(ip.db, t, true, report));
+}
+
+/** `GET /v1/projects/{p}/worker-team`. */
+export function show(c: Context, st: AppState): Response {
+  const who = accountCaller(c.req.raw.headers, st);
+  if (!isLive(st, who)) throw ApiError.authInvalid();
+  const ip = resolve(st.db, st.projects, who.account_id, c.req.param("p") ?? "");
+  if (ip.project.state !== "active" || ip.me.paused_at !== null) throw ApiError.scopeForbidden();
+  const items: Json[] = [];
+  for (const t of workerTeams(ip.db, null, null)) {
+    const w = worker(st.db, t.worker_id);
+    if (w === null || w.revoked_at !== null || w.account_id !== t.owner_account_id) continue;
+    // Device identifiers belong only to this machine's actual account owner.
+    items.push(view(ip.db, t, w.account_id === who.account_id && isAdmin(ip.me), w.report));
+  }
+  const out: Json = {
+    ...(items[0] ?? {
+      mode: "manual",
+      worker_id: null,
+      group: null,
+      roles: [],
+      repo: null,
+      profile: null,
+    }),
+    items,
+  };
+  if (isAdmin(ip.me)) {
+    out.available_repos = workRepos(ip.db).map((r) => ({
+      name: r.name,
+      url: r.url,
+      base: r.base,
+      author: r.author,
+    }));
+    out.available_principals = listPrincipals(ip.db)
+      .filter((p) => p.kind === "agent" && p.removed_at === null)
+      .filter((p) => agentOwner(ip.db, p.id)?.owner_account_id === who.account_id)
+      .map((p) => ({ id: p.id, name: p.name, roles: p.roles }));
+  }
+  return c.json(out);
+}
+
+/** The machine's teams in every project where its account is an active admin. */
+export function directory(st: AppState, who: WorkerCaller): Json[] {
+  if (!workerLive(st, who)) throw ApiError.authInvalid();
+  const items: Json[] = [];
+  for (const m of listMemberships(st.db, who.account_id)) {
+    const ip = resolveMember(st.db, st.projects, who.account_id, m.project_id);
+    if (ip === null || ip.project.state !== "active" || !isAdmin(ip.me) || ip.me.paused_at !== null)
+      continue;
+    for (const t of workerTeams(ip.db, who.account_id, who.worker_id)) {
+      const v = view(ip.db, t, true, null);
+      v.project = ip.project.name;
+      v.project_id = ip.project.id;
+      const positions: [string, string | null][] = [];
+      (v.roles as Json[]).forEach((role, i) => {
+        const grant = t.team.grants[i];
+        if (grant === undefined) return;
+        const ready = workerReadyHint(ip.db, t.team.group_id, t.team.repo.name, grant, stNow(st));
+        role.ready = ready !== null;
+        positions.push([grant.device_id, ready]);
+      });
+      v.wake_stamp = Buffer.from(hash(JSON.stringify(positions))).toString("hex");
+      items.push(v);
+    }
+  }
+  return items;
+}
+
+/** `GET /v1/worker/grants`. */
+export function grants(c: Context, st: AppState): Response {
+  return c.json({ items: directory(st, workerCaller(c.req.raw.headers, st)) });
+}
+
+/** Only a grant change or a change in work visible to its roles notifies the machine. */
+function inspect(st: AppState, who: WorkerCaller): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const item of directory(st, who)) out.set(String(item.project_id), JSON.stringify(item));
+  if (!workerLive(st, who)) throw ApiError.authInvalid();
+  return out;
+}
+
+/** `GET /v1/worker/events`. */
+export function events(c: Context, st: AppState): Response {
+  const who = workerCaller(c.req.raw.headers, st);
+  let old = inspect(st, who);
+  return streamSSE(c, async (s) => {
+    let wake: (() => void) | null = null;
+    const stop = subscribe(st.hub, () => wake?.());
+    s.onAbort(() => {
+      stop();
+      wake?.();
+    });
+    try {
+      await s.writeSSE({ event: "ready", data: "{}" });
+      while (!s.aborted && !st.stopping) {
+        await new Promise<void>((done) => {
+          const t = setTimeout(done, 15_000);
+          wake = () => {
+            clearTimeout(t);
+            done();
+          };
+        });
+        wake = null;
+        if (s.aborted) break;
+        let current: Map<string, string>;
+        try {
+          current = inspect(st, who);
+        } catch {
+          break;
+        }
+        const changed = [...current].filter(([id, pos]) => old.get(id) !== pos).map(([id]) => id);
+        old = current;
+        if (changed.length > 0)
+          await s.writeSSE({ event: "wake", data: JSON.stringify({ projects: changed }) });
+        else await s.write(": keep-alive\n\n");
+      }
+    } finally {
+      stop();
+    }
+  });
+}

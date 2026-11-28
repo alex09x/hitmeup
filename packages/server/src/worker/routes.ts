@@ -1,0 +1,54 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The machine routes under `/v1` (hitmeup-server worker_machine.rs routes
+// and the routers it merges).
+
+import type { Context } from "hono";
+import type { AppState } from "../state.ts";
+import * as checks from "./agent-checks.ts";
+import * as agents from "./agents.ts";
+import * as machine from "./machine-agents.ts";
+import * as machines from "./machines.ts";
+import * as teams from "./teams.ts";
+
+type Handler = (c: Context, st: AppState) => Response | Promise<Response>;
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+/** Register the machine routes with `on`. */
+export function workerRoutes(on: (method: Method, path: string, h: Handler) => void): void {
+  on("POST", "/me/workers", machines.enroll);
+  on("GET", "/me/workers", machines.list);
+  on("DELETE", "/me/workers/:id", machines.revoke);
+  on("POST", "/workers/:id/challenge", machines.challenge);
+  on("POST", "/workers/:id/session", machines.session);
+  on("PUT", "/worker/report", machines.report);
+  on("GET", "/projects/:p/worker-team", teams.show);
+  on("PUT", "/projects/:p/worker-team", teams.set);
+  on("GET", "/worker/grants", teams.grants);
+  on("GET", "/worker/events", teams.events);
+  const a = "/me/workers/:id/agents";
+  on("GET", a, agents.show);
+  on("POST", a, agents.create);
+  on("PATCH", a, agents.patch);
+  on("PUT", `${a}/:name`, agents.update);
+  on("DELETE", `${a}/:name`, agents.remove);
+  on("POST", `${a}/:name/checks`, checks.create);
+  on("GET", `${a}/:name/checks/:check`, checks.one);
+  on("POST", `${a}/:name/models/apply`, checks.apply);
+  on("GET", "/worker/agents", machine.show);
+  on("POST", "/worker/agents/import", machine.importCatalog);
+  on("POST", "/worker/agents/:name/approve", machine.approve);
+  on("POST", "/worker/agents/:name/found", checks.found);
+  on("POST", "/worker/agent-checks/take", checks.take);
+  on("PUT", "/worker/agent-checks/:id", checks.finish);
+  on("GET", "/me/agent-machines", machine.machines);
+  on("GET", "/me/agent-machines/:key/agents", machine.agents);
+}
