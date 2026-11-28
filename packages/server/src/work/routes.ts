@@ -22,6 +22,7 @@ import * as runEnd from "../routes/work-run-end.ts";
 import * as runs from "../routes/work-runs.ts";
 import * as setup from "../routes/work-setup.ts";
 import * as shape from "../routes/work-shape.ts";
+import * as delegate from "../routes/work-delegate.ts";
 import * as tickets from "../routes/work-tickets.ts";
 import type { AppState } from "../state.ts";
 
@@ -61,6 +62,13 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("POST", `${p}/runs/:id/activity`, runEnd.runActivity);
   on("POST", `${p}/runs/:id/end`, runEnd.end);
   on("POST", `${p}/shape-runs/:id/activity`, runEnd.shapeActivity);
+  const d = `${p}/delegations`;
+  on("GET", d, delegate.list);
+  on("POST", d, delegate.offer);
+  on("PUT", `${d}/maps/:peer/:name`, delegate.setMapping);
+  on("POST", `${d}/cancel`, delegate.cancel);
+  on("POST", `${d}/return`, delegate.returnToPeer);
+  on("POST", `${d}/:peer/:id/admit`, delegate.admit);
   on("POST", `${p}/shape-runs/claim`, shape.claim);
   on("POST", `${p}/shape-runs/:id/renew`, shape.renew);
   on("POST", `${p}/shape-runs/:id/end`, shape.end);
