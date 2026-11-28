@@ -27,7 +27,7 @@ test("internal addresses are closed by default", () => {
     "127.0.0.1",
     "10.1.2.3",
     "172.16.0.1",
-    "192.168.2.10",
+    "10.0.2.10",
     "169.254.169.254",
     "100.64.0.1",
     "0.0.0.0",
@@ -105,9 +105,9 @@ test("special-use ranges are closed to the exact boundary", () => {
 });
 
 test("only the server owner opens a range", () => {
-  const e = newEgress(["192.168.2.0/24", "127.0.0.1"]);
-  expect(permits(e, ip("192.168.2.77"))).toBe(true);
-  expect(permits(e, ip("192.168.3.1"))).toBe(false);
+  const e = newEgress(["10.0.2.0/24", "127.0.0.1"]);
+  expect(permits(e, ip("10.0.2.77"))).toBe(true);
+  expect(permits(e, ip("10.0.3.1"))).toBe(false);
   expect(permits(e, ip("127.0.0.1"))).toBe(true);
   // The mapped form too.
   expect(permits(e, ip("::ffff:127.0.0.1"))).toBe(true);

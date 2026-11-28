@@ -28,7 +28,7 @@ export interface Net {
 
 /** Parse `a.b.c.d/n`, `x::/n` or a bare address (one host). */
 export function parseNet(s: string): Net {
-  const bad = () => new Error(`${JSON.stringify(s)} is not an address range (like 192.168.2.0/24)`);
+  const bad = () => new Error(`${JSON.stringify(s)} is not an address range (like 10.0.2.0/24)`);
   const t = s.trim();
   const slash = t.indexOf("/");
   const ip = parseIp(slash < 0 ? t : t.slice(0, slash));

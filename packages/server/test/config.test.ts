@@ -37,7 +37,7 @@ test("public origin rules", () => {
     "http://[::1]:8443",
     "https://hmu.lan",
     "https://hmu.example.com:8443/",
-    "https://192.168.2.10",
+    "https://10.0.2.10",
   ]) {
     expect(() => publicOrigin(ok)).not.toThrow();
   }
@@ -45,7 +45,7 @@ test("public origin rules", () => {
   expect(publicOrigin("http://localhost:8443/")).toBe("http://localhost:8443");
   for (const bad of [
     "http://a-lan-host",
-    "http://192.168.2.10:8443",
+    "http://10.0.2.10:8443",
     "ftp://x",
     "https://user:pw@hmu.lan",
     "https://hmu.lan/hmu",
@@ -74,9 +74,9 @@ test("env over file over defaults", () => {
     loadConfig(null, (k) => (k === "HMUD_PUBLIC_URL" ? "ftp://x" : undefined)),
   ).toThrow();
   expect(
-    loadConfig(null, (k) => (k === "HMUD_EGRESS_ALLOW" ? " 192.168.2.0/24, ,::1 " : undefined))
+    loadConfig(null, (k) => (k === "HMUD_EGRESS_ALLOW" ? " 10.0.2.0/24, ,::1 " : undefined))
       .egress_allow,
-  ).toEqual(["192.168.2.0/24", "::1"]);
+  ).toEqual(["10.0.2.0/24", "::1"]);
   expect(() => loadConfig(null, (k) => (k === "HMUD_EGRESS_ALLOW" ? "nope" : undefined))).toThrow(
     "egress_allow",
   );
