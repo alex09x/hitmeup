@@ -126,6 +126,10 @@ export class Root {
       const done = await staged.commit();
       if (!shown()) return;
       if (!done.ok) return d.caRefused(done.why);
+      // The network side gone since (nothing could start a desk now): this desk stays, and says
+      // what became of the file. (One desk at a time owns this device's outbox: never two.)
+      const gone = this.start.gone?.();
+      if (gone !== undefined) return d.caRefused(gone, { saved: done.value.ca_file });
       const handoff = d.handoff(done.value, true);
       d.close();
       this.show({ kind: "desk", d: this.desk(done.value, handoff) });

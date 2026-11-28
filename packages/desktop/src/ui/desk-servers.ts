@@ -26,6 +26,8 @@ export class ServersState {
   input: HTMLInputElement | undefined;
   /** Why the last file could not be used. */
   note: string | undefined;
+  /** A file saved for the next start but not in use now: said again whenever Servers is shown. */
+  kept: string | undefined;
   /**
    * A file is on its way to the root (checked, saved, the desk swapped):
    * no other is asked meanwhile, so the file saved and the one in use never
@@ -49,7 +51,8 @@ export function showServers(d: Desk): void {
     placeholder: "/path/to/ca.pem (empty: the system's only)",
   });
   s.input.value = d.ca ?? "";
-  s.note = undefined;
+  // What is saved differs from what runs until the app restarts: always said.
+  s.note = s.kept;
   d.pane = { pane: "servers" };
   d.notify();
 }
@@ -59,7 +62,8 @@ export function useCa(d: Desk): void {
   const s = d.boards.servers;
   if (s.using) return;
   const typed = (s.input?.value ?? "").trim();
-  s.note = undefined;
+  // A file kept for the next start stays said while another is tried.
+  s.note = s.kept;
   s.using = true;
   // The file asked is the one shown until the root answers.
   if (s.input !== undefined) s.input.readOnly = true;
@@ -74,11 +78,24 @@ export function useCa(d: Desk): void {
   d.notify();
 }
 
-/** The root could not use the file: why. */
-export function caRefused(d: Desk, why: string): void {
+/**
+ * The root could not use the file: why. `kept`: it is saved for the next
+ * start all the same (the desk to use it now could not start), as `saved`
+ * (the CA file, or none: the system's roots only); said with every later
+ * note until a file is put in use.
+ */
+export function caRefused(
+  d: Desk,
+  why: string,
+  kept: { saved: string | undefined } | undefined = undefined,
+): void {
   const s = d.boards.servers;
   s.using = false;
   if (s.input !== undefined) s.input.readOnly = false;
-  s.note = `Not used: ${why}`;
+  if (kept !== undefined) {
+    const what = kept.saved === undefined ? "No CA file (the system's roots only)" : kept.saved;
+    s.kept = `${what} is saved for the next start, but not in use yet: ${why}. Restart hitmeup to use it.`;
+    s.note = s.kept;
+  } else s.note = s.kept === undefined ? `Not used: ${why}` : `Not used: ${why}. ${s.kept}`;
   d.notify();
 }

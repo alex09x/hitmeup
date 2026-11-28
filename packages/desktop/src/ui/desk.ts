@@ -309,9 +309,9 @@ export class Desk {
     this.boards.setAppearance(value);
   }
 
-  /** Settings › Servers: the CA file was not taken (why). */
-  caRefused(why: string): void {
-    this.boards.caRefused(why);
+  /** Settings › Servers: the CA file was not taken (why); `kept`: saved for the next start all the same. */
+  caRefused(why: string, kept?: { saved: string | undefined }): void {
+    this.boards.caRefused(why, kept);
     this.notify();
   }
 

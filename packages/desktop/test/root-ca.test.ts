@@ -18,6 +18,7 @@
 import { expect, test } from "bun:test";
 import { chooseAppearance } from "../src/ui/desk-appearance.ts";
 import { toggleFavorite } from "../src/ui/desk-projects.ts";
+import { showServers } from "../src/ui/desk-servers.ts";
 import { Fake, openOpsOf, rootWith, theDesk, theSignIn, who } from "./root-support.ts";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -96,6 +97,32 @@ test("a late keep while the desk shown stars: shown once that star is answered, 
   await mine;
   // P2 answered (not kept): P1 is shown now, and P2 stays as chosen.
   expect([...next.boards.favorites].sort()).toEqual(["P1", "P2"]);
+});
+
+test("a CA file kept whose new desk cannot start: the old desk stays and says so", async () => {
+  const fake = new Fake();
+  const { root } = rootWith(fake, who("alex", "D1"));
+  openOpsOf(fake, 0, root);
+  const desk = theDesk(root);
+  // The file is checked and saved, and the network side is gone before a desk could start.
+  fake.stoppedWhy = "the network side stopped";
+  desk.onUseCa("/ca/a.pem");
+  await wait(20);
+  // Kept (saved), but the desk shown is still the old one, alive, and it says what happened.
+  expect(fake.saved.map((w) => w.ca_file)).toEqual(["/ca/a.pem"]);
+  expect(theDesk(root)).toBe(desk);
+  expect(fake.desks[0]?.stopped).toBe(false);
+  expect(desk.boards.caWhy).toBe("the network side stopped");
+  const said =
+    "/ca/a.pem is saved for the next start, but not in use yet: the network side stopped. Restart hitmeup to use it.";
+  expect(desk.boards.servers.note).toBe(said);
+  // Left and shown again: still said, as long as this desk runs.
+  desk.pane = { pane: "for_you" };
+  showServers(desk);
+  expect(desk.boards.servers.note).toBe(said);
+  // A later file refused: said with it.
+  desk.caRefused("Can't read /ca/b.pem: no such file");
+  expect(desk.boards.servers.note).toBe(`Not used: Can't read /ca/b.pem: no such file. ${said}`);
 });
 
 test("a job of a desk replaced by signing in again writes nothing", async () => {

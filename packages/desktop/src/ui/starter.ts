@@ -36,6 +36,8 @@ export interface Starter {
   star(project: string, on: boolean): Promise<Res<string[]>>;
   /** Keep the appearance chosen: kept, or why not. */
   keepAppearance(value: string): Promise<Res<null>>;
+  /** Why the network side is gone (nothing can start a desk), if it is. */
+  gone?(): string | undefined;
 }
 
 /** The real network sides, over `line`. */
@@ -102,6 +104,10 @@ export class HostStarter implements Starter {
         r({ ok: false, why: e instanceof Error ? e.message : String(e) });
       }
     });
+  }
+
+  gone(): string | undefined {
+    return this.stopped;
   }
 
   /** A new request number. */

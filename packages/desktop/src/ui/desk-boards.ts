@@ -133,10 +133,10 @@ export class BoardsState {
     appearanceKept(this.d, why);
   }
 
-  /** Settings › Servers: the root could not use the CA file (why). */
-  caRefused(why: string): void {
+  /** Settings › Servers: the root could not use the CA file (why); `kept`: saved for the next start. */
+  caRefused(why: string, kept?: { saved: string | undefined }): void {
     this.caWhy = why;
-    caRefused(this.d, why);
+    caRefused(this.d, why, kept);
   }
 
   /** Why Settings › Servers did not take the last CA file, as the root said it. */

@@ -47,6 +47,13 @@ export class Fake implements Starter {
   /** Refuse the next staging with this, if set. */
   stageRefusal: string | undefined;
 
+  /** Why the network side is gone, if it is (set by a test). */
+  stoppedWhy: string | undefined;
+
+  gone(): string | undefined {
+    return this.stoppedWhy;
+  }
+
   desk(who: Who): DeskPort {
     let listener: ((e: Event) => void) | undefined;
     const s: Started = {
