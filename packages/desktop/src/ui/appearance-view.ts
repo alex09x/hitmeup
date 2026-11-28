@@ -77,9 +77,14 @@ export function appearanceView(d: Desk): HTMLElement[] {
   const doc = d.doc;
   const s = d.boards.appearance;
   const now = s.chosen;
-  // The pane is drawn anew on a choice: its button takes the focus back, unless the person moved elsewhere.
-  const active = doc.activeElement;
-  const refocus = active === null || active === doc.body || !active.isConnected;
+  // The pane is drawn anew: the choice that held the focus keeps it in its new button; after a
+  // choice whose button lost it (the redraw ran first), that choice's button takes it back.
+  const active = doc.activeElement as HTMLElement | null;
+  const held = active?.dataset?.test?.startsWith("appearance-")
+    ? active.dataset.test.slice(11)
+    : undefined;
+  const lost = active === null || active === doc.body || !active.isConnected;
+  const target = held ?? (lost ? s.focus : undefined);
   const choices = ALL.map((a) => {
     const [name, says] = label(a);
     const on = a === now;
@@ -103,7 +108,7 @@ export function appearanceView(d: Desk): HTMLElement[] {
         h(doc, "div", { class: "muted" }, says),
       ),
     );
-    if (refocus && s.focus === a) d.focusNext = b;
+    if (target === a) d.focusNext = b;
     return b;
   });
   const note = d.boards.appearance.note;

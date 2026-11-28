@@ -55,6 +55,8 @@ export class SettingsState {
   unverified = false;
   /** What was chosen meanwhile: kept through that read. */
   readonly touched = new Set<keyof Messages>();
+  /** Save was pressed meanwhile: said until that read comes (beside the save's outcome). */
+  waiting = false;
   inviteRole = "member";
   inviteAsked = 0;
   inviting = false;
@@ -74,6 +76,12 @@ export class SettingsState {
       class: "field words",
       test: "settings-words",
       placeholder: "25",
+      on: {
+        // Typed while a save is read back: kept through that read.
+        input: () => {
+          if (this.unverified) this.touched.add("max_words");
+        },
+      },
     });
   }
 }
@@ -179,27 +187,30 @@ export function onSettings(
   // The draft is edited in place: never the baseline's own object.
   s.was = now;
   s.draft = { ...mine };
-  if (s.note === WAIT_FOR_READ) s.note = undefined;
+  // Only the wait is over: the save's outcome stays said.
+  s.waiting = false;
   s.unverified = false;
   s.unread = undefined;
   if (s.words.value !== mine.max_words) s.words.value = mine.max_words;
 }
 
-/** Edit the draft with `f` (not while a save is on its way). */
-export function editSettings(d: Desk, f: (m: Messages) => void): void {
+/** Set `field` of the draft to `value` (not while a save is on its way); chosen while a save is read back, it is kept through that read, even when the value shown does not change. */
+export function editSettings(
+  d: Desk,
+  field: "messages" | "files" | "mode" | "locale",
+  value: string,
+): void {
   const s = d.boards.settings;
   if (s !== undefined && !s.saving && s.draft !== undefined) {
-    const before = { ...s.draft };
-    f(s.draft);
-    if (s.unverified) for (const k of KEYS) if (before[k] !== s.draft[k]) s.touched.add(k);
+    s.draft[field] = value;
+    if (s.unverified) s.touched.add(field);
   }
   d.notify();
 }
 
-const KEYS = ["messages", "files", "mode", "locale", "max_words"] as const;
-
-/** Said when Save waits for the server's values after an earlier save. */
-const WAIT_FOR_READ = "Reading what the server kept first; press Save again once it is read.";
+/** Said while Save waits for the server's values after an earlier save. */
+export const WAIT_FOR_READ =
+  "Reading what the server kept first; press Save again once it is read.";
 
 function lock(s: SettingsState, saving: boolean): void {
   s.saving = saving;
@@ -213,7 +224,7 @@ export function saveSettings(d: Desk): void {
   if (s === undefined || now === undefined || s.was === undefined || s.saving) return;
   // A save took effect (or may have) but what the server kept is not read yet: the baseline is old, so a diff against it could miss a change.
   if (s.unverified) {
-    s.note = WAIT_FOR_READ;
+    s.waiting = true;
     d.notify();
     return;
   }
@@ -276,6 +287,9 @@ export function cancelSettings(d: Desk): void {
   if (s !== undefined && !s.saving) {
     s.draft = s.was === undefined ? undefined : { ...s.was };
     s.note = undefined;
+    s.waiting = false;
+    // Put back: nothing chosen meanwhile is reapplied by the read-back.
+    s.touched.clear();
     s.words.value = s.was?.max_words ?? "";
   }
   d.notify();

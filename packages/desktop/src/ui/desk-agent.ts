@@ -86,6 +86,8 @@ function askDevices(d: Desk): void {
     agent: a.agent,
     generation: a.devicesAsked,
   });
+  // Said, never "Loading…" for what nothing will answer (the old list stays hidden).
+  if (!a.devicesPending) a.devices = { ok: false, why: STOPPED };
 }
 
 function askView(d: Desk): void {
@@ -153,6 +155,7 @@ function traceSubject(d: Desk): void {
   }
   a.asked = d.generation();
   a.inFlight = d.ask({ c: "trace", project: a.key[0], message: a.subject, generation: a.asked });
+  if (!a.inFlight) a.traceStale = STOPPED;
 }
 
 /** Trace the subject if it changed (a new request; the last one deleted: none). The old subject's trace goes at once. */

@@ -37,6 +37,12 @@ export class ServersState {
 /** Open Settings › Servers: the field shows the CA file trusted now. */
 export function showServers(d: Desk): void {
   const s = d.boards.servers;
+  // A file on its way to the root: shown as asked, the same field.
+  if (s.using && s.input !== undefined) {
+    d.pane = { pane: "servers" };
+    d.notify();
+    return;
+  }
   s.input = h(d.doc, "input", {
     class: "field",
     test: "ca-path",

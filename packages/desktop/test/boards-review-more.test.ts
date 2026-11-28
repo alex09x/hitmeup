@@ -103,7 +103,48 @@ test("a choice made while a save is read back survives that read", () => {
   const again = r.asked().find((c) => c.c === "settings");
   read(again?.c === "settings" ? again.generation : 0, "7d");
   expect(settingsDraft(r.desk)?.files).toBe("90d");
-  expect(r.find("settings-note")).toBeNull();
+  // The wait is over; the save's outcome stays.
+  expect(r.find("settings-wait")).toBeNull();
+  expect(r.find("settings-note")?.textContent).toBe("Saved.");
+});
+
+test("a value clicked again or typed while a save is read back is kept, and Cancel forgets it", () => {
+  const [r] = boardsRig();
+  const me = { id: "id-alex", name: "alex", kind: "human", role: "owner", roles: [] };
+  r.event({ e: "members", project: "P", members: page([me]) });
+  r.click("settings");
+  const read = (g: number, mode: string, words: number) =>
+    r.event({
+      e: "settings",
+      project: "P",
+      generation: g,
+      result: {
+        ok: true,
+        value: [
+          { messages: "forever", attachments: "90d" },
+          { mode, max_words: words, locale: "en" },
+        ],
+      },
+    });
+  const first = r.asked().find((c) => c.c === "settings");
+  read(first?.c === "settings" ? first.generation : 0, "off", 25);
+  (r.find("settings-words") as HTMLInputElement).value = "30";
+  r.click("settings-save");
+  const save = r.asked().find((c) => c.c === "save_settings");
+  const g = save?.c === "save_settings" ? save.generation : 0;
+  r.event({ e: "settings_saved", project: "P", generation: g, style: { kind: "saved" } });
+  r.event({ e: "settings", project: "P", generation: g, result: { ok: false, why: "503" } });
+  // Off clicked again (already shown), 25 typed back: both kept through the read.
+  r.click("mode-off");
+  const words = r.find("settings-words") as HTMLInputElement;
+  words.value = "25";
+  words.dispatchEvent(new r.win.Event("input") as unknown as Event);
+  r.desk.refresh();
+  const again = r.asked().find((c) => c.c === "settings");
+  read(again?.c === "settings" ? again.generation : 0, "warn", 30);
+  expect([settingsDraft(r.desk)?.mode, settingsDraft(r.desk)?.max_words]).toEqual(["off", "25"]);
+  r.click("settings-cancel");
+  expect(r.desk.boards.settings?.touched.size).toBe(0);
 });
 
 test("the CA file asked stays in its field until the root answers", () => {

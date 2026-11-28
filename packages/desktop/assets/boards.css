@@ -277,3 +277,10 @@
     width: 100%;
   }
 }
+
+/* A long file name in the composer stays in its box. */
+.file-line .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

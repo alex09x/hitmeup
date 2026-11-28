@@ -93,6 +93,8 @@ export function appearanceKept(d: Desk, why: string | undefined): void {
 
 /** Open the Appearance pane. */
 export function showAppearance(d: Desk): void {
+  // Opened anew: no choice was just made, so none takes the focus.
+  d.boards.appearance.focus = undefined;
   d.pane = { pane: "appearance" };
   d.notify();
 }

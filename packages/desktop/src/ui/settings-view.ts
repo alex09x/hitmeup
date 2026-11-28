@@ -33,6 +33,7 @@ import {
   settingsDraft,
   settingsMayEdit,
   settingsUnsaved,
+  WAIT_FOR_READ,
 } from "./desk-settings.ts";
 import { showYou } from "./desk-you.ts";
 import { h } from "./dom.ts";
@@ -59,11 +60,7 @@ function lifetimePills(
     "div",
     { class: "row wrap" },
     ...lifetimes(cur).map((v) =>
-      pill(d.doc, `${field}-${v}`, lifetimeLabel(v), v === now, () =>
-        editSettings(d, (m) => {
-          m[field] = v;
-        }),
-      ),
+      pill(d.doc, `${field}-${v}`, lifetimeLabel(v), v === now, () => editSettings(d, field, v)),
     ),
   );
 }
@@ -92,18 +89,14 @@ function styleCard(d: Desk, m: Messages, was: Messages): HTMLElement {
   const s = d.boards.settings;
   const modes = MODES.map(([mode, label, says]) => {
     const p = pill(doc, `mode-${mode}`, label, m.mode === mode, () =>
-      editSettings(d, (x) => {
-        x.mode = mode;
-      }),
+      editSettings(d, "mode", mode),
     );
     p.append(note(doc, says));
     return p;
   });
   const langs = locales(was.locale).map(([t, l]) =>
     pill(doc, t === "" ? "locale-none" : `locale-${t}`, l, m.locale === t, () =>
-      editSettings(d, (x) => {
-        x.locale = t;
-      }),
+      editSettings(d, "locale", t),
     ),
   );
   return card(
@@ -160,6 +153,7 @@ function messagesSection(d: Desk): HTMLElement {
     "div",
     { class: "row end" },
     said(doc, s?.note, "settings-note"),
+    said(doc, s?.waiting ? WAIT_FOR_READ : undefined, "settings-wait"),
     pill(doc, "settings-cancel", "Cancel", false, () => cancelSettings(d)),
     pill(doc, "settings-save", s?.saving ? "Saving…" : "Save", true, () => saveSettings(d)),
   );
