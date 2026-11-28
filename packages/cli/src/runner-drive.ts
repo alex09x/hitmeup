@@ -13,6 +13,7 @@
 // end kept and settled.
 
 import type { Client } from "@hitmeup/client";
+import { signedIn } from "./host-lease.ts";
 import { at } from "./json.ts";
 import { choose, RefusedError } from "./route.ts";
 import { streams } from "./run-activity.ts";
@@ -41,6 +42,10 @@ function poster(r: Runner, k: kept.Kept, route: unknown) {
         });
         continue;
       }
+      // The session may expire between two claim renewals (every third of a
+      // lease, while it is renewed only 2 minutes before its end): renew it
+      // when due, so a batch is not refused for an old token and lost.
+      await signedIn(r.env, r.own).catch(() => {});
       const c: Client = r.own.client;
       const sent = await Promise.race([
         c.call("POST", path, { body }).then(

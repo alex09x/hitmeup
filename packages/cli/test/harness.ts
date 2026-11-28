@@ -36,12 +36,9 @@ export class Buf {
 }
 
 // Process tests run real commands and servers: more than the default 5 s.
+// (Bun runs this module once, for the first file that imports it; each
+// process test file sets its own timeout too.)
 setDefaultTimeout(60_000);
-
-const made: Harness[] = [];
-afterAll(async () => {
-  for (const h of made.splice(0)) await h.close();
-});
 
 type Vars = Record<string, string>;
 
@@ -70,7 +67,9 @@ export class Harness {
     const srv = startTestHmud({ dataDir: join(dir, "server"), clock });
     const acc = srv.createAccount("alex");
     const h = new Harness(srv, dir, srv.browserLogin(acc.id), clock);
-    made.push(h);
+    // Called in a test, it runs when that test ends: in every file, not only
+    // the first to import this module (as a module-level afterAll would).
+    afterAll(() => h.close());
     return h;
   }
 
