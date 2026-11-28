@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { open, read } from "../src/conn.ts";
 import { isKind } from "../src/error.ts";
 import { type Migration, run } from "../src/migrate.ts";
-import { putChunk, stats } from "../src/project/blob_bytes.ts";
+import { putChunk, stats } from "../src/project/blob-bytes.ts";
 import {
   bytes,
   closeProject,

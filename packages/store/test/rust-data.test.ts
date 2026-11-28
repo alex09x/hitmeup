@@ -11,7 +11,9 @@
 // The first proof of the port: the store opens the databases a Rust server
 // wrote, reads them and writes to them. Run with HMU_RUST_DATA set to a
 // copy of a Rust server's data folder (server.db, projects/<id>/project.db);
-// the test copies it again and never writes to that folder.
+// the test copies it again and never writes to that folder. With
+// HMU_TS_OUT set, the data as the TypeScript store left it is copied there,
+// for the Rust store to open in its turn.
 
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
@@ -24,6 +26,7 @@ import { openServer, serverId } from "../src/server/index.ts";
 import { tempDir } from "./support.ts";
 
 const source = process.env.HMU_RUST_DATA;
+const out = process.env.HMU_TS_OUT;
 const latest = (m: readonly (readonly [number, string])[]) => m[m.length - 1]?.[0];
 const count = (c: Database, table: string) =>
   c.query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM ${table}`).get()?.n ?? 0;
@@ -83,6 +86,7 @@ test.skipIf(source === undefined)(
     ).not.toBeNull();
     close(again);
     checked(join(data, "server.db"));
+    if (out !== undefined) cpSync(data, out, { recursive: true });
     console.log(`server ${id}: ${counts.accounts} accounts, ${counts.projects} projects`);
   },
 );

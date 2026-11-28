@@ -19,7 +19,7 @@ import * as migrate from "../migrate.ts";
 import { PROJECT } from "../schema/index.ts";
 import { seed } from "../template.ts";
 import { immediate } from "../tx.ts";
-import { type BlobBytes, openBlobs } from "./blob_bytes.ts";
+import { type BlobBytes, openBlobs } from "./blob-bytes.ts";
 import { normalizeTx } from "./links.ts";
 import { backfillIntentsTx } from "./proposals.ts";
 import { repair } from "./replica.ts";
