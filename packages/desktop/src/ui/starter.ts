@@ -43,7 +43,11 @@ export class HostStarter implements Starter {
   private desks = 0;
   private reqs = 0;
   private deskEvents = new Map<number, (e: Event) => void>();
-  private waiting = new Map<number, (m: FromHost) => void>();
+  /** Each request on its way: what its answer settles, and how it settles when none will come. */
+  private waiting = new Map<
+    number,
+    { reply: (m: FromHost) => void; fail: (why: string) => void }
+  >();
   private signInEvents: ((m: FromHost & { k: "signin" }) => void) | undefined;
   /** The appearances asked to be kept, oldest first: the network process answers them in that order. */
   private keeping: ((r: Res<null>) => void)[] = [];
@@ -60,37 +64,47 @@ export class HostStarter implements Starter {
         this.stopped = m.why;
         for (const f of this.keeping.splice(0)) f({ ok: false, why: m.why });
         // Every request on its way (a star, a hand-over, a CA file staged or put in place) is answered: not done.
-        for (const [req, f] of [...this.waiting]) {
+        for (const [req, w] of [...this.waiting]) {
           this.waiting.delete(req);
-          f(this.failed(req, m.why));
+          w.fail(m.why);
         }
       } else if ("req" in m) {
-        const f = this.waiting.get(m.req);
+        const w = this.waiting.get(m.req);
         this.waiting.delete(m.req);
-        f?.(m);
+        w?.reply(m);
       }
     });
   }
 
-  /** The answer to request `req` that nothing will give any more: each request's answer has a `result`, here why not. */
-  private failed(req: number, why: string): FromHost {
-    return { k: "handed", req, result: { ok: false, why } };
-  }
-
-  private ask<T extends FromHost>(m: (req: number) => ToHost): Promise<T> {
-    this.reqs += 1;
-    const req = this.reqs;
-    // Stopped: answered at once (the caller reads its `result`).
-    if (this.stopped !== undefined) return Promise.resolve(this.failed(req, this.stopped) as T);
+  /**
+   * Send `msg` as request `req` and wait for its answer's `result` (of kind `k`); not done (why)
+   * when it cannot be sent, when the network process has stopped, or when it stops meanwhile.
+   */
+  private request<R>(req: number, k: FromHost["k"], msg: ToHost): Promise<Res<R>> {
+    if (this.stopped !== undefined) return Promise.resolve({ ok: false, why: this.stopped });
     return new Promise((r) => {
-      this.waiting.set(req, (a) => r(a as T));
+      this.waiting.set(req, {
+        reply: (a) =>
+          r(
+            a.k === k && "result" in a
+              ? (a.result as Res<R>)
+              : { ok: false, why: `unexpected ${a.k}` },
+          ),
+        fail: (why) => r({ ok: false, why }),
+      });
       try {
-        this.line.send(m(req));
+        this.line.send(msg);
       } catch (e) {
         this.waiting.delete(req);
-        r(this.failed(req, e instanceof Error ? e.message : String(e)) as T);
+        r({ ok: false, why: e instanceof Error ? e.message : String(e) });
       }
     });
+  }
+
+  /** A new request number. */
+  private next(): number {
+    this.reqs += 1;
+    return this.reqs;
   }
 
   // The network process starts each desk for its current sign-in, which is `who`.
@@ -112,8 +126,9 @@ export class HostStarter implements Starter {
     };
   }
 
-  async handOver(_who: Who): Promise<Res<null>> {
-    return (await this.ask<FromHost & { k: "handed" }>((req) => ({ k: "hand_over", req }))).result;
+  handOver(_who: Who): Promise<Res<null>> {
+    const req = this.next();
+    return this.request<null>(req, "handed", { k: "hand_over", req });
   }
 
   signIn(): SignInPort {
@@ -126,29 +141,20 @@ export class HostStarter implements Starter {
   }
 
   async stageCa(path: string | undefined) {
-    const m = await this.ask<FromHost & { k: "staged" }>((req) =>
+    const req = this.next();
+    const result = await this.request<Who>(
+      req,
+      "staged",
       path === undefined ? { k: "stage_ca", req } : { k: "stage_ca", req, path },
     );
     // Answered under the staged request's own number.
-    const commit = () => {
-      if (this.stopped !== undefined)
-        return Promise.resolve<Res<Who>>({ ok: false, why: this.stopped });
-      return new Promise<Res<Who>>((r) => {
-        this.waiting.set(m.req, (a) => r((a as FromHost & { k: "committed" }).result));
-        try {
-          this.line.send({ k: "commit", req: m.req });
-        } catch (e) {
-          this.waiting.delete(m.req);
-          r({ ok: false, why: e instanceof Error ? e.message : String(e) });
-        }
-      });
-    };
-    return { result: m.result, commit };
+    const commit = () => this.request<Who>(req, "committed", { k: "commit", req });
+    return { result, commit };
   }
 
-  async star(project: string, on: boolean): Promise<Res<string[]>> {
-    return (await this.ask<FromHost & { k: "starred" }>((req) => ({ k: "star", req, project, on })))
-      .result;
+  star(project: string, on: boolean): Promise<Res<string[]>> {
+    const req = this.next();
+    return this.request<string[]>(req, "starred", { k: "star", req, project, on });
   }
 
   keepAppearance(value: string): Promise<Res<null>> {

@@ -247,7 +247,12 @@ export function onDmView(
   // have been answered before the action took effect) replaced it: it is taken too.
   // Never over a view read later than it, though (a pause after the Resume, read since).
   if (resumed && a.viewAsked !== generation) {
-    if (v.ok && generation > a.viewTaken) {
+    if (!v.ok) {
+      // It may be the only answer this DM gets (none was asked while it was on its way): the view
+      // shown is said last known, and read again now.
+      a.viewStale = v.why;
+      askView(d);
+    } else if (generation > a.viewTaken) {
       a.view = v.value as Json;
       a.viewTaken = generation;
       a.viewStale = undefined;
