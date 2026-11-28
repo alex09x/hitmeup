@@ -24,6 +24,13 @@ import { appearanceView } from "./appearance-view.ts";
 import type { Desk, Pane } from "./desk.ts";
 import { AppearanceState, appearanceKept, apply } from "./desk-appearance.ts";
 import { onInvited, onMemberActed } from "./desk-members.ts";
+import {
+  onJoined,
+  openJoined,
+  ProjectsState,
+  reconcileBoard,
+  showProjects,
+} from "./desk-projects.ts";
 import { caRefused, ServersState, showServers } from "./desk-servers.ts";
 import {
   onSaved,
@@ -35,6 +42,7 @@ import {
   showSettings,
 } from "./desk-settings.ts";
 import { onYou, onYouActed, refreshYou, resyncYou, showYou, YouState } from "./desk-you.ts";
+import { projectsView } from "./projects-view.ts";
 import { serversView } from "./servers-view.ts";
 import { settingsView } from "./settings-view.ts";
 import { youView } from "./you-view.ts";
@@ -50,6 +58,8 @@ export class BoardsState {
   readonly you = new YouState();
   /** A project's settings, once shown (kept while its project is listed). */
   settings: SettingsState | undefined;
+  /** All projects: the search, the order, the forms. */
+  readonly projects = new ProjectsState();
 
   constructor(readonly d: Desk) {}
 
@@ -99,6 +109,11 @@ export class BoardsState {
       case "projects":
         retainSettings(d);
         resyncYou(d);
+        openJoined(d);
+        reconcileBoard(d);
+        break;
+      case "project_joined":
+        onJoined(d, e.result, e.uncertain);
         break;
       case "settings":
         onSettings(d, e.project, e.generation, e.result);
@@ -135,6 +150,7 @@ export class BoardsState {
     if (p.pane === "appearance") return ["Appearance", appearanceView(d)];
     if (p.pane === "servers") return ["Servers", serversView(d)];
     if (p.pane === "you") return ["You", youView(d)];
+    if (p.pane === "projects") return ["All projects", projectsView(d)];
     if (p.pane === "settings") {
       const name = d.projects.find(([id]) => id === this.settings?.project)?.[1] ?? "";
       return [`Settings · ${name}`, settingsView(d)];
@@ -153,10 +169,7 @@ export class BoardsState {
     if (pane === "servers") showServers(d);
     else if (pane === "you") showYou(d);
     else if (pane === "settings") openSettings(d);
-    else {
-      d.pane = { pane };
-      d.notify();
-    }
+    else showProjects(d);
   }
 
   /** Open project `project`'s settings at a section (an empty group's Invite and Make an agent). */
