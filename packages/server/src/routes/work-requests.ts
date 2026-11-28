@@ -20,7 +20,7 @@
 import { ApiError, work as proto, SPEC_MAX, ulid } from "@hitmeup/proto";
 import { StoreError } from "@hitmeup/store";
 import { replayed } from "@hitmeup/store/src/project/membership.ts";
-import type { Post } from "@hitmeup/store/src/project/work.ts";
+import type { Post, Request } from "@hitmeup/store/src/project/work.ts";
 import {
   workLog,
   workRequest,
@@ -64,6 +64,17 @@ function mayPost(ip: InProject, chat: Parameters<typeof checkPost>[1]): boolean 
   }
 }
 
+/**
+ * Whether the caller may move `r` to cancelled now, by the rule the move route
+ * applies: the rights table for the caller, a person, and no cancel pending.
+ */
+function mayCancel(ip: InProject, r: Request, posts: boolean): boolean {
+  if (!posts || r.cancel_pending) return false;
+  const from = proto.RequestState.safeParse(r.state);
+  if (!from.success) return false;
+  return proto.requestMove(from.data, "cancelled", work.mover(ip)) === undefined;
+}
+
 /** A code for a new Request: the one asked for, or one from the title that no Request has yet. */
 function codeFor(ip: InProject, asked: string | null, t: string): string {
   if (asked !== null) {
@@ -87,6 +98,7 @@ export function whole(ip: InProject, key: string): Json {
   const [r, chat] = work.request(ip, key);
   const v = requestView(ip.db, r, chat);
   v.may_post = ip.me.kind === "human" && mayPost(ip, chat);
+  v.may_cancel = mayCancel(ip, r, v.may_post === true);
   v.shape = shapeView(workShape(ip.db, r.id));
   // Each plan Run with what its agent did, as a Ticket's Runs show it.
   v.shape_runs = workItemSources(ip.db, r.id).map((s) => {
