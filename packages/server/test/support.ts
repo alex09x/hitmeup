@@ -176,6 +176,8 @@ export function testServer(dir: string = tempDir(), clock: ManualClock = manualC
       return id;
     },
     stop: () => {
+      // As the real server: work that waits sees the stop before the files close.
+      state.stopping = true;
       for (const f of stops.splice(0)) f();
       closeAll(state.projects);
       close(db);

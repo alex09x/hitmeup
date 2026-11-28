@@ -104,12 +104,14 @@ function show(st: AppState, c: Call, agent: string, id: string, history: number 
 async function finished(st: AppState, c: Call, agent: string, taskId: string): Promise<void> {
   const deadline = now(st) + WAIT_MAX_MS;
   for (;;) {
+    // A stopping server may have closed the project's file: no read after it.
+    if (st.stopping) throw RpcError.unfinished(taskId);
     const done = live(st, c, agent, () => {
       const t = a2aTask(c.db, c.caller.peer_id, agent, taskId);
       return t === null || terminal(t.state);
     });
     if (done) return;
-    if (st.stopping || now(st) >= deadline) throw RpcError.unfinished(taskId);
+    if (now(st) >= deadline) throw RpcError.unfinished(taskId);
     // Until this project changes (or credentials do), or the tick: then look again.
     await new Promise<void>((wake) => {
       const timer = setTimeout(() => stop(), WAIT_TICK_MS);
