@@ -11,6 +11,7 @@
 // Shared request state (hitmeup-server state.rs): what every handler
 // reads. It grows with the routes that need more (projects, streams).
 
+import { DEFAULT_LIMITS, type Limits } from "@hitmeup/proto";
 import type { ServerDb } from "@hitmeup/store";
 import type { Clock } from "./clock.ts";
 import type { Config } from "./config.ts";
@@ -28,6 +29,8 @@ export interface AppState {
   clock: Clock;
   /** Auth rate limits. */
   limits: AuthLimits;
+  /** Message limits (body, fan-out, inbox, hops, attachments). */
+  msgLimits: Limits;
   /** Open project databases. */
   projects: Projects;
   /** Wakes streams when something they depend on changes. */
@@ -49,6 +52,7 @@ export function newState(config: Config, db: ServerDb, clock: Clock, tickMs = TI
     db,
     clock,
     limits: authLimits(),
+    msgLimits: { ...DEFAULT_LIMITS },
     projects: newProjects(config.data_dir, () => clock.nowMs()),
     hub: newHub(),
     egress: newEgress(config.egress_allow),

@@ -19,7 +19,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ulid } from "@hitmeup/proto";
 import { close } from "@hitmeup/store";
-import { insertPrincipal } from "@hitmeup/store/src/project/principals.ts";
+import { createAgent } from "@hitmeup/store/src/project/agents.ts";
+import { insertPrincipal, listPrincipals } from "@hitmeup/store/src/project/principals.ts";
 import { type Account, createAccount } from "@hitmeup/store/src/server/accounts.ts";
 import { insertBrowserSession, type Scope } from "@hitmeup/store/src/server/browser-sessions.ts";
 import { createDevice } from "@hitmeup/store/src/server/devices.ts";
@@ -139,6 +140,33 @@ export function testServer(dir: string = tempDir(), clock: ManualClock = manualC
         roles: [],
       });
       addMembership(db, { account_id: account.id, project_id: projectId, principal_id: id });
+      return id;
+    },
+    /** An `agent` or `service` without credentials, owned by the project's first owner; its id. */
+    addAgent(projectId: string, name: string, kind: "agent" | "service"): string {
+      const pdb = getProjectDb(state.projects, projectId);
+      const owner = listPrincipals(pdb).find((p) => p.role === "owner" && p.account_id !== null);
+      if (owner === undefined || owner.account_id === null) throw new Error("a project owner");
+      const id = ulid();
+      createAgent(
+        pdb,
+        {
+          id,
+          name,
+          kind,
+          account_id: null,
+          role: "member",
+          audit: false,
+          about: null,
+          created_at: clock.nowMs(),
+          paused_at: null,
+          removed_at: null,
+          roles: [],
+        },
+        owner.account_id,
+        owner.id,
+        clock.nowMs(),
+      );
       return id;
     },
     stop: () => {

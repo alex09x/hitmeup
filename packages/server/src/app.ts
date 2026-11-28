@@ -21,6 +21,7 @@ import * as groupMembers from "./routes/group-members.ts";
 import * as groups from "./routes/groups.ts";
 import * as me from "./routes/me.ts";
 import * as membership from "./routes/membership.ts";
+import * as messages from "./routes/messages.ts";
 import * as pages from "./routes/pages.ts";
 import * as projects from "./routes/projects.ts";
 import type { AppState } from "./state.ts";
@@ -55,6 +56,7 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("GET", "/projects/:p/groups/:g", groups.get);
   on("PUT", "/projects/:p/groups/:g/members/:id", groupMembers.putMember);
   on("DELETE", "/projects/:p/groups/:g/members/:id", groupMembers.removeMember);
+  on("POST", "/projects/:p/messages", messages.send);
 }
 
 /**

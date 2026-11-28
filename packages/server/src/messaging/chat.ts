@@ -170,7 +170,7 @@ export function resolveForSend(ip: InProject, spec: string, now: number): Chat {
   if (looksLikeId(spec)) {
     const id = spec.toUpperCase();
     const ids = dmParticipants(ip.db, id);
-    if (ids !== null && ids.includes(ip.me.id)) return dmChat(ip, id);
+    if (ids?.includes(ip.me.id)) return dmChat(ip, id);
     throw notFound(spec);
   }
   const a = parseChat(spec);
