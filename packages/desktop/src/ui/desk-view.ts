@@ -308,4 +308,8 @@ export function render(d: Desk): void {
     if (typeof from === "number")
       active.setSelectionRange?.(from, typeof to === "number" ? to : from);
   } else if (was !== undefined) named(d.el, was)?.focus();
+  // What had the focus is now under the open panel (inert): the panel's toggle takes it.
+  const now = doc.activeElement;
+  if (pane.inert && (now === null || now === doc.body || pane.contains(now)))
+    named(d.el, "agent-panel-toggle")?.focus();
 }

@@ -146,6 +146,8 @@ export function readSettings(d: Desk): void {
   if (!d.ask({ c: "settings", project: s.project, generation: g })) {
     s.reading = false;
     s.unread = STOPPED;
+    // Nothing will answer: no read-back is waited for any more.
+    s.readBack = false;
   }
 }
 
@@ -266,7 +268,8 @@ export function saveSettings(d: Desk): void {
   const now = settingsDraft(d);
   if (s === undefined || now === undefined || s.was === undefined || s.saving) return;
   // A save took effect (or may have) but what the server kept is not read yet: the baseline is old, so a diff against it could miss a change.
-  if (s.unverified) {
+  // A refused one's read-back is waited for too: a save now would replace the read it answers.
+  if (s.unverified || s.readBack) {
     s.waiting = true;
     d.notify();
     return;
@@ -366,5 +369,6 @@ export function retainSettings(d: Desk): void {
   if (!d.projects.some(([id]) => id === s.project)) {
     d.boards.settings = undefined;
     if (d.pane.pane === "settings") d.pane = { pane: "for_you" };
-  } else if (!s.saving) readSettings(d);
+    // A save's read-back on its way is that read (another would replace the one it answers).
+  } else if (!s.saving && !s.readBack) readSettings(d);
 }

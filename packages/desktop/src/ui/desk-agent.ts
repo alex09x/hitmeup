@@ -57,6 +57,8 @@ export class AgentDm {
   viewStale: string | undefined;
   /** Why the trace shown is only the last known (its newest read failed). */
   traceStale: string | undefined;
+  /** A reconnect came while a Resume was on its way: the view is read again after its read. */
+  rereadAfterResume = false;
   /** In a narrow window: the panel is opened over the transcript. */
   panelOpen = false;
 
@@ -152,6 +154,8 @@ export function resyncAgent(d: Desk): void {
   if (a.trace !== undefined && a.traceStale === undefined)
     a.traceStale = "Reconnected; reading it again.";
   askDevices(d);
+  // (While a Resume is on its way no view is asked; its read is read again after it.)
+  if (resuming(d)) a.rereadAfterResume = true;
   askView(d);
   // A trace asked before the reconnect may never be answered: asked again if shown, else no longer waited for
   // (its late answer never counts), so the refresh asks it once the DM is shown again.
@@ -243,33 +247,42 @@ export function onDmView(
   if (resumed) d.boards.resumes.delete(k);
   const a = d.boards.agent;
   if (a === undefined || a.key[0] !== project || a.agent !== agent) return;
+  const again = takeView(a, generation, resumed, v);
+  // Read again now: the Resume's own read failed (what it did is unknown), or a reconnect came
+  // while it was on its way (its read may be older than what changed while disconnected).
+  if (resumed && (again || a.rereadAfterResume)) {
+    a.rereadAfterResume = false;
+    askView(d);
+  }
+}
+
+/** Take view read `generation` into `a`; true when it failed as a Resume's own read. */
+function takeView(a: AgentDm, generation: number, resumed: boolean, v: Res<unknown>): boolean {
   // The Resume's own read is what is true after it, even when a read asked since (it may
   // have been answered before the action took effect) replaced it: it is taken too.
   // Never over a view read later than it, though (a pause after the Resume, read since).
   if (resumed && a.viewAsked !== generation) {
     if (!v.ok) {
-      // It may be the only answer this DM gets (none was asked while it was on its way): the view
-      // shown is said last known, and read again now.
       a.viewStale = v.why;
-      askView(d);
-    } else if (generation > a.viewTaken) {
+      return true;
+    }
+    if (generation > a.viewTaken) {
       a.view = v.value as Json;
       a.viewTaken = generation;
       a.viewStale = undefined;
     }
-    return;
+    return false;
   }
-  if (a.viewAsked !== generation) return;
+  if (a.viewAsked !== generation) return false;
   a.viewPending = false;
   if (v.ok) {
     a.view = v.value as Json;
     a.viewTaken = generation;
     a.viewStale = undefined;
-  } else {
-    a.viewStale = v.why;
-    // A Resume's own read that failed: what it did is unknown, so the view is read again now.
-    if (resumed) askView(d);
+    return false;
   }
+  a.viewStale = v.why;
+  return resumed;
 }
 
 /** The request panel of the open agent DM, if its subject's trace is here. */
