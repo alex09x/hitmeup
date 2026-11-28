@@ -1,0 +1,2 @@
+
+ALTER TABLE principals ADD COLUMN provisional INTEGER NOT NULL DEFAULT 0;

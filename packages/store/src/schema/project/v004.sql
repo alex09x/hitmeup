@@ -1,0 +1,2 @@
+
+ALTER TABLE principals ADD COLUMN joined_seq INTEGER NOT NULL DEFAULT 0;

@@ -1,0 +1,9 @@
+
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+CREATE TABLE chunks (
+  sha256 TEXT NOT NULL,
+  generation INTEGER NOT NULL,
+  idx INTEGER NOT NULL,
+  data BLOB NOT NULL,
+  PRIMARY KEY (sha256, generation, idx)
+) STRICT;
