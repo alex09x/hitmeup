@@ -13,13 +13,16 @@
 // something in #all), the real network process (src/net/main.ts) on that
 // sign-in, and the shell's preload played over a WebSocket. For looking at
 // every board as it is; not part of the app. Serves on PREVIEW_HOST:PREVIEW_PORT
-// (127.0.0.1:8471) for SECONDS (300).
+// (127.0.0.1:8471) for SECONDS (300); on an address that is not loopback,
+// only with the token it says at start (guard.ts). Bob says more with
+// `curl -X POST -H 'hmu-preview: 1' 'http://HOST:PORT/say?text=…'` (and `&t=`).
 
 import { join } from "node:path";
 import { messages } from "@hitmeup/client";
 import { startTestHmud } from "@hitmeup/server/src/testing.ts";
 import type { Subprocess } from "bun";
 import { cli, desktopOf } from "../server-support.ts";
+import { PreviewGuard } from "./guard.ts";
 
 const here = import.meta.dir;
 const assets = join(here, "../../assets");
@@ -39,7 +42,7 @@ const build = async (entry: string) => {
 const ui = await build(join(here, "../../src/ui/main.ts"));
 // The preload's API over a WebSocket to this server, which runs the network process.
 const shim = `(() => {
-  const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/net");
+  const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/net" + location.search);
   // Lines are held until the page listens, as the shell does (src/shell/gate.ts).
   const out = []; const subs = []; const held = [];
   ws.onopen = () => { for (const l of out.splice(0)) ws.send(l); };
@@ -58,13 +61,32 @@ const page = `<!doctype html><html><head><meta charset="utf-8"><title>hitmeup</t
 const js = { "content-type": "text/javascript" };
 
 const nets = new Map<unknown, Subprocess<"pipe", "pipe", "inherit">>();
+const host = process.env.PREVIEW_HOST ?? "127.0.0.1";
+const guard = new PreviewGuard(host);
 const server = Bun.serve({
-  hostname: process.env.PREVIEW_HOST ?? "127.0.0.1",
+  hostname: host,
   port: Number(process.env.PREVIEW_PORT ?? 8471),
   fetch(req, s) {
     const path = new URL(req.url).pathname;
-    if (path === "/net") return s.upgrade(req) ? undefined : new Response("no", { status: 400 });
-    if (path === "/") return new Response(page, { headers: { "content-type": "text/html" } });
+    const no = new Response("no", { status: 403 });
+    if (path === "/net") {
+      if (!guard.ownPage(req)) return no;
+      return s.upgrade(req) ? undefined : new Response("no", { status: 400 });
+    }
+    if (path === "/" && !guard.allows(req)) return no;
+    if (path === "/say" && !guard.maySay(req)) return no;
+    if (path === "/")
+      return new Response(page, {
+        // Its address may carry the token: never named to the next request, never in a cache
+        // (the browser's history still has it, as any address it opened).
+        headers: {
+          "content-type": "text/html",
+          "referrer-policy": "no-referrer",
+          "cache-control": "no-store",
+          // Never in another site's frame, which could hide or disguise what it clicks.
+          "content-security-policy": "frame-ancestors 'none'",
+        },
+      });
     if (path === "/ui.js") return new Response(ui, { headers: js });
     if (path === "/shim.js") return new Response(shim, { headers: js });
     if (/^\/(style|desk|boards)\.css$/.test(path))
@@ -112,7 +134,12 @@ const server = Bun.serve({
     },
   },
 });
-console.log(`live preview on ${server.url}`);
+// The token is said once, here, with the address it opens (on every address: this machine's own
+// name or address goes in its place).
+const wildcard = host === "0.0.0.0" || host === "::" || host === "[::]";
+const hint = wildcard ? " (put this machine's address in place of the host)" : "";
+const opens = guard.token === undefined ? `${server.url}` : `${server.url}?t=${guard.token}${hint}`;
+console.log(`live preview on ${opens}`);
 await Bun.sleep(Number(process.env.SECONDS ?? 300) * 1000);
 for (const n of nets.values()) n.kill();
 server.stop(true);
