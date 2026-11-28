@@ -14,6 +14,8 @@
 import { type Command, InvalidArgumentError } from "commander";
 import { load, parseAddress } from "./agentkey.ts";
 import { attach, WAIT_TIMEOUT_S } from "./attach.ts";
+import { bridge } from "./bridge.ts";
+import { doctor } from "./doctor.ts";
 import type { Env } from "./env.ts";
 import { fail } from "./failure.ts";
 import { type HookEvent, runHook } from "./hook.ts";
@@ -168,4 +170,44 @@ export function attachCommand(root: Command, env: Env, context: () => Context): 
         throw fail("client.usage", "which agent? `hmu --as project/agent attach <harness>`.");
       await attach(env, c.as, harness, o.dir, o.timeoutS);
     });
+}
+
+/** Add `hmu doctor` and `hmu bridge`. */
+export function harnessCommands(root: Command, env: Env, context: () => Context): void {
+  const agent = (what: string) => {
+    const c = context();
+    if (c.as === undefined)
+      throw fail("client.usage", `which agent? \`hmu --as project/agent ${what}\`.`);
+    return c;
+  };
+  root
+    .command("doctor")
+    .description("what the agent named with --as can do on this machine now")
+    .action(async () => {
+      const c = agent("doctor");
+      await doctor(env, c.as as string, c.json);
+    });
+  root
+    .command("bridge <harness>")
+    .description(
+      "wake an agent in a harness server as messages arrive: opencode posts a notice turn to one session",
+    )
+    .requiredOption("--url <url>", "the server, e.g. http://127.0.0.1:4096")
+    .requiredOption("--session <id>", "the session to wake (never chosen for you)")
+    .option(
+      "--model <provider/model>",
+      "the model for the wake turn; default: the session's last one",
+    )
+    .option("--once", "stop after the first wake")
+    .action(
+      async (
+        harness: string,
+        o: { url: string; session: string; model?: string; once?: boolean },
+      ) => {
+        const c = agent("bridge opencode …");
+        if (harness !== "opencode")
+          throw fail("client.usage", `no bridge for ${harness}; \`opencode\` is supported`);
+        await bridge(env, c.as as string, o.url, o.session, o.model, o.once === true);
+      },
+    );
 }
