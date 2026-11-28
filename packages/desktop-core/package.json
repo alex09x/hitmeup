@@ -1,0 +1,15 @@
+{
+  "name": "@hitmeup/desktop-core",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "@hitmeup/client": "workspace:*",
+    "@hitmeup/proto": "workspace:*",
+    "zod": "4.1.12"
+  },
+  "devDependencies": {
+    "@hitmeup/server": "workspace:*",
+    "@hitmeup/store": "workspace:*"
+  }
+}

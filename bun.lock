@@ -35,6 +35,19 @@
         "zod": "4.1.12",
       },
     },
+    "packages/desktop-core": {
+      "name": "@hitmeup/desktop-core",
+      "version": "0.1.0",
+      "dependencies": {
+        "@hitmeup/client": "workspace:*",
+        "@hitmeup/proto": "workspace:*",
+        "zod": "4.1.12",
+      },
+      "devDependencies": {
+        "@hitmeup/server": "workspace:*",
+        "@hitmeup/store": "workspace:*",
+      },
+    },
     "packages/proto": {
       "name": "@hitmeup/proto",
       "version": "0.1.0",
@@ -95,6 +108,8 @@
     "@hitmeup/cli": ["@hitmeup/cli@workspace:packages/cli"],
 
     "@hitmeup/client": ["@hitmeup/client@workspace:packages/client"],
+
+    "@hitmeup/desktop-core": ["@hitmeup/desktop-core@workspace:packages/desktop-core"],
 
     "@hitmeup/proto": ["@hitmeup/proto@workspace:packages/proto"],
 
