@@ -19,6 +19,11 @@
 // - `Live`: what is for you and the loaded chats, from authoritative loads
 //   and the event stream, loaded again after every reconnect.
 
+export * as agentPanel from "./agent-panel.ts";
+export * as agentProfile from "./agent-profile.ts";
+export * as agentRuntime from "./agent-runtime.ts";
+export * as appearance from "./appearance.ts";
+export * as firstrun from "./firstrun.ts";
 export { afterError, follow, type Next, reconnectDelay } from "./follow.ts";
 export {
   type Change,
@@ -32,6 +37,7 @@ export {
 } from "./live.ts";
 export { Live, Load, type Settled, type Target } from "./live-load.ts";
 export { rfc3339Ms } from "./live-rows.ts";
+export * as notices from "./notices.ts";
 export { newId, Outbox } from "./outbox.ts";
 export { route } from "./outbox-route.ts";
 export { clientSender, delayMs, outcome } from "./outbox-send.ts";
@@ -44,5 +50,7 @@ export {
   type State,
   type Try,
 } from "./outbox-types.ts";
+export * as present from "./present.ts";
+export * as results from "./results.ts";
 export * as session from "./session.ts";
 export * as takeover from "./takeover.ts";
