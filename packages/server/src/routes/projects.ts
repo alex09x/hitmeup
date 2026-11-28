@@ -138,12 +138,13 @@ export async function create(c: Context, st: AppState): Promise<Response> {
   }
 }
 
-/** `GET /v1/projects`: the projects the caller belongs to, by name. */
+/** `GET /v1/projects`: the projects the caller belongs to, by name; an archived one is not listed (nothing in it opens). */
 export function list(c: Context, st: AppState): Response {
   const who = accountCaller(c.req.raw.headers, st);
   const items = listMemberships(st.db, who.account_id).flatMap((m) => {
     const found = resolveMember(st.db, st.projects, who.account_id, m.project_id);
-    return found === null ? [] : [view(found.project, setting(found.db, "display_name"), found.me)];
+    if (found === null || found.project.state === "archived") return [];
+    return [view(found.project, setting(found.db, "display_name"), found.me)];
   });
   items.sort((a, b) => (a.name < b.name ? -1 : Number(a.name > b.name)));
   return c.json({ items });
