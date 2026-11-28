@@ -30,13 +30,19 @@ const seq = (v: string) => {
 const many = (v: string, all: string[] = []) => [...all, v];
 
 /** Add the message commands to `root`; `context` reads the global options. */
-export function messageCommands(root: Command, env: Env, context: () => Context): void {
-  // As a person: the login. As an agent: its session, and its project by
-  // default. When the cached session ended (a pause, a revoke, a renewal
-  // elsewhere), the command runs once more with the newer session or a new
-  // sign-in.
-  const run =
-    <A extends unknown[]>(f: (s: m.Scope, ...a: A) => Promise<void>) =>
+/** A command action for a Scope: the person's login, or the agent of --as. */
+export type Scoped = <A extends unknown[]>(
+  f: (s: m.Scope, ...a: A) => Promise<void>,
+) => (...a: A) => Promise<void>;
+
+/**
+ * As a person: the login. As an agent: its session, and its project by
+ * default. When the cached session ended (a pause, a revoke, a renewal
+ * elsewhere), the command runs once more with the newer session or a new
+ * sign-in.
+ */
+export function scoped(env: Env, context: () => Context): Scoped {
+  return <A extends unknown[]>(f: (s: m.Scope, ...a: A) => Promise<void>) =>
     async (...a: A) => {
       const c = context();
       if (c.as === undefined) {
@@ -61,7 +67,10 @@ export function messageCommands(root: Command, env: Env, context: () => Context)
         await f(scope(await clientAs(env, as, first.session.token)), ...a);
       }
     };
+}
 
+/** Add the message commands to `root`. */
+export function messageCommands(root: Command, env: Env, run: Scoped): void {
   root
     .command("send <chat> <body...>")
     .description("send a message to one chat: #group, #* (everyone) or dm:@a,@b")

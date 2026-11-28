@@ -1,0 +1,239 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The board as text (crates/hmu/src/work_fmt.rs). Every string from the
+// server is made safe for a terminal first.
+
+import { work } from "@hitmeup/proto";
+import { at, type Json, list, maybeStr, shown, str } from "./json.ts";
+import { line, pad, terminalText } from "./msgfmt.ts";
+import {
+  activity,
+  checks,
+  delegationMarks,
+  questions,
+  route,
+  shapeText,
+} from "./work-fmt-parts.ts";
+
+const s = (v: Json, k: string) => line(str(v, k), 200);
+
+/** `ready` as `Ready`. */
+export const cap = (state: string) => state.charAt(0).toUpperCase() + state.slice(1);
+
+/** A text of several lines, each made safe and indented. */
+function block(text: string): string {
+  const lines = text.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  return lines.map((l) => `  ${line(l.replace(/\r$/, ""), 400)}\n`).join("");
+}
+
+const QUEUE: Record<string, string> = {
+  waiting: "waiting its turn",
+  checking: "being checked",
+  landing: "landing",
+  unknown: "landing, result unknown",
+  unknown_person: "landing, result unknown",
+  refused_person: "landing refused three times, waits for a person",
+  no_device: "no Queue device for this repository",
+  no_group_device: "no Queue device may act in this group",
+  no_profile: "no Queue device allows the pinned check profile",
+  binding_changed: "the repository binding changed",
+  withdrawn: "taken out of the Queue",
+};
+
+/** What a Ticket waits for or is held by, in brackets; empty when nothing. */
+function marks(t: Json): string {
+  const out: string[] = [];
+  delegationMarks(t, out);
+  const open = list(t, "blocked_by")
+    .filter((b) => str(b, "state") !== "done")
+    .map((b) => s(b, "name"));
+  if (open.length > 0) out.push(`waits for ${open.join(", ")}`);
+  // Tickets it waits for that this reader may not see: counted, with no word on their state.
+  const hidden = at(t, "blocked_by_hidden");
+  if (typeof hidden === "number" && hidden > 0)
+    out.push(`also depends on ${hidden} not shown to you`);
+  const waits = maybeStr(t, "waits");
+  if (waits === "person") out.push("waits for a person");
+  else if (waits === "no_runner") out.push("no Runner may take it");
+  else if (waits !== undefined) out.push(`waits: ${line(waits, 40)}`);
+  const holder = maybeStr(t, "holder");
+  if (holder !== undefined) out.push(`held by @${line(holder, 64)}`);
+  const q = maybeStr(t, "queue");
+  if (q !== undefined && Object.hasOwn(QUEUE, q)) out.push(QUEUE[q] as string);
+  if (str(t, "purpose") === "fix" && ["ready", "running"].includes(str(t, "state"))) {
+    const round = at(t, "fix_round");
+    out.push(typeof round === "number" && round > 0 ? `fix round ${round}` : "fix");
+  }
+  return out.length === 0 ? "" : `  (${out.join("; ")})`;
+}
+
+const ticketLine = (t: Json) =>
+  `  ${pad(s(t, "name"), 10)} ${pad(cap(s(t, "state")), 9)} ${s(t, "title")}${marks(t)}\n`;
+
+function journal(v: Json): string {
+  let out = "Journal:\n";
+  for (const e of list(v, "log")) {
+    const from = maybeStr(e, "from");
+    const to = maybeStr(e, "to");
+    const moved =
+      from !== undefined && to !== undefined && from !== to
+        ? `${cap(from)} → ${cap(to)}`
+        : from === undefined && to !== undefined
+          ? `made, in ${cap(to)}`
+          : s(e, "op");
+    const note = maybeStr(e, "note");
+    const when = [...s(e, "at")].slice(0, 16).join("");
+    out += `  rev ${pad(shown(at(e, "rev")), 3)} ${when}  ${moved}, by @${s(e, "by")}${note === undefined ? "" : `  "${line(note)}"`}\n`;
+  }
+  return out;
+}
+
+/** One Request in full. */
+export function request(v: Json): string {
+  const pending =
+    at(v, "cancel_pending") === true ? "  (a cancel waits for a Ticket that is landing)" : "";
+  let out = `${s(v, "code")}  ${cap(s(v, "state"))}  rev ${shown(at(v, "rev"))}  ${s(v, "chat")}${pending}\n${s(v, "title")}\nby @${s(v, "created_by")}, thread ${s(v, "thread_id")}\n`;
+  const text = maybeStr(v, "text");
+  if (text) out += block(text);
+  const spec = maybeStr(v, "spec");
+  if (spec === undefined) out += "Spec: none yet.\n";
+  else {
+    const accepted =
+      shown(at(v, "accepted_spec_rev")) === shown(at(v, "spec_rev"))
+        ? "accepted"
+        : "not accepted yet";
+    out += `Spec (revision ${shown(at(v, "spec_rev"))}, ${accepted}):\n${block(spec)}`;
+  }
+  out += shapeText(at(v, "shape"));
+  const tickets = list(v, "tickets");
+  out +=
+    tickets.length === 0 ? "Tickets: none yet.\n" : `Tickets:\n${tickets.map(ticketLine).join("")}`;
+  return out + journal(v);
+}
+
+/** The Runs of a Ticket: their route, result, checks, activity, report and verdict. */
+function runs(v: Json, zone?: string): string {
+  let out = "";
+  for (const r of list(v, "runs")) {
+    const id = s(r, "id");
+    const machine = maybeStr(r, "machine");
+    const family = maybeStr(r, "family");
+    out += `Run ${[...id].slice(0, 8).join("")} (${shown(at(r, "fence"))}): ${s(r, "state")} by @${s(r, "by")}${machine === undefined ? "" : ` on ${line(machine, 40)}`}${family === undefined ? "" : `, family ${line(family, 40)}`}\n`;
+    out += route(r, zone);
+    const head = maybeStr(r, "head_sha");
+    if (head !== undefined) out += `  result ${line(head, 64)} at ${s(r, "ref")}\n`;
+    out += checks(at(at(r, "facts"), "checks"));
+    const why = maybeStr(r, "why");
+    if (why !== undefined) out += `  why: ${line(why, 300)}\n`;
+    out += activity(r);
+    const report = maybeStr(r, "report");
+    if (report !== undefined) out += `  its agent says: ${line(report, 600)}\n`;
+    const verdict = at(r, "verdict");
+    for (const c of list(verdict, "criteria")) {
+      const reason = maybeStr(c, "reason");
+      out += `  ${s(c, "id")} ${s(c, "outcome").replaceAll("_", " ")}${reason === undefined ? "" : ` — ${line(reason, 500)}`}\n`;
+    }
+    for (const f of list(verdict, "findings")) {
+      out += `  ${terminalText(str(f, "path"))}:${shown(at(f, "line"))} ${line(str(f, "text"))}\n`;
+    }
+  }
+  return out;
+}
+
+/** One Ticket in full; `zone` is the time zone for limit resets. */
+export function ticket(v: Json, zone?: string): string {
+  let out = `${s(v, "name")}  ${cap(s(v, "state"))}  rev ${shown(at(v, "rev"))}${marks(v)}\n${s(v, "title")}\nthread ${s(v, "thread_id")}\n`;
+  const text = maybeStr(v, "text");
+  if (text) out += block(text);
+  const criteria = list(v, "criteria");
+  out +=
+    criteria.length === 0
+      ? "Criteria: none.\n"
+      : `Criteria (revision ${shown(at(v, "criteria_rev"))}):\n${criteria.map((c) => `  ${s(c, "id")}  ${s(c, "text")}\n`).join("")}`;
+  const profile = maybeStr(v, "profile");
+  if (profile !== undefined) out += `Checked with profile: ${line(profile, 40)}\n`;
+  const d = at(v, "delegation");
+  const report = maybeStr(d, "report");
+  if (report !== undefined) out += `Report from ${s(d, "peer")}: ${line(report, 500)}\n`;
+  const wait = maybeStr(v, "wait_reason");
+  if (wait !== undefined) out += `Wait: ${line(wait)}\n`;
+  const note = maybeStr(v, "note");
+  if (note !== undefined) out += `Last note: ${line(note)}\n`;
+  const problem = maybeStr(v, "queue_problem");
+  if (problem !== undefined) out += `Queue: ${line(problem, 1200)}\n`;
+  return out + runs(v, zone) + journal(v);
+}
+
+const ENDED = new Set(["done", "cancelled", "superseded"]);
+
+function requestLine(r: Json): string {
+  const ts = list(r, "tickets");
+  const count =
+    ts.length === 0
+      ? "no tickets"
+      : `${ts.filter((t) => ENDED.has(str(t, "state"))).length} of ${ts.length} tickets ended`;
+  return `  ${pad(s(r, "code"), 12)} ${pad(cap(s(r, "state")), 9)} ${pad(s(r, "chat"), 8)} ${s(r, "title")}  (${count})\n`;
+}
+
+/** A list of Requests. */
+export function requests(v: Json): string {
+  const rs = list(v, "items");
+  return rs.length === 0 ? "no requests\n" : rs.map(requestLine).join("");
+}
+
+/** The board: Requests by state (`withRequests`), then Tickets by state; `only`: one Request's. */
+export function board(v: Json, only: string | undefined, withRequests: boolean): string {
+  const lower = (x: string) => x.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  const rs = list(v, "requests").filter(
+    (r) => only === undefined || lower(str(r, "code")) === lower(only),
+  );
+  if (rs.length === 0) return "the board is empty\n";
+  let out = "";
+  if (withRequests) {
+    out += "REQUESTS\n";
+    for (const st of work.RequestState.options) {
+      out += rs
+        .filter((r) => str(r, "state") === st)
+        .map(requestLine)
+        .join("");
+    }
+  }
+  out += "TICKETS\n";
+  const tickets = rs.flatMap((r) => list(r, "tickets"));
+  let any = false;
+  for (const st of work.TicketState.options) {
+    for (const t of tickets.filter((t) => str(t, "state") === st)) {
+      out += ticketLine(t);
+      any = true;
+    }
+  }
+  return any ? out : `${out}  none\n`;
+}
+
+/** What waits for the caller, with the commands that clear it. */
+export function waiting(v: Json): string {
+  const ws = list(v, "items");
+  if (ws.length === 0) return "nothing waits for you\n";
+  return ws
+    .map((w) => {
+      const run = list(w, "do")
+        .filter((c) => typeof c === "string")
+        .map((c) => `    ${line(c as string, 200)}\n`)
+        .join("");
+      // What the last review found not met, one line each.
+      const open = list(w, "open")
+        .map((c) => `  ${line(`not met ${s(c, "id")}: ${s(c, "reason")}`, 200)}\n`)
+        .join("");
+      return `${s(w, "name")}  ${s(w, "title")}\n  ${s(w, "why")}\n${open}${questions(at(w, "shape"))}${run}`;
+    })
+    .join("");
+}
