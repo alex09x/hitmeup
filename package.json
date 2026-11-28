@@ -8,7 +8,8 @@
   "scripts": {
     "check": "tsc -b && biome check .",
     "test": "bun test",
-    "fmt": "biome format --write ."
+    "fmt": "biome format --write .",
+    "compile": "bun run scripts/compile.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.2.4",

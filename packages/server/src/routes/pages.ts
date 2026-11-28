@@ -13,12 +13,12 @@
 // static HTML plus `/assets/auth.js`; data goes in escaped `data-*`
 // attributes.
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { ApiError } from "@hitmeup/proto";
 import type { ServerDb } from "@hitmeup/store";
 import { accountById, countAccounts } from "@hitmeup/store/src/server/accounts.ts";
 import type { Context } from "hono";
+// Imported as text, so a compiled hmud carries it.
+import authJsText from "../../assets/auth.js" with { type: "text" };
 import { pageSession } from "../auth.ts";
 import { csrfCookieName } from "../config.ts";
 import type { AppState } from "../state.ts";
@@ -105,11 +105,8 @@ export function page(
   });
 }
 
-let authJsText: string | null = null;
-
 /** `GET /assets/auth.js`. */
 export function authJs(): Response {
-  authJsText ??= readFileSync(join(import.meta.dir, "..", "..", "assets", "auth.js"), "utf8");
   return new Response(authJsText, {
     headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" },
   });

@@ -1,6 +1,6 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "outDir": "../../.tsbuild/server", "rootDir": "." },
-  "include": ["src", "test"],
+  "include": ["src", "test", "assets/*.d.ts"],
   "references": [{ "path": "../proto" }, { "path": "../store" }]
 }

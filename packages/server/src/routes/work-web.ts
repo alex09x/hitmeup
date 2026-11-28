@@ -14,28 +14,21 @@
 // built-in files of packages/web.
 
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { Context } from "hono";
 import { pageSession } from "../auth.ts";
 import { csrfCookieName } from "../config.ts";
 import type { AppState } from "../state.ts";
-import { ofDirectoryWithShell, publicType, WEB_VERSION_HEADER, webDir } from "../web-version.ts";
+import {
+  publicType,
+  versionWithShell,
+  WEB_VERSION_HEADER,
+  webFile,
+  webSource,
+} from "../web-version.ts";
 import { esc } from "./pages.ts";
 
 const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
-
-/** A regular file of `dir`; null when it is missing or not a regular file. */
-function liveFile(dir: string, file: string): Uint8Array | null {
-  const path = join(dir, file);
-  try {
-    if (!lstatSync(path).isFile()) return null;
-    return new Uint8Array(readFileSync(path));
-  } catch {
-    return null;
-  }
-}
 
 /** `GET /app`, `/app/` and `/app/{screen}`. */
 export function shell(c: Context, st: AppState): Response {
@@ -45,11 +38,11 @@ export function shell(c: Context, st: AppState): Response {
     return c.redirect(`/login?${next}`, 303);
   }
   if (session.scope === "recovery") return c.redirect("/recover", 303);
-  const dir = webDir(st.config.web_assets);
-  const bytes = dir === null ? null : liveFile(dir, "index.html");
-  if (dir === null || bytes === null) return c.body(null, 404);
+  const src = webSource(st.config.web_assets);
+  const bytes = src === null ? null : webFile(src, "index.html");
+  if (src === null || bytes === null) return c.body(null, 404);
   // The page keeps the version it was given with as its own: the version of the very shell bytes it gets.
-  const web = ofDirectoryWithShell(dir, bytes);
+  const web = versionWithShell(src, bytes);
   let html: string;
   try {
     html = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -95,9 +88,9 @@ function fresh(values: string | undefined, tag: string): boolean {
 export function asset(c: Context, st: AppState): Response {
   const file = c.req.param("file") ?? "";
   const type = publicType(file);
-  const dir = webDir(st.config.web_assets);
-  if (type === null || dir === null) return c.body(null, 404);
-  const bytes = liveFile(dir, file);
+  const src = webSource(st.config.web_assets);
+  if (type === null || src === null) return c.body(null, 404);
+  const bytes = webFile(src, file);
   if (bytes === null) return c.body(null, 404);
   const tag = tagOf(bytes);
   const headers = {

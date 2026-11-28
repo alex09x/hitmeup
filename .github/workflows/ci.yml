@@ -25,3 +25,6 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run check
       - run: bun test
+      # hmud and hmu as single executables, hmud with the web board inside.
+      - run: bun run compile
+      - run: dist/bin/hmud --help && dist/bin/hmu --help

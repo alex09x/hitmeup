@@ -154,17 +154,63 @@ export function ofDirectory(dir: string): string {
 /** The built web files of packages/web, given when the config names no web asset directory. */
 export const BUILT_IN = resolve(import.meta.dir, "../../web/dist/work");
 
-/** The directory the web files come from: the configured one, or the built-in one when it was built. */
-export function webDir(webAssets: string | null): string | null {
-  if (webAssets !== null) return webAssets;
-  return existsSync(join(BUILT_IN, SHELL)) ? BUILT_IN : null;
+/** Where the web files come from: a directory read live, or the files built into a compiled hmud. */
+export type WebSource = { dir: string } | { files: Map<string, Uint8Array> };
+
+let builtIn: { files: Map<string, Uint8Array>; version: string } | null = null;
+
+/** The name and content hash of every counted file of `files`, sorted by name. */
+const hashed = (files: Map<string, Uint8Array>): [string, Uint8Array][] =>
+  [...files]
+    .filter(([name]) => counted(name))
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([name, bytes]) => [name, fileHash(bytes)]);
+
+/**
+ * The web files built into a compiled hmud: its entry (scripts/compile.ts)
+ * names each public file and the path of its embedded copy. Null when this
+ * server runs from its sources.
+ */
+function embedded(): { files: Map<string, Uint8Array>; version: string } | null {
+  const paths = (globalThis as { __HMU_WEB__?: Record<string, string> }).__HMU_WEB__;
+  if (paths === undefined) return null;
+  if (builtIn === null) {
+    const files = new Map(
+      Object.entries(paths).map(([n, p]) => [n, new Uint8Array(readFileSync(p))] as const),
+    );
+    builtIn = { files, version: versionOf(hashed(files), null) };
+  }
+  return builtIn;
 }
 
-/** The version of `dir` with the shell taken as `shell`: the version of the very page bytes given. */
-export const ofDirectoryWithShell = (dir: string, shell: Uint8Array) => versionOf(scan(dir), shell);
+/** The web files this server gives: the configured directory, else the built-in files, else none. */
+export function webSource(webAssets: string | null): WebSource | null {
+  if (webAssets !== null) return { dir: webAssets };
+  const e = embedded();
+  if (e !== null) return { files: e.files };
+  return existsSync(join(BUILT_IN, SHELL)) ? { dir: BUILT_IN } : null;
+}
 
-/** The version of the web files this server gives now: of its web directory, or of no files. */
-export const webVersion = (webAssets: string | null) => {
-  const dir = webDir(webAssets);
-  return dir === null ? versionOf([], null) : ofDirectory(dir);
-};
+/** The bytes of file `name` of `src`: null when missing or, in a directory, not a regular file. */
+export function webFile(src: WebSource, name: string): Uint8Array | null {
+  if ("files" in src) return src.files.get(name) ?? null;
+  const path = join(src.dir, name);
+  try {
+    if (!lstatSync(path).isFile()) return null;
+    return new Uint8Array(readFileSync(path));
+  } catch {
+    return null;
+  }
+}
+
+/** The version of `src` with the shell taken as `shell`: the version of the very page bytes given. */
+export const versionWithShell = (src: WebSource, shell: Uint8Array) =>
+  versionOf("files" in src ? hashed(src.files) : scan(src.dir), shell);
+
+/** The version of the web files this server gives now, or of no files. */
+export function webVersion(webAssets: string | null): string {
+  const src = webSource(webAssets);
+  if (src === null) return versionOf([], null);
+  if ("files" in src) return embedded()?.version ?? versionOf(hashed(src.files), null);
+  return ofDirectory(src.dir);
+}
