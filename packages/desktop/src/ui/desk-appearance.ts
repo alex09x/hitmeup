@@ -55,17 +55,9 @@ export class AppearanceState {
   }
 }
 
-/** The platform the window was themed for (its code font), as main.ts set it. */
-function platformOf(doc: Document): string {
-  const css = doc.getElementById("hmu-theme")?.textContent ?? "";
-  if (css.includes("Menlo")) return "darwin";
-  if (css.includes("Consolas")) return "win32";
-  return "linux";
-}
-
 /** The theme as chosen, now. */
 export function apply(d: Desk): void {
-  setLight(d.doc, d.boards.appearance.light(d.doc), platformOf(d.doc));
+  setLight(d.doc, d.boards.appearance.light(d.doc), d.platform);
 }
 
 /** Choose `a`: drawn at once, kept by the network process. */
