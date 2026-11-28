@@ -1,0 +1,398 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// `hmu --as project/agent queue [--once]` (crates/hmu/src/queue.rs and
+// queue_cleanup.rs): the protected landing worker, with a recoverable claim
+// and remote read-back. A pass claims an entry, prepares it under a renewed
+// lease (checks again on the base as it is now), lands it, and records what
+// the remote shows; a landing the server recorded Done is observed again
+// after a restart, and its recovery ref removed.
+
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { files, segment } from "@hitmeup/client";
+import { delegation } from "@hitmeup/proto";
+import { agentApi, type OwnSession } from "./agent.ts";
+import type { Env } from "./env.ts";
+import type { Failure } from "./failure.ts";
+import { failed, openHost, signedIn } from "./host-lease.ts";
+import { nextWait } from "./host-reply.ts";
+import { Stop } from "./host-stop.ts";
+import { at } from "./json.ts";
+import { line } from "./msgfmt.ts";
+import { config, noWord, prepare, reconcile, staging } from "./queue-job.ts";
+import { forChecks, queuePolicyPath, readQueuePolicy } from "./queue-policy.ts";
+import type { RunnerConfig } from "./runner-config.ts";
+import { mirror } from "./runner-git.ts";
+import { transport } from "./runner-git-author.ts";
+import { dropRecovery } from "./runner-git-merge.ts";
+import { runGone } from "./runner-settle.ts";
+import * as kept from "./runner-state.ts";
+import { Watch } from "./runner-watch.ts";
+import { current, policyPath } from "./worker-scope.ts";
+
+type Obj = Record<string, unknown>;
+const OBSERVATION = "observed.json";
+const name = (q: unknown) => (typeof at(q, "name") === "string" ? (at(q, "name") as string) : "?");
+
+function checkBinding(cfg: RunnerConfig, q: unknown): void {
+  const r = at(q, "repo");
+  const p = cfg.repos[String(at(r, "name") ?? "")];
+  if (p === undefined || at(r, "url") !== p.url || at(r, "base") !== p.base) {
+    throw config("The claim is for a different repository binding than the Queue policy.");
+  }
+}
+
+const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8")) as Obj;
+
+class QueueWorker {
+  constructor(
+    readonly env: Env,
+    readonly own: OwnSession,
+    readonly addr: string,
+    readonly state: string,
+    readonly repo: string,
+    readonly cfg: RunnerConfig,
+    readonly root: string,
+    readonly stop: Stop,
+  ) {}
+
+  say(t: string): void {
+    this.env.out(`${t}\n`);
+  }
+
+  async run(once: boolean): Promise<void> {
+    const st = { resigned: false };
+    let down: number | undefined;
+    while (!this.stop.isSet) {
+      let delay: number;
+      try {
+        const work = await this.pass();
+        if (once) return;
+        st.resigned = false;
+        down = undefined;
+        delay = work ? 0 : 5000;
+      } catch (e) {
+        const step = await failed(this.own, agentApi(e), once, st);
+        if (step.kind === "again") continue;
+        if (step.kind === "end") throw step.failure;
+        if (down === undefined) this.say(`Queue will retry. ${step.why}`);
+        down = nextWait(down);
+        delay = down;
+      }
+      if (await this.stop.sleep(this.env.sleep(delay))) break;
+    }
+  }
+
+  async #post(path: string, body: unknown): Promise<Obj> {
+    return (await this.own.client.call("POST", path, { body })) as Obj;
+  }
+
+  async step(q: Obj, body: Obj): Promise<Obj> {
+    await signedIn(this.env, this.own);
+    const id = at(q, "id");
+    if (!Number.isInteger(id)) throw config("Queue entry id is missing.");
+    try {
+      return await this.#post(`${this.root}/${id}/step`, {
+        ...body,
+        key: kept.randomHex(16),
+        fence: at(q, "fence") ?? null,
+      });
+    } catch (e) {
+      if (runGone(e)) {
+        kept.nextClaim(this.state);
+        throw noWord("The Queue entry changed. The next pass will claim it again if needed.");
+      }
+      throw agentApi(e);
+    }
+  }
+
+  keepObservation(q: Obj, body: Obj): void {
+    const record = {
+      id: at(q, "id") ?? null,
+      name: at(q, "name") ?? null,
+      body: { ...body, key: kept.randomHex(16), fence: at(q, "fence") ?? null },
+      repo: at(q, "repo") ?? null,
+      head: at(q, "head") ?? null,
+      staging_ref: at(q, "staging_ref") ?? null,
+      ticket_id: at(q, "ticket_id") ?? null,
+    };
+    files.save(this.state, OBSERVATION, JSON.stringify(record));
+  }
+
+  /** A restart may come after the server recorded Done but before the worker heard it. */
+  async finishObservation(): Promise<boolean> {
+    let record: Obj;
+    try {
+      record = readJson(join(this.state, OBSERVATION));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw config((e as Error).message);
+    }
+    const id = record.id;
+    if (!Number.isInteger(id)) throw config("Saved landing has no id.");
+    try {
+      const v = await this.#post(`${this.root}/${id}/step`, record.body);
+      if (v.state === "done") {
+        const dir = join(this.state, "cleanup");
+        files.createDir(dir);
+        files.save(dir, `${id}.json`, JSON.stringify(record));
+        await this.cleanRecoveryRefs();
+        this.say(`${name(record)}: done`);
+      }
+    } catch (e) {
+      if (!runGone(e)) throw agentApi(e);
+    }
+    files.remove(this.state, OBSERVATION);
+    kept.nextClaim(this.state);
+    return true;
+  }
+
+  async cleanRecoveryRefs(): Promise<void> {
+    const dir = join(this.state, "cleanup");
+    let names: string[];
+    try {
+      names = readdirSync(dir).filter((n) => n.endsWith(".json"));
+    } catch {
+      return;
+    }
+    for (const n of names) {
+      try {
+        const q = readJson(join(dir, n));
+        checkBinding(this.cfg, q);
+        const s = (v: unknown) => (typeof v === "string" ? v : "");
+        const [url, repo, head, branch] = [
+          s(at(at(q, "repo"), "url")),
+          s(at(at(q, "repo"), "name")),
+          s(q.head),
+          s(q.staging_ref),
+        ];
+        const m = /^refs\/heads\/hmu\/queue\/([^/]+)\/(.+)$/.exec(branch);
+        const ok =
+          m !== null &&
+          /^[a-z0-9]{26}$/.test(m[1] as string) &&
+          m[2] === head &&
+          (typeof q.ticket_id !== "string" || q.ticket_id.toLowerCase() === m[1]);
+        if (!delegation.sha(head) || !ok) throw new Error("The saved recovery ref is invalid.");
+        await dropRecovery(
+          transport(this.cfg.git_env),
+          mirror(this.state, repo),
+          url,
+          branch,
+          head,
+        );
+        files.remove(dir, n);
+      } catch (e) {
+        this.say(
+          `The landed recovery ref could not be removed yet. ${line((e as Error).message, 400)}`,
+        );
+      }
+    }
+  }
+
+  /** Renew the entry's lease, unless the Queue is stopped first; whether it stopped. */
+  async #renew(q: Obj): Promise<boolean> {
+    const r = await Promise.race([
+      this.step(q, { action: "renew" }),
+      this.stop.stopped().then(() => "stop" as const),
+    ]);
+    return r === "stop";
+  }
+
+  async pass(): Promise<boolean> {
+    await signedIn(this.env, this.own);
+    if (await this.finishObservation()) return true;
+    await this.cleanRecoveryRefs();
+    const recoveryOnly = this.env.var("HMU_WORKER_RECOVER_ONLY") === "1";
+    if (recoveryOnly && !(await Bun.file(join(this.state, "claim.json")).exists())) return false;
+    const binding = this.cfg.repos[this.repo];
+    if (binding === undefined) throw config("The Queue policy has no repository binding.");
+    const allowed = Object.entries(this.cfg.profiles).map(([profile, p]) => ({
+      repo: this.repo,
+      url: binding.url,
+      base: binding.base,
+      profile,
+      rev: p.rev,
+      sha256: p.sha256,
+    }));
+    const body = kept.queueAsking(this.state, (key) => ({ key, repo: this.repo, allowed }));
+    let reply: Obj;
+    try {
+      reply = await this.#post(
+        `${this.root}/claim${recoveryOnly ? "?replay_only=true" : ""}`,
+        body,
+      );
+    } catch (e) {
+      if (runGone(e)) {
+        kept.nextClaim(this.state);
+        return true;
+      }
+      throw agentApi(e);
+    }
+    const q = reply.entry as Obj | null | undefined;
+    if (q === null || q === undefined) {
+      kept.nextClaim(this.state);
+      if (typeof reply.why === "string") this.say(`The Queue took nothing. ${reply.why}`);
+      return false;
+    }
+    checkBinding(this.cfg, q);
+    const begun = performance.now();
+    if (await this.#renew(q)) return false;
+    const leaseMs = at(q, "lease_ms");
+    if (typeof leaseMs !== "number") throw config("Queue lease is missing.");
+    const watch = new Watch(begun, leaseMs);
+    let cancel: (why: string) => void = () => {};
+    const cut = new Promise<string>((r) => {
+      cancel = r;
+    });
+    const landing: Obj = { ...q };
+    if (q.phase === "checking") {
+      const prepared = prepare(this.state, this.cfg, this.addr, q, cut).then((v) => ({ done: v }));
+      let body: Obj | undefined;
+      while (body === undefined) {
+        const r = await Promise.race([
+          prepared,
+          this.stop.stopped().then(() => "stop" as const),
+          Bun.sleep(Math.max(watch.deadline - performance.now(), 0)).then(() => "late" as const),
+          this.env.sleep(watch.every).then(() => "tick" as const),
+        ]);
+        if (r === "stop") {
+          cancel("the Queue was stopped");
+          return false;
+        }
+        if (r === "late") {
+          cancel("The check lease could not be confirmed.");
+          throw noWord("The check lease could not be confirmed.");
+        }
+        if (r === "tick") {
+          const asked = performance.now();
+          const renewed = await Promise.race([
+            this.step(q, { action: "renew" }).then(() => "ok" as const),
+            this.stop.stopped().then(() => "stop" as const),
+            Bun.sleep(Math.max(watch.deadline - performance.now(), 0)).then(() => "late" as const),
+          ]);
+          if (renewed === "stop") {
+            cancel("the Queue was stopped");
+            return false;
+          }
+          if (renewed === "late") {
+            cancel("The check lease could not be confirmed.");
+            throw noWord("The check lease could not be confirmed.");
+          }
+          watch.confirmed(asked);
+          continue;
+        }
+        body = r.done;
+      }
+      const answer = await this.step(q, body);
+      if (typeof body.checked_by === "string")
+        this.say(`${name(q)}: checked by Run ${body.checked_by}; its checks are not run again`);
+      if (answer.phase !== "landing") {
+        this.say(`${name(q)}: ${typeof answer.state === "string" ? answer.state : "?"}`);
+        kept.nextClaim(this.state);
+        return true;
+      }
+      landing.old = body.old;
+      landing.head = body.head;
+      landing.staging_ref = staging(q, typeof body.head === "string" ? body.head : "");
+    }
+    const asked = performance.now();
+    if (await this.#renew(q)) return false;
+    watch.confirmed(asked);
+    const publish = reconcile(
+      this.state,
+      this.cfg,
+      landing,
+      this.env.var("HMU_QUEUE_ENDS_AFTER_PUSH") !== undefined,
+    ).then(
+      (v) => ({ ok: true as const, v }),
+      (e: Failure) => ({ ok: false as const, e }),
+    );
+    const result = await Promise.race([
+      publish,
+      this.stop.stopped().then(() => "stop" as const),
+      Bun.sleep(Math.max(watch.deadline - performance.now(), 0)).then(() => "late" as const),
+    ]);
+    if (result === "stop") return false;
+    let evidence: Obj;
+    if (result !== "late" && result.ok) evidence = result.v;
+    else {
+      if (result !== "late" && result.e.errorCode === "client.test") throw result.e;
+      const why = line(
+        result === "late" ? "The landing lease expired before Git answered." : result.e.message,
+        600,
+      );
+      await this.step(q, { action: "unknown", why });
+      throw noWord(`Landing, result unknown. ${why}`);
+    }
+    if (evidence.action === "observed" && evidence.contains_head === true) {
+      this.keepObservation(landing, evidence);
+      return this.finishObservation();
+    }
+    const final = await this.step(q, evidence);
+    if (evidence.action === "refused") {
+      const n = typeof final.refusals === "number" ? final.refusals : 0;
+      const why = line(
+        typeof final.problem === "string" ? final.problem : "The remote refused the update.",
+        600,
+      );
+      if (n < 3) throw noWord(`The remote refused the update (${n} of 3). ${why}`);
+      this.say(`Landing waits for a person. ${why}`);
+    }
+    this.say(`${name(q)}: ${typeof final.state === "string" ? final.state : "?"}`);
+    kept.nextClaim(this.state);
+    return true;
+  }
+}
+
+/** Serve `addr` as the Queue; with `once`, one pass. */
+export async function serveQueue(
+  env: Env,
+  addr: string | undefined,
+  once: boolean,
+  given?: Stop,
+): Promise<void> {
+  if (addr === undefined) throw config("Pass --as project/agent for the Queue device.");
+  if (process.platform !== "darwin" && env.var("HMU_WORKER_ANY_OS") === undefined)
+    throw config("This Queue worker is supported on macOS.");
+  const stop = given ?? new Stop();
+  using _ = given === undefined ? stop : undefined;
+  const own = await openHost(env, addr, once, stop);
+  if (own === undefined) return;
+  const k = own.key;
+  let policy: ReturnType<typeof readQueuePolicy>;
+  try {
+    policy = readQueuePolicy(
+      policyPath(queuePolicyPath(env.configDir, k.project, k.agent)),
+      k.agent_id,
+    );
+  } catch (e) {
+    throw config((e as Error).message);
+  }
+  const state = current()?.state ?? join(env.configDir, "queue-state", k.project, k.agent);
+  let lock: ReturnType<typeof kept.lockState>;
+  try {
+    lock = kept.lockState(state);
+  } catch (e) {
+    throw config((e as Error).message);
+  }
+  using _lock = lock;
+  const w = new QueueWorker(
+    env,
+    own,
+    addr,
+    state,
+    policy.repo,
+    forChecks(policy),
+    `/v1/projects/${segment(k.project_id)}/queue`,
+    stop,
+  );
+  await w.run(once);
+}

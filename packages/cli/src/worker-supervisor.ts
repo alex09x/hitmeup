@@ -18,6 +18,7 @@ import type { Env } from "./env.ts";
 import type { Failure } from "./failure.ts";
 import { serveHost } from "./host.ts";
 import type { Stop } from "./host-stop.ts";
+import { serveQueue } from "./queue.ts";
 import type { Chosen, Router } from "./route.ts";
 import { catalogBlocked, chooseRun } from "./route-catalog.ts";
 import { after } from "./route-limits.ts";
@@ -195,9 +196,7 @@ export async function drive(
       case "chat":
         return serveHost(lenv, addr, true, stop);
       case "queue":
-        throw local(
-          "the Queue of this hmu comes with the queue port; run the Rust hmu queue for now",
-        );
+        return serveQueue(lenv, addr, true, stop);
       case "shape":
         return serveRunner(lenv, addr, true, true, delegated, stop);
       default:

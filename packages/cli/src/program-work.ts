@@ -17,6 +17,7 @@ import type { Env } from "./env.ts";
 import { fail } from "./failure.ts";
 import type { Context } from "./program.ts";
 import type { Scoped } from "./program-messages.ts";
+import { serveQueue } from "./queue.ts";
 import { serveRunner } from "./runner.ts";
 import * as setup from "./setup-cmd.ts";
 import * as w from "./work-cmd.ts";
@@ -26,12 +27,6 @@ const int = (v: string) => {
   return Number(v);
 };
 const many = (v: string, all: string[] = []) => [...all, v];
-const notYet = () => {
-  throw fail(
-    "client.usage",
-    "the Queue of this hmu comes with the worker; use the Rust hmu for now",
-  );
-};
 
 /** Add the board's commands to `root`. */
 export function workCommands(root: Command, env: Env, run: Scoped, context: () => Context): void {
@@ -293,7 +288,9 @@ export function workCommands(root: Command, env: Env, run: Scoped, context: () =
   const queue = root
     .command("queue")
     .description("land checked candidates using a dedicated Queue device");
-  queue.action(notYet);
+  queue
+    .option("--once", "one pass, then stop")
+    .action((o: { once?: boolean }) => serveQueue(env, context().as, o.once === true));
   queue
     .command("enroll <agent>")
     .description("enroll an agent device for one repository's base branch")

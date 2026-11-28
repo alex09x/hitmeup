@@ -1,0 +1,247 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The Queue's git work on one entry (crates/hmu/src/queue_git_job.rs):
+// prepare a landing (the candidate on the base as it is now, its checks run
+// again unless the very commit the Runner checked fast-forwards, staged on a
+// recovery ref), then land it with the base moved only from the expected
+// old commit, read back from the remote.
+
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { delegation, review } from "@hitmeup/proto";
+import { type Failure, fail } from "./failure.ts";
+import { at } from "./json.ts";
+import { line } from "./msgfmt.ts";
+import { notAllowed } from "./runner-build.ts";
+import type { RunnerConfig } from "./runner-config.ts";
+import { refreshConflictDiffs } from "./runner-conflict.ts";
+import { type Git, mirror } from "./runner-git.ts";
+import {
+  checkCandidate,
+  forCandidate,
+  reviewedMessage,
+  singleCandidate,
+  ticketMessage,
+  transport,
+  verifyAuthors,
+} from "./runner-git-author.ts";
+import { commonHistory, delta, queueMerge, updateBase } from "./runner-git-merge.ts";
+import { indexPath, Job, runDir } from "./runner-job.ts";
+
+export const config = (why: string) => fail("client.config", why);
+export const noWord = (why: string) => fail("client.transport", line(why, 800));
+
+const field = (v: unknown, name: string): string => {
+  const x = at(v, name);
+  if (typeof x !== "string" || x === "") throw config(`The Queue hand-off is missing ${name}.`);
+  return x;
+};
+
+const git_ = async <T>(p: Promise<T>): Promise<T> => {
+  try {
+    return await p;
+  } catch (e) {
+    if ((e as Failure).errorCode !== undefined) throw e;
+    throw noWord((e as Error).message);
+  }
+};
+
+/** The recovery ref of a landing of `head`. */
+export const staging = (q: unknown, head: string) =>
+  `refs/heads/hmu/queue/${field(q, "ticket_id").toLowerCase()}/${head}`;
+
+async function stage(git: Git, m: string, url: string, head: string, ref: string): Promise<void> {
+  const at0 = await git_(git.remote(m, url, ref));
+  if (at0 !== undefined) {
+    if (at0 === head) return;
+    throw config("The Queue recovery ref already names a different commit.");
+  }
+  const e = await git.push(m, url, head, ref);
+  if (e !== undefined && (await git_(git.remote(m, url, ref))) !== head) throw noWord(e.why);
+}
+
+type Obj = Record<string, unknown>;
+
+/** Prepare the landing of entry `q`: red, an intent with its checks, or a recheck of a changed diff. */
+export async function prepare(
+  state: string,
+  cfg: RunnerConfig,
+  addr: string,
+  q: Obj,
+  cancel: Promise<string>,
+): Promise<Obj> {
+  const id = at(q, "id");
+  if (!Number.isInteger(id)) throw config("Queue entry id is missing.");
+  if (at(at(q, "source"), "delegated") === true) throw config(delegation.CONSENT_REQUIRED);
+  const h = {
+    run: { id: `queue-${id}`, mode: "plain" },
+    repo: at(q, "repo"),
+    profile: at(q, "profile"),
+  };
+  const why = notAllowed(cfg, h);
+  if (why !== undefined) throw config(why);
+  const repo = at(q, "repo");
+  const [url, branch, name] = [field(repo, "url"), field(repo, "base"), field(repo, "name")];
+  const m = mirror(state, name);
+  const w = runDir(state, name, h.run.id);
+  rmSync(w, { recursive: true, force: true });
+  mkdirSync(w, { recursive: true });
+  let git: Git;
+  try {
+    git = forCandidate(cfg.git_env, at(q, "author"));
+  } catch (e) {
+    throw config((e as Error).message);
+  }
+  const old = await git_(git.base(m, url, branch));
+  const source = at(q, "source");
+  const [base, head, ref] = [field(source, "base"), field(source, "head"), field(source, "ref")];
+  await git_(git.fetchCommit(m, url, ref, head));
+  try {
+    await checkCandidate(git, m, base, head);
+  } catch (e) {
+    return { action: "red", manual: true, why: (e as Error).message };
+  }
+  let next: string;
+  if (old === base && (await git_(git.contains(m, old, head)))) next = head;
+  else {
+    const ticket = field(q, "name");
+    const message =
+      (await git_(reviewedMessage(git, m, head, ticket))) ??
+      ticketMessage(field(q, "title"), ticket);
+    if (!(await git_(commonHistory(git, m, old, head)))) {
+      return {
+        action: "red",
+        manual: true,
+        why: "The new base has an unrelated history. A person decides how to proceed.",
+      };
+    }
+    const merged = await git_(queueMerge(git, m, old, head, join(w, "merge"), message));
+    if (merged === undefined)
+      return { action: "red", why: "The candidate conflicts with the current base." };
+    try {
+      next = await singleCandidate(git, m, old, merged, message);
+    } catch (e) {
+      throw config((e as Error).message);
+    }
+  }
+  const from = await git_(delta(git, m, base, head, join(w, "reviewed.diff")));
+  const to = await git_(delta(git, m, old, next, join(w, "candidate.diff")));
+  const sameDiff = from.equals(to);
+  let conflicts: review.ConflictEvidence = [];
+  if (!sameDiff) {
+    const ev = review.ConflictEvidence.safeParse(at(source, "conflicts") ?? null);
+    if (!ev.success) throw config("Invalid conflict evidence.");
+    conflicts = await refreshConflictDiffs(git, m, next, ev.data);
+  }
+  const verified = async () => {
+    try {
+      await verifyAuthors(git, m, old, next);
+      return undefined;
+    } catch (e) {
+      return { action: "red", why: (e as Error).message };
+    }
+  };
+  // A fast-forward of the very commit the Runner checked, on the same base and profile revision: its checks stand.
+  const own = at(source, "checked");
+  const run = at(own, "run");
+  if (
+    sameDiff &&
+    next === head &&
+    at(own, "head") === next &&
+    at(own, "base") === old &&
+    at(own, "profile_rev") === at(at(q, "profile"), "rev") &&
+    typeof run === "string"
+  ) {
+    const red = await verified();
+    if (red !== undefined) return red;
+    await stage(git, m, url, next, staging(q, next));
+    rmSync(w, { recursive: true, force: true });
+    return {
+      action: "intent",
+      old,
+      head: next,
+      checks: at(own, "checks") ?? null,
+      checked_by: run,
+    };
+  }
+  const job = new Job({ cfg, state, addr, handoff: h, argv: cfg.command, managed: false, cancel });
+  let checks: Obj[];
+  try {
+    checks = await job.checks(git, m, old, next);
+  } catch (e) {
+    throw noWord((e as Error).message);
+  } finally {
+    rmSync(indexPath(state, h.run.id, "check"), { force: true });
+  }
+  const failed = checks.find((v) => v.exit !== 0 || v.skipped === true);
+  if (failed !== undefined && (sameDiff || !review.requiresPerson(conflicts))) {
+    const text = typeof failed.tail === "string" ? failed.tail : "The command did not pass.";
+    return {
+      action: "red",
+      why: `A candidate check did not pass. ${[...text].slice(0, 600).join("")}`,
+    };
+  }
+  const red = await verified();
+  if (red !== undefined) return red;
+  await stage(git, m, url, next, staging(q, next));
+  rmSync(w, { recursive: true, force: true });
+  if (sameDiff) return { action: "intent", old, head: next, checks };
+  return { action: "recheck", old, head: next, checks, conflicts };
+}
+
+/** Land entry `q` (its `old`, `head` and `staging_ref` known): the evidence the server records. */
+export async function reconcile(
+  state: string,
+  cfg: RunnerConfig,
+  q: Obj,
+  endAfterPush: boolean,
+): Promise<Obj> {
+  const repo = at(q, "repo");
+  const [url, branch] = [field(repo, "url"), field(repo, "base")];
+  const m = mirror(state, field(repo, "name"));
+  const git = transport(cfg.git_env);
+  const [old, head, ref] = [field(q, "old"), field(q, "head"), field(q, "staging_ref")];
+  let base = await git_(git.base(m, url, branch));
+  if (base === head) return { action: "observed", base, contains_head: true };
+  if (base === old && at(q, "read_only") === true) {
+    const hold = at(q, "hold_reason");
+    throw config(typeof hold === "string" ? hold : delegation.CONSENT_REQUIRED);
+  }
+  if (base === old) {
+    await git_(git.fetchCommit(m, url, ref, head));
+    const pushed = await updateBase(git, m, url, branch, old, head);
+    if (endAfterPush) throw fail("client.test", "ended after the base update");
+    try {
+      base = await git.base(m, url, branch);
+    } catch (e) {
+      throw noWord(
+        pushed === undefined
+          ? (e as Error).message
+          : `${pushed.why} Read-back: ${(e as Error).message}`,
+      );
+    }
+    if (base === old) {
+      if (pushed?.refused) return { action: "refused", base, why: pushed.why };
+      if (pushed !== undefined) throw noWord(pushed.why);
+      throw noWord("The remote still holds the expected old SHA.");
+    }
+  }
+  let contains = base === head;
+  if (!contains) {
+    try {
+      contains = await git.contains(m, head, base);
+    } catch {
+      await git_(git.fetchCommit(m, url, ref, head));
+      contains = await git_(git.contains(m, head, base));
+    }
+  }
+  return { action: "observed", base, contains_head: contains };
+}
