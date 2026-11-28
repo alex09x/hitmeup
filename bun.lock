@@ -42,10 +42,15 @@
     "packages/server": {
       "name": "@hitmeup/server",
       "version": "0.1.0",
+      "bin": {
+        "hmud": "src/main.ts",
+      },
       "dependencies": {
         "@hitmeup/proto": "workspace:*",
         "@hitmeup/store": "workspace:*",
+        "commander": "14.0.1",
         "hono": "4.9.8",
+        "zod": "4.1.12",
       },
     },
     "packages/store": {

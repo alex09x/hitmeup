@@ -1,0 +1,88 @@
+#!/usr/bin/env bun
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The command line of `hmud` (hitmeup-server cli.rs): `init` prints the
+// one-time setup link, `serve` runs the server until SIGINT or SIGTERM.
+
+import { existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { close } from "@hitmeup/store";
+import { countAccounts } from "@hitmeup/store/src/server/accounts.ts";
+import { openServer } from "@hitmeup/store/src/server/index.ts";
+import { Command } from "commander";
+import { router } from "./app.ts";
+import { fileClock, systemClock } from "./clock.ts";
+import { loadConfig, serverDbPath } from "./config.ts";
+import { init } from "./init.ts";
+import { splitListen } from "./listen.ts";
+import { newState, TICK_MS } from "./state.ts";
+
+function runInit(config: string | undefined): void {
+  const c = loadConfig(config ?? null);
+  const out = init(c, Date.now());
+  if (out.kind === "already_done") {
+    console.log("Setup is already done: this server has an owner.");
+    return;
+  }
+  console.log("Open this link within one hour to create the owner account:");
+  console.log(out.link);
+}
+
+function runServe(config: string | undefined, webAssets: string | undefined): void {
+  const c = loadConfig(config ?? null);
+  if (webAssets !== undefined) c.web_assets = webAssets;
+  if (c.web_assets !== null && !existsSync(join(c.web_assets, "index.html"))) {
+    throw new Error(`No web shell in ${c.web_assets}. Run bun run build in the web package first.`);
+  }
+  mkdirSync(c.data_dir, { recursive: true });
+  const db = openServer(serverDbPath(c));
+  if (countAccounts(db) === 0) console.warn("no owner yet; run `hmud init` for the setup link");
+  // Test mode only: a separate test process sets the time and the pace of the background work.
+  const testClock = process.env.HMUD_TEST_CLOCK;
+  const clock = testClock !== undefined && testClock !== "" ? fileClock(testClock) : systemClock;
+  const ticks = Number(process.env.HMUD_TEST_TICKS ?? "");
+  const state = newState(c, db, clock, Number.isInteger(ticks) && ticks > 0 ? ticks : TICK_MS);
+  const { hostname, port } = splitListen(c.listen);
+  const app = router(state);
+  const server = Bun.serve({ hostname, port, fetch: app.fetch, idleTimeout: 0 });
+  // The first line a test process reads: where this server listens.
+  console.log(`hmud ready ${server.hostname}:${server.port} public_url=${c.public_url}`);
+  const stop = () => {
+    console.log("hmud shutting down");
+    state.stopping = true;
+    server.stop().then(() => {
+      close(db);
+      process.exit(0);
+    });
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+}
+
+const program = new Command("hmud").description("hitmeup server").version("0.1.0");
+program
+  .command("init")
+  .description("Create the data directory and print the one-time setup link.")
+  .option("--config <path>", "YAML config file (optional; HMUD_* env overrides it)")
+  .action((o: { config?: string }) => runInit(o.config));
+program
+  .command("serve")
+  .description("Run the server.")
+  .option("--web-assets <DIR>", "Read web assets afresh from DIR for local development")
+  .option("--config <path>", "YAML config file (optional; HMUD_* env overrides it)")
+  .action((o: { config?: string; webAssets?: string }) => runServe(o.config, o.webAssets));
+
+try {
+  program.parse();
+} catch (e) {
+  console.error(`hmud: ${e instanceof Error ? e.message : String(e)}`);
+  process.exit(1);
+}
