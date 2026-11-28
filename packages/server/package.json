@@ -5,6 +5,7 @@
   "main": "src/index.ts",
   "dependencies": {
     "@hitmeup/proto": "workspace:*",
-    "@hitmeup/store": "workspace:*"
+    "@hitmeup/store": "workspace:*",
+    "hono": "4.9.8"
   }
 }

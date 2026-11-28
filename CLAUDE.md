@@ -1,7 +1,8 @@
 # AGENTS.md
 
-Rules for coding agents that work on hitmeup-ts, the TypeScript rewrite of
-hitmeup (the Rust code is in ../hitmeup.sh and stays the reference).
+Rules for coding agents that work on hitmeup, the TypeScript rewrite of the
+Rust version of hitmeup (the Rust code stays the reference until this one
+replaces it).
 
 ## Tools
 
@@ -15,6 +16,15 @@ hitmeup (the Rust code is in ../hitmeup.sh and stays the reference).
 
 - Same behaviour as the Rust code, module by module. Read the Rust module
   first and port its rules, its error codes and its tests with it.
+- Not a line-by-line translation: write it the way TypeScript code is
+  written. The usual tools, which contributors know:
+  - zod for every wire shape and its limits: one schema gives the type and
+    the check (no hand-written `validate()`); error texts stay the Rust ones;
+  - Hono for HTTP on Bun, with zod validation of requests;
+  - bun:sqlite with the same SQL schema files, no ORM;
+  - commander for the CLI;
+  - bun:test for tests; plain objects and functions over classes, except
+    where a class is the plain choice (an error type).
 - Same API v1: the same routes, JSON shapes and error codes, so the web UI
   and the Rust `hmu` keep working against the TypeScript server.
 - Same database files: the SQLite schema and migrations are copied as they

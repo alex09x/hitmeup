@@ -4,7 +4,8 @@
   "type": "module",
   "main": "src/index.ts",
   "dependencies": {
+    "@hitmeup/client": "workspace:*",
     "@hitmeup/proto": "workspace:*",
-    "@hitmeup/client": "workspace:*"
+    "commander": "14.0.1"
   }
 }
