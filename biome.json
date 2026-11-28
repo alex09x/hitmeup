@@ -4,13 +4,25 @@
     "includes": [
       "packages/**",
       "*.json",
-      "!packages/server/assets/**",
-      "!packages/web/assets/**",
-      "!packages/web/tests/**",
-      "!packages/web/dist/**",
+      "!packages/server/assets",
+      "!packages/web/assets",
+      "!packages/web/tests",
+      "!packages/web/dist",
       "!packages/web/build.ts"
     ]
   },
-  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
-  "linter": { "enabled": true, "rules": { "recommended": true } }
+  "formatter": {
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "recommended": true,
+      "style": {
+        "noNestedTernary": "error"
+      }
+    }
+  }
 }
