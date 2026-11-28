@@ -250,8 +250,13 @@ export async function waitForWake(
       const text = `hitmeup: ${notice(k.agent, shown)}`;
       let sent: Sent;
       if (thread === undefined) {
-        env.err(`${text}\n`);
-        sent = { kind: "yes" };
+        // A broken output never uses up the wakes: not sent.
+        try {
+          env.err(`${text}\n`);
+          sent = { kind: "yes" };
+        } catch (e) {
+          sent = { kind: "no", why: e instanceof Error ? e.message : String(e) };
+        }
       } else sent = await codexQueue(env, thread, text);
       await led(
         ledger.update((s) => {

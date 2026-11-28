@@ -145,9 +145,22 @@ async function step(
     );
     const d = digest(k.agent, shown);
     if (d === undefined) return;
-    // Offered only once it reached the harness, and only this attempt.
-    env.out(`${context(eventName(hook, "UserPromptSubmit"), d)}\n`);
-    await led(ledger.update((st) => st.confirm(attempt)));
+    // Offered only once it reached the harness, and only this attempt (a
+    // clear or takeover meanwhile records nothing); a failed write gives the
+    // claim back, so the next prompt offers it again.
+    let wrote: Error | null = null;
+    try {
+      env.out(`${context(eventName(hook, "UserPromptSubmit"), d)}\n`);
+    } catch (e) {
+      wrote = e instanceof Error ? e : new Error(String(e));
+    }
+    await led(
+      ledger.update((st) => {
+        if (wrote === null) st.confirm(attempt);
+        else st.abort(attempt);
+      }),
+    );
+    if (wrote !== null) throw fail("client.io", wrote.message);
     return;
   }
   if (!(await led(runtime.mayWait(ledger, me)))) {
