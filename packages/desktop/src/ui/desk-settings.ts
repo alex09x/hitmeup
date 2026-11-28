@@ -104,8 +104,12 @@ export function showSettings(d: Desk, project: string, section: Section): void {
     kept.section = section;
     kept.confirm = undefined;
     kept.done = undefined;
-    // No save on its way: read the server's values now (none races a save).
-    if (!kept.saving && !kept.reading) readSettings(d);
+    // No save on its way: read the server's values now (none races a save). Until that read
+    // comes, the values kept are not the server's now: Save waits for it, edits are kept through it.
+    if (!kept.saving && !kept.reading) {
+      kept.unverified = true;
+      readSettings(d);
+    }
   } else {
     b.settings = new SettingsState(d.doc, project, section);
     readSettings(d);
