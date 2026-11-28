@@ -23,6 +23,7 @@ import { openJump } from "./desk-jump.ts";
 import { open } from "./desk-newdm.ts";
 import { outboxAction, outboxLine, showOutbox, unsent, unsettled } from "./desk-outbox.ts";
 import { forYouView, outboxRow } from "./desk-rows.ts";
+import { keepScrolls, takeScrolls } from "./desk-scroll.ts";
 import { composer, sendOpen } from "./desk-send.ts";
 import { h, named } from "./dom.ts";
 import { jumpOverlay } from "./jump-view.ts";
@@ -293,23 +294,33 @@ export function render(d: Desk): void {
   const was = active !== null && d.el.contains(active) ? active.dataset.test : undefined;
   // In the agent panel: when the window narrows with it closed, its controls are not drawn.
   const inPanel = (active?.closest?.(".agent-panel") ?? null) !== null;
+  // A scroll the browser has not said yet is not lost to the draw.
+  takeScrolls(d);
+  // A focus asked for a control already shown (given back, as after a failed request) is a return:
+  // it does not scroll a list away from where it is put back. One drawn by this draw is a move.
+  const asked = d.focusNext;
+  const returning = asked?.isConnected === true;
   const pane = main(d);
   // The agent panel opened over the transcript (a narrow window): what it covers takes no
   // focus and no click until it is closed.
   pane.inert = d.boards.panelCovers();
   d.el.replaceChildren(rail(d), sidebar(d), pane, d.boards.panel() ?? "", jumpOverlay(d) ?? "");
+  // Every list that scrolls was drawn anew: put back where it was (desk-scroll.ts).
+  keepScrolls(d);
   const next = d.focusNext;
   d.focusNext = undefined;
-  if (next?.isConnected) next.focus();
-  // Asked for a control drawn anew since (Jump closed, back to a board's button): its replacement.
+  if (next?.isConnected) next.focus({ preventScroll: returning && next === asked });
+  // Asked for a control drawn anew since (Jump closed, back to a board's button): its replacement,
+  // given the focus back without scrolling a list away from where it was put back.
   else if (next?.dataset.test !== undefined && named(d.el, next.dataset.test) !== null)
-    named(d.el, next.dataset.test)?.focus();
+    named(d.el, next.dataset.test)?.focus({ preventScroll: true });
+  // The focus put back where it was never scrolls a list away from where it was put back.
   else if (active?.isConnected && active !== doc.body) {
-    active.focus();
+    active.focus({ preventScroll: true });
     const [from, to] = sel ?? [null, null];
     if (typeof from === "number")
       active.setSelectionRange?.(from, typeof to === "number" ? to : from);
-  } else if (was !== undefined) named(d.el, was)?.focus();
+  } else if (was !== undefined) named(d.el, was)?.focus({ preventScroll: true });
   // What had the focus is now under the open panel (inert): the panel's toggle takes it.
   const now = doc.activeElement;
   if (pane.inert && (now === null || now === doc.body || pane.contains(now)))
