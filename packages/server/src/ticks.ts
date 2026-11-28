@@ -19,6 +19,7 @@ import { collect } from "./routes/blobs.ts";
 import { closeDue } from "./routes/collections.ts";
 import { run as retention } from "./routes/retention.ts";
 import { type AppState, now as stNow } from "./state.ts";
+import { startRunSweep } from "./work/sweep.ts";
 
 /** The sweep's period. */
 export const SWEEP_MS = 60_000;
@@ -56,5 +57,10 @@ export function startTicks(st: AppState): () => void {
   const sweep = setInterval(() => {
     if (!st.stopping) sweepOnce(st);
   }, SWEEP_MS);
-  return () => clearInterval(sweep);
+  // The board sweeps its own claims more often.
+  const stopRuns = startRunSweep(st);
+  return () => {
+    clearInterval(sweep);
+    stopRuns();
+  };
 }

@@ -15,7 +15,11 @@
 import type { Context } from "hono";
 import * as board from "../routes/work-board.ts";
 import * as comments from "../routes/work-comments.ts";
+import * as fixRounds from "../routes/work-fix-rounds.ts";
 import * as requests from "../routes/work-requests.ts";
+import * as runEnd from "../routes/work-run-end.ts";
+import * as runs from "../routes/work-runs.ts";
+import * as setup from "../routes/work-setup.ts";
 import * as tickets from "../routes/work-tickets.ts";
 import type { AppState } from "../state.ts";
 
@@ -34,6 +38,24 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("GET", `${r}/:r/tickets/:n`, tickets.get);
   on("PATCH", `${r}/:r/tickets/:n`, tickets.edit);
   on("POST", `${r}/:r/tickets/:n/move`, tickets.moveTo);
+  const p = "/projects/:p";
+  on("GET", `${p}/repos`, setup.repos);
+  on("PUT", `${p}/repos/:name`, setup.setRepo);
+  on("PUT", `${p}/repos/:name/author`, setup.setAuthor);
+  on("GET", `${p}/fix-rounds`, fixRounds.get);
+  on("PUT", `${p}/fix-rounds`, fixRounds.set);
+  on("GET", `${p}/profiles`, setup.profiles);
+  on("PUT", `${p}/profiles/:name`, setup.setProfile);
+  on("GET", `${p}/profiles/:name`, setup.profile);
+  on("GET", `${p}/runners`, setup.runners);
+  on("PUT", `${p}/runners/:agent/:device`, setup.allowRunner);
+  on("DELETE", `${p}/runners/:agent/:device`, setup.revokeRunner);
+  on("POST", `${p}/runs/claim`, runs.claim);
+  on("GET", `${p}/runs/:id`, runs.get);
+  on("POST", `${p}/runs/:id/renew`, runs.renew);
+  on("POST", `${p}/runs/:id/activity`, runEnd.runActivity);
+  on("POST", `${p}/runs/:id/end`, runEnd.end);
+  on("POST", `${p}/shape-runs/:id/activity`, runEnd.shapeActivity);
   on("GET", "/projects/:p/board", board.board);
   on("GET", "/projects/:p/waiting", board.waiting);
   on("POST", `${r}/:r/comment-retire`, comments.retire);

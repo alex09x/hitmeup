@@ -1,0 +1,129 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The hand-off a Runner works from, and a Run read by its id
+// (hitmeup-server work/runs.rs).
+
+import { review } from "@hitmeup/proto";
+import type { Request, Ticket } from "@hitmeup/store/src/project/work.ts";
+import { workRequest, workTicketById } from "@hitmeup/store/src/project/work.ts";
+import { workCommentHandoff } from "@hitmeup/store/src/project/work-comments.ts";
+import { workGitAuthor } from "@hitmeup/store/src/project/work-git-authors.ts";
+import { workReviewFeedback } from "@hitmeup/store/src/project/work-review.ts";
+import { workPreviousResult } from "@hitmeup/store/src/project/work-run-assignment.ts";
+import { workRunRoute } from "@hitmeup/store/src/project/work-run-route.ts";
+import { type Run, workRun } from "@hitmeup/store/src/project/work-runs.ts";
+import { workProfile } from "@hitmeup/store/src/project/work-setup.ts";
+import { workSource } from "@hitmeup/store/src/project/work-sources.ts";
+import type { InProject } from "../projects.ts";
+import { profileView } from "../routes/work-setup.ts";
+import { rfc3339 } from "../secret.ts";
+import { runData } from "./delegation.ts";
+import { conflicted, evidence, LEASE_MS, resultRef } from "./runs-core.ts";
+import { reviewChecks, runWithProvider } from "./runs-view.ts";
+import { ticketView } from "./view.ts";
+
+type Json = Record<string, unknown>;
+
+/** A Run as the API shows it. */
+export function run(ip: InProject, r: Run): Json {
+  return runWithProvider(ip, r, workSource(ip.db, r.id)?.provider ?? null);
+}
+
+/** The earlier result a fix starts from. */
+export function previous(ip: InProject, t: Ticket, r: Run): Run | null {
+  if (r.purpose !== "fix") return null;
+  if (t.fix_source_id !== null) {
+    const b = workRun(ip.db, t.fix_source_id);
+    if (b !== null && b.repo_url === r.repo_url && b.repo === r.repo && b.base === r.base) return b;
+  }
+  return workPreviousResult(ip.db, r);
+}
+
+const requestBrief = (r: Request) => ({ code: r.code, title: r.title, text: r.text, spec: r.spec });
+
+/** What the Runner of `r` works from: the Ticket and its Request as they are, the repository and the profile. */
+export function handoff(ip: InProject, r: Run, now: number): Json {
+  const gone = () => new Error("a claimed run without its ticket, request or profile");
+  const t = workTicketById(ip.db, r.ticket_id);
+  const req = t === null ? null : workRequest(ip.db, t.request_id);
+  const profile = workProfile(ip.db, r.profile, r.profile_rev);
+  if (t === null || req === null || profile === null) throw gone();
+  // A fix starts from the newest result of this Ticket, when one was kept.
+  const build = t.candidate_id === null ? null : workRun(ip.db, t.candidate_id);
+  const prev = previous(ip, t, r);
+  const ticket = ticketView(ip.db, t, 0);
+  let candidate: Json | null = null;
+  if (r.purpose === "review") {
+    const b = build !== null && build.id === r.candidate_id ? build : null;
+    if (b === null) throw gone();
+    const diffs = evidence(b);
+    if (conflicted(diffs)) {
+      (ticket.criteria as unknown[]).push({
+        id: review.PRESERVE_BASE_ID,
+        text: review.PRESERVE_BASE_TEXT,
+        conflicts: diffs,
+      });
+    }
+    // The family of the agent the build ran on, as its route says; the runner's registered family otherwise.
+    let family = b.family;
+    const route = workRunRoute(ip.db, b.id);
+    if (route !== null) {
+      try {
+        const f = (JSON.parse(route) as { family?: unknown }).family;
+        if (typeof f === "string") family = f;
+      } catch {
+        // keep the registered family
+      }
+    }
+    candidate = {
+      id: b.id,
+      ref: b.ref_name,
+      base_sha: b.base_sha,
+      head_sha: b.head_sha,
+      family,
+      checks: reviewChecks(b),
+    };
+  }
+  let feedback: unknown = null;
+  if (r.purpose === "fix") {
+    const f = workReviewFeedback(ip.db, t.id, t.fix_source_id);
+    try {
+      feedback = f === null ? null : JSON.parse(f);
+    } catch {
+      feedback = null;
+    }
+  }
+  return {
+    author: workGitAuthor(ip.db, r.id),
+    run: {
+      id: r.id,
+      fence: r.fence,
+      purpose: r.purpose,
+      family: r.family,
+      lease_until: rfc3339(r.lease_until),
+      lease_ms: LEASE_MS,
+      lease_remaining_ms: Math.max(r.lease_until - now, 0),
+      ref: r.ref_name ?? resultRef(t, r.id),
+    },
+    previous:
+      prev === null
+        ? null
+        : { ref: prev.ref_name, head_sha: prev.head_sha, run: prev.id, conflicts: evidence(prev) },
+    candidate,
+    feedback,
+    comments: workCommentHandoff(ip.db, r.id),
+    delegation: runData(ip.db, req, t),
+    ticket,
+    request: requestBrief(req),
+    repo: { name: r.repo, url: r.repo_url, base: r.base },
+    profile: profileView(profile),
+  };
+}
