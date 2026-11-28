@@ -85,15 +85,22 @@ export function row(r: CheckRow): AgentCheck {
   if (!STATES.includes(r.state)) {
     throw new StoreError({ kind: "sqlite", message: "unknown check state" });
   }
-  let result: CheckResult | null = null;
-  if (r.result !== null) {
-    const parsed = CheckResultShape.safeParse(JSON.parse(r.result));
-    if (!parsed.success) {
-      throw new StoreError({ kind: "sqlite", message: `check result: ${parsed.error.message}` });
-    }
-    result = parsed.data;
+  return { ...r, state: r.state as CheckState, result: r.result === null ? null : parse(r.result) };
+}
+
+/** A stored result; a bad one is a conversion error, as in Rust. */
+function parse(text: string): CheckResult {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch (e) {
+    throw new StoreError({ kind: "sqlite", message: `check result: ${String(e)}` });
   }
-  return { ...r, state: r.state as CheckState, result };
+  const parsed = CheckResultShape.safeParse(json);
+  if (!parsed.success) {
+    throw new StoreError({ kind: "sqlite", message: `check result: ${parsed.error.message}` });
+  }
+  return parsed.data;
 }
 
 export function get(c: Database, id: string): AgentCheck | null {
