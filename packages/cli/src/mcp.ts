@@ -88,7 +88,7 @@ function validInit(p: Json): boolean {
 }
 
 /** What the server does with the ids a tool showed the agent (the hook ledger, once it is there). */
-export type Shown = (agentId: string, ids: string[]) => void;
+export type Shown = (agentId: string, ids: string[]) => void | Promise<void>;
 
 /**
  * One tool call: the session renewed first when it is near expiry (the same
@@ -222,7 +222,7 @@ export async function serveMcp(
     } else reply = error(id, -32601, `method not found: ${method}`);
     write(reply);
     // Read only once the answer went out: no digest or wake repeats it.
-    if (seen.length > 0) shown?.(own.key.agent_id, seen);
+    if (seen.length > 0) await shown?.(own.key.agent_id, seen);
   }
 }
 

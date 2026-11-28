@@ -15,6 +15,9 @@ import { type Command, InvalidArgumentError } from "commander";
 import { load, parseAddress } from "./agentkey.ts";
 import type { Env } from "./env.ts";
 import { fail } from "./failure.ts";
+import { type HookEvent, runHook } from "./hook.ts";
+import { wakePolicy } from "./hook-policy.ts";
+import * as runtime from "./hook-runtime.ts";
 import { serveMcp, stdinLines } from "./mcp.ts";
 import type { Context } from "./program.ts";
 import { watch } from "./watch.ts";
@@ -88,6 +91,63 @@ export function mcpCommand(root: Command, env: Env, context: () => Context): voi
       const c = context();
       if (c.as === undefined)
         throw fail("client.usage", "which agent? `hmu mcp --as project/agent`.");
-      await serveMcp(env, c.as, env.input ? env.input() : stdinLines());
+      // What its tools showed counts as read in the binding this harness holds.
+      const me = runtime.harness(env);
+      await serveMcp(env, c.as, env.input ? env.input() : stdinLines(), (agentId, ids) =>
+        runtime.shown(env.configDir, agentId, me, ids).catch(() => {}),
+      );
+    });
+}
+
+const EVENTS = ["session-start", "prompt", "wait"] as const;
+
+/** Read all of standard input (a hook's JSON). */
+async function readInput(env: Env): Promise<string> {
+  let text = "";
+  for await (const line of env.input ? env.input() : stdinLines()) text += `${line}\n`;
+  return text;
+}
+
+/** Add `hmu hook` and `hmu wake-policy`. */
+export function hookCommands(root: Command, env: Env, context: () => Context): void {
+  const agent = (what: string) => {
+    const c = context();
+    if (c.as === undefined)
+      throw fail("client.usage", `which agent? \`hmu --as project/agent ${what}\`.`);
+    return c.as;
+  };
+  root
+    .command("hook <event>")
+    .description(
+      "a harness hook, as the agent named with --as (the hook's JSON on stdin): session-start, prompt or wait",
+    )
+    .option("--wait-s <s>", "wait: give up after this many seconds", count, 540)
+    .option(
+      "--deliver <how>",
+      "wait: how to wake: exit (exit 2, Claude Code) or codex-queue",
+      "exit",
+    )
+    .action(async (event: string, o: { waitS: number; deliver: string }) => {
+      if (!(EVENTS as readonly string[]).includes(event)) {
+        throw fail("client.usage", `the hook event is one of ${EVENTS.join(", ")}`);
+      }
+      if (o.deliver !== "exit" && o.deliver !== "codex-queue") {
+        throw fail("client.usage", "--deliver is exit or codex-queue");
+      }
+      const addr = agent("hook");
+      await runHook(env, addr, event as HookEvent, o.waitS, o.deliver, await readInput(env));
+    });
+  root
+    .command("wake-policy")
+    .description("whose messages may wake the agent named with --as; no option: show it")
+    .option("--allow <name>", "only these senders (repeatable; @name or name)", many)
+    .option("--any", "anyone may wake it (the default)")
+    .option("--nobody", "nobody: digests only")
+    .action(async (o: { allow?: string[]; any?: boolean; nobody?: boolean }) => {
+      const allow = o.allow ?? [];
+      if ((o.any && (allow.length > 0 || o.nobody)) || (o.nobody && allow.length > 0)) {
+        throw fail("client.usage", "--allow, --any and --nobody exclude each other");
+      }
+      await wakePolicy(env, agent("wake-policy"), allow, o.any === true, o.nobody === true);
     });
 }
