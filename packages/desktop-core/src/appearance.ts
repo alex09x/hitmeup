@@ -10,9 +10,9 @@
 
 // Appearance (crates/hitmeup-desktop-core/src/appearance.rs; Settings › You ›
 // Appearance): dark (the Spaces theme), light, or as the system is. Kept on
-// this device in one small file; a missing or unreadable file is dark.
-
-import { files } from "@hitmeup/client";
+// this device in one small file (appearance-file.ts, the network side's); a
+// missing or unreadable file is dark. No file access here: the window
+// imports this.
 
 /** The appearance file in a device's directory. */
 export const APPEARANCE = "appearance.json";
@@ -37,19 +37,4 @@ export const label = (a: Appearance): [string, string] => LABELS[a];
 export function isLight(a: Appearance, systemLight: boolean): boolean {
   if (a === "system") return systemLight;
   return a === "light";
-}
-
-/** The appearance kept in `dir`; dark if none can be read. */
-export function load(dir: string): Appearance {
-  try {
-    return parse(files.loadJson(dir, APPEARANCE)) ?? "dark";
-  } catch {
-    return "dark";
-  }
-}
-
-/** Keep `a` in `dir` (written whole: the last choice wins). */
-export function save(dir: string, a: Appearance): void {
-  files.createDir(dir);
-  files.save(dir, APPEARANCE, JSON.stringify(a));
 }

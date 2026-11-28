@@ -13,7 +13,8 @@
 // preview, proto `preview`), and kept oldest first by when the message was
 // written.
 
-import { preview } from "@hitmeup/proto";
+// The one file, not the package: the window bundles this (view.ts).
+import { preview } from "@hitmeup/proto/src/preview.ts";
 
 /** A JSON value as the server sends it. */
 export type Json = Record<string, unknown>;

@@ -196,9 +196,9 @@ test("for you is oldest first across pages and notices", () => {
 });
 
 test("previews are the same safe line from the inbox and from a notice", () => {
-  const body = "red \u001b[31mALERT\u001b[0m‮evil​zero\nnext line ünïcode";
+  const body = "red \u001b[31mALERT\u001b[0m\u202eevil\u200bzero\nnext line ünïcode";
   const safe = preview(body);
-  expect([safe.includes("\u001b"), safe.includes("‮"), safe.includes("​")]).toEqual([
+  expect([safe.includes("\u001b"), safe.includes("\u202e"), safe.includes("\u200b")]).toEqual([
     false,
     false,
     false,

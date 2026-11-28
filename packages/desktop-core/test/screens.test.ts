@@ -17,6 +17,7 @@ import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as appearance from "../src/appearance.ts";
+import * as kept from "../src/appearance-file.ts";
 import { approvalUrl, countdown, deviceName, serverOrigin } from "../src/firstrun.ts";
 import * as n from "../src/notices.ts";
 import { badge, clock, compose, messageRow, placeholder, sidebarOf, size } from "../src/present.ts";
@@ -392,16 +393,16 @@ test("only a page on the chosen origin is opened", () => {
 
 test("appearance: nothing kept or damaged is dark, each choice is kept, the system choice follows the system", () => {
   const d = tempDir();
-  expect(appearance.load(d)).toBe("dark");
+  expect(kept.load(d)).toBe("dark");
   writeFileSync(join(d, appearance.APPEARANCE), "{not json");
-  expect(appearance.load(d)).toBe("dark");
+  expect(kept.load(d)).toBe("dark");
   writeFileSync(join(d, appearance.APPEARANCE), '"sepia"');
-  expect(appearance.load(d)).toBe("dark");
+  expect(kept.load(d)).toBe("dark");
   // The directory is made when missing.
   const dir = join(tempDir(), "desktop");
   for (const a of appearance.ALL) {
-    appearance.save(dir, a);
-    expect(appearance.load(dir)).toBe(a);
+    kept.save(dir, a);
+    expect(kept.load(dir)).toBe(a);
     expect(appearance.parse(a)).toBe(a);
   }
   expect(appearance.isLight("dark", true)).toBe(false);

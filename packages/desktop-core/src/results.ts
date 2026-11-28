@@ -14,7 +14,8 @@
 // it), and what the numbers mean. Which messages offer it: a digest, and a
 // question that a loaded answer names.
 
-import { oneLine } from "@hitmeup/proto";
+// The one file, not the package: the window bundles this (view.ts).
+import { oneLine } from "@hitmeup/proto/src/preview.ts";
 import { at, type Json, s } from "./live-rows.ts";
 import { clock } from "./present.ts";
 

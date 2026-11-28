@@ -13,7 +13,8 @@
 // transcript row, and the composer's rules. Plain data, so it is tested
 // without a display; the views only lay it out.
 
-import { preview } from "@hitmeup/proto";
+// The one file, not the package: the window bundles this (view.ts).
+import { preview } from "@hitmeup/proto/src/preview.ts";
 import { short } from "./agent-panel.ts";
 import type { ChatKey } from "./live.ts";
 import { at, type Json, rfc3339Ms, s } from "./live-rows.ts";

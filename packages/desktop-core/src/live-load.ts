@@ -25,6 +25,7 @@
 
 import { type ChatKey, type Json, keyText, LiveCore, upsert } from "./live.ts";
 import { type ForYou, fromItem, insert } from "./live-rows.ts";
+import { fill, type Snapshot, snapshotOf } from "./live-snapshot.ts";
 
 /** What a load replaces: the things for you (`GET /v1/inbox`), or one chat's page. */
 export type Target = { kind: "inbox" } | { kind: "chat"; chat: ChatKey };
@@ -56,6 +57,16 @@ const seq = (m: unknown): number | undefined => {
 
 /** The live state with its loads. */
 export class Live extends LiveCore {
+  /** The whole state as plain JSON data, for the window's copy. */
+  snapshot(): Snapshot {
+    return snapshotOf(this);
+  }
+
+  /** A live state equal to the one `data` was taken of: `Live.from(d).snapshot()` deep-equals `d`. */
+  static from(data: Snapshot): Live {
+    return fill(new Live(), data);
+  }
+
   /** Start loading the inbox: call it BEFORE sending the request. */
   beginInbox(): Load {
     return this.#begin({ kind: "inbox" });

@@ -12,7 +12,8 @@
 // window: the server address as typed becomes an origin, and the device
 // code's countdown.
 
-import { parseOrigin } from "@hitmeup/proto";
+// The one file, not the package: the window bundles this (view.ts).
+import { parseOrigin } from "@hitmeup/proto/src/origin.ts";
 
 /**
  * The server origin for what was typed: `https://` when no scheme is given;
