@@ -103,6 +103,20 @@ export async function prepare(
   const old = await git_(git.base(m, url, branch));
   const source = at(q, "source");
   const [base, head, ref] = [field(source, "base"), field(source, "head"), field(source, "ref")];
+  // A lead merged it by hand, or an earlier landing did: nothing to merge or check.
+  // Asked before the ref is fetched: the ref may be gone or moved since the merge.
+  let landed: boolean;
+  try {
+    landed = await git.contains(m, head, old);
+  } catch {
+    // The commit is not in the mirror (not in the base): fetch it from its ref.
+    await git_(git.fetchCommit(m, url, ref, head));
+    landed = await git_(git.contains(m, head, old));
+  }
+  if (landed) {
+    rmSync(w, { recursive: true, force: true });
+    return { action: "contained", base: old };
+  }
   await git_(git.fetchCommit(m, url, ref, head));
   try {
     await checkCandidate(git, m, base, head);

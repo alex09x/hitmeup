@@ -53,6 +53,7 @@ export type Step =
   | { kind: "red"; why: string; manual: boolean }
   | { kind: "unknown"; why: string | null }
   | { kind: "refused"; base: string; why: string }
+  | { kind: "contained"; base: string }
   | { kind: "observed"; base: string; contains_head: boolean };
 
 export interface Lines {
@@ -236,6 +237,8 @@ function apply(
     case "observed":
       if (!intent(q)) throw gone();
       return observed(c, q, t, step.base, step.contains_head, now);
+    case "contained":
+      return contained(c, q, t, step.base, now);
     case "red":
       return red(c, q, t, step.why, step.manual, now);
     case "recheck":
@@ -300,6 +303,17 @@ function recheck(
   ).run(t.id, now);
   buildReady(c, project, t, build, build.facts, now);
   return ["review", "retired", `The diff changed on the new base. Review candidate ${step.head}.`];
+}
+
+/** The candidate head is already in the base: Done, without checks or a Review. */
+function contained(c: Database, q: Entry, t: Ticket, base: string, now: number): Applied {
+  if (q.phase !== "checking" || intent(q)) throw gone();
+  c.query("UPDATE work_queue SET phase='done',observed_sha=?2,lease_until=NULL WHERE id=?1").run(
+    q.id,
+    base,
+  );
+  finishTicket(c, t, "done", now);
+  return ["done", "done", `Done. The base already contains the candidate, observed at ${base}.`];
 }
 
 /** What the remote base shows after a landing intent: landed, cancelled, or the base moved. */

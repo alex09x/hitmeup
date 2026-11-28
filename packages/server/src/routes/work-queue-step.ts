@@ -61,6 +61,7 @@ export const Action = z.discriminatedUnion("action", [
   z.object({ action: z.literal("red"), why: z.string(), manual: z.boolean().default(false) }),
   z.object({ action: z.literal("unknown"), why: z.string().nullish() }),
   z.object({ action: z.literal("refused"), base: z.string(), why: z.string() }),
+  z.object({ action: z.literal("contained"), base: z.string() }),
   z.object({ action: z.literal("observed"), base: z.string(), contains_head: z.boolean() }),
 ]);
 export type Action = z.infer<typeof Action>;
@@ -177,6 +178,8 @@ export function prepare(ip: InProject, q: Entry, a: Action): Step {
       return { kind: "red", why: bounded(a.why, 2000, "why", false), manual: a.manual };
     case "refused":
       return { kind: "refused", base: sha(a.base, "base"), why: remoteWords(a.why) };
+    case "contained":
+      return { kind: "contained", base: sha(a.base, "base") };
     case "observed":
       return { kind: "observed", base: sha(a.base, "base"), contains_head: a.contains_head };
     default: {
