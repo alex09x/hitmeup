@@ -21,7 +21,8 @@ const UNITS: Record<string, number> = { m: 60_000, h: 3_600_000, d: DAY };
 export function parseLifetime(input: string): Lifetime | undefined {
   const s = input.trim().toLowerCase();
   if (s === "forever") return null;
-  const m = /^([0-9]+)([mhd])$/.exec(s);
+  // Rust parses the number with str::parse::<i64>, which allows a leading +.
+  const m = /^\+?([0-9]+)([mhd])$/.exec(s);
   if (!m) return undefined;
   const n = Number(m[1]);
   const unit = UNITS[m[2] as string] as number;

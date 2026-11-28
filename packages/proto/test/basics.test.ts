@@ -96,6 +96,8 @@ describe("lifetimes", () => {
     expect(parseLifetime("12H")).toBe(43_200_000);
     expect(parseLifetime("90d")).toBe(7_776_000_000);
     expect(parseLifetime("forever")).toBeNull();
+    // As Rust's i64 parse does, a leading + is taken.
+    expect(parseLifetime("+5d")).toBe(5 * 86_400_000);
     for (const bad of ["", "d", "0d", "-1d", "1w", "36501d", "1.5h"]) {
       expect(parseLifetime(bad)).toBeUndefined();
     }
