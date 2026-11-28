@@ -63,6 +63,21 @@ test("the Team shows the last Run's model and the models with their prices", asy
   expect(text).toContain("Model of the last Run · claude claude-sonnet-5-5, effort medium, chosen by Jev (confidence 0.77) · 41 % of the week left");
 });
 
+test("a worker team's seat says Jev picks the model, not the recipe it was set up with", async () => {
+  const data = {places: [], seats: [{role: "builder", key: "b", agent: "codex-builds", state: "Worker connected",
+    method: "Runner", family: "openai", worker_managed: true, provider: {tool: "codex", model: "gpt-6.1-terra"},
+    provider_source: "worker_recipe", last: {item: null, purpose: "build", state: "done", route}}]};
+  const root = await team({api: async () => data, scope: "/v1/projects/p", project: "p",
+    link: () => "#", readSignal: undefined});
+  const text = root.textContent;
+  expect(text).toContain("Tool and model" + "Chosen by Jev for each Run");
+  expect(text).not.toContain("Configured on the machine");
+  expect(text).not.toContain("codex · gpt-6.1-terra");
+  expect(text).not.toContain("Model family");
+  // What really ran is still said.
+  expect(text).toContain("Model of the last Run · claude claude-sonnet-5-5");
+});
+
 test("a Run's activity reads as its entries, or says that there is none", () => {
   expect(entryText({n: 3, at: 1, kind: "edit", title: "src/main.rs", state: "done"})).toBe("edit src/main.rs (done)");
   expect(entryText(null)).toBe("");

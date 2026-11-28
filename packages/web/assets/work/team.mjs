@@ -29,9 +29,15 @@ function seat(ctx,s){
   if(s.branch)add("Base",s.branch);
   add(s.machine||!s.last?.machine?"Machine":"Machine at last Run",s.machine||s.last?.machine||"Not reported");
   if(s.method!=="Queue"){
-    const provider=s.provider||s.last?.provider;
-    add(s.provider||!s.last?.provider?"Tool and model":"Tool and model at last Run",reported(provider),provider?(s.provider_source==="worker_recipe"?"Configured on the machine":"Reported by the machine"):null);
-    add("Model family",s.family||"Not recorded");
+    // A worker team's seat: Jev picks each Run's agent and model among the machine's agents; the
+    // recipe it was set up with (its tool and family) decides nothing, so it is not shown.
+    if(s.worker_managed)
+      add("Tool and model","Chosen by Jev for each Run","Among the machine's agents (My account → Agents); a review runs on another family's model");
+    else{
+      const provider=s.provider||s.last?.provider;
+      add(s.provider||!s.last?.provider?"Tool and model":"Tool and model at last Run",reported(provider),provider?"Reported by the machine":null);
+      add("Model family",s.family||"Not recorded");
+    }
     if(s.models?.length)add("Models it may choose",offersText(s.models),"List price per million tokens, input / output");
   }
   row.append(info);
