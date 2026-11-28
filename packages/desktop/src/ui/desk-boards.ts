@@ -238,9 +238,19 @@ export class BoardsState {
 
   /** The agent panel is opened over the transcript (a narrow window, as the stylesheet draws it). */
   panelCovers(): boolean {
-    const narrow = this.d.doc.defaultView?.matchMedia?.("(max-width: 1000px)").matches === true;
+    const q = this.d.doc.defaultView?.matchMedia?.("(max-width: 1000px)");
+    // The window crossing the width redraws the desk, so what is covered follows the layout.
+    if (q !== undefined && this.unwatchWidth === undefined) {
+      const redraw = () => this.d.notify();
+      q.addEventListener?.("change", redraw);
+      this.unwatchWidth = () => q.removeEventListener?.("change", redraw);
+    }
+    const narrow = q?.matches === true;
     return narrow && this.agent?.panelOpen === true && agentOfOpen(this.d) !== undefined;
   }
+
+  /** How to stop redrawing on the window's width. */
+  private unwatchWidth: (() => void) | undefined;
 
   /** Open a board from the rail or the sidebar: `projects`, `you`, `servers`, the current project's `settings`. */
   show(pane: "projects" | "you" | "servers" | "settings"): void {
@@ -264,5 +274,6 @@ export class BoardsState {
   /** The desk is closed: what outlives it (the system's theme change) lets it go. */
   close(): void {
     this.appearance.close();
+    this.unwatchWidth?.();
   }
 }

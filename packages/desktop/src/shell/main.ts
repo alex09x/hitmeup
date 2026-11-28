@@ -42,7 +42,9 @@ function netCommand(): [string, string[]] {
 /** Whether the network process's `line` says it stopped (its own why). */
 function saysStopped(line: string): boolean {
   try {
-    return (JSON.parse(line) as { k?: unknown }).k === "stopped";
+    // A stop with a why the page can take: anything else leaves the stop on "close" to say it.
+    const m = JSON.parse(line) as { k?: unknown; why?: unknown };
+    return m.k === "stopped" && typeof m.why === "string";
   } catch {
     return false;
   }

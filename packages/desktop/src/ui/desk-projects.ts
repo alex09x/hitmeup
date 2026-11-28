@@ -63,6 +63,8 @@ export class ProjectsState {
   readonly lastStar = new Map<string, number>();
   /** The form's field had the focus when it was asked: it takes it back if the answer is a failure. */
   focusOnFail = false;
+  /** Stops watching for a click of the person's while a form is asked. */
+  stopWatchingClicks: (() => void) | undefined;
 }
 
 const state = (d: Desk) => d.boards.projects;
@@ -201,6 +203,16 @@ export function submitForm(d: Desk, given: string): void {
   const hadFocus = d.doc.activeElement === f.input;
   // Kept for the answer: the field takes the focus back on a failure only if it had it.
   s.focusOnFail = hadFocus;
+  // Locking the field drops its focus to the page by itself: only a click of the person's
+  // meanwhile means they moved elsewhere.
+  s.stopWatchingClicks?.();
+  if (hadFocus) {
+    const moved = () => {
+      s.focusOnFail = false;
+    };
+    d.doc.addEventListener("pointerdown", moved, { capture: true, once: true });
+    s.stopWatchingClicks = () => d.doc.removeEventListener("pointerdown", moved, { capture: true });
+  }
   lock(s, true);
   if (!d.ask(ask)) {
     // Nothing will answer: say so, keep the text; the field gets back the focus it had (only if it had it).
@@ -223,18 +235,20 @@ const sameAs = (a: [number, string] | undefined, b: [number, string] | undefined
 export function onJoined(d: Desk, r: Res<[string, string]>, uncertain: boolean): void {
   const s = state(d);
   lock(s, false);
-  // Not done: the field that had the focus when asked (locked, it lost it) takes it again so Enter
-  // asks again, unless the person moved elsewhere since (a click on the page counts as elsewhere).
+  // Not done: the field that had the focus when asked (locked, it lost it to the page) takes it
+  // again so Enter asks again, unless the person clicked or tabbed elsewhere since.
   const active = d.doc.activeElement;
   if (
     !r.ok &&
     s.focusOnFail &&
     s.form !== undefined &&
     d.pane.pane === "projects" &&
-    (active === null || active === s.form.input || !active.isConnected)
+    (active === null || active === d.doc.body || active === s.form.input || !active.isConnected)
   )
     d.focusNext = s.form.input;
   s.focusOnFail = false;
+  s.stopWatchingClicks?.();
+  s.stopWatchingClicks = undefined;
   if (r.ok) {
     s.form = undefined;
     s.attempt = undefined;

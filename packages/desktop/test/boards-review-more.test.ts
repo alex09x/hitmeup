@@ -83,12 +83,11 @@ test("a Resume stays asked across another chat and a rediscovery until its own r
   const [b] = acts(r);
   r.event({ e: "projects", projects: [["P", "shop"]] });
   expect(r.desk.boards.resumes.size).toBe(1);
-  // The read asked since comes first (asked after the action: resumed); the action's own read
-  // then only ends the wait.
-  viewAs(r, viewGens(r.asked()).at(-1) ?? 0, { ok: true, value: agentView("alex", false) });
-  expect(r.find("agent-paused")).toBeNull();
+  // No competing view read while the Resume is on its way: its own read is the view.
+  expect(viewGens(r.asked())).toEqual([]);
   viewAs(r, b?.[1] ?? 0, { ok: true, value: agentView("alex", false) });
   expect(r.desk.boards.resumes.size).toBe(0);
+  expect(r.find("agent-paused")).toBeNull();
 });
 
 test("offline, the DM's devices hide and a reply asked before never shows them", () => {

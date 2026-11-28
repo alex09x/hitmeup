@@ -51,6 +51,8 @@ export class AgentDm {
   view: Json | undefined;
   viewAsked = 0;
   viewPending = false;
+  /** The read the view shown came from (its generation). */
+  viewTaken = 0;
   /** Why the view shown is only the last known (its newest read failed, or a reconnect is reading it again). */
   viewStale: string | undefined;
   /** Why the trace shown is only the last known (its newest read failed). */
@@ -147,7 +149,8 @@ export function resyncAgent(d: Desk): void {
   if (a.trace !== undefined && a.traceStale === undefined)
     a.traceStale = "Reconnected; reading it again.";
   askDevices(d);
-  askView(d);
+  // A Resume on its way reads the view itself: no competing read until it comes (the refresh reads after).
+  if (!resuming(d)) askView(d);
   // A trace asked before the reconnect may never be answered: asked again if shown, else no longer waited for
   // (its late answer never counts), so the refresh asks it once the DM is shown again.
   if (agentOfOpen(d) !== undefined) traceSubject(d);
@@ -240,9 +243,11 @@ export function onDmView(
   if (a === undefined || a.key[0] !== project || a.agent !== agent) return;
   // The Resume's own read is what is true after it, even when a read asked since (it may
   // have been answered before the action took effect) replaced it: it is taken too.
+  // Never over a view read later than it, though (a pause after the Resume, read since).
   if (resumed && a.viewAsked !== generation) {
-    if (v.ok) {
+    if (v.ok && generation > a.viewTaken) {
       a.view = v.value as Json;
+      a.viewTaken = generation;
       a.viewStale = undefined;
     }
     return;
@@ -251,6 +256,7 @@ export function onDmView(
   a.viewPending = false;
   if (v.ok) {
     a.view = v.value as Json;
+    a.viewTaken = generation;
     a.viewStale = undefined;
   } else a.viewStale = v.why;
 }
