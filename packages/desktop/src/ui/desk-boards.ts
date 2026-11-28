@@ -19,13 +19,15 @@
 
 import type { ChatRow } from "@hitmeup/desktop-core/src/present.ts";
 import type { Event } from "../protocol.ts";
+import { appearanceView } from "./appearance-view.ts";
 import type { Desk, Pane } from "./desk.ts";
+import { AppearanceState, appearanceKept, apply } from "./desk-appearance.ts";
 
 export class BoardsState {
   /** The favorites kept on this device (project ids). */
   favorites = new Set<string>();
-  /** Dark, light or as the system is. */
-  appearance = "dark";
+  /** Dark, light or as the system is, and why it was not kept. */
+  readonly appearance = new AppearanceState();
   /** Why Settings › Servers did not take a CA file. */
   caWhy: string | undefined;
 
@@ -35,8 +37,16 @@ export class BoardsState {
     this.favorites = new Set(ids);
   }
 
+  /** The appearance the network process read: applied now, the system followed when so. */
   setAppearance(value: string): void {
-    this.appearance = value;
+    this.appearance.set(value);
+    this.appearance.watch(this.d);
+    apply(this.d);
+  }
+
+  /** The network process kept the appearance chosen, or says why not (its `appearance_kept`). */
+  appearanceKept(why: string | undefined): void {
+    appearanceKept(this.d, why);
   }
 
   caRefused(why: string): void {
@@ -61,7 +71,8 @@ export class BoardsState {
   onEvent(_e: Event): void {}
 
   /** The title and body of pane `p` when it is one of these boards. */
-  view(_p: Pane): [string, HTMLElement[]] | undefined {
+  view(p: Pane): [string, HTMLElement[]] | undefined {
+    if (p.pane === "appearance") return ["Appearance", appearanceView(this.d)];
     return undefined;
   }
 
