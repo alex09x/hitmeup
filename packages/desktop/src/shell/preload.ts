@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld("hitmeup", {
     ipcRenderer.send("hitmeup:listening");
   },
   openUrl: (url: string) => ipcRenderer.invoke("hitmeup:open-url", url),
+  openBoard: (url: string) => ipcRenderer.invoke("hitmeup:open-board", url),
   copy: (text: string) => ipcRenderer.invoke("hitmeup:copy", text),
   pickFile: () => ipcRenderer.invoke("hitmeup:pick-file"),
 });

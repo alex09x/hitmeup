@@ -16,15 +16,16 @@
 // refresher (net.ts) loads what was marked, each thing once however many
 // frames marked it, never holding up a reconnect.
 
-import { messages } from "@hitmeup/client";
+import { admin, messages } from "@hitmeup/client";
 import { Live, session } from "@hitmeup/desktop-core";
-import type { Cmd, Event } from "../protocol.ts";
+import { type Cmd, type Event, no, ok } from "../protocol.ts";
 import { handleAgent } from "./agent.ts";
 import { load, loadOpen } from "./load.ts";
 import { handleGroups, handleMenu } from "./menu.ts";
 import { Net, TUNING, type Tuning } from "./net.ts";
 import { OutboxTask } from "./outbox-task.ts";
 import { handleProjects } from "./projects.ts";
+import { said } from "./said.ts";
 import { handleSettings } from "./settings.ts";
 import { stream } from "./stream.ts";
 import { handleUpload } from "./upload.ts";
@@ -101,6 +102,12 @@ export class Bridge {
       case "group":
       case "group_add":
         handleGroups(net, c);
+        return;
+      case "board":
+        void admin.webLink(net.client, c.next).then(
+          (r) => net.send({ e: "board", result: ok(String((r as { url: unknown }).url)) }),
+          (e) => net.send({ e: "board", result: no(said(net, e)) }),
+        );
         return;
       case "ack":
         void messages

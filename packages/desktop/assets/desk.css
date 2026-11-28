@@ -255,3 +255,25 @@
 .jump .note {
   padding: 8px 16px;
 }
+/* The sidebar's Board: the project's web board in a window of the app. */
+.board-entry {
+  margin: 6px 12px 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--hmu-text);
+  font-weight: 600;
+}
+.board-entry:hover {
+  background: var(--hmu-selected);
+}
+.board-entry .dim {
+  font-size: 11px;
+  font-weight: 400;
+}
+.board-note {
+  margin: 4px 24px 0;
+  font-size: 12px;
+}

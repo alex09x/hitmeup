@@ -23,6 +23,7 @@ type Preload = {
   send: (line: string) => void;
   onLine: (f: (line: string) => void) => void;
   openUrl: (url: string) => Promise<void>;
+  openBoard: (url: string) => Promise<void>;
   copy: (text: string) => Promise<void>;
   pickFile: () => Promise<{ path: string; name: string; size: number } | undefined>;
 };
@@ -52,6 +53,7 @@ bridge.onLine((line) => {
 
 const shell: Shell = {
   openUrl: (url) => void bridge.openUrl(url),
+  openBoard: (url) => void bridge.openBoard(url),
   copy: (text) => void bridge.copy(text),
   now: () => Date.now(),
   pickFile: () => bridge.pickFile(),

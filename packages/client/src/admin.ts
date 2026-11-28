@@ -31,6 +31,10 @@ export const createProject = (c: Client, name: string, key?: string) =>
 /** The caller's projects. */
 export const projects = (c: Client) => getJson(c, "/v1/projects");
 
+/** A link that signs the caller's account in to the web board once and opens `next` (a path under /app). */
+export const webLink = (c: Client, next?: string) =>
+  postJson(c, "/v1/auth/web-link", next === undefined ? {} : { next });
+
 /** An invite link with a role. */
 export const invite = (c: Client, p: string, role: string) =>
   postJson(c, `${project(p)}/invites`, { role });

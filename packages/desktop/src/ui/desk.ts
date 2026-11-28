@@ -136,6 +136,8 @@ export class Desk {
   readonly attach = new AttachState();
   /** The empty states (an empty chat, nothing for you, making an agent). */
   readonly states = new StatesState();
+  /** The sidebar's Board: opening, or why it did not open. */
+  boardNote: string | undefined;
   /** The computer's platform (`darwin`, `win32`, `linux`): the theme's monospace font. */
   platform = "darwin";
   /** How long a submitted text waits for the outbox's word before its composer opens again (ms). */

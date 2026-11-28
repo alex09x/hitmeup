@@ -19,7 +19,14 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { app, BrowserWindow, clipboard, dialog, type IpcMainEvent, ipcMain, shell } from "electron";
+import { openBoard } from "./board.ts";
 import { LineGate } from "./gate.ts";
+
+/**
+ * The folder of the app's files (main.js, preload.js, index.html). Never __dirname: the bundler
+ * writes the source folder of the machine that built it into the bundle in its place.
+ */
+const appDir = () => app.getAppPath();
 
 /** The network process: `HITMEUP_NET` (a program, or a script run by Bun), else the one beside the app. */
 function netCommand(): [string, string[]] {
@@ -28,7 +35,7 @@ function netCommand(): [string, string[]] {
   if (given) return [given, []];
   const exe = process.platform === "win32" ? "hitmeup-net.exe" : "hitmeup-net";
   // Beside the app's code (a build run as is), else in the packaged app's resources.
-  const beside = join(__dirname, exe);
+  const beside = join(appDir(), exe);
   return [existsSync(beside) ? beside : join(process.resourcesPath, exe), []];
 }
 
@@ -76,7 +83,7 @@ function open(): void {
     title: "hitmeup",
     backgroundColor: "#0E1014",
     webPreferences: {
-      preload: join(__dirname, "preload.js"),
+      preload: join(appDir(), "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -97,6 +104,9 @@ function open(): void {
   ipcMain.handle("hitmeup:open-url", (_e: unknown, url: unknown) => {
     if (typeof url === "string" && webPage(url)) void shell.openExternal(url);
   });
+  ipcMain.handle("hitmeup:open-board", (_e: unknown, url: unknown) => {
+    if (typeof url === "string") openBoard(url);
+  });
   ipcMain.handle("hitmeup:copy", (_e: unknown, text: unknown) => {
     if (typeof text === "string") clipboard.writeText(text);
   });
@@ -112,11 +122,16 @@ function open(): void {
   win.on("closed", () => {
     ipcMain.off("hitmeup:to-net", fromPage);
     ipcMain.off("hitmeup:listening", listening);
-    for (const ch of ["hitmeup:open-url", "hitmeup:copy", "hitmeup:pick-file"])
+    for (const ch of [
+      "hitmeup:open-url",
+      "hitmeup:open-board",
+      "hitmeup:copy",
+      "hitmeup:pick-file",
+    ])
       ipcMain.removeHandler(ch);
     net.stdin?.end();
   });
-  void win.loadFile(join(__dirname, "index.html"));
+  void win.loadFile(join(appDir(), "index.html"));
 }
 
 void app.whenReady().then(open);

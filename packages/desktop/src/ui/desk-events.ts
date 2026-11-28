@@ -20,6 +20,7 @@ import { type ChatKey, type Entry, Live, type Snapshot } from "@hitmeup/desktop-
 import type { Event } from "../protocol.ts";
 import { type Desk, k, sameKey } from "./desk.ts";
 import { fenceChat, onUpload, retainFiles, unfenceChat } from "./desk-attach.ts";
+import { onBoard } from "./desk-board-link.ts";
 import { onGroup } from "./desk-group.ts";
 import { onMenuTrace, onPinned } from "./desk-menu.ts";
 import { reconcileNewDms } from "./desk-newdm.ts";
@@ -109,6 +110,9 @@ export function onEvent(d: Desk, ev: Event): void {
       );
       break;
     }
+    case "board":
+      onBoard(d, ev.result);
+      break;
     case "sign_in":
       if (!d.signedOut) {
         d.signedOut = true;

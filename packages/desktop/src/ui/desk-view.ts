@@ -18,6 +18,7 @@
 import { badge, type ChatRow } from "@hitmeup/desktop-core/src/present.ts";
 import { attachButton, filesView, resultsBox } from "./attach-view.ts";
 import { type Desk, sameKey } from "./desk.ts";
+import { askBoard } from "./desk-board-link.ts";
 import { openJump } from "./desk-jump.ts";
 import { open } from "./desk-newdm.ts";
 import { outboxAction, outboxLine, showOutbox, unsent, unsettled } from "./desk-outbox.ts";
@@ -164,6 +165,17 @@ function sidebar(d: Desk): HTMLElement {
       h(doc, "span", {}, "For you"),
       h(doc, "span", {}, String(d.forYou().length)),
     ),
+    // The project's web board (Requests, Tickets, the Team) in a window of the app.
+    h(
+      doc,
+      "button",
+      { class: "board-entry", test: "board", type: "button", on: { click: () => askBoard(d) } },
+      h(doc, "span", {}, "▤ Board"),
+      h(doc, "span", { class: "dim" }, "Requests · Tickets"),
+    ),
+    d.boardNote === undefined
+      ? null
+      : h(doc, "div", { class: "board-note note", test: "board-note" }, d.boardNote),
     h(
       doc,
       "div",

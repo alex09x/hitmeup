@@ -54,6 +54,7 @@ import * as retention from "./routes/retention.ts";
 import * as setup from "./routes/setup.ts";
 import * as stream from "./routes/stream.ts";
 import * as style from "./routes/style.ts";
+import * as webLink from "./routes/web-link.ts";
 import * as webhooks from "./routes/webhooks.ts";
 import * as workWeb from "./routes/work-web.ts";
 import type { AppState } from "./state.ts";
@@ -77,6 +78,7 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("POST", "/auth/passkey/finish", login.finish);
   on("POST", "/auth/logout", login.logout);
   on("POST", "/auth/recovery", recovery.recover);
+  on("POST", "/auth/web-link", webLink.issue);
   on("POST", "/auth/device", device.start);
   on("POST", "/auth/device/token", device.token);
   on("POST", "/auth/device/decision", device.decision);
@@ -216,6 +218,7 @@ export function router(state: AppState): Hono<Env> {
   app.get("/setup/:token", (c) => pages.setup(c, state));
   app.get("/invite/:token", (c) => pages.invite(c, state));
   app.get("/login", (c) => pages.login(c, state));
+  app.get("/login/link", (c) => webLink.redeem(c, state));
   app.get("/recover", (c) => pages.recover(c, state));
   app.get("/device", (c) => devicePage(c, state));
   app.get("/assets/auth.js", () => pages.authJs());

@@ -18,8 +18,8 @@ declare module "electron" {
   }
   interface WebContents {
     send(channel: string, ...args: unknown[]): void;
-    on(event: "will-navigate", f: (e: { preventDefault(): void }) => void): void;
-    setWindowOpenHandler(f: () => { action: "deny" }): void;
+    on(event: "will-navigate", f: (e: { preventDefault(): void }, url: string) => void): void;
+    setWindowOpenHandler(f: (details: { url: string }) => { action: "deny" }): void;
   }
   export class BrowserWindow {
     constructor(options: Record<string, unknown>);
@@ -27,9 +27,13 @@ declare module "electron" {
     isDestroyed(): boolean;
     on(event: "closed", f: () => void): void;
     loadFile(path: string): Promise<void>;
+    loadURL(url: string): Promise<void>;
+    show(): void;
+    focus(): void;
   }
   export const app: {
     whenReady(): Promise<void>;
+    getAppPath(): string;
     on(event: "window-all-closed", f: () => void): void;
     quit(): void;
   };

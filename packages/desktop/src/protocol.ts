@@ -95,7 +95,9 @@ export type Cmd =
       name: string;
       generation: number;
     }
-  | { c: "create_agent"; project: string; name: string; generation: number };
+  | { c: "create_agent"; project: string; name: string; generation: number }
+  /** A one-time link that signs this account in to the web board at `next` (a path under /app). */
+  | { c: "board"; next: string };
 
 /** What became of a settings part sent (desktop-core settings Outcome). */
 export type Outcome = unknown;
@@ -149,7 +151,9 @@ export type Event =
   | { e: "you"; generation: number; result: Res<[unknown, unknown]> }
   | { e: "you_acted"; generation: number; result: Res<null> }
   | { e: "member_acted"; project: string; generation: number; result: Res<null> }
-  | { e: "agent"; project: string; agent: string; generation: number; view: Res<unknown> };
+  | { e: "agent"; project: string; agent: string; generation: number; view: Res<unknown> }
+  /** The board's link asked for, or why there is none. */
+  | { e: "board"; result: Res<string> };
 
 /** What the first run asks (signin_net.rs SignInCmd). */
 export type SignInCmd =
