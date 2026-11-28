@@ -154,6 +154,8 @@ export class BoardsState {
       // (A Resume waits on: finding the projects again reconnects the event stream, not the commands,
       // so its action still runs and its read still comes.)
       case "projects":
+        // Every Resume on its way, whatever DM is open: its view is read again after its read.
+        for (const k of this.resumes.keys()) this.rereadAfterResume.add(k);
         resyncAgent(d);
         resyncProfile(d);
         retainSettings(d);

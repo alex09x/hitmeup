@@ -153,7 +153,6 @@ export function resyncAgent(d: Desk): void {
     a.traceStale = "Reconnected; reading it again.";
   askDevices(d);
   // (While a Resume is on its way no view is asked; its read is read again after it.)
-  if (resuming(d)) d.boards.rereadAfterResume.add(resumeKey(a.key[0], a.agent));
   askView(d);
   // A trace asked before the reconnect may never be answered: asked again if shown, else no longer waited for
   // (its late answer never counts), so the refresh asks it once the DM is shown again.
