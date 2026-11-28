@@ -1,0 +1,205 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// A Queue device's step on its landing entry, as it sends it
+// (hitmeup-server routes/work_queue/action.rs, reuse.rs). The Queue lands a
+// candidate on the Runner's own checks only when the server proves it from
+// its records: the very commit and base, the profile revision, every check
+// passed, on a machine of the same owner.
+
+import { oneLine, review, ulid } from "@hitmeup/proto";
+import { StoreError } from "@hitmeup/store";
+import { agentOwner } from "@hitmeup/store/src/project/agents.ts";
+import type { Entry, Step } from "@hitmeup/store/src/project/queue.ts";
+import { type Run, workRun } from "@hitmeup/store/src/project/work-runs.ts";
+import { workProfile } from "@hitmeup/store/src/project/work-setup.ts";
+import { z } from "zod";
+import { invalid } from "../errors.ts";
+import type { InProject } from "../projects.ts";
+import { bounded, cut } from "../work/core.ts";
+import { type Check, facts as factsOf, green, sha } from "../work/runs-core.ts";
+
+export const CheckReq = z.object({
+  argv: z.array(z.string()),
+  exit: z.number().int().nullable(),
+  secs: z.number(),
+  tail: z.string().default(""),
+  skipped: z.boolean().default(false),
+});
+
+/** A check as Rust serializes it: `skipped` only when true. */
+export const wireCheck = (c: z.infer<typeof CheckReq>) => {
+  const w: Record<string, unknown> = { argv: c.argv, exit: c.exit, secs: c.secs, tail: c.tail };
+  if (c.skipped) w.skipped = true;
+  return w;
+};
+
+export const Action = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("renew") }),
+  z.object({
+    action: z.literal("intent"),
+    old: z.string(),
+    head: z.string(),
+    checks: z.array(CheckReq),
+    /** The candidate Run whose own checks of this very commit the Queue lands on; then it ran none. */
+    checked_by: z.string().nullish(),
+  }),
+  z.object({
+    action: z.literal("recheck"),
+    old: z.string(),
+    head: z.string(),
+    checks: z.array(CheckReq),
+    conflicts: review.ConflictEvidence.default(() => []),
+  }),
+  z.object({ action: z.literal("red"), why: z.string(), manual: z.boolean().default(false) }),
+  z.object({ action: z.literal("unknown"), why: z.string().nullish() }),
+  z.object({ action: z.literal("refused"), base: z.string(), why: z.string() }),
+  z.object({ action: z.literal("observed"), base: z.string(), contains_head: z.boolean() }),
+]);
+export type Action = z.infer<typeof Action>;
+
+/** The action as Rust serializes it (for the retry key's digest). */
+export function wireAction(a: Action): Record<string, unknown> {
+  switch (a.action) {
+    case "intent": {
+      const w: Record<string, unknown> = {
+        action: a.action,
+        old: a.old,
+        head: a.head,
+        checks: a.checks.map(wireCheck),
+      };
+      if (a.checked_by !== undefined && a.checked_by !== null) w.checked_by = a.checked_by;
+      return w;
+    }
+    case "recheck": {
+      const w: Record<string, unknown> = {
+        action: a.action,
+        old: a.old,
+        head: a.head,
+        checks: a.checks.map(wireCheck),
+      };
+      if (a.conflicts === null || a.conflicts.length > 0) w.conflicts = a.conflicts;
+      return w;
+    }
+    case "red":
+      return a.manual
+        ? { action: a.action, why: a.why, manual: true }
+        : { action: a.action, why: a.why };
+    case "unknown":
+      return a.why === undefined || a.why === null
+        ? { action: a.action }
+        : { action: a.action, why: a.why };
+    default:
+      return { ...a };
+  }
+}
+
+/** What a remote said, as one line nobody is mentioned in. */
+function remoteWords(s: string): string {
+  const t = oneLine(s).replaceAll("@", "＠").replaceAll("%", "％");
+  return t === "" ? "The remote gave no reason." : cut(t, 600);
+}
+
+const ownerOf = (ip: InProject, id: string) => agentOwner(ip.db, id)?.owner_account_id ?? null;
+
+/** The candidate Run `c`'s own checks, when the Queue (the caller) may land on them. */
+export function ownChecks(ip: InProject, c: Run, profileChecks: string): Check[] | null {
+  let checks: Check[];
+  try {
+    const f = JSON.parse(c.facts ?? "null") as { checks?: unknown } | null;
+    const parsed = z.array(CheckReq).safeParse(f?.checks);
+    if (!parsed.success) return null;
+    checks = parsed.data;
+  } catch {
+    return null;
+  }
+  // A profile with no checks: its Run's empty list is all of them.
+  let ok = false;
+  try {
+    ok = green(checks, profileChecks);
+  } catch {
+    ok = false;
+  }
+  if (!ok) return null;
+  const mine = ownerOf(ip, ip.me.id);
+  if (mine === null || ownerOf(ip, c.agent_id) !== mine) return null;
+  return checks;
+}
+
+/** What the Queue's hand-off says of it: null, or the Run, the commit and base it checked, and its checks. */
+export function offer(ip: InProject, c: Run, profileChecks: string) {
+  const checks = ownChecks(ip, c, profileChecks);
+  if (checks === null) return null;
+  return {
+    run: c.id,
+    base: c.base_sha,
+    head: c.head_sha,
+    profile_rev: c.profile_rev,
+    checks: checks.map((x) => wireCheck({ tail: "", skipped: false, ...x })),
+  };
+}
+
+function proved(
+  ip: InProject,
+  c: Run,
+  profileChecks: string,
+  by: string,
+  old: string,
+  head: string,
+): Check[] {
+  const no = (why: string) => invalid(`The candidate's own checks cannot be used: ${why}.`);
+  if (by !== c.id) throw no("it names another Run");
+  if (c.head_sha !== head) throw no("the commit is not the one its Run checked");
+  if (c.base_sha !== old) throw no("the base moved since its Run");
+  const own = ownChecks(ip, c, profileChecks);
+  if (own === null) throw no("they did not all pass, or another owner ran them");
+  return own;
+}
+
+/** The store's step for `action` on entry `q`, checked here. */
+export function prepare(ip: InProject, q: Entry, a: Action): Step {
+  switch (a.action) {
+    case "renew":
+      return { kind: "renew" };
+    case "unknown":
+      return {
+        kind: "unknown",
+        why: a.why === undefined || a.why === null ? null : remoteWords(a.why),
+      };
+    case "red":
+      return { kind: "red", why: bounded(a.why, 2000, "why", false), manual: a.manual };
+    case "refused":
+      return { kind: "refused", base: sha(a.base, "base"), why: remoteWords(a.why) };
+    case "observed":
+      return { kind: "observed", base: sha(a.base, "base"), contains_head: a.contains_head };
+    default: {
+      const c = workRun(ip.db, q.candidate);
+      const p = c === null ? null : workProfile(ip.db, c.profile, c.profile_rev);
+      if (c === null || p === null) throw new StoreError({ kind: "not_found" });
+      const conflicts: review.ConflictEvidence = a.action === "recheck" ? a.conflicts : [];
+      const reviewId = a.action === "recheck" ? ulid() : null;
+      const by = a.action === "intent" ? (a.checked_by ?? null) : null;
+      const [old, head] = [sha(a.old, "old"), sha(a.head, "head")];
+      // The Runner's own checks of this very commit: proved here.
+      let checks: Check[] = a.checks;
+      if (by !== null) checks = proved(ip, c, p.checks, by, old, head);
+      const manualRecheck =
+        reviewId !== null && review.requiresPerson(review.boundedEvidence(conflicts));
+      if (!green(checks, p.checks) && !manualRecheck) {
+        throw invalid("All candidate checks must pass before a landing intent or a new review.");
+      }
+      let facts = factsOf(checks, conflicts, reviewId !== null ? c : null);
+      if (by !== null) facts = JSON.stringify({ ...JSON.parse(facts), checked_by: by });
+      return reviewId === null
+        ? { kind: "intent", old, head, checks: facts }
+        : { kind: "recheck", id: reviewId, old, head, facts };
+    }
+  }
+}

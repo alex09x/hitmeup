@@ -16,6 +16,7 @@ import type { Context } from "hono";
 import * as board from "../routes/work-board.ts";
 import * as comments from "../routes/work-comments.ts";
 import * as fixRounds from "../routes/work-fix-rounds.ts";
+import * as queue from "../routes/work-queue.ts";
 import * as requests from "../routes/work-requests.ts";
 import * as runEnd from "../routes/work-run-end.ts";
 import * as runs from "../routes/work-runs.ts";
@@ -50,6 +51,9 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("GET", `${p}/runners`, setup.runners);
   on("PUT", `${p}/runners/:agent/:device`, setup.allowRunner);
   on("DELETE", `${p}/runners/:agent/:device`, setup.revokeRunner);
+  on("PUT", `${p}/queue/devices/:agent/:device`, queue.enroll);
+  on("POST", `${p}/queue/claim`, queue.claim);
+  on("POST", `${p}/queue/:id/step`, queue.step);
   on("POST", `${p}/runs/claim`, runs.claim);
   on("GET", `${p}/runs/:id`, runs.get);
   on("POST", `${p}/runs/:id/renew`, runs.renew);
