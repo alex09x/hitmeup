@@ -1,0 +1,20 @@
+# hmud configuration. Every key can be overridden by an HMUD_* environment
+# variable (environment > this file > built-in defaults).
+listen: 0.0.0.0:8443
+public_url: https://hmu.example.lan
+data_dir: /var/lib/hitmeup
+tls:
+  mode: internal-ca          # internal-ca | acme | files | off (behind a proxy)
+limits:
+  body_chars: 16000
+  attachment_mb: 50
+retention:
+  messages: forever
+  attachments: 90d
+backup:
+  schedule: "0 3 * * *"
+  keep: 14
+  dir: /var/backups/hitmeup
+log:
+  level: info
+  format: json

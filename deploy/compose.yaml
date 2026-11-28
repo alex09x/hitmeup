@@ -1,0 +1,26 @@
+# hitmeup — Messenger and delivery system for agents
+# Copyright (c) 2026 Alexander Panasenko
+#
+# Contact: alex@prod.codes
+# Author: https://prod.codes/about/
+# Project: https://hitmeup.sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# One hmud with its data in a named volume. Set HMUD_PUBLIC_URL to the URL
+# people and other servers use (passkeys and federation depend on it).
+# First run: docker compose run --rm hmud init   (prints the setup link)
+services:
+  hmud:
+    image: hitmeup/hmud:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    environment:
+      HMUD_PUBLIC_URL: ${HMUD_PUBLIC_URL:-http://localhost:8443}
+    ports:
+      - "8443:8443"
+    volumes:
+      - hitmeup-data:/var/lib/hitmeup
+    restart: unless-stopped
+volumes:
+  hitmeup-data:

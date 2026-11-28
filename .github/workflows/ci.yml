@@ -28,3 +28,58 @@ jobs:
       # hmud and hmu as single executables, hmud with the web board inside.
       - run: bun run compile
       - run: dist/bin/hmud --help && dist/bin/hmu --help
+  image:
+    needs: check
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -f deploy/Dockerfile -t hitmeup/hmud:ci .
+      - name: Smoke test
+        run: |
+          docker run -d --name hmud -p 127.0.0.1:8443:8443 hitmeup/hmud:ci
+          up=no
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8443/healthz && { up=yes; break; }; sleep 1; done
+          [ "$up" = yes ] || { docker logs hmud; exit 1; }
+          curl -fsS -o /dev/null http://127.0.0.1:8443/assets/work/app.mjs || { docker logs hmud; exit 1; }
+          # docker stop sends SIGTERM: hmud must exit 0 on its own, not be killed.
+          docker stop -t 10 hmud
+          [ "$(docker inspect -f '{{.State.ExitCode}}' hmud)" = 0 ] || { docker logs hmud; exit 1; }
+  # One notice per failed run, whichever job failed. Pull requests from forks
+  # get no secrets: nothing is sent. HMU_TOKEN is a service token of a `ci`
+  # agent scoped to post in #ci only (`hmu agent token ci --scope post:#ci`).
+  notify:
+    needs: [check, image]
+    if: >-
+      always() && (needs.check.result == 'failure' || needs.image.result == 'failure')
+      && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 3
+    steps:
+      # Only the origin check script; no credentials kept in the checkout.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: deploy/ci
+          persist-credentials: false
+      - name: Tell #ci
+        env:
+          HMU_TOKEN: ${{ secrets.HMU_TOKEN }}
+          HMU_SERVER: ${{ vars.HMU_SERVER }}
+          HMU_PROJECT: ${{ vars.HMU_PROJECT }}
+          CHECK: ${{ needs.check.result }}
+          IMAGE: ${{ needs.image.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -n "$HMU_TOKEN" ] || { echo "no HMU_TOKEN: nothing sent"; exit 0; }
+          # The token goes only to an origin: https, or http on loopback;
+          # no userinfo, path, query or fragment (deploy/ci/hmu-origin.sh).
+          HMU_SERVER=$(sh deploy/ci/hmu-origin.sh "$HMU_SERVER")
+          body=$(printf '{"chat":"#ci","body":"%%developer CI failed on %s (check: %s, image: %s): %s"}' \
+            "${{ github.ref_name }}" "$CHECK" "$IMAGE" "$RUN_URL")
+          # Bounded; a retry reuses the key, so the server posts it once.
+          curl -fsS --connect-timeout 5 --max-time 20 --retry 2 --retry-max-time 45 --retry-all-errors \
+            -X POST "$HMU_SERVER/v1/projects/$HMU_PROJECT/messages" \
+            -H "Authorization: Bearer $HMU_TOKEN" -H "Hmu-Version: 1" \
+            -H "Idempotency-Key: ci-${{ github.run_id }}-${{ github.run_attempt }}" \
+            -H "Content-Type: application/json" -d "$body"

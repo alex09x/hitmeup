@@ -24,15 +24,44 @@ function isJson(type: string | null): boolean {
   return mime === "application/json" || (mime.startsWith("application/") && mime.endsWith("+json"));
 }
 
-/** The raw body, at most `max` bytes (declared or sent). */
+/**
+ * The raw body, at most `max` bytes (declared or sent). A body without a
+ * length (chunked) is read only up to the limit: past it the read stops and
+ * the request is refused, as axum's body limit does.
+ */
 export async function bodyBytes(
   c: Context,
   max: number = DEFAULT_LIMITS.envelopeBytes,
 ): Promise<Uint8Array> {
   const declared = Number(c.req.header("content-length") ?? "");
   if (Number.isFinite(declared) && declared > max) throw envelopeTooLarge();
-  const bytes = new Uint8Array(await c.req.arrayBuffer());
-  if (bytes.length > max) throw envelopeTooLarge();
+  const body = c.req.raw.body;
+  if (body === null) return new Uint8Array();
+  if (c.req.raw.bodyUsed) {
+    // Read before through Hono, which keeps it: its copy.
+    const kept = new Uint8Array(await c.req.arrayBuffer());
+    if (kept.length > max) throw envelopeTooLarge();
+    return kept;
+  }
+  const reader = body.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      throw envelopeTooLarge();
+    }
+    parts.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) {
+    bytes.set(p, at);
+    at += p.byteLength;
+  }
   return bytes;
 }
 
