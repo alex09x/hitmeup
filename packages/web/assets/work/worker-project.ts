@@ -6,7 +6,7 @@
  * Project: https://hitmeup.sh
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
-import {el, button, message, status, field, select, workers, machinePicker, templates, approved, overrideFields} from "./worker-ui.mjs";
+import {el, button, message, status, field, select, workers, machinePicker, templates, approved} from "./worker-ui.mjs";
 import type {WorkerContext} from "./worker-ui.ts";
 
 import {authorFields} from "./repository-author.mjs";
@@ -40,7 +40,7 @@ export function resetCreation(): void { progress = {unknown: false, creating: fa
 
 export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
   const root = el("section", "board-view", el("h1", "h1", "New project")), form = el("form", "panel worker-project-form"), note = status();
-  const name = field("Project name"), repo = field("Repository URL or local path"), base = field("Base branch", "main"), group = field("Working group", "dev"), overrides = overrideFields();
+  const name = field("Project name"), repo = field("Repository URL or local path"), base = field("Base branch", "main"), group = field("Working group", "dev");
   const author=authorFields();
   let list: any[];
   try { list = workers(await ctx.api("/me/workers", {signal: ctx.readSignal || ctx.signal})).filter(approved); }
@@ -68,7 +68,6 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
     name.input.value = created.name;
     root.dataset.projectId = created.id;
     for (const f of [name, repo, base, group, machine, template,author.name,author.email]) f.input.disabled = true;
-    overrides.node.disabled = true;
   }
   async function create() {
     if (!state.created && (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name.input.value.trim()) || !author.value() || !repo.input.value.trim() || !base.input.value.trim() || !group.input.value.trim() || !templates(list.find(w => w.id === machine.input.value)).includes(template.input.value))) {
@@ -76,7 +75,7 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
     }
     submit.disabled = true;
     try {
-      pending={worker_id:machine.input.value,group:group.input.value.trim(),repo:{name:"work",url:repo.input.value.trim(),base:base.input.value.trim(),author:author.value()},template:template.input.value,overrides:overrides.value()};
+      pending={worker_id:machine.input.value,group:group.input.value.trim(),repo:{name:"work",url:repo.input.value.trim(),base:base.input.value.trim(),author:author.value()},template:template.input.value};
       if (!state.created) {
         const projectName = name.input.value.trim();
         if(state.attempt?.name!==projectName)state.attempt={name:projectName,key:crypto.randomUUID()};
@@ -101,7 +100,7 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
   form.addEventListener("submit", (event: Event) => {event.preventDefault(); submit.click();});
   submit.disabled = !list.length;
   if (!list.length) note.textContent = "No approved machines available. Enroll and trust a machine locally first.";
-  const advanced=el("details","worker-advanced",el("summary","h3","Project options"),base.node,group.node,overrides.node);
+  const advanced=el("details","worker-advanced",el("summary","h3","Project options"),base.node,group.node);
   form.append(name.node,repo.node,author.name.node,author.email.node,machine.node,template.node,advanced,
     el("p","note","The selected machine will check its local repository and profile approvals before taking work."),submit,note);
   root.append(form);
@@ -109,9 +108,8 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
   // also after leaving it for another screen.
   const fields: Record<string, any> = {name: name.input, repo: repo.input, authorName: author.name.input, authorEmail: author.email.input,
     machine: machine.input, template: template.input, base: base.input, group: group.input};
-  for (const f of overrides.fields) fields["override:" + f.role] = f.input;
   const kept = trackFields({key: "new-project", label: "Новый проект", fields, signal: ctx.signal,
-    onRestore: values => { if (Object.keys(values).some(k => ["base", "group"].includes(k) || k.startsWith("override:"))) (advanced as any).open = true; }});
+    onRestore: values => { if (Object.keys(values).some(k => ["base", "group"].includes(k))) (advanced as any).open = true; }});
   if (kept) showKept(kept);
   // A creation left unfinished on an earlier visit goes on here.
   if (state.created) {

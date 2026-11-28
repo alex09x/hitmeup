@@ -6,7 +6,7 @@
  * Project: https://hitmeup.sh
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
-import {el, button, message, status, field, select, templates, workers, machinePicker, reportView, overrideFields, roles, approved} from "./worker-ui.mjs";
+import {el, button, message, status, field, select, templates, workers, machinePicker, reportView, roles, approved} from "./worker-ui.mjs";
 import type {WorkerContext} from "./worker-ui.ts";
 import {authorFields} from "./repository-author.mjs";
 import {trackFields,showKept} from "./form-drafts.mjs";
@@ -70,14 +70,16 @@ export async function projectTeamSettings(ctx: WorkerContext): Promise<HTMLEleme
     const managed=state.mode==="team",active=state.roles||[];
     root.append(el("p","note",managed?"This project uses your team.":"Manual team"));
     if(managed){
+      // Who signs each step in the project; the agent and model of each Run are Jev's choice.
       const verbs={shape:"Plans",build:"Builds",review:"Reviews",queue:"Lands",chat:"Answers in chat"};
       for(const role of active)root.append(el("p","worker-role-summary",el("strong","",verbs[role.role]||role.role),
-        " · "+[role.provider?.tool,role.role==="queue"?null:role.provider?.model,role.family].filter(Boolean).join(" · ")));
+        role.agent?" · @"+role.agent:""));
+      root.append(el("p","note","For every Run Jev picks the agent, model and effort among this machine's agents (My account → Agents); a review always runs on another family's model."));
     }
     if(!["owner","admin"].includes(ctx.role||""))return root;
     const list=workers(state.available_workers||await ctx.api("/me/workers",{signal:ctx.readSignal||ctx.signal})).filter(approved);
     if(!list.length){root.append(el("p","note","Enroll a machine in My account to use a worker team here."));return root;}
-    const machine=machinePicker(list),group=field("Working group",state.group||"dev"),overrides=overrideFields();
+    const machine=machinePicker(list),group=field("Working group",state.group||"dev");
     machine.input.value=state.worker_id||list[0].id;
     const repo=state.repo||state.available_repos?.[0]||{};
     const repoName=field("Repository binding",repo.name||"work"),url=field("Repository URL or local path",repo.url||""),base=field("Base branch",repo.base||"main");
@@ -96,7 +98,7 @@ export async function projectTeamSettings(ctx: WorkerContext): Promise<HTMLEleme
       ...candidates.map(c=>[c.id,c.name])
     ].filter(([id])=>id);
     const adopt=roles.map(role=>({role,...select("Adopt existing "+role+" principal (optional)",choices(role))}));
-    const save=button(managed?"Save project overrides":"Adopt worker team","btn btn--primary",async()=>{
+    const save=button(managed?"Save team settings":"Adopt worker team","btn btn--primary",async()=>{
       if(save.disabled)return;
       if(author&&!author.value()){note.textContent="Enter the Git author name and email.";return;}
       if(!template.input.value||!url.input.value.trim()||!group.input.value.trim()){note.textContent="Choose a check template, repository and working group.";return;}
@@ -105,20 +107,19 @@ export async function projectTeamSettings(ctx: WorkerContext): Promise<HTMLEleme
         const selected=Object.fromEntries(adopt.filter(a=>a.input.value).map(a=>[a.role,a.input.value]));
         await ctx.api(ctx.scope+"/worker-team",{method:"PUT",signal:ctx.signal,body:{worker_id:machine.input.value,group:group.input.value.trim(),
           repo:{name:repoName.input.value.trim(),url:url.input.value.trim(),base:base.input.value.trim(),...(author?{author:author.value()}:{})},template:template.input.value,
-          overrides:overrides.value(),...(Object.keys(selected).length?{adopt:selected}:{})}});
+          ...(Object.keys(selected).length?{adopt:selected}:{})}});
         note.textContent="Worker team saved.";if(ctx.refresh)await ctx.refresh();
       }catch(e){note.textContent=message(e);}finally{save.disabled=saving=false;}
     });
     let saving=false;
-    const form=el("details","worker-advanced",el("summary","h3",managed?"Project overrides":"Use a worker team"),
+    const form=el("details","worker-advanced",el("summary","h3",managed?"Team settings":"Use a worker team"),
       machine.node,group.node,repoName.node,url.node,base.node,template.node);
     if(author)form.append(author.name.node,author.email.node);
     if(!managed)form.append(el("p","note","Choose existing agents to adopt. Leave a role empty to create its project seat."),...adopt.map(a=>a.node));
-    form.append(overrides.node,save,note);root.append(form);
+    form.append(save,note);root.append(form);
     // Changed fields are a draft; the machine comes back before its template.
     const fields:Record<string,any>={machine:machine.input,template:template.input,group:group.input,repo:repoName.input,url:url.input,base:base.input};
     if(author){fields.authorName=author.name.input;fields.authorEmail=author.email.input;}
-    for(const f of overrides.fields)fields["override:"+f.role]=f.input;
     for(const a of adopt)fields["adopt:"+a.role]=a.input;
     // A draft with the Git author belongs to the owner's form only.
     const kept=trackFields({key:JSON.stringify(["worker-team",ctx.scope,author?"author":""]),label:"Настройки команды",fields,signal:ctx.signal,

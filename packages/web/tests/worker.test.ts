@@ -39,7 +39,9 @@ const worker = {id: "w/1", name: "Mac", report: {templates: ["basic"], roles: [{
 test("machines show public reports and revoke only after explicit confirmation", async () => {
   const calls: any[] = [];
   const root = await machineSettings({api: async (p, o = {}) => {calls.push([p, o]); return {items: [worker]};}});
-  expect(root.textContent).toContain("codex"); expect(root.textContent).not.toContain("DO-NOT-SHOW");
+  // The check templates are shown; the old role recipes decide nothing (Jev picks each Run's agent) and are not.
+  expect(root.textContent).toContain("basic"); expect(root.textContent).not.toContain("codex");
+  expect(root.textContent).not.toContain("DO-NOT-SHOW");
   expect(root.textContent).toContain("hmu worker trust template NAME"); expect(calls.length).toBe(1);
   await button(root, "Revoke machine").click(); expect(calls.length).toBe(1);
   await button(root, "Cancel").click(); expect(calls.length).toBe(1);
@@ -54,9 +56,11 @@ test("team keeps roles by default and adopts only explicitly selected principals
   expect(calls.length).toBe(1); input(root, "Approved machine").value = worker.id;
   await button(root, "Adopt worker team").click(); expect(calls[1][1].body.adopt).toBeUndefined();
   input(root, "Adopt existing build principal (optional)").value = "agent-1";
-  input(root, "build recipe override").value = "local-build";
+  // No field binds a recipe to a role any more.
+  expect(input(root, "build recipe override")).toBeUndefined();
   await button(root, "Adopt worker team").click();
-  expect(calls[2][1].body).toMatchObject({adopt: {build: "agent-1"}, overrides: {build:"local-build"}});
+  expect(calls[2][1].body).toMatchObject({adopt: {build: "agent-1"}});
+  expect(calls[2][1].body.overrides).toBeUndefined();
 });
 test("new project retries team setup without creating a second project", async () => {
   const calls: any[] = []; let fail = true;

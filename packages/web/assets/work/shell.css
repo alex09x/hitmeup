@@ -72,8 +72,6 @@ body { margin: 0; }
 @media(max-width:900px) { .nav .nav__hide,.nav .nav__grow {display:none} .hm .top .appear {margin-left:auto} .hm .top .appear select {max-width:7.2em} }
 .worker-advanced{margin-block:12px}.worker-advanced>summary{cursor:pointer}.worker-advanced[open]>label{margin-block:8px}
 .board-view form.panel>label{display:grid;gap:5px;margin-block:12px}.board-view form.panel .field{min-width:0;width:100%;box-sizing:border-box}
-.worker-recipes{width:100%;border-collapse:collapse;font-size:14px}.worker-recipes th,.worker-recipes td{padding:7px 8px;text-align:start;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.worker-recipes thead th{color:var(--muted);font:500 12px/1.5 var(--mono)}
-@media(max-width:700px){.worker-recipes{font-size:12px;table-layout:fixed}.worker-recipes th,.worker-recipes td{padding:5px 3px}}
 .worker-project-form{max-width:49rem}.worker-project-form>.btn{justify-self:start;align-self:start}
 /* New web files: the bar above every screen, and kept texts to copy. */
 .hm .version-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:9px 16px; color:var(--text); background:color-mix(in srgb,var(--tint) 16%,var(--surface)); border-bottom:2px solid var(--tint); }
