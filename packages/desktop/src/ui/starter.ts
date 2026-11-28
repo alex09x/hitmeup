@@ -34,8 +34,8 @@ export interface Starter {
   stageCa(path: string | undefined): Promise<{ result: Res<Who>; commit: () => Promise<Res<Who>> }>;
   /** Star a project or not: the favorites now. */
   star(project: string, on: boolean): Promise<Res<string[]>>;
-  /** Keep the appearance chosen. */
-  keepAppearance(value: string): void;
+  /** Keep the appearance chosen for the next start: done, or why not. */
+  keepAppearance(value: string): Promise<Res<null>>;
 }
 
 /** The real network sides, over `line`. */
@@ -45,11 +45,14 @@ export class HostStarter implements Starter {
   private deskEvents = new Map<number, (e: Event) => void>();
   private waiting = new Map<number, (m: FromHost) => void>();
   private signInEvents: ((m: FromHost & { k: "signin" }) => void) | undefined;
+  /** Who waits for each appearance asked to be kept, in order. */
+  private kept: ((r: Res<null>) => void)[] = [];
 
   constructor(private readonly line: Line<ToHost, FromHost>) {
     line.onMessage((m) => {
       if (m.k === "desk") this.deskEvents.get(m.desk)?.(m.ev);
       else if (m.k === "signin") this.signInEvents?.(m);
+      else if (m.k === "appearance_kept") this.kept.shift()?.(m.result);
       else if ("req" in m) {
         const f = this.waiting.get(m.req);
         this.waiting.delete(m.req);
@@ -113,7 +116,11 @@ export class HostStarter implements Starter {
       .result;
   }
 
-  keepAppearance(value: string): void {
-    this.line.send({ k: "appearance", value });
+  keepAppearance(value: string): Promise<Res<null>> {
+    // The network process answers these in the order asked.
+    return new Promise((r) => {
+      this.kept.push(r);
+      this.line.send({ k: "appearance", value });
+    });
   }
 }

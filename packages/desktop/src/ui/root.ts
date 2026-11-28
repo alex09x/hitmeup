@@ -32,7 +32,13 @@ const same = (h: Handoff, who: Who) => h.server === who.server && h.username ===
 
 export type Screen = { kind: "signin"; s: SignIn } | { kind: "desk"; d: Desk };
 
-export type RootOptions = { offsetMin: number; favorites?: string[]; appearance?: string };
+export type RootOptions = {
+  offsetMin: number;
+  favorites?: string[];
+  appearance?: string;
+  /** The computer's platform (`darwin`, `win32`, `linux`): the theme's monospace font. */
+  platform?: string;
+};
 
 export class Root {
   readonly el: HTMLElement;
@@ -75,6 +81,7 @@ export class Root {
     );
     d.setServer(who.server);
     d.setCa(who.ca_file);
+    if (this.options.platform !== undefined) d.platform = this.options.platform;
     d.setFavorites(this.options.favorites ?? []);
     if (this.options.appearance !== undefined) d.setAppearance(this.options.appearance);
     if (kept !== undefined) d.restore(kept);

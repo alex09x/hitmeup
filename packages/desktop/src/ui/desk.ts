@@ -136,6 +136,8 @@ export class Desk {
   readonly attach = new AttachState();
   /** The empty states (an empty chat, nothing for you, making an agent). */
   readonly states = new StatesState();
+  /** The computer's platform (`darwin`, `win32`, `linux`): the theme's monospace font. */
+  platform = "darwin";
   /** How long a submitted text waits for the outbox's word before its composer opens again (ms). */
   keepWaitMs = KEEP_WAIT_MS;
   /** What takes the focus once drawn (an opened chat's composer). */

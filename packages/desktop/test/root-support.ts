@@ -118,7 +118,13 @@ export class Fake implements Starter {
     return { ok: true, value: [] };
   }
 
-  keepAppearance(): void {}
+  /** The appearances kept, in order. */
+  appearances: string[] = [];
+
+  async keepAppearance(value: string): Promise<Res<null>> {
+    this.appearances.push(value);
+    return { ok: true, value: null };
+  }
 }
 
 export const who = (username: string, device: string): Who => ({

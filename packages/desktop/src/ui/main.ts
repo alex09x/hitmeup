@@ -71,6 +71,7 @@ hello = (m) => {
     offsetMin: m.offset_min,
     favorites: m.favorites,
     appearance: m.appearance,
+    platform: m.platform,
   });
   document.body.replaceChildren(root.el);
 };
