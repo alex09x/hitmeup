@@ -29,6 +29,7 @@ import { active, type Cached, cap, eligible, refresh } from "./worker-catalog.ts
 import { serveChecks } from "./worker-chat.ts";
 import { address, InstallSlot, journals, pendingLanes } from "./worker-install.ts";
 import { Managed, runningOf, SWEEP_EVERY_MS, seated, sweep, Wake } from "./worker-lanes-util.ts";
+import { migrate } from "./worker-migrate-send.ts";
 import { loadPolicy, type Policy, report as policyReport } from "./worker-policy.ts";
 import { stateDir } from "./worker-state.ts";
 import { directory, drive, eligibleSlots, installSlots } from "./worker-supervisor.ts";
@@ -45,6 +46,7 @@ export class Lanes {
   #wakeup: () => void = () => {};
   said: string | undefined;
   catalogSaid: string | undefined;
+  migrationSaid: string | undefined;
   readonly floors = new Map<string, string>();
   swept: number | undefined;
   limitsRead: number | undefined;
@@ -137,6 +139,18 @@ export async function pass(
 ): Promise<number> {
   const m = machine(env);
   const config = env.configDir;
+  // The recipes, models and routing files, brought into the catalog when they changed.
+  try {
+    const n = await migrate(c, config, env.var);
+    if (n !== undefined)
+      env.out(`agent catalog: the ${n} agents of this machine's recipes were brought\n`);
+    if (lanes.migrationSaid !== undefined) lanes.migrationSaid = undefined;
+  } catch (e) {
+    const why = (e as Error).message;
+    if (why !== lanes.migrationSaid)
+      env.out(`this machine's recipes were not brought into the agent catalog (${why})\n`);
+    lanes.migrationSaid = why;
+  }
   const [catalog, stale] = await refresh(c, config);
   if (stale !== lanes.catalogSaid) {
     if (stale !== undefined) env.out(`agent catalog not read (${stale}); the kept copy is used\n`);
