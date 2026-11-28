@@ -15,8 +15,58 @@
 import { expect, test } from "bun:test";
 import { newHub } from "../src/hub.ts";
 import { closeDue } from "../src/routes/collections.ts";
+import { agent, token } from "./agent.ts";
 import { expectError } from "./support.ts";
 import { call, type Json, ok, type Team, team } from "./team.ts";
+
+/** Five agents of alex in `#ask`, each signed in: their tokens. */
+async function five(t: Team): Promise<string[]> {
+  const tokens: string[] = [];
+  for (let i = 1; i <= 5; i++) tokens.push(await token(t.srv, await agent(t, t.alex, `a${i}`, i)));
+  const members = [1, 2, 3, 4, 5].map((i) => `@a${i}`);
+  await ok(call(t.srv, "POST", "/v1/projects/shop/groups", t.alex, { name: "ask", members }));
+  return tokens;
+}
+
+test("five agents, one digest", async () => {
+  const t = await team();
+  const a = await five(t);
+  const sent = await t.sent(t.alex, {
+    chat: "#ask",
+    body: "@a1 @a2 @a3 @a4 @a5 is your build green?",
+    collect: "2m",
+  });
+  const q = String((sent.message as Json).id);
+  const reply = (tok: string, body: string) => t.sent(tok, { chat: "#ask", body, reply_to: q });
+  await reply(a[0] ?? "", "yes");
+  await reply(a[0] ?? "", "yes, 811 too");
+  await reply(a[1] ?? "", "no: lint");
+  await reply(a[2] ?? "", "yes");
+  // a4 reads the question and stays quiet; a5 is paused before the close.
+  await ok(call(t.srv, "POST", `/v1/projects/shop/deliveries/${q}/read`, a[3] ?? ""));
+  await ok(call(t.srv, "POST", "/v1/projects/shop/agents/a5/pause", t.alex));
+  t.srv.clock.advance(2 * MIN + 1);
+  const late = await reply(a[3] ?? "", "sorry, late");
+  expect((late.answer as Json).late).toBe(true);
+  expect(close(t)).toBe(1);
+  const done = await ok(t.get(t.alex, `/v1/projects/shop/collections/${q}`));
+  expect(done.summary).toEqual({ answered: 3, no_answer: 1, unseen: 0, not_delivered: 1 });
+  const by = (done.respondents as Json[])
+    .map((r) => [String((r.principal as Json).name), String(r.outcome)])
+    .sort();
+  expect(by).toEqual([
+    ["a1", "answered"],
+    ["a2", "answered"],
+    ["a3", "answered"],
+    ["a4", "no_answer"],
+    ["a5", "not_delivered"],
+  ]);
+  const inbox = await t.inbox(t.alex, "");
+  const digest = inbox.find((d) => d.reason === "digest")?.message as Json;
+  expect(digest.body).toBe("3 answered, 1 no answer, 0 unseen, 1 not delivered.");
+  // Other members read the result too.
+  await ok(t.get(a[3] ?? "", `/v1/projects/shop/collections/${q}`));
+});
 
 const MIN = 60_000;
 
