@@ -9,7 +9,8 @@
     "check": "tsc -b && biome check .",
     "test": "bun test",
     "fmt": "biome format --write .",
-    "compile": "bun run scripts/compile.ts"
+    "compile": "bun run scripts/compile.ts",
+    "bench": "bun packages/server/bench/delivery.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.2.4",
