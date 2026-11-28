@@ -161,7 +161,9 @@ export async function set(c: Context, st: AppState): Promise<Response> {
       (!(key in req.overrides) && mine.length === 1 ? mine[0] : undefined);
     if (r === undefined) throw invalid(`Select an approved recipe for ${key}.`);
     const a = req.adopt[key];
-    const adopt = a === undefined ? null : principal(ip.db, a) !== null ? { id: a } : { name: a };
+    // An agent to adopt: by id when it exists here, else by name.
+    let adopt: { id: string } | { name: string } | null = null;
+    if (a !== undefined) adopt = principal(ip.db, a) !== null ? { id: a } : { name: a };
     return { role, label: r.recipe, family: r.family, adopt, override_role: key in req.overrides };
   });
   // Replays pin the team's revision even if a newer profile was published.

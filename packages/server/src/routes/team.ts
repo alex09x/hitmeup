@@ -67,8 +67,26 @@ function locations(ip: InProject): Map<string, Json> {
   return items;
 }
 
-const sourceRole = (s: RunSource) =>
-  s.purpose === "shape" ? "coordinator" : s.purpose === "review" ? "reviewer" : "builder";
+function sourceRole(s: RunSource): string {
+  if (s.purpose === "shape") return "coordinator";
+  if (s.purpose === "review") return "reviewer";
+  return "builder";
+}
+
+/** A Runner seat's state: its run, else a recent report, else enrolled only. */
+function runnerState(working: boolean, reported: boolean): string {
+  if (working) return "Working";
+  if (reported) return "Recently reported";
+  return "Enrolled · no live report";
+}
+
+/** A chat seat's state from its live report (none: no live report). */
+function chatState(live: boolean, state: unknown): string {
+  if (!live) return "No live report";
+  if (state === "running") return "Working";
+  if (state === "waiting" || state === "idle") return "Free";
+  return "Reporting";
+}
 
 function runnerSeat(
   ip: InProject,
@@ -96,18 +114,16 @@ function runnerSeat(
     };
   }
   const provider = current !== null ? current.provider : (seen?.provider ?? null);
-  const machine = current !== null ? current.machine : manages ? (seen?.machine ?? null) : null;
+  // Where a finished Runner reported from is shown only to who manages it.
+  let machine: unknown = null;
+  if (current !== null) machine = current.machine;
+  else if (manages) machine = seen?.machine ?? null;
   return {
     method: "Runner",
     machine,
     family: r.family,
     provider,
-    state:
-      current !== null
-        ? "Working"
-        : seen !== null
-          ? "Recently reported"
-          : "Enrolled · no live report",
+    state: runnerState(current !== null, seen !== null),
     current: current === null ? null : (items.get(current.item) ?? null),
     last,
   };
@@ -176,14 +192,11 @@ function view(ip: InProject, now: number): Json {
     const reports = (runtime?.runners ?? []) as Json[];
     const live = reports.length > 0;
     const last = runtime?.last as Json | undefined;
-    for (const report of live ? reports : last !== undefined && last !== null ? [last] : []) {
-      const state = live
-        ? report.state === "running"
-          ? "Working"
-          : report.state === "waiting" || report.state === "idle"
-            ? "Free"
-            : "Reporting"
-        : "No live report";
+    // The live reports, else the last one kept, else none.
+    let shown = reports;
+    if (!live) shown = last !== undefined && last !== null ? [last] : [];
+    for (const report of shown) {
+      const state = chatState(live, report.state);
       push("chat", {
         key: report.seat_key ?? null,
         method: report.mode === "attached" ? "Attach" : "Host",

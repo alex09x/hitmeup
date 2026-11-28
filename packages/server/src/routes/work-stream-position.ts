@@ -37,7 +37,7 @@ import { by, seen } from "../work/core.ts";
 const MAX_CURSOR = 6144;
 
 const sorted = (m: Map<string, unknown>) =>
-  Object.fromEntries([...m].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  Object.fromEntries([...m].sort(([a], [b]) => Number(a > b) - Number(a < b)));
 const b64 = (s: string) => Buffer.from(hash(s)).toString("base64url");
 
 export class Position {
