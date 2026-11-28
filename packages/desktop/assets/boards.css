@@ -1,0 +1,240 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+/* The boards: Settings, You, Appearance, Servers, All projects, the agent's profile and its DM panel. */
+
+button {
+  text-align: left;
+}
+.semibold {
+  font-weight: 600;
+}
+.tint {
+  color: var(--hmu-tint);
+}
+.violet {
+  color: var(--hmu-violet);
+}
+.amber {
+  color: var(--hmu-amber);
+}
+.row.between {
+  justify-content: space-between;
+}
+.row.end {
+  justify-content: flex-end;
+}
+.heading {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--hmu-dim);
+}
+.board,
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* A small choice, and the one chosen. */
+.pill {
+  width: fit-content;
+  padding: 5px 12px;
+  border: 1px solid var(--hmu-field-border);
+  border-radius: 999px;
+  color: var(--hmu-soft);
+}
+.pill:hover {
+  background: var(--hmu-selected);
+}
+.pill.on {
+  background: var(--hmu-tint);
+  border-color: transparent;
+  color: var(--hmu-on-tint);
+  font-weight: 700;
+}
+/* A choice with a line saying what it does: a box, the line readable when chosen. */
+.pill:has(div) {
+  border-radius: 12px;
+  padding: 8px 12px;
+}
+.pill.on :is(.note, .muted, .dim) {
+  color: inherit;
+  font-weight: 400;
+  opacity: 0.85;
+}
+.nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hmu-border);
+}
+.chip {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--hmu-chip);
+  color: var(--hmu-soft);
+  font-size: 12px;
+}
+
+/* Settings: what is not saved yet, an invite just made. */
+.unsaved {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--hmu-pink);
+  border-radius: 10px;
+  background: var(--hmu-for-you-row);
+}
+.made {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--hmu-chip);
+  overflow-wrap: anywhere;
+}
+
+/* Appearance. */
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px;
+  border: 1px solid var(--hmu-border);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.choice:hover {
+  background: var(--hmu-selected);
+}
+.choice.on {
+  border-color: var(--hmu-tint);
+  background: var(--hmu-selected);
+}
+.preview {
+  border: 1px solid var(--hmu-border);
+}
+
+/* All projects: cards or a dense list. */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.accent-tint {
+  --acc: var(--hmu-tint);
+}
+.accent-violet {
+  --acc: var(--hmu-violet);
+}
+.accent-amber {
+  --acc: var(--hmu-amber);
+}
+.project-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--hmu-border);
+  border-top: 3px solid var(--acc, var(--hmu-tint));
+  border-radius: 12px;
+  background: var(--hmu-sidebar);
+  cursor: pointer;
+}
+.project-card:hover,
+.project-line:hover {
+  background: var(--hmu-selected);
+}
+.initial {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--acc, var(--hmu-tint));
+  color: var(--hmu-on-tint);
+  font-weight: 800;
+}
+.project-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.project-line .name {
+  min-width: 120px;
+}
+.star {
+  font-size: 16px;
+  color: var(--hmu-dim);
+}
+.star.on {
+  color: var(--hmu-amber);
+}
+
+/* The agent DM's panel beside the transcript: the profile link stays, the rest scrolls. */
+.agent-panel {
+  width: 320px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--hmu-sidebar);
+  border-left: 1px solid var(--hmu-border);
+}
+.agent-panel > .link {
+  height: 56px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--hmu-border);
+  color: var(--hmu-tint);
+  font-weight: 700;
+}
+.agent-panel > .scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 16px 16px;
+}
+.agent-panel .heading {
+  margin-top: 10px;
+}
+.device {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--hmu-dim);
+}
+.dot.on {
+  background: var(--hmu-tint);
+}
+.md-para {
+  margin: 0 0 4px;
+}

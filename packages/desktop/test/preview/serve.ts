@@ -23,7 +23,7 @@ const build = async (entry: string) => {
 const ui = await build(join(here, "../../src/ui/main.ts"));
 const fake = await build(join(here, "page.ts"));
 const page = `<!doctype html><html><head><meta charset="utf-8"><title>hitmeup</title>
-<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="desk.css"></head>
+<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="desk.css"><link rel="stylesheet" href="boards.css"></head>
 <body><div class="starting">hitmeup</div><script src="fake.js"></script><script src="ui.js"></script></body></html>`;
 const server = Bun.serve({
   hostname: process.env.PREVIEW_HOST ?? "127.0.0.1",
@@ -35,7 +35,7 @@ const server = Bun.serve({
       return new Response(ui, { headers: { "content-type": "text/javascript" } });
     if (path === "/fake.js")
       return new Response(fake, { headers: { "content-type": "text/javascript" } });
-    if (path === "/style.css" || path === "/desk.css")
+    if (/^\/(style|desk|boards)\.css$/.test(path))
       return new Response(Bun.file(join(assets, path.slice(1))));
     return new Response("not here", { status: 404 });
   },

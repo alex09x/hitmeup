@@ -79,6 +79,8 @@ test("the sidebar splits groups and direct in the list's order", () => {
   if (s.groups[0] === undefined || s.direct[1] === undefined) throw new Error("rows");
   expect(placeholder(s.groups[0])).toBe("Message #ops");
   expect(placeholder(s.direct[1])).toBe("Message bob, carol");
+  // A direct message not made yet (opened from a profile or a person) is still a DM.
+  expect(placeholder({ ...s.direct[1], key: ["P", "new:B"] })).toBe("Message bob, carol");
 });
 
 test("a message becomes a transcript row", () => {

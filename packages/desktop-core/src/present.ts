@@ -218,7 +218,8 @@ export function messageRow(m: Json, offsetMin: number, forYou: boolean): Message
 
 /** The composer's placeholder for chat row `r`. */
 export function placeholder(r: ChatRow): string {
-  if (r.key[1].startsWith("dm:")) return `Message ${r.label}`;
+  // `new:` is a direct message not made yet (desk-newdm.ts): a DM all the same.
+  if (r.key[1].startsWith("dm:") || r.key[1].startsWith("new:")) return `Message ${r.label}`;
   return `Message #${r.label.replace(/^(# )+/, "")}`;
 }
 

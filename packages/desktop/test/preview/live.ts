@@ -1,0 +1,119 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The window in a browser against a real server: a test hmud with alex
+// signed in as a desktop owning project `shop` (and bob, a member, saying
+// something in #all), the real network process (src/net/main.ts) on that
+// sign-in, and the shell's preload played over a WebSocket. For looking at
+// every board as it is; not part of the app. Serves on PREVIEW_HOST:PREVIEW_PORT
+// (127.0.0.1:8471) for SECONDS (300).
+
+import { join } from "node:path";
+import { messages } from "@hitmeup/client";
+import { startTestHmud } from "@hitmeup/server/src/testing.ts";
+import type { Subprocess } from "bun";
+import { cli, desktopOf } from "../server-support.ts";
+
+const here = import.meta.dir;
+const assets = join(here, "../../assets");
+const srv = startTestHmud();
+const alex = await desktopOf(srv, "alex", "shop");
+const bob = srv.createAccount("bob");
+srv.addProjectMember(alex.pid, bob, "member");
+const bobCli = await cli(srv, bob);
+await messages.send(bobCli, alex.pid, { chat: "#all", body: "Release **2.4** is cut." });
+await messages.send(bobCli, alex.pid, { chat: "dm:@alex", body: "@alex can you check `arm64`?" });
+
+const build = async (entry: string) => {
+  const r = await Bun.build({ entrypoints: [entry], target: "browser", format: "iife" });
+  if (!r.success) throw new AggregateError(r.logs, `${entry} did not build`);
+  return (await r.outputs[0]?.text()) ?? "";
+};
+const ui = await build(join(here, "../../src/ui/main.ts"));
+// The preload's API over a WebSocket to this server, which runs the network process.
+const shim = `(() => {
+  const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/net");
+  const out = []; const subs = [];
+  ws.onopen = () => { for (const l of out.splice(0)) ws.send(l); };
+  ws.onmessage = (m) => { for (const f of subs) f(String(m.data)); };
+  globalThis.hitmeup = {
+    send: (l) => (ws.readyState === 1 ? ws.send(l) : out.push(l)),
+    onLine: (f) => subs.push(f),
+    openUrl: async (u) => console.log("open", u),
+    copy: async (t) => console.log("copy", t),
+    pickFile: async () => undefined,
+  };
+})();`;
+const page = `<!doctype html><html><head><meta charset="utf-8"><title>hitmeup</title>
+<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="desk.css"><link rel="stylesheet" href="boards.css"></head>
+<body><div class="starting">hitmeup</div><script src="shim.js"></script><script src="ui.js"></script></body></html>`;
+const js = { "content-type": "text/javascript" };
+
+const nets = new Map<unknown, Subprocess<"pipe", "pipe", "inherit">>();
+const server = Bun.serve({
+  hostname: process.env.PREVIEW_HOST ?? "127.0.0.1",
+  port: Number(process.env.PREVIEW_PORT ?? 8471),
+  fetch(req, s) {
+    const path = new URL(req.url).pathname;
+    if (path === "/net") return s.upgrade(req) ? undefined : new Response("no", { status: 400 });
+    if (path === "/") return new Response(page, { headers: { "content-type": "text/html" } });
+    if (path === "/ui.js") return new Response(ui, { headers: js });
+    if (path === "/shim.js") return new Response(shim, { headers: js });
+    if (/^\/(style|desk|boards)\.css$/.test(path))
+      return new Response(Bun.file(join(assets, path.slice(1))));
+    if (path === "/say") {
+      const text = new URL(req.url).searchParams.get("text") ?? "hello";
+      return messages
+        .send(bobCli, alex.pid, { chat: "#all", body: text })
+        .then(() => new Response("said"))
+        .catch((e) => new Response(String(e), { status: 500 }));
+    }
+    return new Response("not here", { status: 404 });
+  },
+  websocket: {
+    open(ws) {
+      const net = Bun.spawn([process.execPath, join(here, "../../src/net/main.ts")], {
+        env: { ...process.env, HITMEUP_DESKTOP_DIR: alex.dir },
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "inherit",
+      });
+      nets.set(ws, net);
+      void (async () => {
+        let buf = "";
+        const reader = net.stdout.pipeThrough(new TextDecoderStream()).getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) return;
+          buf += value;
+          for (let nl = buf.indexOf("\n"); nl >= 0; nl = buf.indexOf("\n")) {
+            ws.send(buf.slice(0, nl));
+            buf = buf.slice(nl + 1);
+          }
+        }
+      })();
+    },
+    message(ws, line) {
+      const net = nets.get(ws);
+      net?.stdin.write(`${String(line)}\n`);
+      void net?.stdin.flush();
+    },
+    close(ws) {
+      nets.get(ws)?.kill();
+      nets.delete(ws);
+    },
+  },
+});
+console.log(`live preview on ${server.url}`);
+await Bun.sleep(Number(process.env.SECONDS ?? 300) * 1000);
+for (const n of nets.values()) n.kill();
+server.stop(true);
+await srv.stop();
+process.exit(0);

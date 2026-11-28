@@ -47,7 +47,7 @@ async function bundle(
 await bundle("src/ui/main.ts", "browser", "iife", "ui.js");
 await bundle("src/shell/main.ts", "node", "cjs", "main.js");
 await bundle("src/shell/preload.ts", "node", "cjs", "preload.js");
-for (const f of ["index.html", "style.css", "desk.css"])
+for (const f of ["index.html", "style.css", "desk.css", "boards.css"])
   copyFileSync(join(here, "assets", f), join(out, f));
 const pkg = {
   name: "hitmeup",
