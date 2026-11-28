@@ -286,3 +286,33 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* The agent panel's toggle: only in a narrow window, where the panel is a
+   strip with it, and opens over the transcript so the composer keeps its room. */
+.panel-toggle {
+  display: none;
+}
+@media (max-width: 1000px) {
+  .agent-panel {
+    width: 40px;
+  }
+  .agent-panel > .panel-toggle {
+    display: block;
+    height: 56px;
+    flex: none;
+    color: var(--hmu-tint);
+    font-size: 18px;
+  }
+  .agent-panel:not(.open) > :not(.panel-toggle) {
+    display: none;
+  }
+  .agent-panel.open {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 5;
+    width: min(320px, 90%);
+    box-shadow: -8px 0 24px var(--hmu-scrim);
+  }
+}

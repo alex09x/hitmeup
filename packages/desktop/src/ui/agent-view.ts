@@ -133,5 +133,31 @@ export function agentPanel(d: Desk): HTMLElement | undefined {
     ...devicesPart(d),
     note(doc, "Being seen is not proof that a model can be woken."),
   );
-  return h(doc, "aside", { class: "agent-panel", test: "agent-panel" }, profile, scroll);
+  // A narrow window draws the panel as a strip with this button; it opens the panel over the transcript.
+  const toggle = h(
+    doc,
+    "button",
+    {
+      class: "panel-toggle",
+      type: "button",
+      test: "agent-panel-toggle",
+      "aria-expanded": a.panelOpen ? "true" : "false",
+      title: a.panelOpen ? "Close the panel" : `${name}: this request and its devices`,
+      on: {
+        click: () => {
+          a.panelOpen = !a.panelOpen;
+          d.notify();
+        },
+      },
+    },
+    a.panelOpen ? "›" : "‹",
+  );
+  return h(
+    doc,
+    "aside",
+    { class: a.panelOpen ? "agent-panel open" : "agent-panel", test: "agent-panel" },
+    toggle,
+    profile,
+    scroll,
+  );
 }

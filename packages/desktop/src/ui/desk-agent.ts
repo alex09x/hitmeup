@@ -57,6 +57,8 @@ export class AgentDm {
   traceStale: string | undefined;
   /** A Resume is on its way (its generation): no other is asked until its read comes. */
   resuming: number | undefined;
+  /** In a narrow window: the panel is opened over the transcript. */
+  panelOpen = false;
 
   constructor(
     readonly key: ChatKey,
