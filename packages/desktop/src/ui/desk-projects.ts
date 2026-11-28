@@ -219,6 +219,10 @@ export function submitForm(d: Desk, given: string): void {
     lock(s, false);
     s.note = STOPPED;
     if (hadFocus) d.focusNext = f.input;
+    // No answer will come: nothing to watch for.
+    s.stopWatchingClicks?.();
+    s.stopWatchingClicks = undefined;
+    s.focusOnFail = false;
   }
   d.notify();
 }

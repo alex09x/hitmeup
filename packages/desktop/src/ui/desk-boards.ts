@@ -275,5 +275,6 @@ export class BoardsState {
   close(): void {
     this.appearance.close();
     this.unwatchWidth?.();
+    this.projects.stopWatchingClicks?.();
   }
 }

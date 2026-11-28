@@ -307,8 +307,9 @@
     right: 0;
     bottom: 0;
     /* No z-index: above the transcript (not positioned), below the jump's scrim, drawn after it. */
-    /* Within the main pane (the rail and sidebar take 324px): never over the sidebar. */
-    width: min(320px, calc(100% - 324px));
+    /* Over the whole main pane (the rail and sidebar take 324px), never over the sidebar: what
+       it covers is all inert while it is open, so nothing visible is left unusable. */
+    width: calc(100% - 324px);
     box-shadow: -8px 0 24px var(--hmu-scrim);
   }
 }

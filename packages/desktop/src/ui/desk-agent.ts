@@ -112,7 +112,10 @@ function askDevices(d: Desk): void {
 
 function askView(d: Desk): void {
   const a = d.boards.agent;
-  if (a === undefined) return;
+  // A Resume on its way reads the view itself, after its action: a read asked meanwhile could
+  // see the pause before it ends and come after, so none is asked until the Resume's read comes
+  // (reopening, a reconnect, the refresh).
+  if (a === undefined || resuming(d)) return;
   a.viewAsked = d.generation();
   a.viewPending = d.ask({ c: "agent", project: a.key[0], agent: a.agent, generation: a.viewAsked });
 }
@@ -149,8 +152,7 @@ export function resyncAgent(d: Desk): void {
   if (a.trace !== undefined && a.traceStale === undefined)
     a.traceStale = "Reconnected; reading it again.";
   askDevices(d);
-  // A Resume on its way reads the view itself: no competing read until it comes (the refresh reads after).
-  if (!resuming(d)) askView(d);
+  askView(d);
   // A trace asked before the reconnect may never be answered: asked again if shown, else no longer waited for
   // (its late answer never counts), so the refresh asks it once the DM is shown again.
   if (agentOfOpen(d) !== undefined) traceSubject(d);

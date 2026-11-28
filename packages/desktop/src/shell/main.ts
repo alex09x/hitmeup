@@ -39,14 +39,14 @@ function netCommand(): [string, string[]] {
   return [existsSync(beside) ? beside : join(process.resourcesPath, exe), []];
 }
 
-/** Whether the network process's `line` says it stopped (its own why). */
-function saysStopped(line: string): boolean {
+/** What the network process's `line` says of stopping: its own why, a stop with none, or nothing. */
+function stopOf(line: string): "why" | "none" | undefined {
   try {
-    // A stop with a why the page can take: anything else leaves the stop on "close" to say it.
     const m = JSON.parse(line) as { k?: unknown; why?: unknown };
-    return m.k === "stopped" && typeof m.why === "string";
+    if (m.k !== "stopped") return undefined;
+    return typeof m.why === "string" && m.why.trim() !== "" ? "why" : "none";
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -64,7 +64,13 @@ function startNet(win: BrowserWindow, gate: LineGate): ChildProcess {
       const line = buf.slice(0, nl);
       buf = buf.slice(nl + 1);
       if (line.trim() === "" || win.isDestroyed()) continue;
-      if (saysStopped(line)) said = true;
+      const stop = stopOf(line);
+      // A stop without a why the page can show is not passed on: the stop on "close" says it.
+      if (stop === "none") continue;
+      if (stop === "why") {
+        if (said) continue;
+        said = true;
+      }
       gate.line(line);
     }
   });
