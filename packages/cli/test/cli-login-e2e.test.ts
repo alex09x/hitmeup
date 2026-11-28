@@ -11,12 +11,15 @@
 // Replacement logins, the saved CA, server URL rules and `--json` errors
 // (crates/hmu/tests/cli_login.rs).
 
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { copyFileSync, mkdirSync, realpathSync } from "node:fs";
 import { join, relative } from "node:path";
 import { revokeDevice } from "@hitmeup/store/src/server/devices.ts";
 import { creds, EXIT_AUTH, EXIT_ERROR, EXIT_OK } from "../src/index.ts";
 import { Harness } from "./harness.ts";
+
+// Process tests run real commands and servers.
+setDefaultTimeout(60_000);
 
 // A relative path, as a person would type it.
 const CA = relative(process.cwd(), join(import.meta.dir, "fixtures/test-ca.pem"));

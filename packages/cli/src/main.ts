@@ -51,4 +51,10 @@ const env: Env = {
   now: () => Date.now(),
 };
 
-process.exitCode = await run(process.argv.slice(2), env);
+const code = await run(process.argv.slice(2), env);
+// The command is over: so is the process, as when Rust's main returns. A
+// sleep or a connection a finished command left must not keep it alive
+// (a stopped `hmu host` would never exit). The output is flushed first.
+const flushed = (s: NodeJS.WriteStream) => new Promise<void>((ok) => s.write("", () => ok()));
+await Promise.all([flushed(process.stdout), flushed(process.stderr)]);
+process.exit(code);

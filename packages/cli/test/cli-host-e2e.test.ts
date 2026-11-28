@@ -14,13 +14,16 @@
 // the policy's environment, long answers are attached, slow runs are
 // stopped, and the hourly budget holds messages back.
 
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BODY_CHARS } from "@hitmeup/proto";
 import { EXIT_OK } from "../src/index.ts";
 import type { Harness } from "./harness.ts";
 import { dm, hostOnce, jsonOf, keyOf, ok, shop } from "./hosting.ts";
+
+// Process tests run real commands and servers.
+setDefaultTimeout(60_000);
 
 type Json = Record<string, unknown>;
 

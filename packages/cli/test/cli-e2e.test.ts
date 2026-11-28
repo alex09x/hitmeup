@@ -12,10 +12,13 @@
 // (the device code approved by a test browser session), whoami, devices,
 // revoke, logout.
 
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { revokeDevice } from "@hitmeup/store/src/server/devices.ts";
 import { creds, EXIT_AUTH, EXIT_ERROR, EXIT_OK, EXIT_USAGE } from "../src/index.ts";
 import { Harness } from "./harness.ts";
+
+// Process tests run real commands and servers.
+setDefaultTimeout(60_000);
 
 test("login, whoami, devices and revoke", async () => {
   const h = await Harness.start();
