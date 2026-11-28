@@ -15,6 +15,34 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { StoreError } from "../error.ts";
 
+/** The window of a sender's rate: 10 minutes (messages.rs RATE_WINDOW_MS). */
+export const RATE_WINDOW_MS = 10 * 60 * 1000;
+
+/**
+ * Refuse a post by `sender` past `max` in the rate window: its messages
+ * here (not the copies of its own proposals) and its proposals count. One
+ * action on the board counts once: its further lines (an event whose
+ * selectors say `more`) are not counted.
+ */
+export function rateTx(c: Database, sender: string, max: number, now: number): void {
+  const since = now - RATE_WINDOW_MS;
+  const r = c
+    .query<{ n: number; oldest: number | null }, [string, number]>(
+      `SELECT COUNT(*) AS n, MIN(at) AS oldest FROM (
+           SELECT created_at AS at FROM messages WHERE sender_id=?1 AND created_at>?2
+             AND id NOT IN (SELECT message_id FROM fed_proposals WHERE message_id IS NOT NULL)
+             AND CASE WHEN kind='event' AND json_valid(selectors)
+                      THEN json_extract(selectors, '$.more') IS NULL ELSE 1 END
+           UNION ALL
+           SELECT created_at FROM fed_proposals WHERE sender_id=?1 AND created_at>?2)`,
+    )
+    .get(sender, since);
+  if ((r?.n ?? 0) >= max) {
+    const retry = r?.oldest == null ? RATE_WINDOW_MS : r.oldest + RATE_WINDOW_MS - now;
+    throw new StoreError({ kind: "rate_limited", retry_after_ms: Math.max(retry, 1) });
+  }
+}
+
 /**
  * The digest of what a post says: its kind, priority, parent and body (hex
  * SHA-256 of a canonical form). The owner's copy must say the same.

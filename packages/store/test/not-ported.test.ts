@@ -30,10 +30,20 @@ test("what still throws `not ported yet`", () => {
   const calls = sources(src)
     .filter((f) => !f.endsWith("not-ported.ts"))
     .flatMap((f) =>
-      [...readFileSync(f, "utf8").matchAll(/notPorted\("([^"]+)"\)/g)].map(
-        (m) => `${f.slice(src.length + 1)}: ${m[1]}`,
+      // A quoted or a template string (one that names the case it refuses).
+      [...readFileSync(f, "utf8").matchAll(/notPorted\((["`])(.+?)\1\)/g)].map(
+        (m) => `${f.slice(src.length + 1)}: ${m[2]}`,
       ),
     )
     .sort();
-  expect(calls).toEqual(["project/group-log.ts: fed_dm.on_event"]);
+  expect(calls).toEqual([
+    "project/fed-authority.ts: fed_authority.holds_tx for A2A posts",
+    "project/fed-authority.ts: fed_authority.record_tx for A2A posts",
+    "project/group-log.ts: fed_dm.on_event",
+  ]);
+  // Every call is counted: none hides behind another quote.
+  const all = sources(src)
+    .filter((f) => !f.endsWith("not-ported.ts"))
+    .reduce((n, f) => n + (readFileSync(f, "utf8").match(/notPorted\(/g)?.length ?? 0), 0);
+  expect(all).toBe(calls.length);
 });

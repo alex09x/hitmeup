@@ -145,3 +145,8 @@ export function repair(c: Database): void {
     }
   });
 }
+
+/** Whether local group `gid` is a replica (nobody posts into it locally). */
+export function isReplicaTx(c: Database, gid: string): boolean {
+  return c.query("SELECT 1 FROM replica_groups WHERE local_group_id=?1").get(gid) !== null;
+}
