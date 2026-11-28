@@ -8,4 +8,9 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-export {};
+// The hitmeup API client (crates/hitmeup-client).
+
+export * from "./ca.ts";
+export * from "./client.ts";
+export * from "./error.ts";
+export * from "./types.ts";

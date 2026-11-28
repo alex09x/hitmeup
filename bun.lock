@@ -24,6 +24,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@hitmeup/proto": "workspace:*",
+        "zod": "4.1.12",
       },
     },
     "packages/proto": {
