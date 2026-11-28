@@ -59,3 +59,20 @@ test("a save with no recipes keeps the role's recipe, not the machine's default"
   expect(build(again).recipe).toBe("claude-builds");
   expect(build(again).device_id).toBe(build(first).device_id);
 });
+
+test("a team set up with no template has no checks; a later save keeps the team's own", async () => {
+  const s = testServer();
+  const [owner] = login(s, "owner");
+  await project(s, owner, "alpha");
+  const [id] = await teamMachine(s, owner, 42);
+  const { template: _t, ...noTemplate } = setup(id);
+  const first = await ok(call(s, "PUT", PATH, owner, noTemplate));
+  expect((first.profile as Json).name).toBe("none");
+  expect((first.profile as Json).checks).toEqual([]);
+  // With the machine's template, then saved again with none: the template's checks stay.
+  const withChecks = await ok(call(s, "PUT", PATH, owner, { ...setup(id), rebind_template: true }));
+  expect((withChecks.profile as Json).name).toBe("rust");
+  const again = await ok(call(s, "PUT", PATH, owner, noTemplate));
+  expect((again.profile as Json).name).toBe("rust");
+  expect((again.profile as Json).checks).toEqual([["mitts", "test"]]);
+});

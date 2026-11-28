@@ -48,10 +48,17 @@ import { rfc3339 } from "../secret.ts";
 import { type AppState, now } from "../state.ts";
 
 /** A project as the caller sees it. */
-const view = (p: Project, displayName: string | null, me: Principal) => ({
+const view = (
+  p: Project,
+  displayName: string | null,
+  me: Principal,
+  description: string | null = null,
+) => ({
   id: p.id,
   name: p.name,
   display_name: displayName ?? p.name,
+  /** What the project is about, in a sentence or two; null when none was given. */
+  description,
   created_at: rfc3339(p.created_at),
   /** The caller's role. */
   role: me.role,
@@ -74,7 +81,12 @@ const CreateReq = z.object({
   /** Project name (address part, `[a-z0-9][a-z0-9_-]*`). */
   name: z.string(),
   display_name: z.string().nullable().default(null),
+  /** A short description of what the project is about. */
+  description: z.string().nullable().default(null),
 });
+
+/** The longest project description, in characters. */
+const DESCRIPTION_MAX = 300;
 
 const ENDPOINT = "POST /v1/projects";
 
@@ -93,6 +105,9 @@ export async function create(c: Context, st: AppState): Promise<Response> {
     req.display_name !== null && req.display_name.trim() !== "" ? req.display_name : null;
   if (display !== null && [...display].length > 64)
     throw invalid("`display_name` must be at most 64 characters.");
+  const description = req.description?.trim() || null;
+  if (description !== null && [...description].length > DESCRIPTION_MAX)
+    throw invalid(`\`description\` must be at most ${DESCRIPTION_MAX} characters.`);
   const t = now(st);
   // A known replay answers before anything is created.
   if (idem !== null) {
@@ -115,12 +130,13 @@ export async function create(c: Context, st: AppState): Promise<Response> {
     removed_at: null,
     roles: [],
   };
-  const body = JSON.stringify(view(project, display, owner));
+  const body = JSON.stringify(view(project, display, owner, description));
   // project.db first: if the registry insert fails, the file is removed.
   const pdb = createProjectDb(st.projects, project.id);
   try {
     insertPrincipal(pdb, owner);
     if (display !== null) setSetting(pdb, "display_name", display);
+    if (description !== null) setSetting(pdb, "description", description);
     const op = idem === null ? null : opRecord(idem, who.account_id, ENDPOINT, 200, body, t);
     const once = registerProject(
       st.db,
@@ -144,7 +160,14 @@ export function list(c: Context, st: AppState): Response {
   const items = listMemberships(st.db, who.account_id).flatMap((m) => {
     const found = resolveMember(st.db, st.projects, who.account_id, m.project_id);
     if (found === null || found.project.state === "archived") return [];
-    return [view(found.project, setting(found.db, "display_name"), found.me)];
+    return [
+      view(
+        found.project,
+        setting(found.db, "display_name"),
+        found.me,
+        setting(found.db, "description"),
+      ),
+    ];
   });
   items.sort((a, b) => (a.name < b.name ? -1 : Number(a.name > b.name)));
   return c.json({ items });
@@ -159,7 +182,9 @@ export function inProject(c: Context, st: AppState): InProject {
 /** `GET /v1/projects/{p}`. */
 export function get(c: Context, st: AppState): Response {
   const ip = inProject(c, st);
-  return c.json(view(ip.project, setting(ip.db, "display_name"), ip.me));
+  return c.json(
+    view(ip.project, setting(ip.db, "display_name"), ip.me, setting(ip.db, "description")),
+  );
 }
 
 /** `GET /v1/projects/{p}/members`: active members of the project. */

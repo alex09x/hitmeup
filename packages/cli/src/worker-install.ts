@@ -120,10 +120,6 @@ export function eligible(p: Policy, g: Grant, r: RoleGrant): void {
     throw new Error("Roles must have distinct native principals and devices.");
   }
   allowRepo(p.trust, g.repo.url);
-  const t = p.templates[g.profile.name];
-  if (t === undefined) throw new Error("No trusted local check template with this name.");
-  const why = templateError(t);
-  if (why !== undefined) throw new Error(why);
   const digest = work.profileDigest(
     g.profile.name,
     g.profile.rev,
@@ -131,12 +127,18 @@ export function eligible(p: Policy, g: Grant, r: RoleGrant): void {
     g.profile.checks,
     g.profile.timeout_s,
   );
+  if (g.profile.repo !== g.repo.name || g.profile.rev < 1 || digest !== g.profile.sha256)
+    throw new Error("The project's profile does not match its own digest.");
+  // A profile with no checks runs no command on this machine: nothing to trust. Any other must
+  // be one of the owner's trusted local templates, check for check.
+  if (g.profile.checks.length === 0) return;
+  const t = p.templates[g.profile.name];
+  if (t === undefined) throw new Error("No trusted local check template with this name.");
+  const why = templateError(t);
+  if (why !== undefined) throw new Error(why);
   if (
     JSON.stringify(t.checks) !== JSON.stringify(g.profile.checks) ||
-    t.timeout_s !== g.profile.timeout_s ||
-    g.profile.repo !== g.repo.name ||
-    g.profile.rev < 1 ||
-    digest !== g.profile.sha256
+    t.timeout_s !== g.profile.timeout_s
   ) {
     throw new Error("The project's profile differs from the independently trusted check template.");
   }

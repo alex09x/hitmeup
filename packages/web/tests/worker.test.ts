@@ -12,7 +12,7 @@ plugin({name: "worker-public-modules", setup(build) {
   build.onResolve({filter: /worker-ui\.mjs$/}, () => ({path: import.meta.dir + "/../assets/work/worker-ui.ts"}));
 }});
 const {machineSettings, projectTeamSettings} = await import("../assets/work/worker-settings.ts");
-const {newProject, resetCreation} = await import("../assets/work/worker-project.ts");
+const {newProject, resetCreation, slugOf} = await import("../assets/work/worker-project.ts");
 const {authorForm} = await import("../assets/work/repository-author.mjs");
 const {pending} = await import("../assets/work/draft-store.ts");
 const {resetForms} = await import("../assets/work/form-drafts.ts");
@@ -62,6 +62,25 @@ test("team keeps roles by default and adopts only explicitly selected principals
   expect(calls[2][1].body).toMatchObject({adopt: {build: "agent-1"}});
   expect(calls[2][1].body.overrides).toBeUndefined();
 });
+test("a project's address comes from its name", () => {
+  expect(slugOf("Demo shop")).toBe("demo-shop");
+  expect(slugOf("  Café / Bar  ")).toBe("cafe-bar");
+  expect(slugOf("hitmeup")).toBe("hitmeup");
+  expect(slugOf("Проект")).toBe("");
+});
+
+test("a project with no repository is created with no machine at all", async () => {
+  const calls: any[] = [];
+  const root = await newProject({api: async (p, o = {}) => {
+    calls.push([p, o]); if (p === "/me/workers") return {items: []};
+    return {id: "notes-id", name: "notes"};
+  }});
+  input(root, "Project name").value = "Notes";
+  await button(root, "Create project").click();
+  expect(calls.map(([p]) => p)).toEqual(["/me/workers", "/projects"]);
+  expect(root.textContent).toContain("Project created.");
+});
+
 test("new project retries team setup without creating a second project", async () => {
   const calls: any[] = []; let fail = true;
   const root = await newProject({api: async (p, o = {}) => {
@@ -69,17 +88,21 @@ test("new project retries team setup without creating a second project", async (
     if (p === "/projects") return {id: "project-id", name: "demo"};
     if (fail) {fail = false; throw new Error("offline");} return {};
   }});
-  input(root, "Project name").value = "demo"; input(root, "Repository URL or local path").value = "/work/repo";
+  // No name: nothing is sent.
+  input(root, "Repository (GitHub URL or local path, optional)").value = "/work/repo";
   await button(root,"Create project").click();
   expect(calls.some(([path])=>path==="/projects")).toBe(false);
-  input(root,"Git author name").value="Test Owner";input(root,"Git author email").value="owner@example.org";
-  input(root, "Approved machine").value = worker.id; input(root, "Approved machine").handlers.change();
-  input(root, "Template").value = "basic";
+  // Only a name, a description and the repository: no machine choice (one), no template, no Git author.
+  expect(input(root, "Template")).toBeUndefined(); expect(input(root, "Git author name")).toBeUndefined();
+  input(root, "Project name").value = "Demo shop"; input(root, "Description").value = "A shop demo.";
   await button(root, "Create project").click(); expect(root.dataset.projectId).toBe("project-id");
   expect(input(root, "Project name").disabled).toBe(true);
+  const made = calls.find(([p]) => p === "/projects");
+  expect(made?.[1].body).toEqual({name: "demo-shop", display_name: "Demo shop", description: "A shop demo."});
   await button(root, "Retry worker setup").click();
   expect(calls.filter(([p]) => p === "/projects").length).toBe(1);
-  expect(calls[2]).toMatchObject(["/projects/demo/worker-team", {method: "PUT", body: {worker_id: "w/1", group: "dev", repo: {name: "work", url: "/work/repo", base: "main"}, template: "basic"}}]);
+  expect(calls[2]).toMatchObject(["/projects/demo/worker-team", {method: "PUT", body: {worker_id: "w/1", group: "dev", repo: {name: "work", url: "/work/repo", base: "main"}}}]);
+  expect(calls[2][1].body.template).toBeUndefined(); expect(calls[2][1].body.repo.author).toBeUndefined();
   expect(calls[3][1].body).toEqual(calls[2][1].body);
 });
 test("the waiting action saves the selected project's Git identity in place",async()=>{
@@ -93,8 +116,9 @@ test("the waiting action saves the selected project's Git identity in place",asy
   expect(calls[0]).toMatchObject(["/projects/second/repos/docs/author",{method:"PUT",body:{url:"/git/docs.git",base:"main",author:{name:"Test Owner",email:"owner@example.org"}}}]);
 });
 test("empty and denied states are honest and do not mutate", async () => {
+  // No machine: a project can still be made (without a repository); nothing is sent until Create.
   const root = await newProject({api: async () => ({items: []})});
-  expect(root.textContent).toContain("No approved machines"); expect(button(root, "Create project").disabled).toBe(true);
+  expect(button(root, "Create project").disabled).toBe(false); expect(input(root, "Template")).toBeUndefined();
   const denied = await machineSettings({api: async () => {throw {status: 403};}});
   expect(denied.textContent).toContain("Insufficient rights");
   const team = await projectTeamSettings({scope: "/projects/p", role: "member", api: async () => ({mode: "manual", roles: []})});
@@ -107,10 +131,7 @@ test("an unanswered project POST holds the page's reload until an answer settles
     if (p === "/projects") { if (!answer) throw new Error("offline"); return {id: "x", name: "demo"}; }
     return {};
   }});
-  input(root, "Project name").value = "demo"; input(root, "Repository URL or local path").value = "/work/repo";
-  input(root,"Git author name").value="Test Owner";input(root,"Git author email").value="owner@example.org";
-  input(root, "Approved machine").value = worker.id; input(root, "Approved machine").handlers.change();
-  input(root, "Template").value = "basic";
+  input(root, "Project name").value = "demo"; input(root, "Repository (GitHub URL or local path, optional)").value = "/work/repo";
   await button(root, "Create project").click();
   expect(pending().blockers.join(" ")).toContain("Whether project demo was created is unknown");
   answer = true; await button(root, "Create project").click();
@@ -125,10 +146,7 @@ test("a project created without its team holds every reload after its form is go
   };
   const visit = new AbortController();
   const root = await newProject({api, signal: visit.signal} as any);
-  input(root, "Project name").value = "demo"; input(root, "Repository URL or local path").value = "/work/repo";
-  input(root,"Git author name").value="Test Owner";input(root,"Git author email").value="owner@example.org";
-  input(root, "Approved machine").value = worker.id; input(root, "Approved machine").handlers.change();
-  input(root, "Template").value = "basic";
+  input(root, "Project name").value = "demo"; input(root, "Repository (GitHub URL or local path, optional)").value = "/work/repo";
   await button(root, "Create project").click();
   // The person goes to the board: the form is gone, the hold is not.
   visit.abort();
@@ -138,6 +156,7 @@ test("a project created without its team holds every reload after its form is go
   expect(input(again, "Project name").disabled).toBe(true);
   fail = false; await button(again, "Retry worker setup").click();
   expect(calls.filter(([p]) => p === "/projects").length).toBe(1);
-  expect(calls.at(-1)).toMatchObject(["/projects/demo/worker-team", {method: "PUT", body: {worker_id: "w/1", template: "basic"}}]);
+  expect(calls.at(-1)).toMatchObject(["/projects/demo/worker-team", {method: "PUT", body: {worker_id: "w/1"}}]);
+  expect(calls.at(-1)[1].body.template).toBeUndefined();
   expect(pending().blockers).toEqual([]);
 });

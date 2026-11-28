@@ -6,13 +6,18 @@
  * Project: https://hitmeup.sh
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
-import {el, button, message, status, field, select, workers, machinePicker, templates, approved} from "./worker-ui.mjs";
+import {el, button, message, status, field, select, workers, approved} from "./worker-ui.mjs";
 import type {WorkerContext} from "./worker-ui.ts";
 
-import {authorFields} from "./repository-author.mjs";
 import {trackFields,showKept} from "./form-drafts.mjs";
 import {addSource} from "./draft-store.mjs";
 
+/// New project: a name (as the list shows it), a short description, and
+/// optionally a repository. With a repository the owner's machine (picked
+/// without asking when there is one) gets its team in the project: no check
+/// template (the builder and the reviewer decide what to run) and no Git
+/// author fields (the machine's git config signs the commits).
+///
 /// The creation of a project outlives its form. A creation under way, a
 /// project created without its worker team, or a POST whose result is unknown
 /// (the project may exist) holds every reload, on every screen, until the
@@ -38,25 +43,28 @@ addSource({dirty: () => !!creationBlocker(), blockers: () => [creationBlocker()]
 /// Tests start each page afresh.
 export function resetCreation(): void { progress = {unknown: false, creating: false}; }
 
+/// The project's address part from the name typed: lower case, spaces and other signs as dashes.
+export function slugOf(typed: string): string {
+  return typed.trim().toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z0-9_-]+/g, "-").replace(/-{2,}/g, "-").replace(/^[-_]+|-+$/g, "").slice(0, 64);
+}
+
 export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
   const root = el("section", "board-view", el("h1", "h1", "New project")), form = el("form", "panel worker-project-form"), note = status();
-  const name = field("Project name"), repo = field("Repository URL or local path"), base = field("Base branch", "main"), group = field("Working group", "dev");
-  const author=authorFields();
-  let list: any[];
+  const name = field("Project name"), repo = field("Repository (GitHub URL or local path, optional)");
+  const description = el("textarea", "field") as HTMLTextAreaElement;
+  description.setAttribute("aria-label", "Description"); description.rows = 3;
+  description.placeholder = "What the project is about, in a sentence or two";
+  const descriptionNode = el("label", "stack", "Description", description);
+  const base = field("Base branch", "main"), group = field("Working group", "dev");
+  // The machines are needed only for a repository; a project without one is created anyway.
+  let list: any[] = [];
   try { list = workers(await ctx.api("/me/workers", {signal: ctx.readSignal || ctx.signal})).filter(approved); }
-  catch(e) { root.append(el("p", "error", message(e))); return root; }
-  const machine = machinePicker(list), template = select("Template", []);
-  function showTemplates(){
-    template.input.replaceChildren();
-    const names=templates(list.find(w=>w.id===machine.input.value));
-    for(const value of ["",...names]){
-      const option=el("option","",value||"Select…");option.value=value;template.input.append(option);
-    }
-    template.input.value=names.length===1?names[0]:"";
-  }
-  machine.input.addEventListener("change",showTemplates);
-  if(list.length===1)machine.input.value=list[0].id;
-  showTemplates();
+  catch { list = []; }
+  const machine = select("Machine", list.map(w => [w.id, w.name]));
+  if (list.length >= 1) machine.input.value = list[0].id;
+  // One machine is picked without asking; the choice is shown only when there are several.
+  machine.node.hidden = list.length < 2;
   let pending: any;
   const state = progress;
   const submit = button("Create project", "btn btn--primary", async () => {
@@ -65,51 +73,50 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
     try { await create(); } finally { state.creating = false; }
   });
   function lock(created: {id: string; name: string}) {
-    name.input.value = created.name;
     root.dataset.projectId = created.id;
-    for (const f of [name, repo, base, group, machine, template,author.name,author.email]) f.input.disabled = true;
+    if (!name.input.value.trim()) name.input.value = created.name;
+    for (const f of [name, base, group, machine]) f.input.disabled = true;
+    description.disabled = true;
   }
   async function create() {
-    if (!state.created && (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name.input.value.trim()) || !author.value() || !repo.input.value.trim() || !base.input.value.trim() || !group.input.value.trim() || !templates(list.find(w => w.id === machine.input.value)).includes(template.input.value))) {
-      note.textContent = "Enter the project, repository, Git author name and email, and choose a machine and template."; return;
-    }
+    const typed = name.input.value.trim(), slug = slugOf(typed), url = repo.input.value.trim();
+    if (!state.created && !/^[a-z0-9][a-z0-9_-]*$/.test(slug)) { note.textContent = "Enter the project's name."; return; }
+    if (url && !machine.input.value) { note.textContent = "No machine of yours is approved to work on a repository. Enroll one, or create the project without a repository."; return; }
+    if (url && (!base.input.value.trim() || !group.input.value.trim())) { note.textContent = "Enter the base branch and the working group (Project options)."; return; }
     submit.disabled = true;
     try {
-      pending={worker_id:machine.input.value,group:group.input.value.trim(),repo:{name:"work",url:repo.input.value.trim(),base:base.input.value.trim(),author:author.value()},template:template.input.value};
+      pending = url ? {worker_id: machine.input.value, group: group.input.value.trim(), repo: {name: "work", url, base: base.input.value.trim()}} : null;
       if (!state.created) {
-        const projectName = name.input.value.trim();
-        if(state.attempt?.name!==projectName)state.attempt={name:projectName,key:crypto.randomUUID()};
+        if (state.attempt?.name !== slug) state.attempt = {name: slug, key: crypto.randomUUID()};
         let result: any;
-        try { result = await ctx.api("/projects", {method:"POST",key:state.attempt.key,body:{name:projectName},signal:ctx.signal}); }
+        const body = {name: slug, display_name: typed, description: description.value.trim() || null};
+        try { result = await ctx.api("/projects", {method: "POST", key: state.attempt.key, body, signal: ctx.signal}); }
         catch (e: any) { state.unknown = !e?.status || e.status >= 500 || e.status === 408 || e.status === 429; throw e; }
         state.unknown = false;
-        state.created = {id: result.id || result.project?.id || projectName, name: result.name || result.project?.name || projectName};
+        state.created = {id: result.id || result.project?.id || slug, name: result.name || result.project?.name || slug};
         lock(state.created);
       }
-      await ctx.api("/projects/" + encodeURIComponent(state.created.name) + "/worker-team", {method: "PUT", body: pending, signal: ctx.signal});
+      if (pending) await ctx.api("/projects/" + encodeURIComponent(state.created.name) + "/worker-team", {method: "PUT", body: pending, signal: ctx.signal});
       // Finished: nothing holds a reload any more.
       const done = state.created;
       if (progress === state) resetCreation();
-      note.textContent = "Project and worker team created."; submit.textContent = "Project created";
-      await ctx.go?.({project: done.name, view: "settings", tab: "team"});
-    } catch(e) {
+      note.textContent = pending ? "Project and worker team created." : "Project created."; submit.textContent = "Project created";
+      await ctx.go?.({project: done.name, view: "board"});
+    } catch (e) {
       note.textContent = (state.created ? "Project " + state.created.name + " created (" + state.created.id + "). Worker setup failed. Retry safely. " : "") + message(e);
       submit.textContent = state.created ? "Retry worker setup" : "Create project"; submit.disabled = false;
     }
   }
   form.addEventListener("submit", (event: Event) => {event.preventDefault(); submit.click();});
-  submit.disabled = !list.length;
-  if (!list.length) note.textContent = "No approved machines available. Enroll and trust a machine locally first.";
-  const advanced=el("details","worker-advanced",el("summary","h3","Project options"),base.node,group.node);
-  form.append(name.node,repo.node,author.name.node,author.email.node,machine.node,template.node,advanced,
-    el("p","note","The selected machine will check its local repository and profile approvals before taking work."),submit,note);
+  const advanced = el("details", "worker-advanced", el("summary", "h3", "Project options"), base.node, group.node, machine.node);
+  form.append(name.node, descriptionNode, repo.node, advanced,
+    el("p", "note", "With a repository, your machine's agents plan, build and review in it; nothing lands in the base branch until you accept it."), submit, note);
   root.append(form);
   // Typed fields are a draft. They come back when the form is opened again,
   // also after leaving it for another screen.
-  const fields: Record<string, any> = {name: name.input, repo: repo.input, authorName: author.name.input, authorEmail: author.email.input,
-    machine: machine.input, template: template.input, base: base.input, group: group.input};
+  const fields: Record<string, any> = {name: name.input, description, repo: repo.input, machine: machine.input, base: base.input, group: group.input};
   const kept = trackFields({key: "new-project", label: "New project", fields, signal: ctx.signal,
-    onRestore: values => { if (Object.keys(values).some(k => ["base", "group"].includes(k))) (advanced as any).open = true; }});
+    onRestore: values => { if (Object.keys(values).some(k => ["base", "group", "machine"].includes(k))) (advanced as any).open = true; }});
   if (kept) showKept(kept);
   // A creation left unfinished on an earlier visit goes on here.
   if (state.created) {

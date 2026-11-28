@@ -51,6 +51,10 @@ import { BODY_MAX } from "./machines.ts";
 
 type Json = Record<string, unknown>;
 
+/** The check profile of a team set up with no template: no commands, so nothing for the machine to trust. */
+export const NO_CHECKS = "none";
+const NO_CHECKS_TIMEOUT_S = 600;
+
 const WIRE: Record<WorkerRole, string> = {
   coordinator: "shape",
   builder: "build",
@@ -109,7 +113,8 @@ const Setup = z.strictObject({
     url: z.string(),
     base: z.string(),
   }),
-  template: z.string(),
+  /** A check template the machine reported; none: the team keeps its own, or a new one has no checks. */
+  template: z.string().nullish(),
   adopt: z.record(z.string(), z.string()).default(() => ({})),
   overrides: z.record(z.string(), z.string()).default(() => ({})),
   rebind_template: z.boolean().default(false),
@@ -122,7 +127,8 @@ export async function set(c: Context, st: AppState): Promise<Response> {
   const repoName = name(req.repo.name, "repo");
   const url = argument(req.repo.url, "url", 500);
   const base = argument(req.repo.base, "base", 100);
-  const template = name(req.template, "template");
+  const named = req.template === undefined || req.template === null || req.template === "";
+  const template = named ? null : name(req.template ?? "", "template");
   const group = req.group ?? null;
   if (group !== null) {
     try {
@@ -144,18 +150,32 @@ export async function set(c: Context, st: AppState): Promise<Response> {
     throw ApiError.scopeForbidden();
   const report = w.report;
   if (report === null) throw invalid("The worker must report its recipes and templates first.");
-  const templates = report.templates.filter((t) => t.name === template);
-  const [tpl] = templates;
-  if (templates.length !== 1 || tpl === undefined) throw invalid("Select one reported template.");
-  validateChecks(tpl.checks, tpl.timeout_s);
-  const digest = createHash("sha256")
-    .update(canonicalJson({ checks: tpl.checks, timeout_s: tpl.timeout_s }))
-    .digest("hex");
-  if (tpl.digest !== digest) throw invalid("Template digest does not match approved checks.");
   // The team already set up for this repository, if any: a save that names no recipe for a role
-  // keeps the one the role has, never the machine's default.
+  // keeps the one the role has, never the machine's default; one that names no template keeps
+  // the team's checks.
   const existing = workerTeams(ip.db, who.account_id, w.id);
-  const current = existing.find((t) => t.team.repo.name === repoName)?.team.grants;
+  const mineTeam = existing.find((t) => t.team.repo.name === repoName)?.team;
+  const current = mineTeam?.grants;
+  // The checks: a reported template's, the team's own, or none (the builder and the reviewer
+  // decide what to run; a project may have nothing to check).
+  let profileName = NO_CHECKS;
+  let checks: string[][] = [];
+  let timeout = NO_CHECKS_TIMEOUT_S;
+  if (template !== null) {
+    const templates = report.templates.filter((t) => t.name === template);
+    const [tpl] = templates;
+    if (templates.length !== 1 || tpl === undefined) throw invalid("Select one reported template.");
+    validateChecks(tpl.checks, tpl.timeout_s);
+    const digest = createHash("sha256")
+      .update(canonicalJson({ checks: tpl.checks, timeout_s: tpl.timeout_s }))
+      .digest("hex");
+    if (tpl.digest !== digest) throw invalid("Template digest does not match approved checks.");
+    [profileName, checks, timeout] = [template, tpl.checks.map((c) => [...c]), tpl.timeout_s];
+  } else if (mineTeam !== undefined) {
+    const p = mineTeam.profile;
+    // Stored as its JSON text.
+    [profileName, checks, timeout] = [p.name, JSON.parse(p.checks) as string[][], p.timeout_s];
+  }
   const recipes: WorkerRecipe[] = WORKER_ROLES.map((role) => {
     const key = WIRE[role];
     const mine = report.recipes.filter((r) => r.role === key);
@@ -173,7 +193,7 @@ export async function set(c: Context, st: AppState): Promise<Response> {
   });
   // Replays pin the team's revision even if a newer profile was published.
   const rev =
-    existing.find((t) => t.team.repo.name === repoName && t.team.profile.name === template)?.team
+    existing.find((t) => t.team.repo.name === repoName && t.team.profile.name === profileName)?.team
       .profile.rev ?? null;
   provisionWorkerTeam(
     ip.db,
@@ -187,10 +207,10 @@ export async function set(c: Context, st: AppState): Promise<Response> {
       repo_url: url,
       author: req.repo.author ?? null,
       base,
-      profile: template,
+      profile: profileName,
       profile_rev: rev,
-      checks: JSON.stringify(tpl.checks),
-      timeout_s: tpl.timeout_s,
+      checks: JSON.stringify(checks),
+      timeout_s: timeout,
       rebind_template: req.rebind_template,
       recipes,
     },
