@@ -19,6 +19,17 @@ import { basename } from "node:path";
 import { activity } from "@hitmeup/proto";
 
 type Kind = activity.Kind;
+
+/** An ACP tool call's kind as an entry's kind; any other is "other" (`think` is skipped). */
+const ACP_KINDS = new Map<string, Kind>([
+  ["read", "read"],
+  ["fetch", "read"],
+  ["edit", "edit"],
+  ["delete", "edit"],
+  ["move", "edit"],
+  ["search", "search"],
+  ["execute", "command"],
+]);
 type State = activity.State;
 type Entry = activity.Entry;
 type Src = activity.Source;
@@ -50,7 +61,10 @@ export function textOf(v: unknown): string {
   if (typeof v === "string") return v;
   if (!Array.isArray(v)) return "";
   return v
-    .map((p) => (typeof p === "string" ? p : typeof p?.text === "string" ? p.text : undefined))
+    .map((p) => {
+      if (typeof p === "string") return p;
+      return typeof p?.text === "string" ? p.text : undefined;
+    })
     .filter((t): t is string => t !== undefined)
     .join("\n");
 }
@@ -270,12 +284,8 @@ export class Feed {
     const id = item.id;
     if (typeof id !== "string") return;
     const type = o(v).type;
-    let state: State | undefined =
-      item.status === "failed" || item.status === "declined"
-        ? "failed"
-        : type === "item.completed"
-          ? "done"
-          : "running";
+    let state: State | undefined = type === "item.completed" ? "done" : "running";
+    if (item.status === "failed" || item.status === "declined") state = "failed";
     let kind: Kind;
     let text: string;
     switch (item.type) {
@@ -322,16 +332,7 @@ export class Feed {
       this.flush(at);
       const k = o(u).kind;
       if (k === "think") return;
-      const kind: Kind =
-        k === "read" || k === "fetch"
-          ? "read"
-          : k === "edit" || k === "delete" || k === "move"
-            ? "edit"
-            : k === "search"
-              ? "search"
-              : k === "execute"
-                ? "command"
-                : "other";
+      const kind: Kind = (typeof k === "string" ? ACP_KINDS.get(k) : undefined) ?? "other";
       const title = o(u).title;
       const text =
         this.#what(kind, u) ?? (typeof title === "string" ? this.#relWords(bare(title)) : "");
@@ -380,14 +381,12 @@ export class Feed {
     let found: string | undefined;
     if (kind === "command") {
       const c = o(raw).command;
-      const line = Array.isArray(c)
-        ? (() => {
-            const w = c.filter((x): x is string => typeof x === "string");
-            return w.length > 0 ? w.join(" ") : undefined;
-          })()
-        : typeof c === "string"
-          ? c
-          : undefined;
+      // A command as argv (its words) or as one string.
+      let line = typeof c === "string" ? c : undefined;
+      if (Array.isArray(c)) {
+        const w = c.filter((x): x is string => typeof x === "string");
+        line = w.length > 0 ? w.join(" ") : undefined;
+      }
       found = line === undefined ? undefined : this.#relWords(line.trim());
     } else if (kind === "read" || kind === "edit") {
       const p = s(arr(o(u).locations)[0], "path") || v("file_path") || v("path");

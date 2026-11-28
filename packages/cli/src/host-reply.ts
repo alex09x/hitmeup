@@ -41,12 +41,8 @@ const WHITE = /^\p{White_Space}$/u;
 
 /** The reply body and, if the answer is longer, the full text to attach. */
 export function replyParts(out: RunOut, max = MAX_BODY): [string, string | undefined] {
-  const text =
-    out.failed !== undefined
-      ? `hosted run: ${out.failed}`
-      : out.text === ""
-        ? "hosted run: no output"
-        : out.text;
+  let text = out.text === "" ? "hosted run: no output" : out.text;
+  if (out.failed !== undefined) text = `hosted run: ${out.failed}`;
   if (chars(text) <= max) return [text, undefined];
   const all = parseMentions(text);
   const cut = chars(CUT);

@@ -45,15 +45,18 @@ const error = (id: Json, code: number, message: string) => ({
 });
 
 function toolError(e: ToolError): Json {
-  const err =
-    e.kind === "usage"
-      ? { code: "request.invalid", message: e.message }
-      : e.kind === "api"
-        ? (e.error.server ?? { code: e.error.code, message: e.error.message })
-        : e.kind === "failed"
-          ? at(e.failure.toJson(), "error")
-          : { code: "request.invalid", message: `no tool ${e.name}` };
-  return { content: [{ type: "text", text: JSON.stringify({ error: err }) }], isError: true };
+  return {
+    content: [{ type: "text", text: JSON.stringify({ error: errorOf(e) }) }],
+    isError: true,
+  };
+}
+
+/** The error object of a tool error, as the Rust server sends it. */
+function errorOf(e: ToolError): Json {
+  if (e.kind === "usage") return { code: "request.invalid", message: e.message };
+  if (e.kind === "api") return e.error.server ?? { code: e.error.code, message: e.error.message };
+  if (e.kind === "failed") return at(e.failure.toJson(), "error");
+  return { code: "request.invalid", message: `no tool ${e.name}` };
 }
 
 const toolOk = (v: Json) => ({

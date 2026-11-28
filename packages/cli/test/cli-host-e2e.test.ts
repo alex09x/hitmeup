@@ -40,12 +40,13 @@ async function thread(h: Harness, id: string): Promise<[string, string, number][
 /** A stub agent: prints what it was given and its environment; `mode` changes it. */
 function stub(dir: string, mode: string): string {
   const bin = join(dir, `agent-${mode}`);
+  const bodies: Record<string, string> = {
+    long: "i=0; while [ $i -lt 800 ]; do printf 'line %s of a long answer\\n' $i; i=$((i+1)); done",
+    slow: "sleep 5; echo late",
+  };
   const body =
-    mode === "long"
-      ? "i=0; while [ $i -lt 800 ]; do printf 'line %s of a long answer\\n' $i; i=$((i+1)); done"
-      : mode === "slow"
-        ? "sleep 5; echo late"
-        : "test -d \"$HOME\" && printf 'home available; '; printf '%s' \"$1\" | grep -o 'what is 2+2' | head -1";
+    bodies[mode] ??
+    "test -d \"$HOME\" && printf 'home available; '; printf '%s' \"$1\" | grep -o 'what is 2+2' | head -1";
   writeFileSync(bin, `#!/bin/sh\n${body}\n`);
   chmodSync(bin, 0o755);
   return bin;

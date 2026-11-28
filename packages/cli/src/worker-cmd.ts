@@ -158,12 +158,10 @@ export const workerImport = (env: Env, o: ImportOptions) =>
         checkName(agent);
         const k = loadKey(config, project, agent);
         if (k === undefined) throw new Error("No enrolled local agent at that address.");
-        const path =
-          role === "chat"
-            ? hostConfigPath(config, project, agent)
-            : role === "queue"
-              ? queuePolicyPath(config, project, agent)
-              : runnerConfigPath(config, project, agent);
+        // The file that role keeps its source in.
+        let path = runnerConfigPath(config, project, agent);
+        if (role === "chat") path = hostConfigPath(config, project, agent);
+        else if (role === "queue") path = queuePolicyPath(config, project, agent);
         checkSource(role, path, k.agent_id);
         await store(config, role, o.name, {
           tool: o.tool,

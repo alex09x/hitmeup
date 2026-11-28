@@ -92,7 +92,8 @@ export function results(v: Json): string {
     const a = at(r, "answer");
     const id = maybeStr(a, "id");
     const text = maybeStr(a, "body");
-    const answer = id === undefined ? "-" : text === undefined ? id : `${id} "${line(text, 120)}"`;
+    let answer = "-";
+    if (id !== undefined) answer = text === undefined ? id : `${id} "${line(text, 120)}"`;
     const name = line(str(at(r, "principal"), "name"), 16);
     out += `@${pad(name, 16)} ${pad(maybeStr(r, "outcome") ?? "open", 13)} ${answer}\n`;
   }

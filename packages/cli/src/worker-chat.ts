@@ -118,6 +118,13 @@ export const CHECK_LIMIT_MS = 60_000;
 
 const not = (reason: Reason): CheckResult => ({ answered: false, models: [], efforts: [], reason });
 
+/** Why a program could not start, from its spawn error code. */
+function spawnFailure(code: string | undefined): Reason {
+  if (code === "ENOENT") return "program_missing";
+  if (code === "EACCES") return "not_executable";
+  return "other";
+}
+
 type J = Record<string, unknown>;
 const o = (v: unknown): J =>
   v !== null && typeof v === "object" && !Array.isArray(v) ? (v as J) : {};
@@ -183,17 +190,7 @@ export function probe(argv: string[], limitMs: number): Promise<CheckResult> {
       stdio: ["pipe", "pipe", "ignore"],
     });
     const timer = setTimeout(() => finish(not("timeout")), limitMs);
-    child.on("error", (e: NodeJS.ErrnoException) =>
-      finish(
-        not(
-          e.code === "ENOENT"
-            ? "program_missing"
-            : e.code === "EACCES"
-              ? "not_executable"
-              : "other",
-        ),
-      ),
-    );
+    child.on("error", (e: NodeJS.ErrnoException) => finish(not(spawnFailure(e.code))));
     child.on("exit", () => {
       exited = true;
     });

@@ -130,24 +130,25 @@ function fault(value: unknown, kind: Kind, path: string): string | undefined {
 /** Why a Coordinator result does not have the shape of its `kind`. */
 export function shapeError(value: unknown, privateText: string): ValidationFailure {
   const kind = isObject(value) ? value.kind : undefined;
-  const schema: Kind =
-    kind === "draft"
-      ? {
-          object: [
-            ["kind", { choice: ["draft"] }, true],
-            ["spec", "str", true],
-            ["assumptions", { array: "str" }, false],
-            ["tickets", { array: TICKET }, true],
-          ],
-        }
-      : kind === "questions"
-        ? {
-            object: [
-              ["kind", { choice: ["questions"] }, true],
-              ["questions", { array: QUESTION }, true],
-            ],
-          }
-        : { object: [["kind", { choice: ["draft", "questions"] }, true]] };
+  // An unknown kind: only `kind` is checked, which names the two it may be.
+  let schema: Kind = { object: [["kind", { choice: ["draft", "questions"] }, true]] };
+  if (kind === "draft") {
+    schema = {
+      object: [
+        ["kind", { choice: ["draft"] }, true],
+        ["spec", "str", true],
+        ["assumptions", { array: "str" }, false],
+        ["tickets", { array: TICKET }, true],
+      ],
+    };
+  } else if (kind === "questions") {
+    schema = {
+      object: [
+        ["kind", { choice: ["questions"] }, true],
+        ["questions", { array: QUESTION }, true],
+      ],
+    };
+  }
   return new ValidationFailure(
     fault(value, schema, "Coordinator result") ?? "Invalid Coordinator result: field type fault.",
     privateText,

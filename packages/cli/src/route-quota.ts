@@ -195,12 +195,9 @@ function resetSecs(v: unknown): number | null | undefined {
 export function claudeWeek(info: unknown, now: number): Seen | undefined {
   const i = o(info);
   const seven = o(i.unifiedWindows).seven_day;
-  const window =
-    seven !== null && typeof seven === "object"
-      ? o(seven)
-      : i.rateLimitType === "seven_day"
-        ? i
-        : undefined;
+  // The seven-day window of the unified ones, else the info itself when it is that window.
+  let window = i.rateLimitType === "seven_day" ? i : undefined;
+  if (seven !== null && typeof seven === "object") window = o(seven);
   if (window === undefined) return undefined;
   const used = num(window.utilization);
   if (used === undefined) return undefined;

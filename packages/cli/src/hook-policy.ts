@@ -33,6 +33,13 @@ const lower = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 export const mayWake = (p: Policy, item: Item) =>
   p.wake_from === undefined || p.wake_from.some((n) => lower(n) === lower(item.from));
 
+/** Who may wake the agent, for people. */
+export function whoWakes(p: Policy): string {
+  if (p.wake_from === undefined) return "anyone";
+  if (p.wake_from.length === 0) return "nobody (digests only)";
+  return p.wake_from.map((x) => `@${x}`).join(", ");
+}
+
 const path = (configDir: string, agentId: string) =>
   join(configDir, "hooks", agentId, "policy.json");
 
@@ -112,13 +119,7 @@ export async function wakePolicy(
   try {
     if (set) savePolicy(env.configDir, key.agent_id, set);
     const p = loadPolicy(env.configDir, key.agent_id);
-    const who =
-      p.wake_from === undefined
-        ? "anyone"
-        : p.wake_from.length === 0
-          ? "nobody (digests only)"
-          : p.wake_from.map((x) => `@${x}`).join(", ");
-    env.out(`${addr} may be woken by: ${who}\n`);
+    env.out(`${addr} may be woken by: ${whoWakes(p)}\n`);
   } catch (e) {
     if ((e as Error).name === "Failure") throw e;
     throw fail("client.config", (e as Error).message);

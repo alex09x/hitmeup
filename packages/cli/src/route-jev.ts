@@ -194,7 +194,7 @@ export function readAnswers(a: unknown, allowed: string[], efforts: number): Jud
     (x, y) =>
       y[1] - x[1] ||
       Number(y[0] === choice) - Number(x[0] === choice) ||
-      (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0),
+      Number(x[0] > y[0]) - Number(x[0] < y[0]),
   );
   const top = models[0] as [string, number];
   const named: [string, number] | undefined = top[0] !== choice ? [choice, named0] : undefined;

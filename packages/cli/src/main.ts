@@ -17,12 +17,11 @@ import type { Env } from "./env.ts";
 import { run } from "./program.ts";
 
 function openUrl(url: string): boolean {
-  const argv =
-    process.platform === "darwin"
-      ? ["open", url]
-      : process.platform === "win32"
-        ? ["cmd", "/C", "start", "", url]
-        : ["xdg-open", url];
+  const opener: Record<string, string[]> = {
+    darwin: ["open", url],
+    win32: ["cmd", "/C", "start", "", url],
+  };
+  const argv = opener[process.platform] ?? ["xdg-open", url];
   try {
     return Bun.spawnSync(argv, { stdout: "ignore", stderr: "ignore" }).success;
   } catch {

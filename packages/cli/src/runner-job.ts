@@ -272,7 +272,9 @@ export class Job {
       }
       offset = Math.min(offset, bytes.length);
       const nl = bytes.lastIndexOf(10);
-      const end = last && bytes.length > offset ? bytes.length : nl >= offset ? nl + 1 : undefined;
+      // Whole lines only, except the rest at the end of the output.
+      let end = nl >= offset ? nl + 1 : undefined;
+      if (last && bytes.length > offset) end = bytes.length;
       if (end === undefined) return;
       const text = bytes.subarray(offset, end).toString("utf8");
       offset = end;

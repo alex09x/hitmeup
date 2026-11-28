@@ -84,12 +84,12 @@ function journal(v: Json): string {
   for (const e of list(v, "log")) {
     const from = maybeStr(e, "from");
     const to = maybeStr(e, "to");
-    const moved =
-      from !== undefined && to !== undefined && from !== to
-        ? `${cap(from)} → ${cap(to)}`
-        : from === undefined && to !== undefined
-          ? `made, in ${cap(to)}`
-          : s(e, "op");
+    // A move between states, a Ticket made in one, else the operation's name.
+    let moved = s(e, "op");
+    if (to !== undefined && from === undefined) moved = `made, in ${cap(to)}`;
+    if (to !== undefined && from !== undefined && from !== to) {
+      moved = `${cap(from)} → ${cap(to)}`;
+    }
     const note = maybeStr(e, "note");
     const when = [...s(e, "at")].slice(0, 16).join("");
     out += `  rev ${pad(shown(at(e, "rev")), 3)} ${when}  ${moved}, by @${s(e, "by")}${note === undefined ? "" : `  "${line(note)}"`}\n`;

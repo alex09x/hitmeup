@@ -97,11 +97,13 @@ export async function requestNew(env: Env, s: Scope, chat: string, title: string
   // As it is now: a repeat with its key answers with a Request that may have moved.
   const code = maybeStr(v, "code") ?? "?";
   const inbox = str(v, "state") === "inbox";
-  const next = !inbox
-    ? ""
-    : at(v, "coordinator") === true
-      ? ` The Coordinator can take it when an approved Runner polls. By hand: hmu -p ${p} request move ${code} shaping`
-      : ` Next: hmu -p ${p} request move ${code} shaping`;
+  let next = "";
+  if (inbox) {
+    next =
+      at(v, "coordinator") === true
+        ? ` The Coordinator can take it when an approved Runner polls. By hand: hmu -p ${p} request move ${code} shaping`
+        : ` Next: hmu -p ${p} request move ${code} shaping`;
+  }
   show(env, s, v, `request ${code} is in ${stateOf(v)} (${maybeStr(v, "chat") ?? "?"}).${next}\n`);
 }
 
@@ -229,7 +231,9 @@ export async function ticketEdit(env: Env, s: Scope, name: string, o: TicketEdit
   if (o.blocks === false && (o.blockedBy ?? []).length > 0)
     throw usage("--blocked-by and --no-blocks exclude each other");
   const now = o.ifRev === undefined ? await call(api.ticketGet(s.client, p, code, n)) : null;
-  const blocks = o.blocks === false ? [] : (o.blockedBy ?? []).length > 0 ? o.blockedBy : null;
+  // --no-blocks clears them; --blocked-by sets them; neither keeps them.
+  let blocks = (o.blockedBy ?? []).length > 0 ? o.blockedBy : null;
+  if (o.blocks === false) blocks = [];
   const criteria = (o.criterion ?? []).length > 0 ? o.criterion : null;
   const body = {
     if_rev: rev(o.ifRev, now),

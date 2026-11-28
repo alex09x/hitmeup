@@ -88,15 +88,7 @@ export function checks(items: Json): string {
     const argv = list(c, "argv").map((a) => arg(typeof a === "string" ? a : ""));
     const exit = num(c, "exit");
     const skipped = at(c, "skipped") === true;
-    const how =
-      exit === 0 && !skipped
-        ? "passed"
-        : exit !== undefined
-          ? `failed (${exit})`
-          : skipped
-            ? "not run"
-            : "stopped";
-    out += `  ${how}: ${line(argv.join(" "), 200)}\n`;
+    out += `  ${checkHow(exit, skipped)}: ${line(argv.join(" "), 200)}\n`;
     if (skipped) continue;
     const said = str(c, "tail")
       .split("\n")
@@ -106,6 +98,23 @@ export function checks(items: Json): string {
     for (const l of said.slice(-3)) out += `    | ${line(l, 600)}\n`;
   }
   return out;
+}
+
+/** How one check command ended. */
+function checkHow(exit: number | undefined, skipped: boolean): string {
+  if (exit === 0 && !skipped) return "passed";
+  if (exit !== undefined) return `failed (${exit})`;
+  return skipped ? "not run" : "stopped";
+}
+
+/** What a returned delegated Ticket waits for here. */
+function returnedPhase(t: Json): string {
+  const candidate = at(t, "candidate");
+  if (candidate === null || candidate === undefined) return "waits for the check here";
+  if (str(t, "state") === "review" && (at(t, "waits") ?? null) === null) {
+    return "waits for the review here";
+  }
+  return "waits for a decision here";
 }
 
 /** What the agent of a Run did: its last ten entries, and the newest command's last five lines. */
@@ -149,13 +158,7 @@ export function delegationMarks(t: Json, out: string[]): void {
     out.push(`delegated to ${s(d, "peer")} (${s(d, "state")})`);
   }
   if (state === "returned") {
-    const phase =
-      at(t, "candidate") === null || at(t, "candidate") === undefined
-        ? "waits for the check here"
-        : str(t, "state") === "review" && (at(t, "waits") ?? null) === null
-          ? "waits for the review here"
-          : "waits for a decision here";
-    out.push(`returned by ${s(d, "peer")}: ${phase}`);
+    out.push(`returned by ${s(d, "peer")}: ${returnedPhase(t)}`);
   }
   if (state === "refused") {
     if (at(t, "current_refusal") === true)

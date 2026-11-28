@@ -97,11 +97,12 @@ export const Route = RouteShape.superRefine((r, ctx) => {
 /** One sentence for people: what ran and who chose it. */
 export function routeSummary(r: Route): string {
   const effort = r.effort === undefined ? "" : `, effort ${r.effort}`;
-  const who =
-    r.source === "default"
-      ? "recipe default"
-      : r.confidence === undefined
+  let who = "recipe default";
+  if (r.source !== "default") {
+    who =
+      r.confidence === undefined
         ? "chosen by Jev"
         : `chosen by Jev (confidence ${r.confidence.toFixed(2)})`;
+  }
   return `${r.tool} ${r.model}${effort}, ${who}`;
 }

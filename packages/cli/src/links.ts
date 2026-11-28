@@ -147,13 +147,11 @@ async function act(c: Ctx, base: string, a: LinkAction): Promise<[Json, string]>
       const v = await call(admin.postJson(c.client, `${base}/${a.peer}/seats`, body));
       const w = line(a.peer, 64);
       const g = group(a.group);
-      const text =
-        a.max === 0
-          ? `${w} holds no seats in #${g} now\n`
-          : a.approveEach
-            ? `${w} may seat up to ${a.max} of its people in #${g}; each waits for you: hmu link waiting ${w} '#${g}'\n`
-            : `${w} may seat up to ${a.max} of its people in #${g}; they post as soon as they are seated\n`;
-      return [v, text];
+      if (a.max === 0) return [v, `${w} holds no seats in #${g} now\n`];
+      const then = a.approveEach
+        ? `each waits for you: hmu link waiting ${w} '#${g}'`
+        : "they post as soon as they are seated";
+      return [v, `${w} may seat up to ${a.max} of its people in #${g}; ${then}\n`];
     }
     case "waiting":
       return seatsWaiting(c, base, a.peer, a.group);

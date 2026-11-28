@@ -104,7 +104,8 @@ export class Reporter {
 
   /** The local wake policy now (undefined: anyone; empty: nobody); a change is said at once. */
   wake(wakeFrom: string[] | undefined): void {
-    const w = wakeFrom === undefined ? "anyone" : wakeFrom.length === 0 ? "nobody" : wakeFrom;
+    let w: string | string[] = wakeFrom ?? "anyone";
+    if (wakeFrom !== undefined && wakeFrom.length === 0) w = "nobody";
     if (JSON.stringify(this.#base.wake_from) !== JSON.stringify(w)) {
       this.#base.wake_from = w;
       this.#lastSent = undefined;
@@ -130,7 +131,8 @@ export class Reporter {
   /** A run ended after `secs`: `outcome` is what was published (undefined: answered). */
   ran(secs: number, outcome?: string): void {
     const ok = outcome === undefined;
-    const note = ok ? "answered" : outcome.trim() === "" ? "did not answer" : outcome;
+    let note = "answered";
+    if (!ok) note = outcome.trim() === "" ? "did not answer" : outcome;
     this.#lastRun = { secs, ok, note };
     this.#lastSent = undefined;
   }

@@ -51,14 +51,9 @@ export function answerState(a: answers.Answer): string {
   if (a.parked !== null) return `parked (${line(a.parked.code, 64)}): ${line(a.parked.why, 400)}`;
   if (a.sent !== null) {
     const code = a.sent.refused?.[0];
-    const what =
-      code === answers.DISCARDED
-        ? "closed by the operator"
-        : code !== undefined
-          ? "not answered (refused)"
-          : a.sent.proposed
-            ? "proposed (the chat's keeper decides)"
-            : "answered";
+    let what = a.sent.proposed ? "proposed (the chat's keeper decides)" : "answered";
+    if (code !== undefined) what = "not answered (refused)";
+    if (code === answers.DISCARDED) what = "closed by the operator";
     return `${what}, not acked yet (the host acks it)`;
   }
   if (a.tried) return "sent, not confirmed yet (the host sends it again)";

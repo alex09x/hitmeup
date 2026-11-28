@@ -18,7 +18,7 @@ import { clientAs } from "./agent.ts";
 import type { Env } from "./env.ts";
 import { api } from "./failure.ts";
 import { Ledger, type State } from "./hook-ledger.ts";
-import { loadPolicy, type Policy } from "./hook-policy.ts";
+import { loadPolicy, type Policy, whoWakes } from "./hook-policy.ts";
 import { alive } from "./hook-runtime.ts";
 import { pending } from "./hook-scan.ts";
 import { HEARTBEAT_MS } from "./hook-wait.ts";
@@ -53,13 +53,6 @@ export function tier(s: State, now: number, isAlive: (pid: number) => boolean): 
     `${t1}; a waiter armed until ${rfc3339(until)} has not looked since ${looked === null ? "it started" : rfc3339(looked)}`,
   ];
 }
-
-const whoWakes = (p: Policy) =>
-  p.wake_from === undefined
-    ? "anyone"
-    : p.wake_from.length === 0
-      ? "nobody (digests only)"
-      : p.wake_from.map((x) => `@${x}`).join(", ");
 
 /** Run the checks; with `json`, one JSON object. */
 export async function doctor(env: Env, addr: string, json: boolean): Promise<void> {

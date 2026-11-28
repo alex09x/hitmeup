@@ -21,16 +21,14 @@ const isObject = (v: Json): v is Record<string, Json> =>
 
 function value(k: string, p: Json, v: Json): string | undefined {
   const want = at(p, "type");
-  const ok =
-    want === "string"
-      ? typeof v === "string" && v !== ""
-      : want === "integer"
-        ? Number.isSafeInteger(v)
-        : want === "boolean"
-          ? typeof v === "boolean"
-          : want === "array"
-            ? Array.isArray(v)
-            : true;
+  const checks: Record<string, (x: Json) => boolean> = {
+    string: (x) => typeof x === "string" && x !== "",
+    integer: (x) => Number.isSafeInteger(x),
+    boolean: (x) => typeof x === "boolean",
+    array: (x) => Array.isArray(x),
+  };
+  // Any other type (or none) takes every value.
+  const ok = typeof want !== "string" || !Object.hasOwn(checks, want) || checks[want]?.(v) === true;
   if (!ok) return `\`${k}\` is ${want === "string" ? "a non-empty string" : String(want)}`;
   const allowed = at(p, "enum");
   if (Array.isArray(allowed) && !allowed.includes(v))

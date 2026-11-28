@@ -169,10 +169,7 @@ function delegationItem(v: Json): string {
 export async function delegation(env: Env, s: Scope, what: (root: string) => Promise<Json>) {
   const v = await call(what(`${base(env, s)}/delegations`));
   const items = at(v, "items");
-  const text = Array.isArray(items)
-    ? items.length === 0
-      ? "No delegations.\n"
-      : items.map(delegationItem).join("")
-    : delegationItem(v);
+  let text = Array.isArray(items) ? items.map(delegationItem).join("") : delegationItem(v);
+  if (Array.isArray(items) && items.length === 0) text = "No delegations.\n";
   show(env, s, v, text);
 }

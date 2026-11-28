@@ -103,7 +103,9 @@ export class Client {
     }
     this.clientName = opts.clientName ?? `hitmeup-client/${VERSION}`;
     const file = opts.caFile;
-    this.ca = from ? from.ca : file === undefined ? undefined : { path: file, pem: readCa(file) };
+    // A token-bound copy keeps the bytes already checked; else the file is read once.
+    if (from) this.ca = from.ca;
+    else this.ca = file === undefined ? undefined : { path: file, pem: readCa(file) };
     this.#token = from?.token;
   }
 
