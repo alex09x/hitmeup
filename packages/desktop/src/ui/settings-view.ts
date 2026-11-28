@@ -153,7 +153,6 @@ function messagesSection(d: Desk): HTMLElement {
     "div",
     { class: "row end" },
     said(doc, s?.note, "settings-note"),
-    said(doc, s?.waiting ? WAIT_FOR_READ : undefined, "settings-wait"),
     pill(doc, "settings-cancel", "Cancel", false, () => cancelSettings(d)),
     pill(doc, "settings-save", s?.saving ? "Saving…" : "Save", true, () => saveSettings(d)),
   );
@@ -173,6 +172,8 @@ function messagesSection(d: Desk): HTMLElement {
     retention,
     styleCard(d, m, was),
     unsavedBox(d),
+    // The wait for a read-back, on a line of its own above the buttons.
+    said(doc, s?.waiting ? WAIT_FOR_READ : undefined, "settings-wait"),
     actions,
   );
 }

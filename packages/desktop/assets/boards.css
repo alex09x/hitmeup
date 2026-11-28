@@ -311,7 +311,7 @@
     top: 0;
     right: 0;
     bottom: 0;
-    z-index: 5;
+    /* No z-index: above the transcript (not positioned), below the jump's scrim, drawn after it. */
     width: min(320px, 90%);
     box-shadow: -8px 0 24px var(--hmu-scrim);
   }

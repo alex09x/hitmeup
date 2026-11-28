@@ -28,8 +28,6 @@ export class AppearanceState {
   asked = 0;
   /** The system's change is followed (once): how to stop following it. */
   private unwatch: (() => void) | undefined;
-  /** The choice just made: its button takes the focus again when the pane is drawn anew. */
-  focus: Appearance | undefined;
 
   /** What the network process kept or read: `value` as the choice. */
   set(value: string): void {
@@ -75,7 +73,6 @@ export function chooseAppearance(d: Desk, a: Appearance): void {
   s.note = undefined;
   s.watch(d);
   apply(d);
-  s.focus = a;
   s.asked += 1;
   const mine = s.asked;
   void d.starter.keepAppearance(a).then((r) => {
@@ -93,8 +90,6 @@ export function appearanceKept(d: Desk, why: string | undefined): void {
 
 /** Open the Appearance pane. */
 export function showAppearance(d: Desk): void {
-  // Opened anew: no choice was just made, so none takes the focus.
-  d.boards.appearance.focus = undefined;
   d.pane = { pane: "appearance" };
   d.notify();
 }

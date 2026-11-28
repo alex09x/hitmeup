@@ -59,6 +59,8 @@ export class ProjectsState {
   starring = 0;
   /** Stars the network process could not keep: as chosen for this run (on or off). */
   readonly unkept = new Map<string, boolean>();
+  /** Each project's newest star asked (its number). */
+  readonly lastStar = new Map<string, number>();
 }
 
 const state = (d: Desk) => d.boards.projects;
@@ -114,6 +116,10 @@ export async function toggleFavorite(d: Desk, id: string): Promise<void> {
   else d.boards.favorites.delete(id);
   s.note = undefined;
   s.starring += 1;
+  // This project's newest star asked: only its answer decides what is kept of the project.
+  s.seq += 1;
+  const mine = s.seq;
+  s.lastStar.set(id, mine);
   d.notify();
   let r: Res<string[]>;
   try {
@@ -122,12 +128,11 @@ export async function toggleFavorite(d: Desk, id: string): Promise<void> {
     r = { ok: false, why: e instanceof Error ? e.message : String(e) };
   }
   s.starring -= 1;
-  if (r.ok) s.unkept.delete(id);
-  else {
-    // Not kept: the star stays as chosen for this run, whatever a later answer about another project lists.
-    s.note = `Favorites are not kept: ${r.why}`;
-    s.unkept.set(id, on);
-  }
+  const newest = s.lastStar.get(id) === mine;
+  if (!r.ok) s.note = `Favorites are not kept: ${r.why}`;
+  if (newest && r.ok) s.unkept.delete(id);
+  // Not kept: the star stays as chosen for this run, whatever a later answer about another project lists.
+  else if (newest) s.unkept.set(id, on);
   // The network process changes the file in the order asked: the last answer has every kept star; an earlier one is not shown over a later click.
   if (r.ok && s.starring === 0) {
     const all = new Set(r.value);
@@ -192,9 +197,10 @@ export function submitForm(d: Desk, given: string): void {
   s.reconcile = undefined;
   lock(s, true);
   if (!d.ask(ask)) {
-    // Nothing will answer: say so, keep the text.
+    // Nothing will answer: say so, keep the text, and the field keeps the focus it had.
     lock(s, false);
     s.note = STOPPED;
+    d.focusNext = f.input;
   }
   d.notify();
 }

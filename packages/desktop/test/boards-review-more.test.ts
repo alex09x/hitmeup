@@ -25,6 +25,9 @@ import {
   acts,
   agentView,
   builderDm,
+  deviceGens,
+  devicesAs,
+  devicesOf,
   inDm,
   load,
   openDm,
@@ -56,18 +59,46 @@ test("a first trace that failed is said, never 'nothing traced'", () => {
   expect(r.find("no-request")).toBeNull();
 });
 
-test("reopening the DM releases a Resume whose read it replaced", () => {
+test("a Resume stays asked across another chat until its own read comes; a reconnect releases it", () => {
   const [r] = boardsRig([group("G", "ops"), builderDm()]);
   openDm(r);
   viewAs(r, viewGens(r.asked())[0] ?? 0, { ok: true, value: agentView("alex", true) });
   r.click("resume-agent");
-  acts(r);
+  const [a] = acts(r);
   const ops = r.desk.sidebar()?.groups[0];
   if (ops === undefined) throw new Error("no group");
   open(r.desk, ops);
   openDm(r);
+  // A fresh read (still paused) comes before the action's: no second Resume yet.
   viewAs(r, viewGens(r.asked()).at(-1) ?? 0, { ok: true, value: agentView("alex", true) });
+  expect(r.find("resume-agent")?.textContent).toBe("Resuming…");
+  r.click("resume-agent");
+  expect(acts(r)).toEqual([]);
+  // The action's own read ends the wait.
+  viewAs(r, a?.[1] ?? 0, { ok: true, value: agentView("alex", true) });
   expect(r.find("resume-agent")?.textContent).toBe("Resume builder");
+  // Asked again, then a reconnect: its read may never come, so it is released.
+  r.click("resume-agent");
+  acts(r);
+  r.event({ e: "projects", projects: [["P", "shop"]] });
+  expect(r.find("resume-agent")?.textContent).toBe("Resume builder");
+});
+
+test("offline, the DM's devices hide and a reply asked before never shows them", () => {
+  const [r] = boardsRig([builderDm()]);
+  openDm(r);
+  const g = deviceGens(r.asked())[0] ?? 0;
+  r.event({ e: "connection", offline: { until: r.shell.now() + 60_000, why: "down" } });
+  devicesAs(r, g, { ok: true, value: devicesOf(["ram7"]) });
+  expect(r.find("device-ram7")).toBeNull();
+});
+
+test("a redrawn button keeps the keyboard's focus", () => {
+  const [r] = boardsRig();
+  r.click("all-projects");
+  (r.find("open-P") as HTMLElement).focus();
+  r.desk.draw();
+  expect((r.doc.activeElement as HTMLElement | null)?.dataset.test).toBe("open-P");
 });
 
 test("a choice made while a save is read back survives that read", () => {

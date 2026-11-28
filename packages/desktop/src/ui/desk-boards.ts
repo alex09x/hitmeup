@@ -25,6 +25,7 @@ import { appearanceView } from "./appearance-view.ts";
 import type { Desk, Pane } from "./desk.ts";
 import {
   type AgentDm,
+  agentOffline,
   checkTrace,
   onAgentTrace,
   onDmDevices,
@@ -85,6 +86,8 @@ export class BoardsState {
   agent: AgentDm | undefined;
   /** An agent's profile, once shown. */
   profile: ProfileState | undefined;
+  /** The Resumes on their way (project and agent → the action's generation), whatever DM is open. */
+  readonly resumes = new Map<string, number>();
 
   constructor(readonly d: Desk) {}
 
@@ -125,6 +128,7 @@ export class BoardsState {
   /** Offline: what the profile shows is last known until read again. */
   offline(): void {
     profileOffline(this.d);
+    agentOffline(this.d);
   }
 
   /** The project the settings show, if they are shown. */

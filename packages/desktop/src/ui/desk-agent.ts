@@ -55,8 +55,6 @@ export class AgentDm {
   viewStale: string | undefined;
   /** Why the trace shown is only the last known (its newest read failed). */
   traceStale: string | undefined;
-  /** A Resume is on its way (its generation): no other is asked until its read comes. */
-  resuming: number | undefined;
   /** In a narrow window: the panel is opened over the transcript. */
   panelOpen = false;
 
@@ -68,6 +66,24 @@ export class AgentDm {
 }
 
 const sameKey = (a: ChatKey, b: ChatKey) => a[0] === b[0] && a[1] === b[1];
+
+/** The key of agent `agent` in project `project` among the Resumes on their way. */
+const resumeKey = (project: string, agent: string) => `${project}\n${agent}`;
+
+/** A Resume of the open DM's agent is on its way: no other is asked until its own read comes (whatever chat is opened meanwhile). */
+export function resuming(d: Desk): boolean {
+  const a = d.boards.agent;
+  return a !== undefined && d.boards.resumes.has(resumeKey(a.key[0], a.agent));
+}
+
+/** Offline: the DM's devices, a privileged list, are hidden, and a reply asked before never shows them again. */
+export function agentOffline(d: Desk): void {
+  const a = d.boards.agent;
+  if (a === undefined) return;
+  a.devices = undefined;
+  a.devicesAsked = d.generation();
+  a.devicesPending = false;
+}
 
 /** The open agent DM's agent: (id, name), when its chat is the one shown. */
 export function agentOfOpen(d: Desk): [string, string] | undefined {
@@ -109,12 +125,8 @@ export function watchAgent(d: Desk, row: ChatRow): void {
   const a = d.boards.agent;
   if (a === undefined || !sameKey(a.key, row.key))
     d.boards.agent = new AgentDm(row.key, row.peer[0], row.peer[1]);
-  else {
-    // Opened again: the devices, a privileged list, are hidden until read again (access may have changed);
-    // a Resume whose read these new reads replace is no longer waited for.
-    a.devices = undefined;
-    a.resuming = undefined;
-  }
+  // Opened again: the devices, a privileged list, are hidden until read again (access may have changed).
+  else a.devices = undefined;
   askDevices(d);
   askView(d);
   checkTrace(d);
@@ -129,7 +141,8 @@ export function resyncAgent(d: Desk): void {
     return;
   }
   a.devices = undefined;
-  a.resuming = undefined;
+  // A Resume's read asked before the reconnect may never come: no longer waited for.
+  d.boards.resumes.clear();
   if (a.view !== undefined && a.viewStale === undefined)
     a.viewStale = "Reconnected; reading it again.";
   askDevices(d);
@@ -217,11 +230,13 @@ export function onDmView(
   generation: number,
   v: Res<unknown>,
 ): void {
+  // The Resume's own read ends its wait, whichever DM is open now and whatever was asked since.
+  const k = resumeKey(project, agent);
+  if (d.boards.resumes.get(k) === generation) d.boards.resumes.delete(k);
   const a = d.boards.agent;
   if (a === undefined || a.key[0] !== project || a.agent !== agent || a.viewAsked !== generation)
     return;
   a.viewPending = false;
-  if (a.resuming === generation) a.resuming = undefined;
   if (v.ok) {
     a.view = v.value as Json;
     a.viewStale = undefined;
@@ -256,7 +271,7 @@ export function dmPaused(d: Desk): [string, boolean, string | undefined] | undef
 export function resumeFromDm(d: Desk): void {
   const a = d.boards.agent;
   // Once until its read comes: a second click would ask it again and replace the read waited for.
-  if (a === undefined || a.resuming !== undefined || dmPaused(d)?.[1] !== true) return;
+  if (a === undefined || resuming(d) || dmPaused(d)?.[1] !== true) return;
   const g = d.generation();
   a.viewAsked = g;
   a.devicesAsked = g;
@@ -269,7 +284,7 @@ export function resumeFromDm(d: Desk): void {
   });
   a.viewPending = sent;
   a.devicesPending = sent;
-  if (sent) a.resuming = g;
+  if (sent) d.boards.resumes.set(resumeKey(a.key[0], a.agent), g);
   else d.status = STOPPED;
   d.notify();
 }

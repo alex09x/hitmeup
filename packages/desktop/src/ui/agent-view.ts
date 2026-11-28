@@ -15,7 +15,14 @@
 // and DEVICES (the agent's, last seen; its owner or an admin only).
 
 import type { Desk } from "./desk.ts";
-import { agentOfOpen, dmDevices, dmPaused, requestPanel, resumeFromDm } from "./desk-agent.ts";
+import {
+  agentOfOpen,
+  dmDevices,
+  dmPaused,
+  requestPanel,
+  resumeFromDm,
+  resuming,
+} from "./desk-agent.ts";
 import { showProfile } from "./desk-profile.ts";
 import { button, h } from "./dom.ts";
 
@@ -49,8 +56,7 @@ function pausedNotice(d: Desk): HTMLElement | null {
 
 /** Resume, or that it is on its way (a disabled button: asked once). */
 function resume(d: Desk, name: string): HTMLElement {
-  if (d.boards.agent?.resuming !== undefined)
-    return button(d.doc, "Resuming…", false, undefined, "resume-agent");
+  if (resuming(d)) return button(d.doc, "Resuming…", false, undefined, "resume-agent");
   return button(d.doc, `Resume ${name}`, false, () => resumeFromDm(d), "resume-agent");
 }
 

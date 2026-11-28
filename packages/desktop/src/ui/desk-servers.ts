@@ -63,7 +63,14 @@ export function useCa(d: Desk): void {
   s.using = true;
   // The file asked is the one shown until the root answers.
   if (s.input !== undefined) s.input.readOnly = true;
-  d.onUseCa(typed === "" ? undefined : typed);
+  // The root may answer by failing (a throw, a rejected promise): said as a refusal, so the button works again.
+  const fail = (e: unknown) => caRefused(d, e instanceof Error ? e.message : String(e));
+  try {
+    const r: unknown = d.onUseCa(typed === "" ? undefined : typed);
+    if (r instanceof Promise) r.catch(fail);
+  } catch (e) {
+    fail(e);
+  }
   d.notify();
 }
 

@@ -88,9 +88,18 @@ export class SettingsState {
 
 /** Show project `project`'s settings at `section`. */
 export function showSettings(d: Desk, project: string, section: Section): void {
-  d.boards.settings = new SettingsState(d.doc, project, section);
+  const s = d.boards.settings;
+  // A save of this project on its way, or not read back yet: the same settings, so its
+  // answers still count and no read races it.
+  if (s !== undefined && s.project === project && (s.saving || s.unverified)) {
+    s.section = section;
+    s.confirm = undefined;
+    s.done = undefined;
+  } else {
+    d.boards.settings = new SettingsState(d.doc, project, section);
+    readSettings(d);
+  }
   d.pane = { pane: "settings" };
-  readSettings(d);
   d.notify();
 }
 

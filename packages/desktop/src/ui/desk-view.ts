@@ -23,7 +23,7 @@ import { open } from "./desk-newdm.ts";
 import { outboxAction, outboxLine, showOutbox, unsent, unsettled } from "./desk-outbox.ts";
 import { forYouView, outboxRow } from "./desk-rows.ts";
 import { composer, sendOpen } from "./desk-send.ts";
-import { h } from "./dom.ts";
+import { h, named } from "./dom.ts";
 import { jumpOverlay } from "./jump-view.ts";
 import { menuNoteLine, messageRow, replyStrip, traceCard } from "./menu-view.ts";
 import { emptyChat, forYouUnread, nothingForYou, offlineBanner } from "./states-view.ts";
@@ -276,6 +276,9 @@ export function render(d: Desk): void {
       }
     });
   }
+  // A control drawn anew (a button, a choice) is a new element: the focus goes to its
+  // replacement, found by its data-test, so the keyboard keeps its place.
+  const was = active !== null && d.el.contains(active) ? active.dataset.test : undefined;
   d.el.replaceChildren(rail(d), sidebar(d), main(d), d.boards.panel() ?? "", jumpOverlay(d) ?? "");
   const next = d.focusNext;
   d.focusNext = undefined;
@@ -285,5 +288,5 @@ export function render(d: Desk): void {
     const [from, to] = sel ?? [null, null];
     if (typeof from === "number")
       active.setSelectionRange?.(from, typeof to === "number" ? to : from);
-  }
+  } else if (was !== undefined) named(d.el, was)?.focus();
 }
