@@ -1,0 +1,18 @@
+{
+  "name": "hitmeup",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "check": "tsc -b && biome check .",
+    "test": "bun test",
+    "fmt": "biome format --write ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.2.4",
+    "@types/bun": "1.2.21",
+    "typescript": "5.9.2"
+  }
+}

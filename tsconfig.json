@@ -1,0 +1,10 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/proto" },
+    { "path": "packages/client" },
+    { "path": "packages/store" },
+    { "path": "packages/server" },
+    { "path": "packages/cli" }
+  ]
+}
