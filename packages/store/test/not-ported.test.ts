@@ -37,6 +37,7 @@ test("what still throws `not ported yet`", () => {
     )
     .sort();
   expect(calls).toEqual([
+    "project/enroll.ts: work_run_retire.retire_device_tx with a claimed Run",
     "project/fed-authority.ts: fed_authority.holds_tx for A2A posts",
     "project/fed-authority.ts: fed_authority.record_tx for A2A posts",
     "project/group-log.ts: fed_dm.on_event",
