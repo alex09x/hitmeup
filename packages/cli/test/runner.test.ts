@@ -1,0 +1,193 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// `hmu runner`: whole passes against a local server and a real local
+// repository: a claim, the Run, its result on its own ref, the end sent with
+// its key; and what a restart after the push finds.
+
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { work } from "@hitmeup/proto";
+import * as keys from "../src/agentkey.ts";
+import { type Env, run } from "../src/index.ts";
+import { Git } from "../src/runner-git.ts";
+
+const tmp = () => mkdtempSync(join(tmpdir(), "hmu-runner-"));
+
+async function origin(dir: string): Promise<string> {
+  const g = new Git(["PATH", "HOME"], { name: "Test Owner", email: "owner@example.org" });
+  const plain = async (cwd: string, list: string[]) =>
+    Git.said(await g.run(cwd, undefined, list), list);
+  const seed = join(dir, "seed");
+  mkdirSync(seed, { recursive: true });
+  await plain(seed, ["init", "--quiet", "-b", "main"]);
+  writeFileSync(join(seed, "README.md"), "# web\n");
+  await plain(seed, ["add", "--all"]);
+  await plain(seed, ["commit", "--quiet", "-m", "first"]);
+  await plain(dir, ["clone", "--quiet", "--bare", "--", seed, join(dir, "origin.git")]);
+  return join(dir, "origin.git");
+}
+
+function fakeServer(handoff: () => Record<string, unknown>) {
+  const state = { claimed: 0, ended: [] as Record<string, unknown>[], activity: 0, renewals: 0 };
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      const p = new URL(req.url).pathname;
+      if (p === "/v1/agent-auth/challenge")
+        return Response.json({ challenge: "C", expires_at: "2030-01-01T00:00:00Z" });
+      if (p === "/v1/agent-auth/session")
+        return Response.json({
+          token: "tok",
+          expires_at: "2030-01-01T00:00:00Z",
+          session: { id: "S1", alias: "s1", generation: 0 },
+        });
+      if (p === "/v1/projects/P1/runners")
+        return Response.json({ items: [{ agent_id: "A1", device_id: "D1" }] });
+      if (p === "/v1/projects/P1/runs/claim") {
+        state.claimed += 1;
+        return Response.json(
+          state.ended.length > 0 || state.claimed > 1 ? { run: null } : handoff(),
+        );
+      }
+      if (p.endsWith("/renew")) {
+        state.renewals += 1;
+        return Response.json({ ok: true });
+      }
+      if (p.endsWith("/activity")) {
+        state.activity += 1;
+        return Response.json({ ok: true });
+      }
+      if (p.endsWith("/end")) {
+        state.ended.push((await req.json()) as Record<string, unknown>);
+        return Response.json({ ticket_state: "Review" });
+      }
+      return Response.json({ error: { code: "not_found", message: "no" } }, { status: 404 });
+    },
+  });
+  return { server, state };
+}
+
+describe("a Runner", () => {
+  let url = "";
+  const checks = [["sh", "-c", "test -f index.html"]];
+  const handoff = () => ({
+    run: {
+      id: "R1",
+      purpose: "build",
+      ref: "refs/heads/hmu/web-1/r1",
+      fence: 4,
+      lease_ms: 600_000,
+      lease_remaining_ms: 600_000,
+    },
+    repo: { name: "web", url, base: "main" },
+    profile: { name: "web", rev: 1, repo: "web", checks, timeout_s: 60 },
+    author: { name: "Test Owner", email: "owner@example.org" },
+    ticket: { name: "web#1", title: "The page" },
+    request: { code: "web", title: "Site" },
+  });
+  let srv = fakeServer(handoff);
+  beforeEach(() => {
+    srv.server.stop(true);
+    srv = fakeServer(handoff);
+  });
+  afterAll(() => srv.server.stop(true));
+
+  async function setup(extra: Record<string, string> = {}) {
+    const d = tmp();
+    url = await origin(d);
+    const dir = join(d, "config");
+    keys.save(dir, {
+      server: `http://127.0.0.1:${srv.server.port}`,
+      server_id: "S",
+      project: "shop",
+      project_id: "P1",
+      agent: "builder",
+      agent_id: "A1",
+      device_id: "D1",
+      store: "file",
+      secret: keys.secretOf(keys.generate()),
+    });
+    mkdirSync(join(dir, "runner", "shop"), { recursive: true });
+    writeFileSync(
+      join(dir, "runner", "shop", "builder.json"),
+      JSON.stringify({
+        agent_id: "A1",
+        command: ["sh", "-c", 'echo page > index.html; echo "built the page" > "$HMU_RUN_REPORT"'],
+        repos: { web: { url, base: "main" } },
+        profiles: { web: { rev: 1, sha256: work.profileDigest("web", 1, "web", checks, 60) } },
+        git_env: ["PATH", "HOME"],
+      }),
+    );
+    const out: string[] = [];
+    const env: Env = {
+      configDir: dir,
+      out: (t) => out.push(t),
+      err: (t) => out.push(t),
+      write: () => {},
+      var: (k) => extra[k],
+      openUrl: () => false,
+      sleep: (ms) => Bun.sleep(Math.min(ms, 5)),
+      hostname: "box",
+      prompt: () => undefined,
+      now: () => Date.now(),
+    };
+    return { dir, env, out };
+  }
+
+  const remoteRef = async (ref: string) => {
+    const g = new Git(["PATH", "HOME"]);
+    return g.remote(join(tmpdir(), "unused.git"), url, ref).catch(async () => {
+      const done = await g.run(tmpdir(), undefined, ["ls-remote", "--", url, ref]);
+      return done.out.split("\t")[0];
+    });
+  };
+
+  test("one Run: claimed, built, pushed to its own ref, its end sent with its key", async () => {
+    const { env, out } = await setup();
+    const code = await run(["--as", "shop/builder", "runner", "--once"], env);
+    expect(out.join("")).toContain("run R1 of web#1: ended; the Ticket is in Review");
+    expect(code).toBe(0);
+    const [end] = srv.state.ended;
+    const result = end?.result as Record<string, unknown>;
+    expect(end?.fence).toBe(4);
+    expect(typeof end?.key).toBe("string");
+    expect(end?.report).toBe("built the page");
+    expect((await remoteRef("refs/heads/hmu/web-1/r1"))?.trim()).toBe(result.head_sha as string);
+    expect(srv.state.activity).toBeGreaterThan(0);
+  }, 30_000);
+
+  test("a Runner that ended after the push sends the same end, with the same key, and never builds again", async () => {
+    const first = await setup({ HMU_RUNNER_ENDS_AFTER: "pushed" });
+    expect(await run(["--as", "shop/builder", "runner", "--once"], first.env)).not.toBe(0);
+    expect(srv.state.ended).toEqual([]);
+    const again = { ...first.env, var: () => undefined };
+    expect(await run(["--as", "shop/builder", "runner", "--once"], again)).toBe(0);
+    expect(srv.state.ended.length).toBe(1);
+    expect(first.out.join("").match(/: started/g)?.length).toBe(1);
+  }, 30_000);
+
+  test("a device that is not allowed to run is told how to be", async () => {
+    const { env, out } = await setup();
+    srv.server.stop(true);
+    srv = fakeServer(handoff);
+    const k = keys.load(env.configDir, "shop", "builder");
+    keys.save(env.configDir, {
+      ...(k as keys.AgentKey),
+      device_id: "D9",
+      server: `http://127.0.0.1:${srv.server.port}`,
+    });
+    expect(await run(["--as", "shop/builder", "runner", "--once"], env)).not.toBe(0);
+    expect(out.join("")).toContain("runner allow builder --device D9");
+  }, 30_000);
+});

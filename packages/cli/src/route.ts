@@ -1,0 +1,82 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// Which agent, model and effort a Run uses (crates/hmu/src/route.rs). In
+// the worker, an agent of the machine's catalog that Jev chooses (the worker
+// gives the chooser of its role); outside it, a Runner started by hand runs
+// its own command, unrouted.
+
+import type { Route as ProtoRoute } from "@hitmeup/proto";
+import type { Want } from "./runner-acp.ts";
+import { current } from "./worker-scope.ts";
+
+export const MODEL = "{model}";
+export const EFFORT = "{effort}";
+
+/** How a Run's agent was chosen, as the Run's record and pages show it. */
+export type Route = ProtoRoute;
+
+/** The command of one Run and how it was chosen. */
+export interface Chosen {
+  argv: string[];
+  route?: Route;
+  /** The chosen model and effort, for an agent that takes them in its session (ACP). */
+  want?: Want;
+  /** `argv` is an agent of the catalog: it speaks ACP whatever its name. */
+  acp: boolean;
+  /** The catalog agent `argv` starts, checked again just before it starts. */
+  agent?: string;
+  /** Its place among the agents that run now, released when the Run ends. */
+  release?: () => void;
+}
+
+/** Why a Run gets no command: the line for the console, and the one its record keeps. */
+export interface Refused {
+  said: string;
+  kept: string;
+}
+
+export class RefusedError extends Error {
+  constructor(readonly refused: Refused) {
+    super(refused.said);
+  }
+}
+
+const refused = (why: string) => new RefusedError({ said: why, kept: why });
+
+/** What a worker gives its roles: how they choose and whether they may take work now. */
+export interface Router {
+  choose(h: unknown, now: number): Promise<Chosen>;
+  blocked(now: number): Promise<string | undefined>;
+}
+
+/** Why this role may not take work now; outside the worker, nothing. */
+export async function blocked(now: number): Promise<string | undefined> {
+  return current()?.router?.blocked(now);
+}
+
+/** The command and the route of a Run of hand-off `h`; throws a RefusedError. */
+export async function choose(argv: string[], h: unknown, now: number): Promise<Chosen> {
+  const slot = current();
+  if (slot === undefined) {
+    if (argv.some((a) => a.includes(MODEL) || a.includes(EFFORT))) {
+      throw refused(
+        `the command has ${MODEL} or ${EFFORT}, but models are chosen only among the agents of a machine's catalog`,
+      );
+    }
+    return { argv: [...argv], acp: false };
+  }
+  if (slot.router === undefined) {
+    throw refused(
+      "this machine has no agent catalog yet, and its Runs start only agents of it: add one in Settings → Agents, or let the next pass of `hmu worker run` bring the recipes' providers into it",
+    );
+  }
+  return slot.router.choose(h, now);
+}

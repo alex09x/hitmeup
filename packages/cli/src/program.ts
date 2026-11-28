@@ -113,7 +113,7 @@ export function program(env: Env, ran: (c: Context) => void): Command {
   adminCommands(root, env, context, person);
   const run = scoped(env, context);
   messageCommands(root, env, run);
-  workCommands(root, env, run);
+  workCommands(root, env, run, context);
   liveCommands(root, env, context);
   mcpCommand(root, env, context);
   hookCommands(root, env, context);

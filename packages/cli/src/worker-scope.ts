@@ -25,6 +25,8 @@ export interface Slot {
   policy: string;
   /** The role's state directory. */
   state: string;
+  /** How the role's Runs choose their agent among the machine's catalog. */
+  router?: import("./route.ts").Router;
   /** How a hosted run of the role runs: the catalog's agent, not a command. */
   chat?: (cfg: HostConfig, prompt: string, cancel: Promise<string>) => Promise<RunOut>;
 }

@@ -9,14 +9,15 @@
  */
 
 // The grammar of the board's commands (crates/hmu/src/cli_work.rs and
-// cli_delegate.rs). The Runner and the Queue themselves, and `runner trust`,
-// come with the worker.
+// cli_delegate.rs). The Queue itself and `runner trust` come with the worker.
 
 import { admin, messages, segment } from "@hitmeup/client";
 import { type Command, InvalidArgumentError } from "commander";
 import type { Env } from "./env.ts";
 import { fail } from "./failure.ts";
+import type { Context } from "./program.ts";
 import type { Scoped } from "./program-messages.ts";
+import { serveRunner } from "./runner.ts";
 import * as setup from "./setup-cmd.ts";
 import * as w from "./work-cmd.ts";
 
@@ -28,12 +29,12 @@ const many = (v: string, all: string[] = []) => [...all, v];
 const notYet = () => {
   throw fail(
     "client.usage",
-    "the Runner and the Queue of this hmu come with the worker; use the Rust hmu for now",
+    "the Queue of this hmu comes with the worker; use the Rust hmu for now",
   );
 };
 
 /** Add the board's commands to `root`. */
-export function workCommands(root: Command, env: Env, run: Scoped): void {
+export function workCommands(root: Command, env: Env, run: Scoped, context: () => Context): void {
   const request = root
     .command("request")
     .description("the board: what someone wants, from Inbox to Done");
@@ -260,7 +261,13 @@ export function workCommands(root: Command, env: Env, run: Scoped): void {
   const runner = root
     .command("runner")
     .description("Runners: who may run, and (with --as) this machine's Runner");
-  runner.action(notYet);
+  runner
+    .option("--once", "do at most one Run, then stop")
+    .option("--shape", "shape local Requests as a Coordinator")
+    .option("--delegated", "legacy flag: linked jobs wait for the machine owner's consent")
+    .action((o: { once?: boolean; shape?: boolean; delegated?: boolean }) =>
+      serveRunner(env, context().as, o.once === true, o.shape === true, o.delegated === true),
+    );
   runner
     .command("allow <agent>")
     .description("allow a device of an agent to run (owners and admins)")
