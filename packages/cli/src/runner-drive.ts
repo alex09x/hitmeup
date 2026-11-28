@@ -160,10 +160,12 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
       );
       await built.catch(() => {});
     }
+    // What the agent did last goes before the end, unless the server is away.
+    const closing = post.close();
     const refused =
       out.kind === "built" || out.kind === "quit"
-        ? await Promise.race([post.close(), Bun.sleep(10_000).then(() => undefined)])
-        : (post.close(), undefined);
+        ? await Promise.race([closing, Bun.sleep(10_000).then(() => undefined)])
+        : undefined;
     if (refused !== undefined)
       r.say(`run ${id}: the activity list was not fully taken (${refused}); the Run goes on`);
     if (out.kind === "gone") {

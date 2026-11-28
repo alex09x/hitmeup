@@ -1,0 +1,247 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The small parts of the worker's lanes (crates/hmu/src/worker_seats.rs,
+// worker_role_locks.rs, worker_sweep.rs and worker_wake.rs): the seats of the
+// catalog agents that run now, the role leases that keep a role to one
+// process, the daily sweep of the `worktrees` folder, and the event stream
+// that wakes the worker for new work.
+
+import { readdirSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { files } from "@hitmeup/client";
+import { parseAddress } from "./agentkey.ts";
+import type { Stop } from "./host-stop.ts";
+import { type FileLock, tryLock } from "./lock.ts";
+import { Git } from "./runner-git.ts";
+import { address, type InstallSlot } from "./worker-install.ts";
+import { checkName, type Role } from "./worker-policy.ts";
+import type { Machine } from "./worker-state.ts";
+
+// Seats: a Run or an answer holds a seat of its agent from its choice to its end.
+
+const running = new Map<string, number>();
+const seatKey = (config: string, agent: string) => `${config}\0${agent}`;
+
+/** How many of `agent` run now for the machine of `config`. */
+export const runningOf = (config: string, agent: string) =>
+  running.get(seatKey(config, agent)) ?? 0;
+
+/** How many agents run now for the machine of `config`, in all. */
+export function seated(config: string): number {
+  let n = 0;
+  for (const [k, v] of running) if (k.startsWith(`${config}\0`)) n += v;
+  return n;
+}
+
+/** Whether one more of `agent` fits under `cap` and under `total`. */
+export const seatFree = (config: string, agent: string, cap?: number, total?: number) =>
+  (cap === undefined || runningOf(config, agent) < cap) &&
+  (total === undefined || seated(config) < total);
+
+/** A seat of `agent` when one more fits, taken at once; call the result to free it. */
+export function takeSeat(
+  config: string,
+  agent: string,
+  cap?: number,
+  total?: number,
+): (() => void) | undefined {
+  if (!seatFree(config, agent, cap, total)) return undefined;
+  const k = seatKey(config, agent);
+  running.set(k, (running.get(k) ?? 0) + 1);
+  let freed = false;
+  return () => {
+    if (freed) return;
+    freed = true;
+    const n = (running.get(k) ?? 1) - 1;
+    if (n <= 0) running.delete(k);
+    else running.set(k, n);
+  };
+}
+
+// Role leases: a role runs in one process; a person's `hmu host` shares its agent.
+
+const driverOf = (role: Role) =>
+  ({ shape: "shape", build: "runner", review: "runner", chat: "host", queue: "queue" })[role];
+
+function lease(config: string, addr: string, kind: string, exclusive: boolean): FileLock {
+  const pa = parseAddress(addr);
+  if (pa === undefined) throw new Error("Use project/agent.");
+  checkName(pa[0]);
+  checkName(pa[1]);
+  const dir = join(config, "worker-role-locks", pa[0]);
+  files.createDir(dir);
+  const held = tryLock(join(dir, `${pa[1]}.${kind}.lock`), !exclusive);
+  if (held === undefined)
+    throw new Error(
+      `${addr} ${kind} is in use. Stop the process that runs this role before switching it.`,
+    );
+  return held;
+}
+
+/** The lease of a role run by hand (`hmu host`, `hmu runner`), so the worker does not take it meanwhile. */
+export const nativeLease = (config: string, addr: string, kind: string) =>
+  lease(config, addr, kind, kind !== "host");
+
+/** The leases of the roles the worker runs. */
+export class Managed {
+  readonly #held = new Map<string, FileLock>();
+  readonly #reported = new Map<string, string>();
+
+  acquire(config: string, s: InstallSlot): void {
+    const k = `${address(s)}\0${driverOf(s.role.role)}`;
+    if (!this.#held.has(k))
+      this.#held.set(k, lease(config, address(s), driverOf(s.role.role), true));
+  }
+
+  release(s: InstallSlot): void {
+    const k = `${address(s)}\0${driverOf(s.role.role)}`;
+    this.#held.get(k)?.close();
+    this.#held.delete(k);
+  }
+
+  /** Keep the leases of `jobs`, and of every role a lane of which still runs. */
+  retain(jobs: InstallSlot[], busy: (addr: string) => boolean): void {
+    const keep = new Set(jobs.map((s) => `${address(s)}\0${driverOf(s.role.role)}`));
+    for (const [k, l] of this.#held) {
+      if (!keep.has(k) && !busy(k.split("\0")[0] as string)) {
+        l.close();
+        this.#held.delete(k);
+      }
+    }
+    for (const a of this.#reported.keys())
+      if (!jobs.some((s) => address(s) === a)) this.#reported.delete(a);
+  }
+
+  /** Whether the state of `addr` changed and is to be said: a new reason, or available again. */
+  status(addr: string, reason: string | undefined): boolean {
+    if (reason !== undefined) {
+      if (this.#reported.get(addr) === reason) return false;
+      this.#reported.set(addr, reason);
+      return true;
+    }
+    return this.#reported.delete(addr);
+  }
+}
+
+// The daily sweep of the `worktrees` folder.
+
+export const SWEEP_EVERY_MS = 24 * 60 * 60 * 1000;
+
+const folders = (dir: string) => {
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => join(dir, e.name));
+  } catch {
+    return [];
+  }
+};
+
+/** Sweep `root`: Run folders older than `days` go, every clone is tidied; the folders removed. */
+export async function sweep(root: string, days: number): Promise<string[]> {
+  const git = new Git([]);
+  const keep = days * 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  const gone: string[] = [];
+  for (const project of folders(root)) {
+    for (const repo of folders(project)) {
+      const clone = join(repo, "clone");
+      for (const run of folders(join(repo, "runs"))) {
+        let old = false;
+        try {
+          old = now - statSync(run).mtimeMs > keep;
+        } catch {
+          old = false;
+        }
+        if (!old) continue;
+        await git.unlink(clone, run);
+        rmSync(run, { recursive: true, force: true });
+        gone.push(run);
+      }
+      await git.tidy(clone, days);
+    }
+  }
+  return gone;
+}
+
+// The worker's event stream: `ready`, `wake` or `changed` means look again.
+
+export class Wake {
+  #reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  #partial = "";
+  #pending: Promise<void> | undefined;
+
+  async #next(m: Machine, token: string): Promise<void> {
+    if (this.#reader === undefined) {
+      const init: RequestInit & { tls?: unknown } = {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Hmu-Version": "1",
+          Accept: "text/event-stream",
+        },
+        redirect: "manual",
+      };
+      if (m.ca_file !== null) init.tls = { ca: [await Bun.file(m.ca_file).text()] };
+      const r = await fetch(`${m.server}/v1/worker/events`, init);
+      if (!r.ok || r.body === null) throw new Error("no event stream");
+      this.#reader = r.body.getReader();
+      this.#partial = "";
+    }
+    const reader = this.#reader;
+    for (;;) {
+      let changed = false;
+      let i = this.#partial.indexOf("\n");
+      while (i >= 0) {
+        const line = this.#partial.slice(0, i);
+        this.#partial = this.#partial.slice(i + 1);
+        if (
+          line.startsWith("event:") &&
+          ["ready", "wake", "changed"].includes(line.slice(6).trim())
+        )
+          changed = true;
+        i = this.#partial.indexOf("\n");
+      }
+      if (changed) return;
+      const { value, done } = await reader.read();
+      if (done) throw new Error("the stream ended");
+      if (this.#partial.length + value.length > 64 * 1024)
+        throw new Error("an event line is too long");
+      this.#partial += new TextDecoder().decode(value);
+    }
+  }
+
+  /** Wait until there may be new work: an event, at most 15 s, or a stop. */
+  async wait(m: Machine, token: string, stop: Stop): Promise<void> {
+    if (this.#pending === undefined) {
+      this.#pending = this.#next(m, token).finally(() => {
+        this.#pending = undefined;
+      });
+    }
+    const r = await Promise.race([
+      this.#pending.then(
+        () => "event" as const,
+        () => "broken" as const,
+      ),
+      Bun.sleep(15_000).then(() => "timeout" as const),
+      stop.stopped().then(() => "stop" as const),
+    ]);
+    if (r === "broken") {
+      this.#reader?.cancel().catch(() => {});
+      this.#reader = undefined;
+      await stop.sleep(Bun.sleep(3000));
+    }
+  }
+
+  close(): void {
+    this.#reader?.cancel().catch(() => {});
+    this.#reader = undefined;
+  }
+}

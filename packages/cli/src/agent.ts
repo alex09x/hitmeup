@@ -20,6 +20,7 @@ import { type Env, EXIT_AUTH } from "./env.ts";
 import { api, type Failure, fail } from "./failure.ts";
 import { client, config } from "./io.ts";
 import { at, int, type Json, str } from "./json.ts";
+import { current } from "./worker-scope.ts";
 
 /** Renew a cached session when less than this is left. */
 export const RENEW_BEFORE_MS = 2 * 60 * 1000;
@@ -91,6 +92,9 @@ export function keyFor(env: Env, addr: string): keys.AgentKey {
   const pa = keys.parseAddress(addr);
   if (!pa) throw fail("client.usage", "--as takes project/agent, e.g. shop/builder");
   const [p, a] = pa;
+  // In the worker a role's key is the machine's, by reference.
+  const held = current()?.key;
+  if (held !== undefined && held.project === p && held.agent === a) return held;
   const k = config(() => keys.load(env.configDir, p, a));
   if (!k) {
     throw fail(

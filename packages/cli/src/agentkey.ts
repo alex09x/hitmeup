@@ -104,9 +104,17 @@ export const publicKey = (key: KeyObject) =>
 export const sign = (key: KeyObject, msg: string) =>
   signBytes(null, Buffer.from(msg), key).toString("base64url");
 
+/** How a key the worker holds (`store: worker-ref`) is read; set by the worker's state module. */
+let workerKey: (k: AgentKey) => KeyObject = () => {
+  throw new Error("a worker-held key is read only inside the worker");
+};
+export const setWorkerKey = (f: (k: AgentKey) => KeyObject) => {
+  workerKey = f;
+};
+
 /** The signing key of `k`. */
 export function signingKey(k: AgentKey): KeyObject {
-  if (k.store === "worker-ref") throw new Error("worker-held keys come with the worker");
+  if (k.store === "worker-ref") return workerKey(k);
   const raw = Buffer.from(k.secret, "base64url");
   // Strict: only the exact 32-byte encoding, as Rust's decoder takes it.
   if (raw.length !== 32 || raw.toString("base64url") !== k.secret) {

@@ -16,6 +16,7 @@
 import { dlopen, FFIType } from "bun:ffi";
 import { closeSync, openSync } from "node:fs";
 
+const LOCK_SH = 1;
 const LOCK_EX = 2;
 const LOCK_NB = 4;
 
@@ -52,10 +53,11 @@ function open(path: string): number {
   }
 }
 
-/** The lock of `path` if no other process holds it; undefined if one does. */
-export function tryLock(path: string): FileLock | undefined {
+/** The lock of `path` (shared: a reader's) if no other holder stands in its way; undefined if one does. */
+export function tryLock(path: string, shared = false): FileLock | undefined {
   const fd = open(path);
-  if (libc.symbols.flock(fd, LOCK_EX | LOCK_NB) === 0) return new FileLock(fd, path);
+  if (libc.symbols.flock(fd, (shared ? LOCK_SH : LOCK_EX) | LOCK_NB) === 0)
+    return new FileLock(fd, path);
   closeSync(fd);
   return undefined;
 }

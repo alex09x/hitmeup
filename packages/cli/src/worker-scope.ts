@@ -25,6 +25,8 @@ export interface Slot {
   policy: string;
   /** The role's state directory. */
   state: string;
+  /** The role's agent key: a reference to the machine's. */
+  key?: import("./agentkey.ts").AgentKey;
   /** How the role's Runs choose their agent among the machine's catalog. */
   router?: import("./route.ts").Router;
   /** How a hosted run of the role runs: the catalog's agent, not a command. */

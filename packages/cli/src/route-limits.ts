@@ -1,0 +1,175 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The weekly limits of the providers of a machine's agents, for its report
+// (crates/hmu/src/route_limits.rs, reset_time.rs and route_after.rs). The
+// figures are the stored ones, the same the choice of an agent reads; a
+// provider is held when its week is known and less is left than the lowest
+// threshold of its agents that may take work. No agent is started to read anything.
+
+import type { Agent, Limit, LimitRecipe } from "@hitmeup/proto";
+import { codexPrograms, FLOOR } from "./route-config.ts";
+import {
+  CODEX_READ_MS,
+  codex,
+  readAt,
+  type Seen,
+  save,
+  stored,
+  tool as toolOf,
+} from "./route-quota.ts";
+import { active, agentTool, type Cached, cap, eligible, total } from "./worker-catalog.ts";
+import { seatFree } from "./worker-lanes-util.ts";
+import { allRecipes, type Policy, type Trust } from "./worker-policy.ts";
+
+const LIMIT_TOOLS = ["claude", "codex"] as const;
+
+/** A provider is held when its week is known and under the threshold. */
+export const held = (left: number | undefined, threshold: number) =>
+  left !== undefined && left < threshold;
+
+/** The providers the machine's configuration goes to: the catalog's agents that are on, and the recipes' tools. */
+export function providers(c: Cached | undefined, p: Policy): string[] {
+  const all = [
+    ...allRecipes(p).map((r) => toolOf([r.tool])),
+    ...(c !== undefined && active(c)
+      ? c.catalog.agents.filter((a) => a.enabled).map((a) => toolOf([a.command.program]))
+      : []),
+  ];
+  return LIMIT_TOOLS.filter((t) => all.includes(t));
+}
+
+/** The threshold the choice applies to `tool` now, and whether it holds the provider. */
+function rule(
+  config: string,
+  c: Cached,
+  agents: Agent[],
+  tool: string,
+  left: number | undefined,
+): [number, boolean] {
+  const of = agents.filter((a) => agentTool(a) === tool);
+  const floor = (a: Agent) => a.weekly_threshold ?? FLOOR;
+  const seated = of.filter((a) => seatFree(config, a.name, cap(c, a.name), total(c))).map(floor);
+  if (seated.length > 0) {
+    const t = Math.min(...seated);
+    return [t, held(left, t)];
+  }
+  return [of.length > 0 ? Math.min(...of.map(floor)) : FLOOR, false];
+}
+
+/** One limit per provider in `tools`; times are unix seconds. */
+export function limits(
+  config: string,
+  c: Cached | undefined,
+  trust: Trust,
+  tools: string[],
+  recipes: LimitRecipe[],
+  now: number,
+): Limit[] {
+  let agents: Agent[] = [];
+  if (c !== undefined) {
+    try {
+      agents = eligible(c, trust);
+    } catch {
+      agents = [];
+    }
+  }
+  return tools.map((tool) => {
+    const week = stored(config, tool, now);
+    const left = week?.weekly_left;
+    const [threshold, paused] =
+      c === undefined ? [FLOOR, false] : rule(config, c, agents, tool, left);
+    const l: Limit = { tool: tool as Limit["tool"], threshold, paused, recipes };
+    if (left !== undefined) l.left = left;
+    if (week?.resets_at !== undefined && week.resets_at !== null) l.resets_at = week.resets_at;
+    const read = readAt(config, tool);
+    if (read !== undefined) l.read_at = Math.floor(read / 1000);
+    return l;
+  });
+}
+
+/** Add the limits to a machine report when some recipe or agent goes to a provider that has one. */
+export function addLimits(
+  report: Record<string, unknown>,
+  config: string,
+  c: Cached | undefined,
+  p: Policy,
+  now: number,
+): void {
+  const live = c !== undefined && active(c) ? c : undefined;
+  const recipes = (Array.isArray(report.recipes) ? report.recipes : [])
+    .flatMap((r: { role?: unknown; recipe?: unknown }) =>
+      typeof r.role === "string" && typeof r.recipe === "string"
+        ? [{ role: r.role, recipe: r.recipe }]
+        : [],
+    )
+    .slice(0, 64);
+  const all = limits(config, live, p.trust, providers(live, p), recipes, now);
+  if (all.length > 0) {
+    report.limits = all.map(({ paused, recipes: rs, ...rest }) => ({
+      ...rest,
+      ...(paused ? { paused } : {}),
+      ...(rs.length > 0 ? { recipes: rs } : {}),
+    }));
+  }
+}
+
+/** Unix seconds as the record of a Run keeps them: `YYYY-MM-DD HH:MM UTC`. */
+export const utcText = (secs: number) =>
+  `${new Date(secs * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+/** Unix seconds in the local zone with its offset at that moment: `YYYY-MM-DD HH:MM -08:00`. */
+export function localText(secs: number, zone?: string): string {
+  const d = new Date(secs * 1000);
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: zone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      timeZoneName: "longOffset",
+    })
+      .formatToParts(d)
+      .map((p) => [p.type, p.value]),
+  );
+  const off = (parts.timeZoneName ?? "GMT").replace("GMT", "") || "+00:00";
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} ${off}`;
+}
+
+/** After a program `argv` ran: keep the week it reported and, for Codex, read the week again. */
+export async function after(
+  config: string,
+  argv: string[],
+  week: Seen | undefined,
+  v: (k: string) => string | undefined,
+): Promise<void> {
+  const tool = toolOf(argv);
+  if (tool === undefined) return;
+  if (week !== undefined) save(config, tool, week);
+  if (tool === "codex") await reread(config, v);
+}
+
+/** Read the Codex week now: the first program that answers is the one. */
+export async function reread(
+  config: string,
+  v: (k: string) => string | undefined,
+): Promise<boolean> {
+  for (const program of codexPrograms(config, v)) {
+    const seen = await codex(program, Date.now(), CODEX_READ_MS);
+    if (seen !== undefined) {
+      save(config, "codex", seen);
+      return true;
+    }
+  }
+  return false;
+}
