@@ -15,9 +15,11 @@
 
 import type { Database } from "bun:sqlite";
 import { isUlid } from "@hitmeup/proto";
-import { write } from "../conn.ts";
+import { read, write } from "../conn.ts";
 import { StoreError } from "../error.ts";
+import { notPorted } from "../not-ported.ts";
 import { immediate } from "../tx.ts";
+import { syncAllTx } from "./group-directory.ts";
 import { shareGroupsTx } from "./group-log.ts";
 import type { ProjectDb } from "./index.ts";
 import { createReplicasTx } from "./replica.ts";
@@ -48,7 +50,8 @@ export const COLS =
   "id, peer_project_id, peer_name, peer_url, peer_keys, share_out, share_in, allow_dm, state, " +
   "created_by, created_at, revoked_at, peer_link_id, alias";
 
-type LinkRow = Omit<Link, "allow_dm" | "alias"> & { allow_dm: number; alias: string | null };
+/** A links row as stored. */
+export type LinkRow = Omit<Link, "allow_dm" | "alias"> & { allow_dm: number; alias: string | null };
 
 export function row(r: LinkRow): Link {
   return { ...r, allow_dm: r.allow_dm !== 0, alias: r.alias ?? "" };
@@ -189,4 +192,116 @@ export function normalizeTx(c: Database, reserved: readonly string[]): number {
     n++;
   }
   return n;
+}
+
+/** Links, newest first. */
+export function links(db: ProjectDb): Link[] {
+  return read(db, (c) =>
+    c
+      .query<LinkRow, []>(`SELECT ${COLS} FROM links ORDER BY created_at DESC, id DESC`)
+      .all()
+      .map(row),
+  );
+}
+
+/** The active link with project `peer`. */
+export function activeLink(db: ProjectDb, peer: string): Link | null {
+  const r = read(db, (c) =>
+    c
+      .query<LinkRow, [string]>(
+        `SELECT ${COLS} FROM links WHERE peer_project_id=?1 AND state='active'`,
+      )
+      .get(peer),
+  );
+  return r === null ? null : row(r);
+}
+
+/**
+ * The active link `which` names, inside the caller's transaction: its id,
+ * else the peer's project id (canonical ids first), else its alias (locally
+ * unique). Never the peer's display name.
+ */
+export function resolveTx(c: Database, which: string): Link | null {
+  const by = ["id=?1", "peer_project_id=?1", "alias=?1 COLLATE NOCASE"];
+  for (const match of by) {
+    const r = c
+      .query<LinkRow, [string]>(`SELECT ${COLS} FROM links WHERE state='active' AND ${match}`)
+      .get(which);
+    if (r !== null) return row(r);
+  }
+  return null;
+}
+
+/** See resolveTx. */
+export function activeLinkBy(db: ProjectDb, which: string): Link | null {
+  return read(db, (c) => resolveTx(c, which));
+}
+
+const ALIAS_TAKEN = "SELECT 1 FROM links WHERE state='active' AND alias=?1 COLLATE NOCASE";
+
+/**
+ * The first free alias from `base` (`base`, `base-2`, …): no active link has
+ * it, and it is none of `reserved` (local project names).
+ */
+export function freeAlias(db: ProjectDb, base: string, reserved: readonly string[]): string {
+  const lowered = reserved.map((r) => r.toLowerCase());
+  return read(db, (c) => {
+    const taken = c.query(ALIAS_TAKEN);
+    for (let k = 1; ; k++) {
+      const a = numbered(base, k);
+      if (taken.get(a) === null && !lowered.includes(a.toLowerCase())) return a;
+    }
+  });
+}
+
+/**
+ * Give active links whose alias can't address them a free one (see
+ * normalizeTx), with `reserved` (this server's project names) off limits;
+ * how many changed.
+ */
+export function normalizeAliases(db: ProjectDb, reserved: readonly string[]): number {
+  return write(db, (c) => immediate(c, (tx) => normalizeTx(tx, reserved)));
+}
+
+/** Whether alias `a` is taken by an active link. */
+export function aliasTaken(db: ProjectDb, a: string): boolean {
+  return read(db, (c) => c.query(ALIAS_TAKEN).get(a) !== null);
+}
+
+/**
+ * Revoke the active link `which` names (see resolveTx): its board
+ * delegations end, and seats over it leave the directories of what it
+ * shared. The link, or null if there was none.
+ */
+export function revokeLink(db: ProjectDb, which: string, now: number): Link | null {
+  return write(db, (c) =>
+    immediate(c, (tx) => {
+      const l = resolveTx(tx, which);
+      if (l === null) return null;
+      tx.query("UPDATE links SET state='revoked', revoked_at=?2 WHERE id=?1").run(l.id, now);
+      revokeDelegationsTx(tx, l.id);
+      const shared = tx
+        .query<{ id: string }, [string]>(
+          "SELECT json_extract(value, '$.id') AS id FROM json_each(?1) WHERE json_type(value, '$.id') = 'text'",
+        )
+        .all(l.share_out)
+        .map((r) => r.id);
+      syncAllTx(tx, shared, now);
+      return { ...l, state: "revoked", revoked_at: now };
+    }),
+  );
+}
+
+/**
+ * The board's part of a revoke (work_delegate runner.rs revoke_tx): every
+ * open delegation over the link ends. With none open there is nothing to
+ * do, as in Rust; ending one comes with the board.
+ */
+function revokeDelegationsTx(tx: Database, linkId: string): void {
+  const open = tx
+    .query(
+      "SELECT 1 FROM work_delegations WHERE link_id=?1 AND state NOT IN ('cancelled','revoked','accepted','refused')",
+    )
+    .get(linkId);
+  if (open !== null) notPorted("work_delegate.revoke_tx with an open delegation");
 }

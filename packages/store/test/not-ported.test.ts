@@ -40,6 +40,7 @@ test("what still throws `not ported yet`", () => {
     "project/enroll.ts: work_run_retire.retire_device_tx with a claimed Run",
     "project/fed-authority.ts: fed_authority.holds_tx for A2A posts",
     "project/fed-authority.ts: fed_authority.record_tx for A2A posts",
+    "project/links.ts: work_delegate.revoke_tx with an open delegation",
   ]);
   // Every call is counted: none hides behind another quote.
   const all = sources(src)
