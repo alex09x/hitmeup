@@ -19,6 +19,8 @@ import type { Cmd, Event, Res, SignInCmd, SignInEvent, Who } from "./protocol.ts
 
 /** The window to the network process. */
 export type ToHost =
+  /** The first word again, for a page that reloaded (the shell asks it). */
+  | { k: "hello" }
   | { k: "signin"; cmd: SignInCmd }
   | { k: "desk_start"; desk: number }
   | { k: "desk"; desk: number; cmd: Cmd }

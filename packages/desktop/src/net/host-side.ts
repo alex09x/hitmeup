@@ -39,15 +39,29 @@ export class HostSide {
     private readonly options: BridgeOptions = {},
   ) {
     this.current = session.load(dir);
-    this.signin = new SignInNet(dir, deviceName(env), (ev) => {
-      if (ev.e === "done" && this.signin.signedIn !== undefined)
-        this.current = this.signin.signedIn;
+    this.device = deviceName(env);
+    this.signin = this.newSignIn();
+  }
+
+  private readonly device: string;
+
+  /** A first run's sign-in, numbering its attempts from the start (a page counts from 1). */
+  private newSignIn(): SignInNet {
+    const s: SignInNet = new SignInNet(this.dir, this.device, (ev) => {
+      // Only the current page's sign-in moves the current session on, or says anything.
+      if (s !== this.signin) return;
+      if (ev.e === "done" && s.signedIn !== undefined) this.current = s.signedIn;
       this.emit({ k: "signin", ev });
     });
+    return s;
   }
 
   /** The window's first message: the saved sign-in and the settings kept. */
-  hello(offsetMin: number, platform: string): FromHost {
+  hello(
+    // Minutes east of UTC here, now.
+    offsetMin = -new Date().getTimezoneOffset(),
+    platform: string = process.platform,
+  ): FromHost {
     const m: FromHost = {
       k: "hello",
       appearance: appearance.load(this.dir),
@@ -61,6 +75,26 @@ export class HostSide {
 
   handle(m: ToHost): void {
     switch (m.k) {
+      case "hello":
+        // A new page: the earlier one's sign-in stops (it saves nothing more), its staged CA files
+        // are forgotten, and the new page's attempts count from the start, as its own do.
+        this.signin.close();
+        this.signin = this.newSignIn();
+        {
+          const old = [...this.staged.values()];
+          this.staged.clear();
+          // A file that will not go is only noted: the new page gets its first word anyway.
+          for (const st of old)
+            try {
+              st.file[Symbol.dispose]();
+            } catch (e) {
+              process.stderr.write(
+                `hitmeup-net: a staged sign-in stays: ${(e as Error).message}\n`,
+              );
+            }
+        }
+        this.emit(this.hello());
+        break;
       case "signin":
         this.signin.handle(m.cmd);
         break;

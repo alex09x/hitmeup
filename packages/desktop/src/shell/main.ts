@@ -158,7 +158,11 @@ function open(): void {
   // The page replaced (a reload in place: did-navigate is the main frame's only) or its renderer
   // gone: its desks stop, and nothing of them reaches the next page. Until then the outgoing
   // document is the page, and its desks are live.
-  win.webContents.on("did-navigate", () => toNet(desks.reset()));
+  win.webContents.on("did-navigate", () => {
+    toNet(desks.reset());
+    // A reloaded page starts from the network process's first word, like the first one did.
+    if (gate.close()) toNet([JSON.stringify({ k: "hello" })]);
+  });
   win.webContents.on("render-process-gone", () => toNet(desks.reset()));
   ipcMain.on("hitmeup:to-net", fromPage);
   ipcMain.on("hitmeup:listening", listening);

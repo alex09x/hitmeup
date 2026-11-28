@@ -29,8 +29,7 @@ try {
   write({ k: "stopped", why: (e as Error).message });
   process.exit(1);
 }
-// Minutes east of UTC here.
-write(host.hello(-new Date().getTimezoneOffset(), process.platform));
+write(host.hello());
 
 // Bun reads stdin a line at a time through the console.
 for await (const raw of console) {

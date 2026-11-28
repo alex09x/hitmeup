@@ -15,7 +15,7 @@
 // the next start, which opens on the saved sign-in.
 
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startTestHmud } from "@hitmeup/server/src/testing.ts";
@@ -61,7 +61,7 @@ function start(dir: string) {
     }
     throw new Error("not heard in time");
   }
-  return { p, send, hear };
+  return { p, send, hear, heard };
 }
 
 test("a first run signs in, a desk starts, and the next start opens on it", async () => {
@@ -73,6 +73,20 @@ test("a first run signs in, a desk starts, and the next start opens on it", asyn
     expect(hello.who).toBeUndefined();
     expect(hello.appearance).toBe("dark");
     expect(hello.favorites).toEqual([]);
+    // A page that started a sign-in, cancelled it, and reloaded: the new page counts from 1 again.
+    one.send({ k: "signin", cmd: { c: "begin", attempt: 1, origin: srv.url } });
+    one.send({ k: "signin", cmd: { c: "cancel" } });
+    one.send({ k: "hello" });
+    await one.hear((m) => (m.k === "hello" ? m : undefined));
+    // One whose sign-in was still waiting: approved after the reload, it saves nothing, says nothing.
+    one.send({ k: "signin", cmd: { c: "begin", attempt: 1, origin: srv.url } });
+    const old = await one.hear((m) => (m.k === "signin" && m.ev.e === "code" ? m.ev : undefined));
+    one.send({ k: "hello" });
+    await one.hear((m) => (m.k === "hello" ? m : undefined));
+    srv.approve(old.user_code, alex.id);
+    await Bun.sleep(1500);
+    expect(one.heard.some((m) => m.k === "signin" && m.ev.e === "done")).toBe(false);
+    expect(existsSync(join(dir, "session.json"))).toBe(false);
     one.send({ k: "signin", cmd: { c: "begin", attempt: 1, origin: srv.url } });
     const code = await one.hear((m) => (m.k === "signin" && m.ev.e === "code" ? m.ev : undefined));
     srv.approve(code.user_code, alex.id);
@@ -113,6 +127,11 @@ test("a first run signs in, a desk starts, and the next start opens on it", asyn
     expect(hello.who?.username).toBe("hostalex");
     expect(hello.appearance).toBe("light");
     expect(hello.favorites).toEqual(["P1"]);
+    // A page that reloaded asks for the first word again, and gets the same.
+    two.send({ k: "hello" });
+    const again = await two.hear((m) => (m.k === "hello" ? m : undefined));
+    expect(again.who?.username).toBe("hostalex");
+    expect(again.favorites).toEqual(["P1"]);
   } finally {
     two.p.stdin.end();
     expect(await two.p.exited).toBe(0);
