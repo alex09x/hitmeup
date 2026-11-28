@@ -48,3 +48,22 @@ export const draft = () =>
       { title: "Link it", criteria: ["The link opens."], profile: "web", blocked_by: [1] },
     ],
   });
+
+/** `POST /v1/projects/shop{path}` as `who` with an `Idempotency-Key`. */
+export const keyed = (t: Team, who: string, path: string, k: string, body: unknown) =>
+  t.srv.send(`/v1/projects/shop${path}`, {
+    method: "POST",
+    headers: {
+      "Hmu-Version": "1",
+      "Idempotency-Key": k,
+      authorization: `Bearer ${who}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+
+/** A comment on `quote` of `target`, from its start. */
+export const comment = (target: string, quote: string, note: string): Json => ({
+  anchor: { target, quote, range: { start: 0, end: [...quote].length } },
+  body: note,
+});
