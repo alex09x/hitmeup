@@ -27,6 +27,8 @@ export interface Env {
   out(text: string): void;
   /** Standard error. */
   err(text: string): void;
+  /** Raw bytes to standard output (an attachment's content). */
+  write(bytes: Uint8Array): void;
   /** Environment lookup (`HMU_SERVER`, `HMU_TOKEN`, `HMU_CA_FILE`, ...). */
   var(name: string): string | undefined;
   /** Open a URL in the browser; false when it could not. */

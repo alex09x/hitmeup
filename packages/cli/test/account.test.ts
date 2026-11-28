@@ -83,6 +83,9 @@ const env = (): Env => ({
   err: (s) => {
     errText += s;
   },
+  write: (b) => {
+    out += new TextDecoder().decode(b);
+  },
   var: (k) => vars[k],
   openUrl: (u) => {
     opened.push(u);

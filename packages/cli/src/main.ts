@@ -41,6 +41,7 @@ const env: Env = {
   configDir: defaultDir((k) => process.env[k]),
   out: (s) => process.stdout.write(s),
   err: (s) => process.stderr.write(s),
+  write: (b) => process.stdout.write(b),
   var: (k) => process.env[k],
   openUrl,
   sleep: (ms) => Bun.sleep(ms),
