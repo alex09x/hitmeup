@@ -10,6 +10,7 @@
 import {el,anchor,button,errorBox,hue,commitId,journalTime} from "./ui.mjs";
 import {reported} from "./team.mjs";
 import {detailComments} from "./comments.mjs";
+import {cancelControl} from "./cancel.mjs";
 import {routeText,routeShort,activityLines,usageText,since} from "./route-text.mjs";
 import {trackFields,showKept} from "./form-drafts.mjs";
 import {addSource,dropSaved} from "./draft-store.mjs";
@@ -220,6 +221,7 @@ function request(ctx,r,path) {
   if(may&&r.state==="building"&&(r.tickets||[]).every(t=>["done","cancelled","superseded"].includes(t.state))&&!r.delegated)
     act.add("Close this Request","/move",{to:"done"});
   if(comments.controlsAvailable)act.box.append(comments.returnControls());
+  if(r.may_cancel===true&&!r.cancel_pending&&["inbox","shaping","building"].includes(r.state))act.box.append(cancelControl(body=>act.send(path+"/move",body,"POST")));
   if(act.box.children.length)side.append(el("h2","h3","Your decision"),act.box,act.note);
   side.classList.toggle("panel--you",act.box.children.length>0);
   side.dataset.action=r.rev;
