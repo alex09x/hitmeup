@@ -20,6 +20,7 @@ import { principalJoinedSeq } from "@hitmeup/store/src/project/principals.ts";
 import { type Actor, actorProjects, resolveActorMember } from "../actor.ts";
 import { invalid } from "../errors.ts";
 import type { AppState } from "../state.ts";
+import { frame as workFrame } from "../work/core.ts";
 import {
   availableFrame,
   changeFrame,
@@ -163,9 +164,9 @@ export function render(
   else if (p.kind === "delivery.updated") frame = deliveryFrame(ip, subs, p.payload);
   else if (p.kind === "delivery.available") frame = availableFrame(ip, subs, p.payload, now);
   else if (p.kind === "group.directory") frame = directoryFrame(ip, subs, p.object_id);
+  else if (p.kind === "work.updated") frame = workFrame(ip, subs, p.payload);
   else if (p.kind.startsWith("message."))
     frame = changeFrame(ip, subs, p.kind, p.object_id, p.payload);
-  // `work.updated` frames come with the board.
   if (frame === null) return null;
   const [type, data, notice] = frame;
   const f: Record<string, unknown> = { cursor: p.cursor, type, project_id: p.project_id, data };

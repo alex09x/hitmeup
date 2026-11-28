@@ -1,0 +1,233 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The board as a whole (hitmeup-server routes/work_board.rs):
+// - `GET /v1/projects/{p}/board`: every Request the caller may see, each with
+//   its Tickets;
+// - `GET /v1/projects/{p}/waiting`: what waits for a person now, the one that
+//   waits longest first, each with the commands that clear it (they name the
+//   project). Empty for an agent: work reaches an agent as a claim.
+
+import { work as proto } from "@hitmeup/proto";
+import { queueAttention } from "@hitmeup/store/src/project/queue.ts";
+import type { Request, Ticket } from "@hitmeup/store/src/project/work.ts";
+import { workBlockers, workRequests } from "@hitmeup/store/src/project/work.ts";
+import { workCommentsBlocked } from "@hitmeup/store/src/project/work-comments.ts";
+import { workInbound, workOutbound } from "@hitmeup/store/src/project/work-delegate.ts";
+import { workPeerPart } from "@hitmeup/store/src/project/work-delegate-parts.ts";
+import { workDelegationCheck } from "@hitmeup/store/src/project/work-delegate-runner.ts";
+import { workMissingAuthor } from "@hitmeup/store/src/project/work-git-authors.ts";
+import {
+  existingPlanners,
+  workBoardLandings,
+  workBoardShapeRunning,
+} from "@hitmeup/store/src/project/work-places.ts";
+import { workRequestRoute } from "@hitmeup/store/src/project/work-run-route.ts";
+import { workShape } from "@hitmeup/store/src/project/work-shape.ts";
+import type { Context } from "hono";
+import type { Chat } from "../messaging/chat.ts";
+import { checkPost, readFloor } from "../messaging/rights.ts";
+import { type InProject, isAdmin } from "../projects.ts";
+import { type AppState, now as stNow } from "../state.ts";
+import * as work from "../work/core.ts";
+import { routeView } from "../work/runs-view.ts";
+import { dependencyWait, name, openCriteria, peer, requestView, shapeView } from "../work/view.ts";
+import { inProjectAs } from "./reading.ts";
+import {
+  authorWaiting,
+  boardView,
+  held,
+  ofRequest,
+  ofTicket,
+  shapeWait,
+  ticketCard,
+  type Waits,
+  waits,
+} from "./work-board-parts.ts";
+
+const mayPost = (ip: InProject, chat: Chat) => {
+  try {
+    checkPost(ip, chat);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Every Request the caller may read, the one changed last first, with its group and its Tickets. */
+export function visible(ip: InProject): [Request, Chat, Ticket[]][] {
+  return workRequests(ip.db, []).flatMap((found): [Request, Chat, Ticket[]][] => {
+    const s = work.seen(ip, found);
+    if (s === null) return [];
+    const [r, chat] = s;
+    return [[r, chat, work.tickets(ip, r, chat)]];
+  });
+}
+
+/** `GET /v1/projects/{p}/board`. */
+export function board(c: Context, st: AppState): Response {
+  const now = stNow(st);
+  const ip = inProjectAs(c, st);
+  const all = visible(ip);
+  const done = all.flatMap(([, , ts]) => ts.filter((t) => t.state === "done").map((t) => t.id));
+  const landings = workBoardLandings(ip.db, done);
+  const shaping = all
+    .filter(([r]) => r.origin === null && (r.state === "inbox" || r.state === "shaping"))
+    .map(([r]): [string, string, number] => [r.id, r.chat_id, r.created_seq]);
+  const planners = existingPlanners(ip.db, shaping);
+  const requests = all.map(([r, chat, tickets]) => {
+    const v = requestView(ip.db, r, chat);
+    v.route = routeView(workRequestRoute(ip.db, r.id));
+    if ((r.state === "inbox" || r.state === "shaping") && r.origin === null)
+      v.coordinator = planners.has(r.id);
+    if (r.state === "shaping") v.shape_running = workBoardShapeRunning(ip.db, r.id, now);
+    const floor = readFloor(ip, chat);
+    v.tickets = tickets.map((t) => ticketCard(ip, t, floor, now, landings.get(t.id)));
+    return v;
+  });
+  const b = boardView(ip, now, requests);
+  b.held = held(st.db, ip, now);
+  return c.json(b);
+}
+
+/** What a Ticket whose delegated result came back waits for. */
+function delegationWait(ip: InProject, chat: Chat, hmu: string, t: Ticket): Waits {
+  const n = proto.ticketName(t.code, t.n);
+  const run = [`ticket show ${n}`];
+  const post = mayPost(ip, chat);
+  const back = `delegation return ${n} --if-rev ${t.rev} --note "what to fix"`;
+  if (t.state === "ready") {
+    if (post) run.push(`ticket move ${n} ready --if-rev ${t.rev}`);
+    if (post && isAdmin(ip.me)) run.push(back);
+    const why = "The origin checks did not pass. Look at the Runs and retry the check.";
+    return waits(hmu, ["ticket", n, t.title], t.updated_at, why, run);
+  }
+  const check = workDelegationCheck(ip.db, t);
+  let why = "The delegated result has no green origin check. A person decides what to do next.";
+  if (check !== null) {
+    if (post) run.push(`ticket accept ${n} --if-rev ${t.rev}`);
+    let reviewed: string;
+    if (check.reviewer !== null)
+      reviewed = `reviewed here by ${name(ip.db, check.reviewer) ?? "an agent"}`;
+    else if (t.failed_reviews > 0) reviewed = "NO review finished here";
+    else reviewed = "NO review ran here (no reviewer can take it)";
+    why = `Checked here, ${reviewed}. A person at the origin decides on the delegated result.`;
+  }
+  if (post && isAdmin(ip.me)) run.push(back);
+  return waits(hmu, ["ticket", n, t.title], t.updated_at, why, run);
+}
+
+/** What one Ticket waits for a person with, if anything (a repository without its Git author is named once). */
+function ticketWait(
+  ip: InProject,
+  r: Request,
+  chat: Chat,
+  hmu: string,
+  t: Ticket,
+  authors: Set<string>,
+): Waits | null {
+  if (ip.me.role === "owner") {
+    const repo = workMissingAuthor(ip.db, t);
+    if (repo !== null) {
+      if (authors.has(repo.name)) return null;
+      authors.add(repo.name);
+      return authorWaiting(hmu, t, repo);
+    }
+  }
+  const n = proto.ticketName(t.code, t.n);
+  const ready = t.state === "ready" || t.state === "review";
+  if (ready && workCommentsBlocked(ip.db, t.id)) {
+    const why = "A comment was not done. Settle it or return it with feedback.";
+    return waits(hmu, ["ticket", n, t.title], t.updated_at, why, [`ticket show ${n}`]);
+  }
+  const stage = queueAttention(ip.db, t);
+  if (t.state === "ready" && t.waits === "person" && workPeerPart(ip.db, t.id) !== null) {
+    const run = [`ticket show ${n}`];
+    if (mayPost(ip, chat)) run.push(`ticket move ${n} ready --if-rev ${t.rev}`);
+    const why = "This plan part is blocked. Look at its Runs, then retry from the same commit.";
+    return waits(hmu, ["ticket", n, t.title], t.updated_at, why, run);
+  }
+  if (
+    ready &&
+    (t.waits === "person" || t.waits === "no_runner") &&
+    workOutbound(ip.db, t.id)?.state === "returned"
+  ) {
+    return delegationWait(ip, chat, hmu, t);
+  }
+  if (r.cancel_pending && stage !== "unknown_person" && stage !== "refused_person") return null;
+  const dependency =
+    t.state === "backlog" && t.waits === "person"
+      ? dependencyWait(t, workBlockers(ip.db, t.id), readFloor(ip, chat))
+      : null;
+  const w = ofTicket(hmu, t, stage, dependency);
+  // What the last review found not met, one line each.
+  if (w !== null) w.item.open = openCriteria(ip.db, t);
+  return w;
+}
+
+/** What one Request (and its Tickets) waits for a person with. */
+function requestWaits(
+  ip: InProject,
+  r: Request,
+  chat: Chat,
+  tickets: Ticket[],
+  hmu: string,
+  authors: Set<string>,
+): Waits[] {
+  const out: Waits[] = [];
+  const incoming = workInbound(ip.db, r.id);
+  if (incoming !== null && incoming.state === "offered") {
+    if (isAdmin(ip.me) && mayPost(ip, chat)) {
+      const cmd = `delegation admit ${peer(ip.db, incoming)} ${incoming.id} --generation ${incoming.generation} --if-rev ${r.rev} --profile PROFILE --single`;
+      out.push(
+        waits(hmu, ["request", r.code, r.title], r.updated_at, "An admin admits the delegation.", [
+          cmd,
+        ]),
+      );
+    }
+    return out;
+  }
+  if (incoming?.state === "returned") return out;
+  const shape = shapeView(workShape(ip.db, r.id));
+  const manualSpec = shape?.status === "manual" && (shape.why ?? null) === null && r.spec !== null;
+  if (r.state === "shaping" && workCommentsBlocked(ip.db, r.id)) {
+    const why = "A comment was not done. Settle it or return it with feedback.";
+    out.push(
+      waits(hmu, ["request", r.code, r.title], r.updated_at, why, [`request show ${r.code}`]),
+    );
+  } else {
+    const w =
+      r.state !== "shaping" || shape === null || manualSpec
+        ? ofRequest(hmu, r, tickets)
+        : shapeWait(hmu, r, shape);
+    if (w !== null) out.push(w);
+  }
+  for (const t of tickets) {
+    const w = ticketWait(ip, r, chat, hmu, t, authors);
+    if (w !== null) out.push(w);
+  }
+  return out;
+}
+
+/** `GET /v1/projects/{p}/waiting`. */
+export function waiting(c: Context, st: AppState): Response {
+  const ip = inProjectAs(c, st);
+  const all: Waits[] = [];
+  if (ip.me.kind === "human") {
+    // The project by name in each command: a project's name has no character a shell reads.
+    const hmu = `hmu -p ${ip.project.name}`;
+    const authors = new Set<string>();
+    for (const [r, chat, tickets] of visible(ip))
+      all.push(...requestWaits(ip, r, chat, tickets, hmu, authors));
+  }
+  // What began to wait first is on top, Requests and Tickets together.
+  all.sort((a, b) => a.since - b.since);
+  return c.json({ items: all.map((w) => w.item) });
+}

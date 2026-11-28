@@ -39,6 +39,7 @@ import * as stream from "./routes/stream.ts";
 import * as style from "./routes/style.ts";
 import type { AppState } from "./state.ts";
 import { WEB_VERSION_HEADER, webVersion } from "./web-version.ts";
+import { workRoutes } from "./work/routes.ts";
 
 /** The variables a handler finds on its context. */
 export interface Env {
@@ -110,6 +111,7 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("POST", "/agent-auth/challenge", agentSessions.challenge);
   on("POST", "/agent-auth/session", agentSessions.session);
   on("POST", "/agent-auth/renew", agentSessions.renew);
+  workRoutes(on);
 }
 
 /**

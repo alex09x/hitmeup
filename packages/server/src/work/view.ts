@@ -1,0 +1,217 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// Requests, Tickets and their parts as the API returns them (hitmeup-server
+// work/view.rs, work/delegation.rs summaries, work/source.rs and the request
+// part of work/shape.rs).
+
+import { work as proto, refusal } from "@hitmeup/proto";
+import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
+import { links } from "@hitmeup/store/src/project/links.ts";
+import { principal } from "@hitmeup/store/src/project/principals.ts";
+import { queueAttention, queueProblem } from "@hitmeup/store/src/project/queue.ts";
+import { shown } from "@hitmeup/store/src/project/remote-names.ts";
+import type { LogEntry, Request, Ticket } from "@hitmeup/store/src/project/work.ts";
+import { workBlockers } from "@hitmeup/store/src/project/work.ts";
+import {
+  type Delegation,
+  workInbound,
+  workOutbound,
+  workRefusalIsCurrent,
+} from "@hitmeup/store/src/project/work-delegate.ts";
+import { workMaxFixRounds, workOpenCriteria } from "@hitmeup/store/src/project/work-fix-rounds.ts";
+import { workRunsOf } from "@hitmeup/store/src/project/work-runs.ts";
+import type { Blocker } from "@hitmeup/store/src/project/work-sender.ts";
+import type { Shape } from "@hitmeup/store/src/project/work-shape.ts";
+import type { RunSource } from "@hitmeup/store/src/project/work-sources.ts";
+import type { Chat } from "../messaging/chat.ts";
+import { rfc3339 } from "../secret.ts";
+import { named } from "./core.ts";
+
+type Json = Record<string, unknown>;
+
+/** JSON text, or null for none; a stored value that does not parse is a failure. */
+export const parsed = (v: string | null): unknown => (v === null ? null : JSON.parse(v));
+
+/** The name of principal `id`, as shown here. */
+export function name(db: ProjectDb, id: string): string | null {
+  const p = principal(db, id);
+  return p === null ? null : shown(db, p).name;
+}
+
+/** The alias of a delegation's link here, or `peer`. */
+export const peer = (db: ProjectDb, d: Delegation) =>
+  links(db).find((l) => l.id === d.link_id)?.alias ?? "peer";
+
+/** A delegation as an item shows it. */
+export function delegationSummary(db: ProjectDb, d: Delegation): Json {
+  const artifact = parsed(d.artifact) as Json | null;
+  return {
+    id: d.id,
+    peer: peer(db, d),
+    generation: d.generation,
+    state: d.state,
+    direction: d.direction,
+    mapping: d.mapping,
+    expected_base: d.expected_base,
+    report: artifact?.report ?? null,
+    reason: d.peer_reason,
+  };
+}
+
+/** Public attribution of a Run for work the caller can read. */
+export const sourceShown = (s: RunSource): Json => ({
+  id: s.id,
+  agent: s.agent,
+  machine: s.machine,
+  family: s.family,
+  provider: s.provider,
+  purpose: s.purpose,
+  state: s.state,
+  head_sha: s.head,
+  started_at: s.at > 0 ? rfc3339(s.at) : null,
+});
+
+/** A Request's shaping as its page shows it; null when it has none. */
+export function shapeView(s: Shape | null): Json | null {
+  if (s === null) return null;
+  return {
+    status: s.status,
+    round: s.round,
+    returns: s.returns,
+    failed: s.failed,
+    why: s.why,
+    questions: parsed(s.questions),
+    answers: parsed(s.answers),
+    plan: s.status === "draft" ? parsed(s.plan) : null,
+  };
+}
+
+/** Why a Backlog Ticket waits for a person after a Ticket it waits for was cancelled or superseded. */
+export function dependencyWait(
+  t: Ticket,
+  blockers: readonly Blocker[],
+  floor: number,
+): string | null {
+  if (t.state !== "backlog" || t.waits !== "person") return null;
+  const b = blockers.find((x) => x.state === "cancelled" || x.state === "superseded");
+  if (b === undefined) return null;
+  return named(floor, t.chat_id, b)
+    ? `Blocker ${b.name} was ${b.state}. A person decides how to proceed.`
+    : `Blocked by a Ticket that is not shown to you. It was ${b.state}. A person decides how to proceed.`;
+}
+
+/** Why a Ticket in Ready or Review waits for an agent: its newest Run was refused by the machine's routing. */
+function refusalWait(db: ProjectDb, t: Ticket): string | null {
+  if (t.state !== "ready" && t.state !== "review") return null;
+  const r = workRunsOf(db, t.id, 1)[0];
+  if (r === undefined || r.state !== "failed" || r.why === null) return null;
+  return refusal(r.why) ?? null;
+}
+
+/** A Request; `chat` is its group as the caller sees it. */
+export function requestView(db: ProjectDb, r: Request, chat: Chat): Json {
+  const inbound = workInbound(db, r.id);
+  return {
+    id: r.id,
+    code: r.code,
+    title: r.title,
+    text: r.text,
+    state: r.state,
+    rev: r.rev,
+    spec: r.spec,
+    spec_rev: r.spec_rev,
+    accepted_spec_rev: r.accepted_spec_rev,
+    cancel_pending: r.cancel_pending,
+    chat: `#${chat.name}`,
+    chat_id: r.chat_id,
+    thread_id: r.thread_id,
+    delegated: r.origin !== null,
+    delegation: inbound === null ? null : delegationSummary(db, inbound),
+    created_by: name(db, r.created_by),
+    created_at: rfc3339(r.created_at),
+    updated_at: rfc3339(r.updated_at),
+  };
+}
+
+/** The criteria the last review of `t` found not met while it waits for a person. */
+export const openCriteria = (db: ProjectDb, t: Ticket) =>
+  workOpenCriteria(db, t).map((c) => ({ id: c.id, reason: c.reason }));
+
+/**
+ * A Ticket, with what it waits for, for a caller whose history in the
+ * Ticket's group starts after `floor`: a Ticket it waits for that is not
+ * there for the caller is counted, not named.
+ */
+export function ticketView(db: ProjectDb, t: Ticket, floor: number): Json {
+  const all = workBlockers(db, t.id);
+  const blocked = all
+    .filter((b) => named(floor, t.chat_id, b))
+    .map((b) => ({ name: b.name, state: b.state }));
+  const delegated = workOutbound(db, t.id);
+  const currentRefusal =
+    t.state === "ready" && delegated?.state === "refused" && workRefusalIsCurrent(db, t);
+  let criteria: unknown = [];
+  try {
+    criteria = JSON.parse(t.criteria);
+  } catch {}
+  return {
+    id: t.id,
+    name: proto.ticketName(t.code, t.n),
+    request: t.code,
+    n: t.n,
+    title: t.title,
+    text: t.text,
+    criteria,
+    criteria_rev: t.criteria_rev,
+    profile: t.profile,
+    state: t.state,
+    queue: queueAttention(db, t),
+    queue_problem: queueProblem(db, t.id),
+    purpose: t.purpose,
+    waits: t.waits,
+    wait_reason: dependencyWait(t, all, floor) ?? refusalWait(db, t),
+    delegation: delegated === null ? null : delegationSummary(db, delegated),
+    current_refusal: currentRefusal,
+    note: t.note,
+    fix_round: t.fix_round,
+    max_fix_rounds: workMaxFixRounds(db),
+    open_criteria: openCriteria(db, t),
+    failed_reviews: t.failed_reviews,
+    candidate: t.candidate_id,
+    accepted_candidate: t.accepted_candidate_id,
+    holder: t.holder === null ? null : name(db, t.holder),
+    rev: t.rev,
+    blocked_by: blocked,
+    blocked_by_hidden: all.length - blocked.length,
+    chat_id: t.chat_id,
+    thread_id: t.thread_id,
+    created_at: rfc3339(t.created_at),
+    updated_at: rfc3339(t.updated_at),
+  };
+}
+
+/** The journal of an item. */
+export const logView = (db: ProjectDb, entries: readonly LogEntry[]) =>
+  entries.map((e) => ({
+    rev: e.rev,
+    op: e.op,
+    run_id: e.run_id,
+    by: name(db, e.actor_id),
+    from: e.from_state,
+    to: e.to_state,
+    note: e.note,
+    message_id: e.message_id,
+    at: rfc3339(e.created_at),
+  }));
+
+/** A state as a person reads it (`ready` → `Ready`). */
+export const title = (state: string) =>
+  state === "" ? "" : state[0]?.toUpperCase() + state.slice(1);

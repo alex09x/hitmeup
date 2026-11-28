@@ -36,13 +36,17 @@ export async function bodyBytes(
   return bytes;
 }
 
-/** The JSON body checked by `schema`. */
-export async function jsonBody<S extends z.ZodType>(c: Context, schema: S): Promise<z.infer<S>> {
+/** The JSON body checked by `schema`, at most `max` bytes (the envelope, unless a route allows more). */
+export async function jsonBody<S extends z.ZodType>(
+  c: Context,
+  schema: S,
+  max: number = DEFAULT_LIMITS.envelopeBytes,
+): Promise<z.infer<S>> {
   // As axum's Json: the content type is checked before the body is read.
   if (!isJson(c.req.header("content-type") ?? null)) {
     throw invalid("Expected request with `Content-Type: application/json`");
   }
-  const bytes = await bodyBytes(c);
+  const bytes = await bodyBytes(c, max);
   let value: unknown;
   try {
     value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
