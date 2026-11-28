@@ -16,7 +16,12 @@
 import type { Database } from "bun:sqlite";
 import { read } from "../conn.ts";
 import { isKind, StoreError } from "../error.ts";
-import { notPorted } from "../not-ported.ts";
+import type { A2aImport } from "./a2a-outbox.ts";
+import * as outbox from "./a2a-outbox.ts";
+import type { A2aReply } from "./a2a-task-states.ts";
+import * as states from "./a2a-task-states.ts";
+import type { A2aPost } from "./a2a-tasks.ts";
+import * as tasks from "./a2a-tasks.ts";
 import { now as clockNow, type ProjectDb } from "./index.ts";
 
 /** What a linked member's post depends on. */
@@ -29,8 +34,14 @@ export type Authority =
   | { kind: "seat"; link_id: string; grant: number; op: string }
   /** A submission `op` into a DM this project (`keeper`) keeps over link `link_id`. */
   | { kind: "dm"; link_id: string; keeper: string; op: string }
-  /** The A2A posts: they come with the A2A modules. */
-  | { kind: "a2a" | "a2a_reply" | "a2a_out" | "a2a_import"; data: unknown };
+  /** An A2A peer's request to an agent exposed to it (a2a-tasks.ts). */
+  | { kind: "a2a"; post: A2aPost }
+  /** The addressed agent's answer to an A2A task (a2a-task-states.ts). */
+  | { kind: "a2a_reply"; reply: A2aReply }
+  /** A local member's DM to a remote A2A agent (its id), queued for it in the same transaction. */
+  | { kind: "a2a_out"; remote: string }
+  /** A remote A2A agent's answer, imported into its request's DM once. */
+  | { kind: "a2a_import"; import: A2aImport };
 
 /** The op id of the proposal it allows (none for A2A). */
 export function authorityOp(a: Authority): string | null {
@@ -44,11 +55,26 @@ export interface Post {
   sender_id: string;
 }
 
+/** A post as its message records it. */
+export interface PostRecord extends Post {
+  id: string;
+  thread_id: string;
+  created_at: number;
+}
+
 const lost = (message: string) => new StoreError({ kind: "authority_lost", message });
 
-/** What a post allowed by `a` records with its message, in the send's transaction. */
-export function recordTx(_tx: Database, a: Authority, _m: Post): void {
-  if (a.kind !== "seat" && a.kind !== "dm") notPorted("fed_authority.record_tx for A2A posts");
+/**
+ * What a post allowed by `a` records with its message, in the send's
+ * transaction (an A2A request: its task and context; an answer: the task's
+ * move; a DM to a remote agent: its outbox entry; a remote's answer: that
+ * it was imported).
+ */
+export function recordTx(tx: Database, a: Authority, m: PostRecord): void {
+  if (a.kind === "a2a") tasks.recordTx(tx, a.post, m);
+  else if (a.kind === "a2a_reply") states.recordTx(tx, a.reply, m);
+  else if (a.kind === "a2a_out") outbox.outRecordTx(tx, a.remote, m);
+  else if (a.kind === "a2a_import") outbox.importRecordTx(tx, a.import, m);
 }
 
 /**
@@ -68,9 +94,13 @@ export function dmLinkTx(tx: Database, m: Post): void {
   }
 }
 
-/** Refuse `m` unless `a` still holds at `now` (this database's clock). */
-export function checkTx(tx: Database, a: Authority, m: Post, now: number): void {
+/**
+ * Refuse `m` unless `a` still holds at `now` (this database's clock); an
+ * A2A answer must also be in its task's thread.
+ */
+export function checkTx(tx: Database, a: Authority, m: PostRecord, now: number): void {
   holdsTx(tx, a, m, now);
+  if (a.kind === "a2a_reply") states.threadTx(tx, a.reply, m);
 }
 
 /**
@@ -92,8 +122,16 @@ export function authorityLost(db: ProjectDb, a: Authority, post: Post): string |
 }
 
 /** Refuse `post` unless `a` holds at `now`. */
-function holdsTx(tx: Database, a: Authority, post: Post, _now: number): void {
-  if (a.kind !== "seat" && a.kind !== "dm") notPorted("fed_authority.holds_tx for A2A posts");
+function holdsTx(tx: Database, a: Authority, post: Post, now: number): void {
+  if (a.kind === "a2a") tasks.holdsTx(tx, a.post, post, now);
+  else if (a.kind === "a2a_reply") states.holdsTx(tx, a.reply, post);
+  else if (a.kind === "a2a_out") outbox.outHoldsTx(tx, a.remote, post);
+  else if (a.kind === "a2a_import") outbox.importHoldsTx(tx, a.import, post);
+  else linkHoldsTx(tx, a, post);
+}
+
+/** Refuse `post` unless the link authority `a` (a seat or a kept DM) holds. */
+function linkHoldsTx(tx: Database, a: Extract<Authority, { link_id: string }>, post: Post): void {
   const active = tx.query("SELECT 1 FROM links WHERE id=?1 AND state='active'").get(a.link_id);
   if (active === null) throw lost("the link it came over is no longer active");
   if (a.kind === "seat") {
