@@ -323,6 +323,24 @@ test("the starter answers every request on its way, and every later one, when th
   expect(await s.star("Q", true)).toEqual({ ok: false, why: "gone" });
 });
 
+test("every open desk is told when the process stops; a stopped one is not", () => {
+  let deliver: (m: FromHost) => void = () => {};
+  const s = new HostStarter({
+    send: () => {},
+    onMessage: (f) => {
+      deliver = f;
+    },
+  });
+  const heard: [string, unknown][] = [];
+  const one = s.desk({ server: "https://h.example", username: "alex", device_id: "D1" });
+  one.onEvent((e) => heard.push(["one", e]));
+  const two = s.desk({ server: "https://h.example", username: "alex", device_id: "D1" });
+  two.onEvent((e) => heard.push(["two", e]));
+  two.stop();
+  deliver({ k: "stopped", why: "gone" });
+  expect(heard).toEqual([["one", { e: "status", line: "the network side stopped" }]]);
+});
+
 test("settings kept aside come back with Make an invite free, an earlier visit's invite unshown", () => {
   const [r] = boardsRig();
   r.event({

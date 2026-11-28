@@ -68,6 +68,9 @@ export class HostStarter implements Starter {
           this.waiting.delete(req);
           w.fail(m.why);
         }
+        // Every open desk says so in its status, as it does when a command cannot be sent.
+        for (const f of [...this.deskEvents.values()])
+          f({ e: "status", line: "the network side stopped" });
       } else if ("req" in m) {
         const w = this.waiting.get(m.req);
         this.waiting.delete(m.req);
