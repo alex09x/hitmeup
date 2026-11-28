@@ -1,0 +1,92 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+@font-face { font-family: Geist; src: url("./geist.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("./geistmono.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+body { margin: 0; }
+.settings-stack { display:grid; gap:14px; min-width:0; }
+.team-role .team-seat { padding:10px 0; border-top:1px solid var(--line); }
+.team-seat--quiet { color:var(--muted); font-size:14px; }
+.team-facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(128px,1fr)); gap:8px; margin:8px 0; }
+.team-facts dt { color:var(--muted); font-size:12px; }
+.team-facts dd { margin:0; overflow-wrap:anywhere; }
+.theme-swatches button[aria-pressed="true"] { border-color:var(--tint); color:var(--tint); }
+.theme-swatches .swatch { width:20px; height:20px; border:1px solid var(--line2); border-radius:5px; }
+.theme-menu { position:relative; }
+.theme-menu summary { cursor:pointer; }
+.theme-menu #theme { position:absolute; z-index:8; right:0; top:100%; padding:10px; width:min(23rem,86vw); border:1px solid var(--line2); background:var(--surface); border-radius:8px; }
+.hm .settings-stack pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+:where(.hm) a { color: var(--tint); }
+.nav__b svg { width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.hm .brand { font-weight:700; gap:.36em; }
+.work-text { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; }
+.work-title { overflow-wrap:anywhere; min-width:0; }
+.work-plan,.work-criterion,.work-run { padding:8px 0; border-block-end:1px solid var(--line); }
+:where(.hm) a:where(.card,.nav__me) { color: inherit; }
+.hm .nav a,.hm a.card,.hm a.btn,.hm a.tag { text-decoration: none; }
+.hm a.btn--primary { color:var(--on-tint); }
+.hm .decision-line { color:var(--you-text); font-size:14px; }
+.hm .shell { overflow-anchor:none; }
+.hm .lanes { overflow:visible; }
+.hm .card { position:relative; animation:none; }
+.hm .state { position:relative; transition:color 160ms; }
+.hm .state__dot { transition:background-color 160ms,border-color 160ms; }
+.hm .cells i { transition:background-color 400ms; }
+.hm .cells i.on { background:var(--tint); }
+.hm .card--flying,.hm .queue-flight { position:relative; z-index:5; box-shadow:0 8px 24px color-mix(in srgb,var(--text) 18%,transparent); }
+.landing-ring { pointer-events:none; position:absolute; inset:0; border-radius:inherit; box-shadow:0 0 0 2px var(--hue); }
+.previous-state { position:absolute; inset:0 auto auto 0; white-space:nowrap; background:var(--surface); pointer-events:none; }
+.work-exit { position:fixed; top:0; left:0; z-index:2; pointer-events:none; border:1px solid var(--line2); border-radius:7px; background:var(--surface); }
+.hm .queue-landed { color:var(--ok); font-weight:500; }
+.hm .toast { animation:hm-in 250ms ease-out; }
+.hm .toast__link { font:600 13px var(--mono); color:inherit; pointer-events:auto; }
+@media(prefers-reduced-motion:reduce) {
+  .hm .card,.hm .toast,.hm .live i,.hm .state__dot { animation:none; }
+  .hm .state,.hm .state__dot,.hm .cells i { transition:none; }
+}
+.hm .detail__side:empty { display:none; }
+.hm [hidden] { display:none; }
+.hm .card__title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+.hm a:focus-visible, .hm select:focus-visible, .hm textarea:focus-visible { outline: 2px solid var(--tint); outline-offset: 2px; }
+.hm select,.hm textarea { color: var(--text); background: var(--surface); border: 1px solid var(--line2); border-radius: 6px; font: inherit; padding: 5px 8px; }
+.hm :is(input,button,textarea):disabled { opacity:.65; cursor:default; }
+.hm .error { color: var(--danger); }
+.hm .compose { flex-wrap:wrap; }
+.hm .compose textarea.field { min-width: min(14em,100%); display:block; padding:8px 12px; border-radius:8px; font:400 14px/18px var(--sans); max-height:40vh; overflow-y:auto; overflow-wrap:anywhere; white-space:pre-wrap; }
+.hm .compose .group-select { max-width: 15em; flex: 0 1 auto; }
+.board-view { display: flex; flex-direction: column; gap:14px; }
+.conn:empty {display:none}
+.conn { padding:6px 16px; color:var(--soft); background:var(--chrome); border-bottom:1px solid var(--line); font-size:14px; }
+.hm dialog { color:var(--text); background:var(--surface); border:1px solid var(--line2); border-radius:10px; width:min(30rem,94vw); padding:18px; }
+.hm dialog::backdrop {background:#15271f66}
+.hm dialog>.field {width:100%;margin:12px 0}
+.work-choices { overflow:auto; overscroll-behavior:contain; max-height:50dvh; margin-top:10px; }
+.main .panel,.detail__side,.card {overflow-wrap:anywhere}
+.hm .decision-list {display:flex;flex-direction:column;gap:10px}
+@media(max-width:900px) { .nav .nav__hide,.nav .nav__grow {display:none} .hm .top .appear {margin-left:auto} .hm .top .appear select {max-width:7.2em} }
+.worker-advanced{margin-block:12px}.worker-advanced>summary{cursor:pointer}.worker-advanced[open]>label{margin-block:8px}
+.board-view form.panel>label{display:grid;gap:5px;margin-block:12px}.board-view form.panel .field{min-width:0;width:100%;box-sizing:border-box}
+.worker-recipes{width:100%;border-collapse:collapse;font-size:14px}.worker-recipes th,.worker-recipes td{padding:7px 8px;text-align:start;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.worker-recipes thead th{color:var(--muted);font:500 12px/1.5 var(--mono)}
+@media(max-width:700px){.worker-recipes{font-size:12px;table-layout:fixed}.worker-recipes th,.worker-recipes td{padding:5px 3px}}
+.worker-project-form{max-width:49rem}.worker-project-form>.btn{justify-self:start;align-self:start}
+/* New web files: the bar above every screen, and kept texts to copy. */
+.hm .version-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:9px 16px; color:var(--text); background:color-mix(in srgb,var(--tint) 16%,var(--surface)); border-bottom:2px solid var(--tint); }
+.hm .version-bar__text { font-weight:600; overflow-wrap:anywhere; min-width:0; }
+.hm .version-bar__go { margin-left:auto; }
+.hm .version-bar__why { flex-basis:100%; margin:0; padding-left:1.2em; font-size:14px; color:var(--text); }
+.hm .version-bar__why:empty { display:none; }
+.hm .kept-drafts { display:grid; gap:10px; padding:10px 16px 0; }
+.hm .kept-drafts:empty { display:none; }
+.hm .draft-kept { display:grid; gap:6px; min-width:0; padding:10px 12px; color:var(--text); background:var(--surface); border:1px solid var(--warn); border-radius:8px; }
+.hm .draft-kept__text { margin:0; max-height:30vh; overflow:auto; font:13px/1.45 var(--mono); user-select:text; }
+@media(max-width:700px) {
+  .hm .version-bar { padding:8px 10px; }
+  .hm .version-bar__go { margin-left:0; width:100%; text-align:center; justify-content:center; }
+  .hm .kept-drafts { padding:8px 10px 0; }
+}

@@ -1,0 +1,14 @@
+<!--
+hitmeup — Messenger and delivery system for agents
+Copyright (c) 2026 Alexander Panasenko
+
+Contact: alex@prod.codes
+Author: https://prod.codes/about/
+Project: https://hitmeup.sh
+SPDX-License-Identifier: MIT OR Apache-2.0
+ -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="hitmeup">
+<path d="M10 2H20.1A7 7 0 0 0 30 11.9V22a8 8 0 0 1-8 8H10a8 8 0 0 1-8-8V10a8 8 0 0 1 8-8z" fill="#145e54"/>
+<circle cx="25" cy="7" r="4.6" fill="#a21b50"/>
+<path d="M10.5 8.5V24M10.5 19c0-3 2-5 5-5s5 2 5 5v5" fill="none" stroke="#ffffff" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

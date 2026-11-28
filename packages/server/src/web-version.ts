@@ -15,8 +15,8 @@
 // it (`hmu-web-version`), so an open page sees that it is old.
 
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 /** The answer header with the version of the web files. */
 export const WEB_VERSION_HEADER = "hmu-web-version";
@@ -151,9 +151,20 @@ export function ofDirectory(dir: string): string {
   }
 }
 
-/**
- * The version of the web files this server gives now: of the web asset
- * directory, or (until the built-in web files are ported) of no files.
- */
-export const webVersion = (webAssets: string | null) =>
-  webAssets === null ? versionOf([], null) : ofDirectory(webAssets);
+/** The built web files of packages/web, given when the config names no web asset directory. */
+export const BUILT_IN = resolve(import.meta.dir, "../../web/dist/work");
+
+/** The directory the web files come from: the configured one, or the built-in one when it was built. */
+export function webDir(webAssets: string | null): string | null {
+  if (webAssets !== null) return webAssets;
+  return existsSync(join(BUILT_IN, SHELL)) ? BUILT_IN : null;
+}
+
+/** The version of `dir` with the shell taken as `shell`: the version of the very page bytes given. */
+export const ofDirectoryWithShell = (dir: string, shell: Uint8Array) => versionOf(scan(dir), shell);
+
+/** The version of the web files this server gives now: of its web directory, or of no files. */
+export const webVersion = (webAssets: string | null) => {
+  const dir = webDir(webAssets);
+  return dir === null ? versionOf([], null) : ofDirectory(dir);
+};

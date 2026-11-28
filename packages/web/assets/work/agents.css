@@ -1,0 +1,21 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+/* «Agents» of the machine-level Settings. */
+.agents-settings { display: grid; gap: 16px; }
+.agent-card { display: grid; gap: 10px; }
+.agent-approval { padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--chrome); }
+.agent-check { margin: 0; }
+.agent-check--pending { color: var(--muted); }
+.agent-check--answered { font-weight: 500; }
+.agent-check--failed { color: var(--danger, #b3261e); }
+.agent-model { display: grid; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.agent-model .row .stack { flex: 1 1 140px; }
+.agent-efforts .row { gap: 6px 16px; }
+.agent-args .row .field { flex: 1 1 200px; }

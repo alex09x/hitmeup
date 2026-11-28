@@ -50,6 +50,7 @@ import * as setup from "./routes/setup.ts";
 import * as stream from "./routes/stream.ts";
 import * as style from "./routes/style.ts";
 import * as webhooks from "./routes/webhooks.ts";
+import * as workWeb from "./routes/work-web.ts";
 import type { AppState } from "./state.ts";
 import { WEB_VERSION_HEADER, webVersion } from "./web-version.ts";
 import { workRoutes } from "./work/routes.ts";
@@ -201,6 +202,10 @@ export function router(state: AppState): Hono<Env> {
   app.get("/recover", (c) => pages.recover(c, state));
   app.get("/device", (c) => devicePage(c, state));
   app.get("/assets/auth.js", () => pages.authJs());
+  app.get("/app", (c) => workWeb.shell(c, state));
+  app.get("/app/", (c) => workWeb.shell(c, state));
+  app.get("/app/*", (c) => workWeb.shell(c, state));
+  app.get("/assets/work/:file", (c) => workWeb.asset(c, state));
   app.get("/healthz", (c) => c.text("ok"));
   app.onError((e) => errorResponse(toApi(e)));
   // As axum answers a route it does not have: 404 with no body.

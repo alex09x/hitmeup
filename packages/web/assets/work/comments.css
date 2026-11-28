@@ -1,0 +1,31 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+.comment-field { white-space: pre-wrap; }
+.comment-sentence[role="button"] { cursor: pointer; border-radius: 3px; }
+.comment-sentence[role="button"]:hover,
+.comment-sentence[role="button"]:focus-visible {
+  background: color-mix(in srgb, var(--you) 10%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--you) 30%, transparent);
+}
+.comment-editor,.comment-thread,.comment-draft {
+  display: block; margin: 10px 0; padding: 10px 12px;
+  border-inline-start: 2px solid color-mix(in srgb, var(--you) 45%, var(--line));
+  background: color-mix(in srgb, var(--you) 4%, var(--surface));
+  white-space: normal; font: normal 14px/1.5 var(--sans);
+}
+.comment-message .bodytext,.comment-draft .bodytext { white-space: pre-wrap; }
+.comment-editor textarea { display: block; width: 100%; min-height: 80px; }
+.comment-message + .comment-message { margin-top: 12px; }
+.comment-head { color: var(--muted); font: 13px/1.5 var(--sans); }
+.comment-head strong { color: var(--text); font-weight: 600; }
+.comment-message p { margin: 2px 0; }
+.comment-thread > .btn { margin-top: 10px; }
+.comment-thread > .btn + .btn { margin-inline-start: 8px; }
+.comment-earlier:empty { display: none; }
+.comment-earlier blockquote { white-space: pre-wrap; color: var(--muted); }

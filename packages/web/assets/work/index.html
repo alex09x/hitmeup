@@ -1,0 +1,24 @@
+<!--
+hitmeup — Messenger and delivery system for agents
+Copyright (c) 2026 Alexander Panasenko
+
+Contact: alex@prod.codes
+Author: https://prod.codes/about/
+Project: https://hitmeup.sh
+SPDX-License-Identifier: MIT OR Apache-2.0
+ -->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Work board · hitmeup</title>
+<link rel="icon" href="/assets/work/mark.svg">
+<link rel="stylesheet" href="/assets/work/work.css"><link rel="stylesheet" href="/assets/work/shell.css">
+<link rel="stylesheet" href="/assets/work/comments.css"><link rel="stylesheet" href="/assets/work/chat.css"><link rel="stylesheet" href="/assets/work/agents.css">
+<script type="module" src="/assets/work/app.mjs"></script></head>
+<body class="hm app" data-scheme="paper" data-csrf-cookie="{{csrf_cookie}}" data-account="{{account}}" data-web-version="{{web_version}}"><div class="shell">
+<nav id="navigation" class="nav" aria-label="Workspace navigation"></nav><div class="col">
+<header class="top"><div id="breadcrumb" class="top__where"></div>
+<button type="button" id="projects" class="btn btn--line">Projects</button>
+<span id="live" class="live" role="status">Connecting…</span>
+<details class="appear theme-menu"><summary class="btn btn--line">Appearance</summary><div id="theme"></div></details></header>
+<div id="connection" class="conn" role="status"></div><main id="content" class="main" tabindex="-1"><p>Loading projects…</p></main>
+</div></div><dialog id="chooser" aria-labelledby="chooser-title"></dialog><div id="notices" class="toasts" aria-live="polite"></div><noscript>Turn on JavaScript to open the work board.</noscript></body></html>

@@ -1,0 +1,296 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+import {el, anchor, hue, errorBox,commitId} from "./ui.mjs";
+import {sync} from "./reconcile.mjs";
+import {arrive,rememberGrid,updateLanes,queueFlight} from "./motion.mjs";
+import {trackFields,showKept,settle} from "./form-drafts.mjs";
+import {showHeld} from "./route-text.mjs";
+import {trackedSend,pendingSend,forgetSend,onSends} from "./pending-sends.mjs";
+
+const reqCols = ["inbox","shaping","building","done"];
+const ticketCols = ["backlog","ready","running","review","done"];
+const endStates = ["done","cancelled","superseded"];
+const chosenGroups=new WeakSet();
+const NEED_GROUP="A local group is needed for the Request thread.";
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+
+function lanes(states, cards, empty) {
+  const grid = el("div","lanes lanes--" + states.length);
+  for (const state of states) {
+    const items = cards.filter(x => x.column === state);
+    const head = el("div","lane__head",cap(state),el("span","lane__n",String(items.length)));
+    const lane = el("section","lane",head);
+    lane.dataset.state=state;
+    if (!items.length) lane.append(el("div","lane__none",empty));
+    else lane.append(...items.map(x => x.node));
+    grid.append(lane);
+  }
+  return rememberGrid(grid);
+}
+
+export function stateText(t) {
+  if(endStates.includes(t.state))return cap(t.state);
+  if (t.delegation && ["admitted","building","returned","checking","review","blocked"].includes(t.delegation.state))
+    return "Linked work needs the machine owner’s consent";
+  if (t.queue_problem) return t.queue_problem;
+  if (t.wait_reason) return t.wait_reason;
+  if (t.waits === "person") return "Waits for a person";
+  if (t.delegation && !["refused","cancelled"].includes(t.delegation.state))
+    return [t.delegation.state,t.delegation.peer].filter(Boolean).join(" · ");
+  // Only a Ticket that has not ended holds it back, and a Run in progress
+  // shows as such: its blockers are behind it.
+  const open = (t.blocked_by || []).some(b => !endStates.includes(typeof b === "string" ? "" : b?.state));
+  if (t.state !== "running" && (open || t.blocked_by_hidden)) return "Waits for another Ticket";
+  return ({ready:"Waits for a Runner",running:"Run in progress",review:"In review",done:"Landed"})[t.state] || cap(t.state);
+}
+
+function card(item, req, ctx) {
+  const isRequest = !req;
+  const code = req?.code || item.code;
+  const id = isRequest ? code : item.name;
+  const ended=endStates.includes(item.state);
+  const wait = !ended && ctx.waits.find(w => w.name === id);
+  // A card whose work goes on now (an agent plans or builds it, or the
+  // Queue checks or lands it) pulses; which agent and model is in the item.
+  const working = !ended && !!(item.active_run || item.shape_running || item.queue==="checking" || item.queue==="landing");
+  const quiet = item.state==="done" || item.state==="cancelled" || item.state==="superseded";
+  const css = ["card",hue(code),isRequest?"card--req":"",wait?"card--you":"",quiet?"card--done":"",
+    item.state==="cancelled"||item.state==="superseded"?"card--gone":"",working?"card--working":""].join(" ");
+  const href = ctx.link({project:ctx.project,request:code,ticket:item.n});
+  const node = anchor("",href,css);
+  node.dataset.request = code;
+  node.dataset.key=(isRequest?"request:":"ticket:")+id;
+  if(!isRequest)node.dataset.ticket=item.id;
+  node.append(el("span","card__tag",id),el("span","card__title",item.title));
+  // A cancelled or superseded Ticket is not work to land: it counts neither
+  // as landed nor in the total, and gets no cell.
+  const live = (item.tickets || []).filter(t => t.state!=="cancelled" && t.state!=="superseded");
+  const total = live.length;
+  const landed = live.filter(t => t.state==="done").length;
+  if (isRequest && total) {
+    const cells=el("span","cells");
+    cells.setAttribute("aria-hidden","true");
+    for(const ticket of live){
+      const segment=el("i",ticket.state==="done"?"on":"");
+      segment.dataset.key=ticket.name;cells.append(segment);
+    }
+    node.append(cells);
+    if (!quiet) node.append(el("small","note",landed + " of " + total + " Tickets landed"));
+  }
+  const manual=isRequest&&!item.delegated&&item.coordinator===false&&
+    (item.state==="inbox"||(item.state==="shaping"&&!item.spec_rev));
+  const message = manual?"No agent plans here. You write the specification and Tickets.":wait?.why || (isRequest ? cap(item.state) : stateText(item));
+  const style = wait ? "you" : ({running:"run",review:"review",done:"done"})[item.state] || "wait";
+  // In the Done lane "Done" says nothing new; a cancelled card still says so.
+  if (item.state!=="done") node.append(el("span","state state--"+style,el("span","state__dot"),el("span","state__text",message)));
+  // The card says only whether the work goes on (it pulses) or waits; the
+  // agent, the model and every command are in the Ticket and the Request.
+  return {column:endStates.includes(item.state)?"done":item.state,node};
+}
+
+// The draft grows with what is written, up to a part of the window (CSS
+// max-height); past that it scrolls inside. The height is set inline.
+export function grow(input){
+  input.style.height="auto";
+  const frame=input.offsetHeight-input.clientHeight;
+  input.style.height=(input.scrollHeight+frame)+"px";
+}
+
+function composer(ctx, groups, planners, hints) {
+  const form = el("form","compose");
+  // A Request of any length: the server takes its title from the first line.
+  const input = el("textarea","field field--grow");
+  input.rows = 1;
+  input.required = true;
+  input.setAttribute("aria-label","New Request");
+  input.placeholder = "Write what you need, in your own words.";
+  input.addEventListener("input",()=>grow(input));
+  // Enter sends, Shift+Enter is a new line; Enter that ends an IME
+  // composition only ends it.
+  input.addEventListener("keydown",e=>{
+    if(e.key!=="Enter"||e.shiftKey||e.altKey||e.ctrlKey||e.metaKey)return;
+    if(e.isComposing||e.keyCode===229)return;
+    e.preventDefault();
+    if(form.dataset.sending!=="true")form.requestSubmit();
+  });
+  const select = el("select","field group-select");
+  select.required=true;
+  select.addEventListener("change",()=>chosenGroups.add(select));
+  select.setAttribute("aria-label","Group for the Request thread");
+  for (const name of groups)select.add(new Option("#"+name+(planners.includes(name)?"":" · no planner"),"#"+name));
+  const planned=groups.find(name=>name!=="all"&&planners.includes(name))||groups.find(name=>planners.includes(name));
+  if(planned)select.value="#"+planned;
+  const submit = el("button","btn btn--primary","Add a Request");
+  submit.type = "submit";
+  const note = el("div","note");
+  if (!groups.length) {
+    submit.disabled = true;
+    note.textContent = NEED_GROUP;
+  }
+  form.append(input,select,submit);
+  // The send of a new Request outlives the board: leaving does not cut it
+  // off, and while it runs or its result is unknown it holds the reload
+  // until it is settled (see pending-sends).
+  const sendId=JSON.stringify(["request",ctx.project,ctx.user]);
+  const reasons={busy:"Идёт отправка нового запроса в проекте "+ctx.project+". Дождитесь её конца.",
+    unknown:"Результат отправки нового запроса в проекте "+ctx.project+" неизвестен. Откройте доску проекта и нажмите «Add a Request» ещё раз."};
+  function paintSend(){
+    if(ctx.signal.aborted)return;
+    const busy=pendingSend(sendId)?.busy===true;
+    if(busy)form.dataset.sending="true";else delete form.dataset.sending;
+    input.disabled=select.disabled=busy;submit.disabled=busy||select.options.length===0;
+  }
+  // A board read draws a fresh composer to compare with: only a form with a
+  // send of its own to show follows the sends.
+  let following=false;
+  const follow=()=>{if(!following){following=true;onSends(paintSend,ctx.signal);}};
+  if(pendingSend(sendId))follow();
+  paintSend();
+  if(pendingSend(sendId)?.unknown)note.replaceChildren(reasons.unknown);
+  form.addEventListener("submit",async e => {
+    e.preventDefault();
+    const title = input.value.trim(), chat = select.value;
+    if (!title || !chat || submit.disabled || pendingSend(sendId)?.busy) return;
+    follow();
+    try {
+      const r = await trackedSend(sendId,ctx.project,{title,chat},reasons,
+        key=>ctx.api(ctx.scope+"/requests",{method:"POST",key,body:{title,chat}}));
+      if (!ctx.signal.aborted && form.isConnected) ctx.go({project:ctx.project,request:r.code});
+    } catch (e) {
+      if (ctx.signal.aborted) return;
+      // The error stays visible even if a refresh took the last group away.
+      note.replaceChildren(errorBox(e));
+      if(!select.options.length)note.append(el("p","",NEED_GROUP));
+    }
+  });
+  // Another text is another Request: the unknown send is given up.
+  input.addEventListener("input",()=>forgetSend(sendId,data=>data.title===input.value.trim()));
+  // The new Request and its chosen group are a draft: the group goes with the
+  // text even when it was the default, so a newer default never takes it.
+  const kept=trackFields({key:sendId,label:"Новый запрос в "+ctx.project,
+    fields:{title:input,group:select},always:["group"],signal:ctx.signal,
+    onRestore:values=>{
+      if("group" in values)chosenGroups.add(select);
+      (globalThis.requestAnimationFrame||setTimeout)(()=>{if(input.isConnected)grow(input);});
+    }});
+  if(kept)showKept(kept);
+  const wrapper=el("div","stack",form,note);
+  if(groups.every(name=>name==="all")){
+    const withPlanner=hints.filter(name=>planners.includes(name));
+    const names=(withPlanner.length?withPlanner:hints).map(name=>"#"+name).join(", ");
+    wrapper.append(el("p","note","Ask a project admin for a seat in a work group"+(names?", such as "+names: "")+"."));
+  }
+  return wrapper;
+}
+
+export function drawBoard(ctx, data, groups) {
+  const waits=anchor("Waits for you ",ctx.link({view:"waiting"}),"btn btn--you");
+  waits.title="Decisions in "+ctx.project;
+  waits.append(el("span","count",ctx.waitsKnown===false?"…":String(ctx.waits.length)));
+  // Providers a machine of the project holds back at its threshold; the notes
+  // leave at the reset time and are kept in place by updateBoard.
+  const held=el("div","stack held");held.dataset.key="held";
+  showHeld(held,data.held,"note held-note");
+  const section = el("section","board-view",el("div","spread",el("div","stack",el("div","h3",ctx.project),el("h1","h1","Work board")),waits),held,composer(ctx,groups,data.planner_places,data.work_group_hints));
+  const requests = data.requests, tickets = requests.flatMap(r => r.tickets.map(t => [t,r]));
+  const reqGrid = lanes(reqCols,requests.map(r => card(r,null,ctx)),"No Requests");
+  const tGrid = lanes(ticketCols,tickets.map(([t,r]) => card(t,r,ctx)),"No Tickets");
+  function highlight(code) {
+    for (const c of tGrid.querySelectorAll(".card"))
+      c.classList.toggle("card--rel",c.dataset.request===code);
+  }
+  for (const [event,clear] of [["focusin",false],["focusout",true],["pointerover",false],["pointerleave",true]]) {
+    reqGrid.addEventListener(event,e => highlight(clear?null:e.target.closest(".card")?.dataset.request));
+  }
+  const queue = el("div","queue",el("span","queue__label","Queue"));
+  const pending = tickets.filter(([t]) => ["queue","accepted"].includes(t.state));
+  if (!pending.length) queue.append("No Tickets are waiting to land.");
+  for (const [t,r] of pending){
+    const description=t.queue==="landing"?"landing on "+(t.queue_branch||"the base branch"):String(t.queue||t.state).replaceAll("_"," ");
+    const tag=anchor(t.name+" · "+description,ctx.link({project:ctx.project,request:r.code,ticket:t.n}),"tag "+hue(r.code));
+    tag.dataset.key="ticket:"+t.name;tag.dataset.ticket=t.id;queue.append(tag);
+  }
+  section.append(el("h2","h2","Requests"),reqGrid,el("h2","h2","Tickets"),queue,tGrid);
+  return section;
+}
+
+// Keep the editable composer, both lane grids and cards mounted across reads.
+export function updateBoard(root,fresh,oldData,data,ctx){
+  const oldBoxes=new Map([...root.querySelectorAll(".card")].map(c=>[c,c.getBoundingClientRect()]));
+  const ticketBoxes=new Map([...root.querySelectorAll("[data-ticket]")].map(c=>[c,c.getBoundingClientRect()]));
+  const draft=root.querySelector(".compose textarea");
+  const pendingDraft=draft.value,draftHeight=draft.style.height;
+  const select=root.querySelector("select"),selected=select.value;
+  const oldForm=root.querySelector("form");
+  const newForm=fresh.querySelector("form");
+  const defaultGroup=newForm.querySelector("select").value;
+  const wrapper=oldForm.parentElement;
+  const sending=oldForm.dataset.sending==="true";
+  const shown=wrapper.querySelector(".error");
+  const note=shown?.parentElement,savedError=shown?.cloneNode(true);
+  sync(wrapper,newForm.parentElement);
+  // The fresh composer has no inline height: keep the one the draft grew to.
+  if(draftHeight&&draft.isConnected)draft.style.height=draftHeight;
+  // A shown send error stays, also when the last group is gone.
+  if(savedError&&note.isConnected){
+    const template=note.cloneNode(false);
+    template.append(savedError);
+    if(!select.options.length)template.append(el("p","",NEED_GROUP));
+    sync(note,template);
+  }
+  if(pendingDraft||chosenGroups.has(select))select.value=[...select.options].some(o=>o.value===selected)?selected:"";
+  // A default the board chose by itself is no draft: the untouched form
+  // must not hold an automatic reload.
+  else{select.value=defaultGroup;settle(select);}
+  if(sending){
+    oldForm.dataset.sending="true";
+    for(const field of oldForm.elements)field.disabled=true;
+  }
+  sync(root.querySelector(".btn--you"),fresh.querySelector(".btn--you"));
+  // The held notes appear and go in place; the draft above is not touched.
+  const heldHost=root.querySelector(".held"),heldFresh=fresh.querySelector(".held");
+  if(heldHost&&heldFresh)sync(heldHost,heldFresh);
+  const strip=root.querySelector(".queue"),template=fresh.querySelector(".queue");
+  const models=new Map([...fresh.querySelectorAll("[data-ticket]")].map(node=>[node.dataset.ticket,node]));
+  const crossings=new Map();
+  for(const node of root.querySelectorAll("[data-ticket]")){
+    const model=models.get(node.dataset.ticket);
+    if(!model||node.matches(".card")===model.matches(".card"))continue;
+    const toCard=model.matches(".card");
+    crossings.set(node,ticketBoxes.get(node));
+    const dest=toCard?root.querySelector(".lanes--5 .lane[data-state='"+CSS.escape(model.closest(".lane").dataset.state)+"']"):strip;
+    dest.moveBefore?dest.moveBefore(node,null):dest.append(node);
+    sync(node,model.cloneNode(true));
+  }
+  const grids=fresh.querySelectorAll(".lanes");
+  const animations=[];
+  root.querySelectorAll(".lanes").forEach((g,i)=>updateLanes(g,grids[i],oldBoxes,crossings,animations));
+  const oldHrefs=new Set([...strip.querySelectorAll("a")].map(a=>a.href));
+  const receipts=[...strip.querySelectorAll(".queue-landed")];
+  // Receipts survive later invalidations until their four seconds are up.
+  const visible=new Set(data.requests.flatMap(r=>r.tickets.map(t=>t.id)));
+  for(const receipt of receipts)if(visible.has(receipt.dataset.receipt))template.append(receipt.cloneNode(true));
+  sync(strip,template);
+  for(const a of strip.querySelectorAll("a"))if(!oldHrefs.has(a.href)&&!crossings.has(a))arrive(a);
+  const previous=new Map(oldData.requests.flatMap(r=>r.tickets.map(t=>[t.id,t.state])));
+  for(const r of data.requests)for(const t of r.tickets){
+    if(!t.landing||!previous.has(t.id)||previous.get(t.id)==="done")continue;
+    const link=anchor(t.name+" · landed on "+t.landing.branch+" · ",ctx.link({project:ctx.project,request:r.code,ticket:t.n}),"queue-landed");
+    link.dataset.receipt=t.id;
+    link.append(commitId(t.landing.head));strip.append(link);arrive(link);
+    setTimeout(()=>{
+      if(!link.isConnected)return;
+      if(matchMedia("(prefers-reduced-motion: reduce)").matches)link.remove();
+      else link.animate([{opacity:1},{opacity:0}],200).onfinish=()=>link.remove();
+    },4000);
+  }
+  for(const start of animations)start();
+  for(const [node,box] of crossings)if(node.isConnected)queueFlight(node,box);
+}
