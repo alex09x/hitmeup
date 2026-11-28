@@ -16,5 +16,6 @@ export * from "./client.ts";
 export * from "./error.ts";
 export * as login from "./login.ts";
 export * as messages from "./messaging.ts";
+export * from "./stream.ts";
 export * from "./types.ts";
 export * as work from "./work.ts";
