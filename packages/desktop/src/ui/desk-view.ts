@@ -292,7 +292,7 @@ export function render(d: Desk): void {
   // replacement, found by its data-test, so the keyboard keeps its place.
   const was = active !== null && d.el.contains(active) ? active.dataset.test : undefined;
   // In the agent panel: when the window narrows with it closed, its controls are not drawn.
-  const inPanel = active?.closest?.(".agent-panel") != null;
+  const inPanel = (active?.closest?.(".agent-panel") ?? null) !== null;
   const pane = main(d);
   // The agent panel opened over the transcript (a narrow window): what it covers takes no
   // focus and no click until it is closed.

@@ -85,21 +85,26 @@ function startNet(win: BrowserWindow, gate: LineGate): ChildProcess {
   // Its input closed before it exits (EPIPE on a write): handled, never an unhandled error, and
   // kept as the why; the stop itself is said on "close", after its stdout is read to the end.
   let inputWhy: string | undefined;
+  let grace: ReturnType<typeof setTimeout> | undefined;
   net.stdin?.on("error", (e: Error) => {
     if (inputWhy !== undefined) return;
-    inputWhy = `The network side stopped taking requests (${e.message}): restart the app.`;
+    const why = `The network side stopped taking requests (${e.message}): restart the app.`;
+    inputWhy = why;
     // It may not exit by itself: after a short while for its last output, the stop is said
     // anyway and it is ended, so nothing waits for an answer that cannot come.
-    setTimeout(() => {
-      stopped(inputWhy ?? "The network side stopped taking requests: restart the app.");
+    grace = setTimeout(() => {
+      stopped(why);
       net.kill();
-    }, NO_INPUT_GRACE_MS).unref?.();
+    }, NO_INPUT_GRACE_MS);
+    grace.unref?.();
   });
   // "close", not "exit": its stdout is read to the end first, so a last answer (an
   // appearance kept) reaches the page before it is told nothing more will come.
-  life.on("close", (code) =>
-    stopped(inputWhy ?? `The network side stopped (${String(code ?? "signal")}): restart the app.`),
-  );
+  life.on("close", (code) => {
+    // Closed by itself: nothing left to end.
+    if (grace !== undefined) clearTimeout(grace);
+    stopped(inputWhy ?? `The network side stopped (${String(code ?? "signal")}): restart the app.`);
+  });
   return net;
 }
 
