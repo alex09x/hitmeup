@@ -81,7 +81,7 @@ export function selectorChat(chat: string, notify?: string): [string, string | u
 }
 
 /** Names of the caller's projects by id; empty when the caller cannot list them. */
-async function projectNames(c: Client): Promise<fmt.ProjectNames> {
+export async function projectNames(c: Client): Promise<fmt.ProjectNames> {
   try {
     const v = await admin.projects(c);
     return new Map(list(v, "items").map((p) => [str(p, "id"), str(p, "name")]));
