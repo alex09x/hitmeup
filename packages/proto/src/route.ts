@@ -18,7 +18,7 @@ import { PROVIDER_ERROR, providerLabel } from "./provider.ts";
 import { label } from "./worker.ts";
 
 /** Who decided the model: Jev among the owner's models, or the recipe's own. */
-export const Source = z.enum(["jev", "default"]);
+export const RouteSource = z.enum(["jev", "default"]);
 
 /**
  * Starts the failure text of a Run that no agent could take. The Ticket then
@@ -55,7 +55,7 @@ export const RouteShape = z.strictObject({
   /** The model's full identifier. */
   model: z.string(),
   effort: z.string().optional(),
-  source: Source,
+  source: RouteSource,
   /** Jev's confidence in its model choice, 0..1. */
   confidence: z.number().optional(),
   second: Second.optional(),

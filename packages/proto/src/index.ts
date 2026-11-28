@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+export * as activity from "./activity.ts";
 export * from "./address.ts";
 export * from "./agent.ts";
 export * from "./agent-catalog.ts";
@@ -17,6 +18,7 @@ export * from "./agent-secret.ts";
 export * from "./agent-text.ts";
 export * from "./canonical.ts";
 export * from "./comments.ts";
+export * as delegation from "./delegation.ts";
 export * from "./duration.ts";
 export * from "./error.ts";
 export * from "./error-code.ts";
