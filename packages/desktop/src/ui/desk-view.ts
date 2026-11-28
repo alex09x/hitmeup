@@ -291,6 +291,8 @@ export function render(d: Desk): void {
   // A control drawn anew (a button, a choice) is a new element: the focus goes to its
   // replacement, found by its data-test, so the keyboard keeps its place.
   const was = active !== null && d.el.contains(active) ? active.dataset.test : undefined;
+  // In the agent panel: when the window narrows with it closed, its controls are not drawn.
+  const inPanel = active?.closest?.(".agent-panel") != null;
   const pane = main(d);
   // The agent panel opened over the transcript (a narrow window): what it covers takes no
   // focus and no click until it is closed.
@@ -316,4 +318,8 @@ export function render(d: Desk): void {
   // focus), so the panel's first control takes it, unless a focus was asked for.
   else if (next === undefined && !d.boards.narrow() && was === "agent-panel-toggle")
     named(d.el, "Profile")?.focus();
+  // The window narrowed with the panel closed while one of its controls had the focus: those are
+  // not drawn there, so the strip's toggle takes it.
+  else if (next === undefined && inPanel && d.boards.narrow() && (now === null || now === doc.body))
+    named(d.el, "agent-panel-toggle")?.focus();
 }

@@ -148,6 +148,7 @@ export function readSettings(d: Desk): void {
     s.unread = STOPPED;
     // Nothing will answer: no read-back is waited for any more.
     s.readBack = false;
+    if (!s.unverified) s.waiting = false;
   }
 }
 
@@ -222,6 +223,8 @@ export function onSettings(
   s.readBack = false;
   if (!r.ok) {
     s.unread = r.why;
+    // A refused save's read-back failed: Save is free again, so nothing is waited for.
+    if (!s.unverified) s.waiting = false;
     return;
   }
   const now = fromServer(r.value[0], r.value[1]);

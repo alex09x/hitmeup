@@ -86,7 +86,14 @@ function startNet(win: BrowserWindow, gate: LineGate): ChildProcess {
   // kept as the why; the stop itself is said on "close", after its stdout is read to the end.
   let inputWhy: string | undefined;
   net.stdin?.on("error", (e: Error) => {
-    inputWhy ??= `The network side stopped taking requests (${e.message}): restart the app.`;
+    if (inputWhy !== undefined) return;
+    inputWhy = `The network side stopped taking requests (${e.message}): restart the app.`;
+    // It may not exit by itself: after a short while for its last output, the stop is said
+    // anyway and it is ended, so nothing waits for an answer that cannot come.
+    setTimeout(() => {
+      stopped(inputWhy ?? "The network side stopped taking requests: restart the app.");
+      net.kill();
+    }, NO_INPUT_GRACE_MS).unref?.();
   });
   // "close", not "exit": its stdout is read to the end first, so a last answer (an
   // appearance kept) reaches the page before it is told nothing more will come.
@@ -95,6 +102,9 @@ function startNet(win: BrowserWindow, gate: LineGate): ChildProcess {
   );
   return net;
 }
+
+/** How long a network process whose input broke may still write its last output before it is ended. */
+const NO_INPUT_GRACE_MS = 2000;
 
 /** Only web pages leave the app, in the browser; the page checked them already. */
 const webPage = (url: string) => /^https?:\/\//.test(url);
@@ -120,7 +130,9 @@ function open(): void {
   });
   const net = startNet(win, gate);
   const fromPage = (e: IpcMainEvent, line: unknown) => {
-    if (e.sender === win.webContents && typeof line === "string") net.stdin?.write(`${line}\n`);
+    // Its input broken (or closed): nothing more is written to it.
+    if (e.sender === win.webContents && typeof line === "string" && net.stdin?.writable === true)
+      net.stdin.write(`${line}\n`);
   };
   const listening = (e: IpcMainEvent) => {
     if (e.sender === win.webContents) gate.open();
