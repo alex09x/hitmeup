@@ -114,8 +114,19 @@ export class Fake implements Starter {
     };
   }
 
-  async star(): Promise<Res<string[]>> {
-    return { ok: true, value: [] };
+  /** What the favorites file holds: each star changes it, as the network process does. */
+  starred: string[] = [];
+  /** Answers to stars held back until let go (a slow file), when set. */
+  holdStars: (() => void)[] | undefined;
+
+  async star(project: string, on: boolean): Promise<Res<string[]>> {
+    // Written in the order asked, as the network process does; only the answer may wait.
+    this.starred = on
+      ? [...new Set([...this.starred, project])]
+      : this.starred.filter((p) => p !== project);
+    const value = [...this.starred];
+    if (this.holdStars !== undefined) await new Promise<void>((r) => this.holdStars?.push(r));
+    return { ok: true, value };
   }
 
   /** The appearances kept, in order. */

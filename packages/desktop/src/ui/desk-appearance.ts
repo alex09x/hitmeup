@@ -76,6 +76,11 @@ export function chooseAppearance(d: Desk, a: Appearance): void {
   s.asked += 1;
   const mine = s.asked;
   void d.starter.keepAppearance(a).then((r) => {
+    // Kept in the order asked: the last one kept is what the file holds.
+    if (r.ok) {
+      d.boards.kept.appearance = a;
+      d.boards.kept.changed?.(d);
+    }
     // Only the newest choice's answer is said.
     if (s.asked === mine) appearanceKept(d, r.ok ? undefined : r.why);
   });

@@ -12,9 +12,12 @@
 // tests/root_ca.rs): of two good CA files asked for at once, whichever job
 // ends last, only the newest is saved and runs; a replaced desk (its worker)
 // goes at once; a job of a desk replaced by signing in again writes nothing;
-// the CA file in use is offered again when signing in again.
+// the CA file in use is offered again when signing in again. A desk that
+// replaces another starts with what the device keeps now, not at the start.
 
 import { expect, test } from "bun:test";
+import { chooseAppearance } from "../src/ui/desk-appearance.ts";
+import { toggleFavorite } from "../src/ui/desk-projects.ts";
 import { Fake, openOpsOf, rootWith, theDesk, theSignIn, who } from "./root-support.ts";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -45,6 +48,55 @@ for (const [first, second] of [
     expect(theSignIn(root).ca.text()).toBe("/ca/b.pem");
   });
 }
+
+test("a desk that replaces another starts with the appearance and favorites kept since the start", async () => {
+  const fake = new Fake();
+  const { root } = rootWith(fake, who("alex", "D1"));
+  openOpsOf(fake, 0, root);
+  const desk = theDesk(root);
+  chooseAppearance(desk, "light");
+  await toggleFavorite(desk, "P1");
+  await wait(5);
+  expect(fake.starred).toEqual(["P1"]);
+  // A star whose answer comes only after the desk was replaced still counts for the next one.
+  fake.holdStars = [];
+  const late = toggleFavorite(desk, "P2");
+  desk.onUseCa("/ca/a.pem");
+  await wait(20);
+  const next = theDesk(root);
+  expect(next).not.toBe(desk);
+  expect(next.boards.appearance.chosen).toBe("light");
+  expect([...next.boards.favorites]).toEqual(["P1"]);
+  for (const go of fake.holdStars) go();
+  await late;
+  // The desk shown sees it at once, and the one after it starts with it.
+  expect([...next.boards.favorites].sort()).toEqual(["P1", "P2"]);
+  next.onUseCa("/ca/b.pem");
+  await wait(20);
+  expect([...theDesk(root).boards.favorites].sort()).toEqual(["P1", "P2"]);
+});
+
+test("a late keep while the desk shown stars: shown once that star is answered, kept or not", async () => {
+  const fake = new Fake();
+  const { root } = rootWith(fake, who("alex", "D1"));
+  openOpsOf(fake, 0, root);
+  const desk = theDesk(root);
+  fake.holdStars = [];
+  const late = toggleFavorite(desk, "P1");
+  desk.onUseCa("/ca/a.pem");
+  await wait(20);
+  const next = theDesk(root);
+  // The desk shown stars P2, and its file refuses it.
+  const refuse = fake.star.bind(fake);
+  fake.star = async (p, on) => (p === "P2" ? { ok: false, why: "disk full" } : refuse(p, on));
+  const mine = toggleFavorite(next, "P2");
+  // The old desk's P1 is answered while P2 is on its way: not shown over it yet.
+  fake.holdStars.shift()?.();
+  await late;
+  await mine;
+  // P2 answered (not kept): P1 is shown now, and P2 stays as chosen.
+  expect([...next.boards.favorites].sort()).toEqual(["P1", "P2"]);
+});
 
 test("a job of a desk replaced by signing in again writes nothing", async () => {
   const fake = new Fake();

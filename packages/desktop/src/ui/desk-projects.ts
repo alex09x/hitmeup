@@ -132,22 +132,37 @@ export async function toggleFavorite(d: Desk, id: string): Promise<void> {
     r = { ok: false, why: e instanceof Error ? e.message : String(e) };
   }
   s.starring -= 1;
+  // The file changes in the order asked: the last answer kept lists what it holds.
+  if (r.ok) {
+    d.boards.kept.favorites = [...r.value];
+    d.boards.kept.changed?.(d);
+  }
   const newest = s.lastStar.get(id) === mine;
   // Said only for the project's newest star: a later one kept supersedes an earlier failure.
   if (newest && !r.ok) s.note = `Favorites are not kept: ${r.why}`;
   if (newest && r.ok) s.unkept.delete(id);
   // Not kept: the star stays as chosen for this run, whatever a later answer about another project lists.
   else if (newest) s.unkept.set(id, on);
-  // The network process changes the file in the order asked: the last answer has every kept star; an earlier one is not shown over a later click.
-  if (r.ok && s.starring === 0) {
-    const all = new Set(r.value);
-    for (const [p, starred] of s.unkept) {
-      if (starred) all.add(p);
-      else all.delete(p);
-    }
-    d.boards.favorites = all;
-  }
+  showKeptStars(d);
   d.notify();
+}
+
+/**
+ * With no star of `d` on its way, what it shows is what the favorites file
+ * holds (kept by any desk of the window, a late one too), with its own stars
+ * not kept over it; an earlier answer is never shown over a later click.
+ * Whether it changed what is shown.
+ */
+export function showKeptStars(d: Desk): boolean {
+  const s = d.boards.projects;
+  if (s.starring !== 0) return false;
+  const all = new Set(d.boards.kept.favorites);
+  for (const [p, starred] of s.unkept) {
+    if (starred) all.add(p);
+    else all.delete(p);
+  }
+  d.boards.favorites = all;
+  return true;
 }
 
 /** Open form `f` (or close it when it is open); never while a form is asked. */

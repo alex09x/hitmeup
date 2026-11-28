@@ -19,6 +19,8 @@
 import { signInAgain } from "@hitmeup/desktop-core/src/notices.ts";
 import type { Who } from "../protocol.ts";
 import { Desk, type Handoff } from "./desk.ts";
+import type { Kept } from "./desk-boards.ts";
+import { showKeptStars } from "./desk-projects.ts";
 import type { Shell } from "./dom.ts";
 import { SignIn } from "./signin.ts";
 import type { Starter } from "./starter.ts";
@@ -45,6 +47,8 @@ export class Root {
   screen!: Screen;
   /** The newest Settings › Servers request: an older one done last never writes. */
   private newest = 0;
+  /** What this device's files hold, for every desk of the window. */
+  private readonly kept: Kept;
 
   constructor(
     private readonly doc: Document,
@@ -53,6 +57,11 @@ export class Root {
     who: Who | undefined,
     private readonly options: RootOptions,
   ) {
+    this.kept = {
+      appearance: options.appearance ?? "dark",
+      favorites: [...(options.favorites ?? [])],
+      changed: (by) => this.keptLate(by),
+    };
     this.el = doc.createElement("div");
     this.el.className = "root";
     if (who === undefined)
@@ -66,6 +75,23 @@ export class Root {
     this.screen = s;
     this.el.replaceChildren(s.kind === "signin" ? s.s.el : s.d.el);
     if (s.kind === "signin") s.s.address.el.focus();
+  }
+
+  /**
+   * A keep of a desk no longer shown came back: the desk shown sees it too,
+   * except where it chose or starred since (its own choice, its stars on
+   * their way or not kept, stand).
+   */
+  private keptLate(by: Desk): void {
+    if (this.screen?.kind !== "desk" || this.screen.d === by) return;
+    const d = this.screen.d;
+    let changed = false;
+    if (d.boards.appearance.asked === 0 && d.boards.appearance.chosen !== this.kept.appearance) {
+      d.setAppearance(this.kept.appearance);
+      changed = true;
+    }
+    if (showKeptStars(d)) changed = true;
+    if (changed) d.notify();
   }
 
   /** The desk for `who`, with what `before` handed over if it is the same account on the same server. */
@@ -82,8 +108,11 @@ export class Root {
     d.setServer(who.server);
     d.setCa(who.ca_file);
     if (this.options.platform !== undefined) d.platform = this.options.platform;
-    d.setFavorites(this.options.favorites ?? []);
-    if (this.options.appearance !== undefined) d.setAppearance(this.options.appearance);
+    // What this device keeps now (the files as they are, as the Rust app reads them again), never
+    // the start's: every desk keeps it up to date.
+    d.boards.kept = this.kept;
+    d.setFavorites(this.kept.favorites);
+    d.setAppearance(this.kept.appearance);
     if (kept !== undefined) d.restore(kept);
     // Settings › Servers: the same sign-in trusting another CA file, staged off the window; put in place only
     // for the newest request of the desk still shown, so what is saved is always what runs.

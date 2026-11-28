@@ -70,9 +70,27 @@ import { serversView } from "./servers-view.ts";
 import { settingsView } from "./settings-view.ts";
 import { youView } from "./you-view.ts";
 
+/**
+ * The appearance and favorites this device's files hold, and who to tell
+ * when a desk's keep changes them (Root: the desk shown, if it is another).
+ */
+export type Kept = {
+  appearance: string;
+  favorites: string[];
+  changed?: (by: Desk) => void;
+};
+
 export class BoardsState {
   /** The favorites kept on this device (project ids). */
   favorites = new Set<string>();
+  /**
+   * What this device's files hold (as read, then each appearance and star
+   * kept, in the order asked): one for the window (Root gives it to every
+   * desk), so a desk that replaces this one starts with it, as the Rust app
+   * reads the files again, and an answer that comes after the replacing is
+   * still counted. A star not kept stays with the desk that made it.
+   */
+  kept: Kept = { appearance: "dark", favorites: [] };
   /** Dark, light or as the system is, and why it was not kept. */
   readonly appearance = new AppearanceState();
   /** Settings › Servers: the CA file field and why a file was not used. */
@@ -98,11 +116,14 @@ export class BoardsState {
 
   setFavorites(ids: string[]): void {
     this.favorites = new Set(ids);
+    // What the network process read: the file's.
+    this.kept.favorites = [...ids];
   }
 
   /** The appearance the network process read: applied now, the system followed when so. */
   setAppearance(value: string): void {
     this.appearance.set(value);
+    this.kept.appearance = value;
     this.appearance.watch(this.d);
     apply(this.d);
   }

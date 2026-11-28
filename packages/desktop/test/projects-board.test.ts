@@ -122,6 +122,15 @@ test("a star is kept by the network process", async () => {
   expect(r.desk.boards.favorites.has("Q")).toBe(true);
 });
 
+test("a star not kept leaves the stars read at the start as they are", async () => {
+  const [r, host] = two();
+  r.desk.setFavorites(["P"]);
+  host.starAnswer = { ok: false, why: "disk full" };
+  r.click("star-Q");
+  await settle();
+  expect([...r.desk.boards.favorites].sort()).toEqual(["P", "Q"]);
+});
+
 test("a new project is asked once and opened when listed", () => {
   const [r] = two();
   r.asked();
