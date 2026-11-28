@@ -14,6 +14,7 @@
 // recipe's provider and models. Its owner sees all of a machine; anyone
 // else only what this project's team uses.
 
+import { reportToWire } from "@hitmeup/proto";
 import { principal } from "@hitmeup/store/src/project/principals.ts";
 import {
   type WorkerRole,
@@ -62,7 +63,7 @@ export function managed(server: ServerDb, ip: InProject, now: number, listing: J
             max: report.parallel.max,
             tools: report.parallel.tools,
             blocked: report.blocked ?? null,
-            limits: report.limits ?? null,
+            limits: ((reportToWire(report) as { limits?: unknown }).limits ?? null) as unknown,
           },
           devices,
         ]);

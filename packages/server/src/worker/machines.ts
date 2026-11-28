@@ -17,7 +17,7 @@
 //   `{challenge, signature}`;
 // - `PUT /v1/worker/report` (a report).
 
-import { ApiError, signingString, WorkerReport } from "@hitmeup/proto";
+import { ApiError, reportToWire, signingString, WorkerReport } from "@hitmeup/proto";
 import { workerReportChanged, workerServes } from "@hitmeup/store/src/project/worker-team.ts";
 import { serverId } from "@hitmeup/store/src/server/index.ts";
 import { listProjects } from "@hitmeup/store/src/server/projects.ts";
@@ -56,7 +56,7 @@ export const BODY_MAX = 64 * 1024;
 const view = (w: Worker) => ({
   id: w.id,
   name: w.name,
-  report: w.report,
+  report: w.report === null ? null : reportToWire(w.report),
   last_seen_at: w.last_seen_at === null ? null : rfc3339(w.last_seen_at),
   revoked_at: w.revoked_at === null ? null : rfc3339(w.revoked_at),
 });
