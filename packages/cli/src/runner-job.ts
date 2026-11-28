@@ -145,8 +145,23 @@ export interface JobInit {
   still?: (argv: string[]) => void;
   /** A program read after the agent ran (the Codex week), when managed. */
   after?: (argv: string[]) => Promise<void>;
+  /** The command starts an agent of the machine's catalog, which owns its session mode. */
+  catalog?: boolean;
   /** What ends the Run from outside (a lost claim, a stop). */
   cancel: Promise<string>;
+}
+
+/**
+ * The session options a Run sets: the role's, but a catalog agent owns its
+ * mode, so a role's `mode` (written for another agent) is not set on it.
+ */
+export function sessionOptions(
+  configured: Record<string, string>,
+  catalog: boolean,
+): Record<string, string> {
+  const options = { ...configured };
+  if (catalog) delete options.mode;
+  return options;
 }
 
 export class Job {
@@ -321,7 +336,7 @@ export class Job {
     const s = {
       cwd,
       prompt,
-      options: this.cfg.session_options,
+      options: sessionOptions(this.cfg.session_options, this.j.catalog === true),
       feed,
       week,
       claude,

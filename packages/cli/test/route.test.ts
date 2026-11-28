@@ -22,6 +22,7 @@ import { catalogBlocked, chooseRun, workText } from "../src/route-catalog.ts";
 import { readAnswers } from "../src/route-jev.ts";
 import { addLimits } from "../src/route-limits.ts";
 import { save as saveWeek } from "../src/route-quota.ts";
+import { sessionOptions } from "../src/runner-job.ts";
 import { type Cached, parseCatalog, saveCatalog, stale } from "../src/worker-catalog.ts";
 import { runningOf, takeSeat } from "../src/worker-lanes-util.ts";
 import { allowRepo, gitNamespace, Policy, report, savePolicy } from "../src/worker-policy.ts";
@@ -106,6 +107,19 @@ describe("the choice without Jev", () => {
     expect(chooseRun(solo.config, solo.c, "review", review, none, Date.now())).rejects.toThrow(
       "of a family other than Anthropic",
     );
+  });
+
+  test("a catalog agent's Run keeps its own mode, not the role's", async () => {
+    // The stand's codex-reviews role had the mode of Codex; its review ran claude-code.
+    const { config, c } = machine([agent("claude", "anthropic", 0), agent("codex", "openai", 1)]);
+    const review = { ...ticket, run: { purpose: "review" }, candidate: { family: "openai" } };
+    const ch = await chooseRun(config, c, "review", review, none, Date.now());
+    expect([ch.agent, ch.route?.family]).toEqual(["claude", "anthropic"]);
+    ch.release?.();
+    const role = { mode: "agent-full-access", model: "kept" };
+    expect(sessionOptions(role, ch.agent !== undefined)).toEqual({ model: "kept" });
+    // A role's own command (no catalog) still gets the mode it names.
+    expect(sessionOptions(role, false)).toEqual(role);
   });
 
   test("an agent under its weekly threshold is passed by; when all are, the reset is said", async () => {

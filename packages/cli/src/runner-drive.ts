@@ -120,6 +120,7 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
       cancel: ended,
       ...(chosen.still ? { still: chosen.still } : {}),
       ...(chosen.after ? { after: chosen.after } : {}),
+      ...(chosen.agent !== undefined ? { catalog: true } : {}),
     });
     const built = build(job).then((r) => ({ kind: "built" as const, r }));
     type Out =
