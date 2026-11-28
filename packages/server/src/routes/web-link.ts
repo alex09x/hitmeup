@@ -137,7 +137,13 @@ export function redeem(c: Context, st: AppState): Response {
 <form method="post" action="/login/link"><input type="hidden" name="code" value="${html(code)}">
 <button type="submit">Open the board</button></form></body></html>`;
   return new Response(page, {
-    headers: { "content-type": "text/html; charset=utf-8", ...PRIVATE },
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      ...PRIVATE,
+      // Never inside another site's frame, which could hide or disguise its button (clickjacking).
+      "content-security-policy": "frame-ancestors 'none'",
+      "x-frame-options": "DENY",
+    },
   });
 }
 

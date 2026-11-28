@@ -19,7 +19,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { app, BrowserWindow, clipboard, dialog, type IpcMainEvent, ipcMain, shell } from "electron";
-import { openBoard } from "./board.ts";
+import { closeBoard, openBoard } from "./board.ts";
 import { LineGate } from "./gate.ts";
 
 /**
@@ -163,6 +163,8 @@ function open(): void {
   win.webContents.on("will-navigate", (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.on("closed", () => {
+    // The board needs the app's sign-in and network side: it goes with the main window.
+    closeBoard();
     ipcMain.off("hitmeup:to-net", fromPage);
     ipcMain.off("hitmeup:listening", listening);
     for (const ch of [

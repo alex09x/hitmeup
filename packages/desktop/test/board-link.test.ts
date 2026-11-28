@@ -72,6 +72,9 @@ test("opened anywhere else, the link only asks; the button works from the server
   expect(ask.status).toBe(200);
   expect(ask.headers.getSetCookie()).toEqual([]);
   expect(ask.headers.get("cache-control")).toBe("no-store");
+  // Never inside another site's frame (clickjacking its button).
+  expect(ask.headers.get("content-security-policy")).toBe("frame-ancestors 'none'");
+  expect(ask.headers.get("x-frame-options")).toBe("DENY");
   const page = await ask.text();
   expect(page).toContain("Open the board as ");
   const code = new URL(url).searchParams.get("code") ?? "";

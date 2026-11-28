@@ -18,7 +18,15 @@ declare module "electron" {
   }
   interface WebContents {
     send(channel: string, ...args: unknown[]): void;
-    on(event: "will-navigate", f: (e: { preventDefault(): void }, url: string) => void): void;
+    on(
+      event: "will-navigate" | "will-redirect",
+      f: (
+        e: { preventDefault(): void },
+        url: string,
+        isInPlace?: boolean,
+        isMainFrame?: boolean,
+      ) => void,
+    ): void;
     setWindowOpenHandler(f: (details: { url: string }) => { action: "deny" }): void;
   }
   export class BrowserWindow {
@@ -30,6 +38,7 @@ declare module "electron" {
     loadURL(url: string, options?: { extraHeaders?: string }): Promise<void>;
     show(): void;
     focus(): void;
+    destroy(): void;
   }
   export const app: {
     whenReady(): Promise<void>;
