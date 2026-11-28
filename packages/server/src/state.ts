@@ -17,6 +17,7 @@ import type { Config } from "./config.ts";
 import { type Egress, newEgress } from "./egress.ts";
 import { type EventHub, newHub } from "./hub.ts";
 import { type AuthLimits, authLimits } from "./limiter.ts";
+import { newProjects, type Projects } from "./projects.ts";
 
 export interface AppState {
   /** Effective configuration. */
@@ -27,6 +28,8 @@ export interface AppState {
   clock: Clock;
   /** Auth rate limits. */
   limits: AuthLimits;
+  /** Open project databases. */
+  projects: Projects;
   /** Wakes streams when something they depend on changes. */
   hub: EventHub;
   /** Where project-chosen requests (webhooks) may go. */
@@ -46,6 +49,7 @@ export function newState(config: Config, db: ServerDb, clock: Clock, tickMs = TI
     db,
     clock,
     limits: authLimits(),
+    projects: newProjects(config.data_dir, () => clock.nowMs()),
     hub: newHub(),
     egress: newEgress(config.egress_allow),
     tickMs,

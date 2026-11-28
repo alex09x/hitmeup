@@ -23,6 +23,7 @@ import { fileClock, systemClock } from "./clock.ts";
 import { loadConfig, serverDbPath } from "./config.ts";
 import { init } from "./init.ts";
 import { splitListen } from "./listen.ts";
+import { closeAll } from "./projects.ts";
 import { newState, TICK_MS } from "./state.ts";
 
 function runInit(config: string | undefined): void {
@@ -63,6 +64,7 @@ function runServe(config: string | undefined, webAssets: string | undefined): vo
     console.log("hmud shutting down");
     state.stopping = true;
     server.stop().then(() => {
+      closeAll(state.projects);
       close(db);
       process.exit(0);
     });

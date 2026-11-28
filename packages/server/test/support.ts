@@ -19,14 +19,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ulid } from "@hitmeup/proto";
 import { close } from "@hitmeup/store";
+import { insertPrincipal } from "@hitmeup/store/src/project/principals.ts";
 import { type Account, createAccount } from "@hitmeup/store/src/server/accounts.ts";
 import { insertBrowserSession, type Scope } from "@hitmeup/store/src/server/browser-sessions.ts";
 import { createDevice } from "@hitmeup/store/src/server/devices.ts";
 import { openServer } from "@hitmeup/store/src/server/index.ts";
+import { addMembership } from "@hitmeup/store/src/server/projects.ts";
 import { insertAccountToken } from "@hitmeup/store/src/server/tokens.ts";
 import { router } from "../src/app.ts";
 import { type ManualClock, manualClock } from "../src/clock.ts";
 import { DEFAULT_CONFIG } from "../src/config.ts";
+import { closeAll, getProjectDb } from "../src/projects.ts";
 import { hash, newSecret } from "../src/secret.ts";
 import { type AppState, newState } from "../src/state.ts";
 
@@ -118,7 +121,30 @@ export function testServer(dir: string = tempDir(), clock: ManualClock = manualC
       insertAccountToken(db, hash(token), id, now);
       return token;
     },
-    stop: () => close(db),
+    /** Add an account to a project as a member with `role`; the new principal id. */
+    addProjectMember(projectId: string, account: Account, role: string, audit = false): string {
+      const pdb = getProjectDb(state.projects, projectId);
+      const id = ulid();
+      insertPrincipal(pdb, {
+        id,
+        name: account.username,
+        kind: "human",
+        account_id: account.id,
+        role,
+        audit,
+        about: null,
+        created_at: clock.nowMs(),
+        paused_at: null,
+        removed_at: null,
+        roles: [],
+      });
+      addMembership(db, { account_id: account.id, project_id: projectId, principal_id: id });
+      return id;
+    },
+    stop: () => {
+      closeAll(state.projects);
+      close(db);
+    },
   };
   return srv;
 }

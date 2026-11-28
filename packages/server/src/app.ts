@@ -19,6 +19,7 @@ import * as device from "./routes/device.ts";
 import { devicePage } from "./routes/device-page.ts";
 import * as me from "./routes/me.ts";
 import * as pages from "./routes/pages.ts";
+import * as projects from "./routes/projects.ts";
 import type { AppState } from "./state.ts";
 import { WEB_VERSION_HEADER, webVersion } from "./web-version.ts";
 
@@ -38,6 +39,11 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("GET", "/me", me.me);
   on("GET", "/me/devices", me.devices);
   on("DELETE", "/me/devices/:id", me.revoke);
+  on("POST", "/projects", projects.create);
+  on("GET", "/projects", projects.list);
+  on("GET", "/projects/:p", projects.get);
+  on("GET", "/projects/:p/members", projects.members);
+  on("PATCH", "/projects/:p/members/:id", projects.patchMember);
 }
 
 /**
