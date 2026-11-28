@@ -61,7 +61,10 @@ export class Harness {
     readonly clock: ManualClock,
   ) {}
 
-  /** A fresh server with account `alex` and a browser session that approves. */
+  /**
+   * A fresh server with account `alex` and a browser session that approves.
+   * Test servers reach each other on the loopback (links).
+   */
   static async start(clock: ManualClock = manualClock()): Promise<Harness> {
     const dir = mkdtempSync(join(tmpdir(), "hmu-e2e-"));
     const srv = startTestHmud({ dataDir: join(dir, "server"), clock });
@@ -73,8 +76,9 @@ export class Harness {
 
   /** Stop this server and start another on the same data (a new port). */
   async restart(): Promise<void> {
+    const egressAllow = [...this.srv.state.config.egress_allow];
     await this.srv.stop();
-    this.srv = startTestHmud({ dataDir: join(this.dir, "server"), clock: this.clock });
+    this.srv = startTestHmud({ dataDir: join(this.dir, "server"), clock: this.clock, egressAllow });
     const alex = accountByUsername(this.srv.db, "alex");
     if (alex !== null) this.browser = this.srv.browserLogin(alex.id);
   }

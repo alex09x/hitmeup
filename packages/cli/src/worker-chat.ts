@@ -49,7 +49,14 @@ export function workFolder(): { dir: string; drop: () => void } {
   mkdirSync(root, { mode: 0o700 });
   const dir = realpathSync(root);
   mkdirSync(join(dir, "tmp"));
-  return { dir, drop: () => rmSync(dir, { recursive: true, force: true }) };
+  const drop = () => {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // What a program left that cannot be removed fails nothing (as Rust's Work::drop).
+    }
+  };
+  return { dir, drop };
 }
 
 const UNCATALOGUED =

@@ -32,6 +32,7 @@ import { closeAll, getProjectDb } from "./projects.ts";
 import { hash, newSecret, normalizeUserCode } from "./secret.ts";
 import { type AppState, newState, now } from "./state.ts";
 import { websocket } from "./stream-socket.ts";
+import { startTicks } from "./ticks.ts";
 
 /** A browser session made without a passkey: its cookie and CSRF token. */
 export interface BrowserLogin {
@@ -67,6 +68,8 @@ export interface TestHmudOptions {
   dataDir?: string;
   /** The clock; the system clock by default. */
   clock?: Clock;
+  /** Internal ranges the server may send to; the loopback by default (links between test servers). */
+  egressAllow?: string[];
 }
 
 /** Start hmud on 127.0.0.1:0 with a fresh (or the given) data folder. */
@@ -86,12 +89,20 @@ export function startTestHmud(opts: TestHmudOptions = {}): TestHmud {
   const url = `http://127.0.0.1:${server.port}`;
   let db: ServerDb;
   let state: AppState;
+  let stopTicks = () => {};
   try {
     mkdirSync(dataDir, { recursive: true });
     db = openServer(join(dataDir, "server.db"));
-    const config = { ...DEFAULT_CONFIG, egress_allow: [], data_dir: dataDir, public_url: url };
+    const config = {
+      ...DEFAULT_CONFIG,
+      // As Rust testing.rs: peers on this machine are test targets.
+      egress_allow: opts.egressAllow ?? ["127.0.0.0/8", "::1/128"],
+      data_dir: dataDir,
+      public_url: url,
+    };
     state = newState(config, db, clock);
     app = router(state);
+    stopTicks = startTicks(state);
   } catch (e) {
     // A server that cannot start leaves no port or folder behind.
     server.stop(true);
@@ -165,6 +176,7 @@ export function startTestHmud(opts: TestHmudOptions = {}): TestHmud {
     deny: (userCode, accountId) => decide(userCode, false, accountId),
     async stop() {
       state.stopping = true;
+      stopTicks();
       await server.stop(true);
       closeAll(state.projects);
       close(db);

@@ -84,9 +84,11 @@ export async function clean(git: Git, state: string, handoff: unknown): Promise<
   await git.drop(clone, id);
   const dir = runDir(state, repo, id);
   await git.unlink(clone, dir);
-  rmSync(dir, { recursive: true, force: true });
+  // What a program left there that cannot be removed is no fault of the
+  // settled Run (Rust ignores these errors too).
+  discard(dir);
   for (const name of ["ws", "check", "review", "shape", "merge-output", "marks"]) {
-    rmSync(indexPath(state, id, name), { force: true });
+    discard(indexPath(state, id, name));
   }
 }
 
