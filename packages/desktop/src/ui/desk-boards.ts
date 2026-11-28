@@ -161,9 +161,8 @@ export class BoardsState {
       // Connected again: what offline hid (the devices, a read answered meanwhile) is read again now.
       case "connection":
         if (e.offline === undefined) {
-          // A device read started while offline is superseded: a fresh one now, whatever it answers.
-          if (this.profile !== undefined) this.profile.devicesPending = false;
-          if (this.agent !== undefined) this.agent.devicesPending = false;
+          // (A read on its way is not superseded: it may be an action's own read-back, and the
+          // network side holds a target that just failed; the refresh reads it again after.)
           if (d.pane.pane === "profile") refreshProfile(d);
           refreshAgent(d);
         }
