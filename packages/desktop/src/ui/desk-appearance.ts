@@ -24,6 +24,8 @@ export class AppearanceState {
   chosen: Appearance = "dark";
   /** Why the last choice was not kept. */
   note: string | undefined;
+  /** How many choices were asked to be kept (the newest one's answer is said). */
+  asked = 0;
   /** The system's change is followed (once). */
   private watched = false;
 
@@ -73,7 +75,12 @@ export function chooseAppearance(d: Desk, a: Appearance): void {
   s.note = undefined;
   s.watch(d);
   apply(d);
-  d.starter.keepAppearance(a);
+  s.asked += 1;
+  const mine = s.asked;
+  void d.starter.keepAppearance(a).then((r) => {
+    // Only the newest choice's answer is said.
+    if (s.asked === mine) appearanceKept(d, r.ok ? undefined : r.why);
+  });
   d.notify();
 }
 

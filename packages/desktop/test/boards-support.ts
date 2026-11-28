@@ -25,8 +25,12 @@ export class FakeStarter {
   staged: (string | undefined)[] = [];
   stageAnswer: Res<Who> = { ok: false, why: "not staged" };
 
-  keepAppearance(value: string): void {
+  /** What the next appearance kept answers. */
+  keptAnswer: Res<null> = { ok: true, value: null };
+
+  async keepAppearance(value: string): Promise<Res<null>> {
     this.kept.push(value);
+    return this.keptAnswer;
   }
 
   async star(project: string, on: boolean): Promise<Res<string[]>> {

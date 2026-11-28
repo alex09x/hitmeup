@@ -15,9 +15,33 @@
 // and of the tint read in Light.
 
 import { expect, test } from "bun:test";
+import type { FromHost, ToHost } from "../src/host.ts";
 import { colour, type Role } from "../src/theme.ts";
 import { AppearanceState, showAppearance } from "../src/ui/desk-appearance.ts";
+import { HostStarter } from "../src/ui/starter.ts";
 import { boardsRig } from "./boards-support.ts";
+import { settle } from "./support.ts";
+
+test("the host's appearance_kept answers each keep in the order asked", async () => {
+  const sent: ToHost[] = [];
+  let deliver: (m: FromHost) => void = () => {};
+  const s = new HostStarter({
+    send: (m) => void sent.push(m),
+    onMessage: (f) => {
+      deliver = f;
+    },
+  });
+  const first = s.keepAppearance("light");
+  const second = s.keepAppearance("dark");
+  expect(sent).toEqual([
+    { k: "appearance", value: "light" },
+    { k: "appearance", value: "dark" },
+  ]);
+  deliver({ k: "appearance_kept", result: { ok: false, why: "read-only" } });
+  deliver({ k: "appearance_kept", result: { ok: true, value: null } });
+  expect(await first).toEqual({ ok: false, why: "read-only" });
+  expect(await second).toEqual({ ok: true, value: null });
+});
 
 /** WCAG 2.2 contrast ratio of two opaque `#RRGGBB` colours. */
 function contrast(a: string, b: string): number {
@@ -62,15 +86,19 @@ test("appearance is chosen, applied and kept", () => {
   expect(contrast(light("on-tint"), light("tint"))).toBeGreaterThanOrEqual(4.5);
 });
 
-test("a choice the network process could not keep is said, and still applies", () => {
-  const [r] = boardsRig();
+test("a choice the network process could not keep is said, and still applies", async () => {
+  const [r, host] = boardsRig();
   showAppearance(r.desk);
+  host.keptAnswer = { ok: false, why: "cannot save /x/appearance.json: not a directory" };
   r.click("appearance-light");
-  r.desk.boards.appearanceKept("cannot save /x/appearance.json: not a directory");
+  await settle();
   expect(themed(r.doc)).toBe("light");
   expect(r.find("appearance-note")?.textContent).toStartWith("Not kept");
-  // The next choice starts without the note.
+  // The next choice starts without the note, and is kept.
+  host.keptAnswer = { ok: true, value: null };
   r.click("appearance-dark");
+  expect(r.find("appearance-note")).toBeNull();
+  await settle();
   expect(r.find("appearance-note")).toBeNull();
   // What the network process read at the start is the choice.
   r.desk.setAppearance("light");
