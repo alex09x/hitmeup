@@ -21,6 +21,7 @@ import { run as retention } from "./routes/retention.ts";
 import { type AppState, now as stNow } from "./state.ts";
 import { deliverDue } from "./webhooks/deliver.ts";
 import { startRunSweep } from "./work/sweep.ts";
+import { expireOverdue as expireChecks } from "./worker/agents.ts";
 
 /** The sweep's period. */
 export const SWEEP_MS = 60_000;
@@ -51,6 +52,8 @@ export function sweepOnce(st: AppState): void {
   step("closing collections", "closed collections", () =>
     closeDue(st.db, st.projects, st.hub, now, st.msgLimits.inboxWake),
   );
+  // Connection checks of machines' agents that nobody took or answered.
+  step("agent check expiry", "expired agent checks", () => expireChecks(st.db, st.hub, null, now));
   // Attachment bytes nothing needs any more.
   step("blob collection", "collected attachment blobs", () => collect(st.db, st.projects, now));
 }
