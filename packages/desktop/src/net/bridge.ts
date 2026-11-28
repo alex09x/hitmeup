@@ -36,6 +36,8 @@ export type BridgeOptions = { tuning?: Tuning; now?: () => number };
 export class Bridge {
   readonly net: Net;
   private readonly outbox: OutboxTask;
+  /** Board links asked (the newest is the only one answered). */
+  private boardAsked = 0;
 
   constructor(
     s: session.Session,
@@ -103,9 +105,14 @@ export class Bridge {
       case "group_add":
         handleGroups(net, c);
         return;
-      case "board":
+      case "board": {
+        // Only the newest Board asked is answered: an earlier one's link, come late, would open a
+        // board the person no longer asked for (another project's).
+        this.boardAsked += 1;
+        const mine = this.boardAsked;
         void admin.webLink(net.client, c.next).then(
           (r) => {
+            if (mine !== this.boardAsked) return;
             const url = (r as { url?: unknown } | null)?.url;
             // An answer without a link is a failure, never a link of nothing.
             if (typeof url !== "string" || url.trim() === "") {
@@ -120,6 +127,9 @@ export class Bridge {
             net.send({ e: "board_link", result: ok(link) });
           },
           (e) => {
+            // An earlier Board's failure says nothing, not even a sign-in to ask (a newer one may
+            // have worked since).
+            if (mine !== this.boardAsked) return;
             // said() still asks for a new sign-in when that is why; the page is told a fixed
             // why of its own, never the server's words (they could carry the link).
             said(net, e);
@@ -127,6 +137,7 @@ export class Bridge {
           },
         );
         return;
+      }
       case "ack":
         void messages
           .delivery(net.client, c.project, c.message, "ack")

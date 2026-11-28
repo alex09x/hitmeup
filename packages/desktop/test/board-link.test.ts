@@ -43,6 +43,22 @@ async function linkOf(project: string) {
 }
 const linkFor = async (project: string) => (await linkOf(project)).url;
 
+test("of two Boards asked in a row, only the newest is answered", async () => {
+  n += 1;
+  const d = await desktopOf(srv, `al${n}x${Date.now() % 100000}`, "twice");
+  const { b, event, seen } = bridgeOf(d.s, d.dir);
+  b.handle({ c: "board", next: boardPath("twice") });
+  b.handle({ c: "board", next: boardPath("lab") });
+  const r = await event((e) => (e.e === "board_link" ? (e.result as Res<BoardLink>) : undefined));
+  if (!r.ok) throw new Error(r.why);
+  // The answer for the earlier one, come late or not, never follows.
+  await Bun.sleep(500);
+  b.close();
+  expect(seen.some((e) => e.e === "board_link")).toBe(false);
+  const first = await fetch(r.value.url, { redirect: "manual", headers: APP });
+  expect(first.headers.get("location")).toBe("/app/p/lab");
+});
+
 /** The app's board window opens a link with this header. */
 const APP = { "hmu-board-link": "1" };
 
