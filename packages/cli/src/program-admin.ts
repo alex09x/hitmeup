@@ -11,13 +11,14 @@
 // The grammar of `hmu agent`, `session`, `project`, `invite`, `join` and
 // `group` (crates/hmu/src/cli_actions.rs and commands.rs).
 
-import type { Command } from "commander";
+import { type Command, InvalidArgumentError } from "commander";
 import * as adm from "./admin.ts";
 import { open } from "./agent.ts";
 import { enroll } from "./enroll.ts";
 import type { Env } from "./env.ts";
 import { fail } from "./failure.ts";
 import { printJson, session } from "./io.ts";
+import { type LinkAction, link } from "./links.ts";
 import type { Context } from "./program.ts";
 
 const commaList = (v: string, all: string[] = []) => [...all, ...v.split(",").filter(Boolean)];
@@ -143,5 +144,67 @@ export function adminCommands(root: Command, env: Env, context: () => Context, p
       signedIn((c, g: string, m: string, o: { role: string }) =>
         adm.groupAdd(env, c, g, m, o.role),
       ),
+    );
+
+  const ln = root
+    .command("link")
+    .description("links with other projects (owners and admins), and seats of their people");
+  const run = (a: (...x: never[]) => LinkAction) =>
+    signedIn((c, ...x: unknown[]) => link(env, c, a(...(x as never[]))));
+  const many = (v: string, all: string[] = []) => [...all, v];
+  ln.command("invite")
+    .description("make a one-use code for another project's admin")
+    .option("--share <group>", "a group to share with them (#review); repeatable", many)
+    .option("--allow-dm", "allow direct messages across the link")
+    .action(
+      run((o: { share?: string[]; allowDm?: boolean }) => ({
+        kind: "invite",
+        share: o.share ?? [],
+        allowDm: o.allowDm === true,
+      })),
+    );
+  ln.command("accept <code>")
+    .description("accept another project's code")
+    .option("--share <group>", "a group of ours to share with them; repeatable", many)
+    .option("--allow-dm", "allow direct messages across the link")
+    .action(
+      run((code: string, o: { share?: string[]; allowDm?: boolean }) => ({
+        kind: "accept",
+        code,
+        share: o.share ?? [],
+        allowDm: o.allowDm === true,
+      })),
+    );
+  ln.command("ls")
+    .description("list the links")
+    .action(run(() => ({ kind: "ls" })));
+  ln.command("revoke <peer>")
+    .description("revoke a link (by the other project's name or id)")
+    .action(run((peer: string) => ({ kind: "revoke", peer })));
+  ln.command("seats <peer> <group>")
+    .description(
+      "let the linked project seat up to --max of its people in a group we share (0 takes them back)",
+    )
+    .requiredOption("--max <n>", "how many of their people may hold a seat", (v) => {
+      if (!/^-?[0-9]+$/.test(v)) throw new InvalidArgumentError("not a whole number");
+      return Number(v);
+    })
+    .option("--approve-each", "each seat waits for our approval (hmu link approve)")
+    .action(
+      run((peer: string, g: string, o: { max: number; approveEach?: boolean }) => ({
+        kind: "seats",
+        peer,
+        group: g,
+        max: o.max,
+        approveEach: o.approveEach === true,
+      })),
+    );
+  ln.command("waiting <peer> <group>")
+    .description("the seats in our group that wait for our approval")
+    .action(run((peer: string, g: string) => ({ kind: "waiting", peer, group: g })));
+  ln.command("approve <peer> <group> <name>")
+    .description("approve a waiting seat: one of their people by name (or id)")
+    .action(
+      run((peer: string, g: string, name: string) => ({ kind: "approve", peer, group: g, name })),
     );
 }
