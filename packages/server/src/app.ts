@@ -19,11 +19,13 @@ import * as device from "./routes/device.ts";
 import { devicePage } from "./routes/device-page.ts";
 import * as groupMembers from "./routes/group-members.ts";
 import * as groups from "./routes/groups.ts";
+import * as inbox from "./routes/inbox.ts";
 import * as me from "./routes/me.ts";
 import * as membership from "./routes/membership.ts";
 import * as messages from "./routes/messages.ts";
 import * as pages from "./routes/pages.ts";
 import * as projects from "./routes/projects.ts";
+import * as reading from "./routes/reading.ts";
 import type { AppState } from "./state.ts";
 import { WEB_VERSION_HEADER, webVersion } from "./web-version.ts";
 
@@ -57,6 +59,13 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("PUT", "/projects/:p/groups/:g/members/:id", groupMembers.putMember);
   on("DELETE", "/projects/:p/groups/:g/members/:id", groupMembers.removeMember);
   on("POST", "/projects/:p/messages", messages.send);
+  on("GET", "/projects/:p/messages/:id", reading.get);
+  on("GET", "/projects/:p/threads/:id", reading.thread);
+  on("GET", "/projects/:p/chats/:chat/messages", reading.chatMessages);
+  on("POST", "/projects/:p/deliveries/:msg/read", inbox.read);
+  on("POST", "/projects/:p/deliveries/:msg/ack", inbox.ack);
+  on("POST", "/projects/:p/deliveries/:msg/take", inbox.take);
+  on("GET", "/inbox", inbox.inbox);
 }
 
 /**
