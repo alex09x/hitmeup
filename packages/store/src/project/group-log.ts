@@ -31,7 +31,7 @@ import { createHash } from "node:crypto";
 import { ulid } from "@hitmeup/proto";
 import { read } from "../conn.ts";
 import { StoreError } from "../error.ts";
-import { notPorted } from "../not-ported.ts";
+import { onDmEvent } from "./fed-dm.ts";
 import { syncTx } from "./group-directory.ts";
 import type { ProjectDb } from "./index.ts";
 
@@ -207,7 +207,10 @@ export function onEvent(
   at: number,
 ): void {
   // A DM across a link: its authority queues the change for the peer.
-  if (audience.startsWith("dm:")) notPorted("fed_dm.on_event");
+  if (audience.startsWith("dm:")) {
+    onDmEvent(c, audience.slice("dm:".length), kind, objectId, at);
+    return;
+  }
   if (!audience.startsWith("group:")) return;
   const gid = audience.slice("group:".length);
   if (c.query("SELECT 1 FROM shared_groups WHERE group_id=?1").get(gid) === null) return;
