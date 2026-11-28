@@ -15,6 +15,7 @@
 
 import { autoRevokeUnusedDevices } from "@hitmeup/store/src/server/devices.ts";
 import { UNUSED_DEVICE_MS } from "./auth.ts";
+import { FED_MS, fedPass } from "./fed/pass.ts";
 import { collect } from "./routes/blobs.ts";
 import { closeDue } from "./routes/collections.ts";
 import { run as retention } from "./routes/retention.ts";
@@ -74,9 +75,14 @@ export function startTicks(st: AppState): () => void {
       console.warn("webhook delivery failed:", e);
     }
   }, WEBHOOK_MS);
+  // What projects owe their linked peers.
+  const fed = setInterval(() => {
+    if (!st.stopping) void fedPass(st);
+  }, FED_MS);
   return () => {
     clearInterval(sweep);
     clearInterval(hooks);
+    clearInterval(fed);
     stopRuns();
   };
 }

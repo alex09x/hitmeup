@@ -26,6 +26,7 @@ import * as collections from "./routes/collections.ts";
 import * as device from "./routes/device.ts";
 import { devicePage } from "./routes/device-page.ts";
 import * as fed from "./routes/fed.ts";
+import * as fedDelegate from "./routes/fed-delegate.ts";
 import * as groupMembers from "./routes/group-members.ts";
 import * as groups from "./routes/groups.ts";
 import * as inbox from "./routes/inbox.ts";
@@ -178,6 +179,7 @@ export function router(state: AppState): Hono<Env> {
   // Server to server: signed, no user tokens, no version header.
   app.post("/fed/v1/:p/links/accept", (c) => fed.acceptLink(c, state));
   app.post("/fed/v1/:p/links/revoke", (c) => fed.revokeLinkFed(c, state));
+  app.post("/fed/v1/:p/delegations", (c) => fedDelegate.receive(c, state));
   app.get("/", (c) => pages.home(c, state));
   app.get("/setup/:token", (c) => pages.setup(c, state));
   app.get("/invite/:token", (c) => pages.invite(c, state));

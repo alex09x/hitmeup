@@ -17,7 +17,7 @@
 // - `POST …/delegations/{peer}/{id}/admit` `{generation, if_rev, profile, single?}`;
 // - `POST …/delegations/cancel` and `…/return` `{ticket, if_rev, note?}`.
 
-import { ApiError, delegation, ENVELOPE_BYTES, ulid, work } from "@hitmeup/proto";
+import { ApiError, delegation, ulid, work } from "@hitmeup/proto";
 import { isKind } from "@hitmeup/store";
 import { activeLinkBy, type Link } from "@hitmeup/store/src/project/links.ts";
 import type { Post } from "@hitmeup/store/src/project/work.ts";
@@ -39,6 +39,8 @@ import type { Context } from "hono";
 import { z } from "zod";
 import { jsonBody } from "../body.ts";
 import { invalid } from "../errors.ts";
+import { canonicalId } from "../fed/keys.ts";
+import { MAX_BODY } from "../fed/net.ts";
 import { notify } from "../hub.ts";
 import { groupChat } from "../messaging/chat.ts";
 import { type InProject, isAdmin } from "../projects.ts";
@@ -46,12 +48,6 @@ import { type AppState, now as stNow } from "../state.ts";
 import { by, line, request, rule, seen, ticket, tickets } from "../work/core.ts";
 import { data } from "../work/delegation.ts";
 import { inProjectAs } from "./reading.ts";
-
-/** The largest body a peer is sent. */
-const MAX_BODY = ENVELOPE_BYTES;
-
-/** A ULID as its canonical text. */
-const canonical = (s: string) => /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(s);
 
 function admin(ip: InProject): void {
   if (ip.me.kind !== "human" || !isAdmin(ip.me)) throw ApiError.scopeForbidden();
@@ -113,7 +109,7 @@ export async function offer(c: Context, st: AppState): Promise<Response> {
     throw invalid("Give a mapping name and the expected base commit SHA.");
   }
   const id = req.id ?? ulid();
-  if (!canonical(id)) throw invalid("The delegation id must be canonical.");
+  if (!canonicalId(id)) throw invalid("The delegation id must be canonical.");
   const now = stNow(st);
   const ip = inProjectAs(c, st);
   admin(ip);
