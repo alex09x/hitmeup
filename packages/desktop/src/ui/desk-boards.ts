@@ -23,7 +23,9 @@ import { appearanceView } from "./appearance-view.ts";
 import type { Desk, Pane } from "./desk.ts";
 import { AppearanceState, appearanceKept, apply } from "./desk-appearance.ts";
 import { caRefused, ServersState, showServers } from "./desk-servers.ts";
+import { onYou, onYouActed, refreshYou, resyncYou, showYou, YouState } from "./desk-you.ts";
 import { serversView } from "./servers-view.ts";
+import { youView } from "./you-view.ts";
 
 export class BoardsState {
   /** The favorites kept on this device (project ids). */
@@ -32,6 +34,8 @@ export class BoardsState {
   readonly appearance = new AppearanceState();
   /** Settings › Servers: the CA file field and why a file was not used. */
   readonly servers = new ServersState();
+  /** "You": the account's devices and passkeys. */
+  readonly you = new YouState();
 
   constructor(readonly d: Desk) {}
 
@@ -57,7 +61,9 @@ export class BoardsState {
   }
 
   /** Every 15 s (the desk's refresh): the agent panes read again what is due. */
-  tick(): void {}
+  tick(): void {
+    refreshYou(this.d);
+  }
 
   /** Offline: what the profile shows is last known until read again. */
   offline(): void {}
@@ -71,12 +77,19 @@ export class BoardsState {
   watchAgent(_row: ChatRow): void {}
 
   /** An event for these boards (the desk takes its own part first). */
-  onEvent(_e: Event): void {}
+  onEvent(e: Event): void {
+    const d = this.d;
+    // Found again (a reconnect): what was read is read again.
+    if (e.e === "projects") resyncYou(d);
+    else if (e.e === "you") onYou(d, e.generation, e.result);
+    else if (e.e === "you_acted") onYouActed(d, e.generation, e.result);
+  }
 
   /** The title and body of pane `p` when it is one of these boards. */
   view(p: Pane): [string, HTMLElement[]] | undefined {
     if (p.pane === "appearance") return ["Appearance", appearanceView(this.d)];
     if (p.pane === "servers") return ["Servers", serversView(this.d)];
+    if (p.pane === "you") return ["You", youView(this.d)];
     return undefined;
   }
 
@@ -89,6 +102,10 @@ export class BoardsState {
   show(pane: "projects" | "you" | "servers" | "settings"): void {
     if (pane === "servers") {
       showServers(this.d);
+      return;
+    }
+    if (pane === "you") {
+      showYou(this.d);
       return;
     }
     this.d.pane = { pane };
