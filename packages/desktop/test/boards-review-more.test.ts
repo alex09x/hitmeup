@@ -59,7 +59,7 @@ test("a first trace that failed is said, never 'nothing traced'", () => {
   expect(r.find("no-request")).toBeNull();
 });
 
-test("a Resume stays asked across another chat until its own read comes; a reconnect releases it", () => {
+test("a Resume stays asked across another chat and a rediscovery until its own read comes", () => {
   const [r] = boardsRig([group("G", "ops"), builderDm()]);
   openDm(r);
   viewAs(r, viewGens(r.asked())[0] ?? 0, { ok: true, value: agentView("alex", true) });
@@ -77,11 +77,18 @@ test("a Resume stays asked across another chat until its own read comes; a recon
   // The action's own read ends the wait.
   viewAs(r, a?.[1] ?? 0, { ok: true, value: agentView("alex", true) });
   expect(r.find("resume-agent")?.textContent).toBe("Resume builder");
-  // Asked again, then a reconnect: its read may never come, so it is released.
+  // Asked again, then the projects are found again (the event stream, not the commands):
+  // still waited for, and its own read still ends the wait.
   r.click("resume-agent");
-  acts(r);
+  const [b] = acts(r);
   r.event({ e: "projects", projects: [["P", "shop"]] });
-  expect(r.find("resume-agent")?.textContent).toBe("Resume builder");
+  expect(r.desk.boards.resumes.size).toBe(1);
+  // The read asked since comes first (asked after the action: resumed); the action's own read
+  // then only ends the wait.
+  viewAs(r, viewGens(r.asked()).at(-1) ?? 0, { ok: true, value: agentView("alex", false) });
+  expect(r.find("agent-paused")).toBeNull();
+  viewAs(r, b?.[1] ?? 0, { ok: true, value: agentView("alex", false) });
+  expect(r.desk.boards.resumes.size).toBe(0);
 });
 
 test("offline, the DM's devices hide and a reply asked before never shows them", () => {
@@ -287,15 +294,14 @@ test("a device read answered while offline is not shown", () => {
   expect(r.find("device-ram7")).toBeNull();
 });
 
-test("a reconnect releases a Resume even while another chat is open", () => {
-  const [r] = boardsRig([group("G", "ops"), builderDm()]);
+test("connected again, the devices offline hid are read again at once", () => {
+  const [r] = boardsRig([builderDm()]);
   openDm(r);
-  viewAs(r, viewGens(r.asked())[0] ?? 0, { ok: true, value: agentView("alex", true) });
-  r.click("resume-agent");
-  acts(r);
-  const ops = r.desk.sidebar()?.groups[0];
-  if (ops === undefined) throw new Error("no group");
-  open(r.desk, ops);
-  r.event({ e: "projects", projects: [["P", "shop"]] });
-  expect(r.desk.boards.resumes.size).toBe(0);
+  r.event({ e: "connection", offline: { until: r.shell.now() + 60_000, why: "down" } });
+  r.asked();
+  r.event({ e: "connection" });
+  const g = deviceGens(r.asked()).at(-1);
+  expect(g).toBeDefined();
+  devicesAs(r, g ?? 0, { ok: true, value: devicesOf(["ram7"]) });
+  expect(r.find("device-ram7")).not.toBeNull();
 });

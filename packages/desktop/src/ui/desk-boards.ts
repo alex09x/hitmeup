@@ -148,15 +148,22 @@ export class BoardsState {
     const d = this.d;
     switch (e.e) {
       // Found again (a reconnect): what was read is read again.
+      // (A Resume waits on: finding the projects again reconnects the event stream, not the commands,
+      // so its action still runs and its read still comes.)
       case "projects":
-        // A Resume's read asked before the reconnect may never come: none is waited for, whatever DM is open.
-        this.resumes.clear();
         resyncAgent(d);
         resyncProfile(d);
         retainSettings(d);
         resyncYou(d);
         openJoined(d);
         reconcileBoard(d);
+        break;
+      // Connected again: what offline hid (the devices, a read answered meanwhile) is read again now.
+      case "connection":
+        if (e.offline === undefined) {
+          if (d.pane.pane === "profile") refreshProfile(d);
+          refreshAgent(d);
+        }
         break;
       // A new message of the viewer in the open agent DM is its new subject.
       case "changed":

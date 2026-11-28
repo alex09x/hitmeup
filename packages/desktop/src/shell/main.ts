@@ -45,7 +45,8 @@ function startNet(win: BrowserWindow, gate: LineGate): ChildProcess {
       if (line.trim() !== "" && !win.isDestroyed()) gate.line(line);
     }
   });
-  // Said once: a process that did not start reports "error" and then "close"; the first why is the useful one.
+  // The first why only: a process that did not start reports "error" and then "close", and the
+  // first is the useful one. One that fails before the page listens is held by the gate.
   let said = false;
   const stopped = (why: string) => {
     if (said) return;

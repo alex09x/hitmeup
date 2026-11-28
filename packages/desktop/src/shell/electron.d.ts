@@ -19,6 +19,7 @@ declare module "electron" {
   interface WebContents {
     send(channel: string, ...args: unknown[]): void;
     on(event: "will-navigate", f: (e: { preventDefault(): void }) => void): void;
+    on(event: "did-finish-load", f: () => void): void;
     setWindowOpenHandler(f: () => { action: "deny" }): void;
   }
   export class BrowserWindow {

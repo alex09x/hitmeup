@@ -86,25 +86,25 @@ export class SettingsState {
   }
 }
 
-/** Show project `project`'s settings at `section`. */
 const pending = (s: SettingsState) => s.saving || s.unverified;
 
+/** Show project `project`'s settings at `section`. */
 export function showSettings(d: Desk, project: string, section: Section): void {
   const b = d.boards;
   const now = b.settings;
-  // Another project's settings with a save on its way, or not read back yet, are kept aside:
-  // their answers still reach them, and they come back as they are.
+  // Another project's settings with a save on its way, or not read back yet, are kept aside until
+  // shown again: their answers still reach them, and they come back as they are (outcome, edits).
   if (now !== undefined && now.project !== project && pending(now))
     b.settingsAside.set(now.project, now);
-  const kept = now?.project === project ? now : b.settingsAside.get(project);
+  const kept = now?.project === project && pending(now) ? now : b.settingsAside.get(project);
   b.settingsAside.delete(project);
-  if (kept !== undefined && pending(kept)) {
+  if (kept !== undefined) {
     // The same settings: their save's answers still count, and no read races a save on its way.
     b.settings = kept;
     kept.section = section;
     kept.confirm = undefined;
     kept.done = undefined;
-    // Saved but not read back: read now (the save is done, so no read races it).
+    // No save on its way: read the server's values now (none races a save).
     if (!kept.saving && !kept.reading) readSettings(d);
   } else {
     b.settings = new SettingsState(d.doc, project, section);
@@ -191,11 +191,6 @@ function draftOf(s: SettingsState | undefined): Messages | undefined {
 /** The values as edited now (the longest sentence as typed). */
 export const settingsDraft = (d: Desk): Messages | undefined => draftOf(d.boards.settings);
 
-/** Settings kept aside whose save is done and read back go: nothing more reaches them. */
-function settle(d: Desk, s: SettingsState): void {
-  if (s !== d.boards.settings && !pending(s)) d.boards.settingsAside.delete(s.project);
-}
-
 /** The server's values came (or why not): the baseline is the server's; unsaved edits stay. */
 export function onSettings(
   d: Desk,
@@ -224,7 +219,6 @@ export function onSettings(
   s.unverified = false;
   s.unread = undefined;
   if (s.words.value !== mine.max_words) s.words.value = mine.max_words;
-  settle(d, s);
 }
 
 /** Set `field` of the draft to `value` (not while a save is on its way); chosen while a save is read back, it is kept through that read, even when the value shown does not change. */
@@ -312,7 +306,6 @@ export function onSaved(
   s.note = saveNote(retention, style);
   // Something may be stored now: the next save waits for a fresh read of the server's values.
   s.unverified = [retention, style].some((o) => o !== undefined && o.kind !== "refused");
-  settle(d, s);
 }
 
 /** Put the server's values back. */
@@ -346,8 +339,10 @@ export function settingsUnsaved(d: Desk): [boolean, [string, string][]] | undefi
 
 /** The projects now: settings of one no longer listed go; else they are read again (a resync; the edits stay). */
 export function retainSettings(d: Desk): void {
-  // Settings kept aside: a project left takes them; the others' answers may be lost with the old connection.
-  d.boards.settingsAside.clear();
+  // Settings kept aside: a project left takes them; the others stay (finding the projects again
+  // reconnects the event stream, not the commands: their saves' answers still come).
+  for (const p of [...d.boards.settingsAside.keys()])
+    if (!d.projects.some(([id]) => id === p)) d.boards.settingsAside.delete(p);
   const s = d.boards.settings;
   if (s === undefined) return;
   if (!d.projects.some(([id]) => id === s.project)) {
