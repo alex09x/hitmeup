@@ -141,8 +141,48 @@ export async function fetchFile(
   return [r.bytes, media(typeof ct === "string" ? ct : null)];
 }
 
-/** Bytes of fetched file buffers in use on this server (at most four files of the attachment limit at once). */
-const inUse = new WeakMap<AppState, number>();
+/** Bytes of fetched file buffers in use on this server (at most four files of the attachment limit at once), and who waits for room. */
+interface Room {
+  used: number;
+  waiters: (() => void)[];
+}
+const rooms = new WeakMap<AppState, Room>();
+
+function roomOf(st: AppState): Room {
+  let r = rooms.get(st);
+  if (r === undefined) {
+    r = { used: 0, waiters: [] };
+    rooms.set(st, r);
+  }
+  return r;
+}
+
+/** The bytes one fetched file may hold: the attachment limit. */
+const want = (st: AppState) => Math.min(st.msgLimits.attachmentBytes, 2 ** 32 - 1);
+
+/** Room for one fetched file now, or null; the returned function gives it back. */
+export function tryHold(st: AppState): (() => void) | null {
+  const r = roomOf(st);
+  const n = want(st);
+  if (r.used + n > Math.min(st.msgLimits.attachmentBytes * 4, 2 ** 32 - 1)) return null;
+  r.used += n;
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    r.used -= n;
+    for (const w of r.waiters.splice(0)) w();
+  };
+}
+
+/** Room for one fetched file, waiting for it (the worker, not a caller). */
+export async function hold(st: AppState): Promise<() => void> {
+  for (;;) {
+    const release = tryHold(st);
+    if (release !== null) return release;
+    await new Promise<void>((wake) => roomOf(st).waiters.push(wake));
+  }
+}
 
 /** Fetch and store `files` as the call's peer's uploads: what to attach. A file by URL is buffered only within the server's budget. */
 export async function storeFiles(
@@ -151,20 +191,16 @@ export async function storeFiles(
   files: readonly InFile[],
 ): Promise<NewAttachment[]> {
   const limit = st.msgLimits.attachmentBytes;
-  const room = Math.min(limit * 4, 2 ** 32 - 1);
   const out: NewAttachment[] = [];
   for (const f of files) {
     let bytes: Uint8Array;
     let mime = f.mime;
-    let held = 0;
+    let release: (() => void) | null = null;
     try {
       if ("raw" in f.source) bytes = f.source.raw;
       else {
-        const want = Math.min(limit, 2 ** 32 - 1);
-        const used = inUse.get(st) ?? 0;
-        if (used + want > room) throw RpcError.busy("the gateway is busy with other files");
-        inUse.set(st, used + want);
-        held = want;
+        release = tryHold(st);
+        if (release === null) throw RpcError.busy("the gateway is busy with other files");
         const [b, given] = await fetchFile(st.egress, f.source.url, limit, null);
         bytes = b;
         mime = mime ?? given;
@@ -188,7 +224,7 @@ export async function storeFiles(
       }
       out.push({ name: f.name, sha256: sha, source: null });
     } finally {
-      if (held > 0) inUse.set(st, (inUse.get(st) ?? held) - held);
+      release?.();
     }
   }
   return out;

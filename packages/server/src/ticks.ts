@@ -10,10 +10,10 @@
 
 // The server's background work on a timer (hitmeup-server app_ticks.rs).
 // Each pass is a function of its own, so a test runs one pass when it wants
-// it instead of waiting for the timer. The replica and A2A passes come with
-// those parts; the agent connection checks with worker_machine.
+// it instead of waiting for the timer.
 
 import { autoRevokeUnusedDevices } from "@hitmeup/store/src/server/devices.ts";
+import { A2A_MS, runOnce as a2aOnce } from "./a2a/outbound.ts";
 import { UNUSED_DEVICE_MS } from "./auth.ts";
 import { FED_MS, fedPass } from "./fed/pass.ts";
 import { collect } from "./routes/blobs.ts";
@@ -79,10 +79,22 @@ export function startTicks(st: AppState): () => void {
   const fed = setInterval(() => {
     if (!st.stopping) void fedPass(st);
   }, FED_MS);
+  // Outbound A2A: one round at a time (a slow remote never stacks rounds).
+  let a2aBusy = false;
+  const a2a = setInterval(() => {
+    if (st.stopping || a2aBusy) return;
+    a2aBusy = true;
+    a2aOnce(st)
+      .catch((e) => console.warn("A2A outbound failed:", e))
+      .finally(() => {
+        a2aBusy = false;
+      });
+  }, A2A_MS);
   return () => {
     clearInterval(sweep);
     clearInterval(hooks);
     clearInterval(fed);
+    clearInterval(a2a);
     stopRuns();
   };
 }

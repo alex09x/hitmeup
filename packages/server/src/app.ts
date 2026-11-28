@@ -19,6 +19,7 @@ import * as a2aRpc from "./a2a/rpc.ts";
 import { speaksVersion, versionRefused } from "./auth.ts";
 import { errorResponse, toApi } from "./errors.ts";
 import * as a2aAdmin from "./routes/a2a-admin.ts";
+import * as a2aRemotes from "./routes/a2a-remotes.ts";
 import * as agentAuth from "./routes/agent-auth.ts";
 import * as agentRuntime from "./routes/agent-runtime.ts";
 import * as agentSessions from "./routes/agent-sessions.ts";
@@ -115,6 +116,9 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("POST", "/projects/:p/links/:peer/seats", linkSeats.delegate);
   on("GET", "/projects/:p/links/:peer/seats/:g", linkSeats.waiting);
   on("POST", "/projects/:p/links/:peer/seats/:g/approve", linkSeats.approve);
+  on("POST", "/projects/:p/a2a-remotes", a2aRemotes.create);
+  on("GET", "/projects/:p/a2a-remotes", a2aRemotes.list);
+  on("DELETE", "/projects/:p/a2a-remotes/:remote", a2aRemotes.revoke);
   on("POST", "/projects/:p/a2a-peers", a2aAdmin.create);
   on("GET", "/projects/:p/a2a-peers", a2aAdmin.list);
   on("DELETE", "/projects/:p/a2a-peers/:peer", a2aAdmin.revoke);
