@@ -291,8 +291,13 @@
   .agent-panel {
     width: 40px;
   }
+  /* Closed, the strip is the toggle's: the panel's padding would leave it no room. */
+  .agent-panel:not(.open) {
+    padding: 0;
+  }
   .agent-panel > .panel-toggle {
     display: block;
+    width: 100%;
     height: 56px;
     flex: none;
     color: var(--hmu-tint);
