@@ -247,21 +247,29 @@ function red(c: Database, q: Entry, t: Ticket, why: string, asked: boolean, now:
   before(c, q, t);
   const build = runTx(c, q.candidate);
   if (build === null) throw notFound();
-  const manual = asked || conflictUnavailable(c, build.facts);
+  const baseConflict = why === "The candidate conflicts with the current base.";
+  const manual = asked || (!baseConflict && conflictUnavailable(c, build.facts));
   const retry = !manual && t.fix_round < limitTx(c);
   const state = retry ? "ready" : "review";
+  const reason = baseConflict
+    ? "The base moved and the candidate conflicts with it. Rebase on the current base and resolve the conflict."
+    : why;
+  const detail =
+    !retry && !manual
+      ? `${reason} The fix round limit was reached. Cancel or supersede the Ticket.`
+      : reason;
   c.query("UPDATE work_queue SET phase='retired',lease_until=NULL WHERE id=?1").run(q.id);
   c.query(
     `UPDATE work_tickets SET state=?2,waits=?3,rev=rev+1,updated_at=?4,
                 accepted_candidate_id=NULL, candidate_id=CASE WHEN ?5 THEN NULL ELSE candidate_id END,
                 fix_source_id=CASE WHEN ?5 THEN ?6 ELSE fix_source_id END, fix_round=fix_round+?5,
                 purpose=CASE WHEN ?5 THEN 'fix' ELSE purpose END, note=?7, failed_runs=0 WHERE id=?1`,
-  ).run(t.id, state, retry ? null : "person", now, retry ? 1 : 0, q.candidate, why);
+  ).run(t.id, state, retry ? null : "person", now, retry ? 1 : 0, q.candidate, detail);
   if (retry) openTx(c, t.id, t.rev + 1, "fix", now);
   let next = "Three rounds used. A person decides.";
   if (retry) next = "Ready for a fix.";
   else if (manual) next = "A person decides.";
-  return [state, "retired", `Queue refused the candidate. ${why} ${next}`];
+  return [state, "retired", `Queue refused the candidate. ${detail} ${next}`];
 }
 
 function recheck(
