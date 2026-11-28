@@ -13,6 +13,7 @@
 // `hmu host` or `hmu runner` keeps them. Outside a worker there is no scope,
 // and every path is the native one.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
 import type { HostConfig } from "./host-config.ts";
 import type { RunOut } from "./host-reply.ts";
@@ -28,28 +29,23 @@ export interface Slot {
   chat?: (cfg: HostConfig, prompt: string, cancel: Promise<string>) => Promise<RunOut>;
 }
 
-let slot: Slot | undefined;
+// One worker runs several roles at once: each task has its own slot.
+const slots = new AsyncLocalStorage<Slot>();
 
-/** The role this process runs for a worker, if any. */
-export const current = () => slot;
+/** The role this task runs for a worker, if any. */
+export const current = () => slots.getStore();
 
 /** Run `f` as the worker's role `s` (the worker sets it; tests too). */
-export async function within<T>(s: Slot, f: () => Promise<T>): Promise<T> {
-  const before = slot;
-  slot = s;
-  try {
-    return await f();
-  } finally {
-    slot = before;
-  }
-}
+export const within = <T>(s: Slot, f: () => Promise<T>): Promise<T> => slots.run(s, f);
 
 /** A policy file: the role's in a worker, else `native`. */
-export const policyPath = (native: string) => slot?.policy ?? native;
+export const policyPath = (native: string) => current()?.policy ?? native;
 
 /** Where an agent's host files live: the role's state in a worker, else `<config>/host`. */
-export const hostDir = (configDir: string, agentId: string) =>
-  slot !== undefined && slot.agentId === agentId ? slot.state : join(configDir, "host");
+export function hostDir(configDir: string, agentId: string): string {
+  const slot = current();
+  return slot !== undefined && slot.agentId === agentId ? slot.state : join(configDir, "host");
+}
 
 /** Fields of earlier policy files that no longer mean anything, dropped on reading. */
 const OBSOLETE = ["mode", "isolate", "unconfined", "check_hosts", "env"];

@@ -1,0 +1,153 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// What a Runner keeps on disk so that a crash or a lost answer never makes
+// two Runs, loses a result, or sends one twice (crates/hmu/src/runner_state.rs):
+// - `lock`: held by the one Runner process that works on this state;
+// - `claim.json`: the key of the claim it asks with, kept before the first
+//   ask and used until a Run was kept for it;
+// - `runs/<run id>.json`: one record per Run, from its hand-off to the end.
+//   `end` is saved before the result is pushed, so after a crash the Runner
+//   knows the exact commit its ref must be at and sends the same end with
+//   the same key. A Run with no `end` had its Runner die under it.
+// Files are owner-only and replaced whole.
+
+import { randomBytes } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { files } from "@hitmeup/client";
+import { type FileLock, tryLock } from "./lock.ts";
+
+/** One Run of this Runner, as kept. */
+export interface Kept {
+  /** The hand-off the server gave. */
+  handoff: Record<string, unknown>;
+  /** The key of this Run's end. */
+  end_key: string;
+  /** The end as it will be sent, once known. */
+  end: Record<string, unknown> | null;
+  push_refusals: number;
+  last_push_refusal: string | null;
+}
+
+const run = (k: Kept) => (k.handoff.run ?? {}) as Record<string, unknown>;
+export const keptId = (k: Kept) => (typeof run(k).id === "string" ? (run(k).id as string) : "");
+export const keptFence = (k: Kept) =>
+  typeof run(k).fence === "number" ? (run(k).fence as number) : 0;
+export const isShape = (k: Kept) => run(k).purpose === "shape";
+export function keptName(k: Kept): string {
+  const o = k.handoff[isShape(k) ? "request" : "ticket"] as { name?: unknown } | undefined;
+  return typeof o?.name === "string" ? o.name : "?";
+}
+
+const ASKING = "claim.json";
+const SHAPE_ASKING = "shape-claim.json";
+const runs = (state: string) => join(state, "runs");
+
+/** `n` random bytes as hex. */
+export const randomHex = (n: number) => randomBytes(n).toString("hex");
+
+/** Take the lock of `state` for this process; another Runner on this state is refused. */
+export function lockState(state: string): FileLock {
+  files.createDir(state);
+  const held = tryLock(join(state, "lock"));
+  if (held === undefined) {
+    throw new Error(`another Runner works with ${state} already; one Runner per agent and machine`);
+  }
+  return held;
+}
+
+type Make = (key: string) => Record<string, unknown>;
+
+function claimBody(
+  state: string,
+  name: string,
+  make: Make,
+  replay: boolean,
+): Record<string, unknown> {
+  files.createDir(state);
+  const path = join(state, name);
+  let key: string;
+  let text: string | undefined;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT")
+      throw new Error(`${path}: ${(e as Error).message}`);
+  }
+  if (text === undefined) key = randomHex(16);
+  else {
+    let v: Record<string, unknown>;
+    try {
+      v = JSON.parse(text);
+    } catch (e) {
+      throw new Error(`${path}: ${(e as Error).message}`);
+    }
+    if (typeof v.key !== "string" || v.key === "")
+      throw new Error(`${path}: the claim key is missing`);
+    if (replay && Array.isArray(v.allowed)) return v;
+    // A pre-v59 file kept just the key.
+    if (!Array.isArray(v.allowed) && Object.keys(v).length !== 1) {
+      throw new Error(`${path}: the claim inputs are damaged`);
+    }
+    key = v.key;
+  }
+  const body = make(key);
+  files.save(state, name, JSON.stringify(body));
+  return body;
+}
+
+/** The claim to send: the saved one replayed, or a new one with a new key. */
+export const asking = (state: string, make: Make) => claimBody(state, ASKING, make, true);
+export const shapeAsking = (state: string, make: Make) =>
+  claimBody(state, SHAPE_ASKING, make, true);
+/** Queue claims keep the key and take policy from this invocation. */
+export const queueAsking = (state: string, make: Make) => claimBody(state, ASKING, make, false);
+
+/** Keep `k` (its Run was claimed, or its end is known now). */
+export function keep(state: string, k: Kept): void {
+  files.createDir(state);
+  files.createDir(runs(state));
+  files.save(runs(state), `${keptId(k)}.json`, JSON.stringify(k, null, 2));
+}
+
+/** The claim key did its work: the next claim gets a new key. */
+export const nextClaim = (state: string) => files.remove(state, ASKING);
+export const nextShapeClaim = (state: string) => files.remove(state, SHAPE_ASKING);
+
+/** The Run with id `id` is settled: its record goes. */
+export const forget = (state: string, id: string) => files.remove(runs(state), `${id}.json`);
+
+/** Every Run kept here, by id; a record that cannot be read stops the Runner. */
+export function all(state: string): Kept[] {
+  const dir = runs(state);
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new Error(`${dir}: ${(e as Error).message}`);
+  }
+  return names
+    .filter((n) => n.endsWith(".json") && !n.startsWith("."))
+    .sort()
+    .map((n) => {
+      const p = join(dir, n);
+      try {
+        const k = JSON.parse(readFileSync(p, "utf8")) as Kept;
+        k.push_refusals ??= 0;
+        k.last_push_refusal ??= null;
+        k.end ??= null;
+        return k;
+      } catch (e) {
+        throw new Error(`${p}: ${(e as Error).message}`);
+      }
+    });
+}
