@@ -18,6 +18,7 @@ import { type Env, EXIT_OK, EXIT_USAGE } from "./env.ts";
 import { Failure, fail } from "./failure.ts";
 import { printJson, VERSION } from "./io.ts";
 import * as account from "./login.ts";
+import { adminCommands } from "./program-admin.ts";
 import { messageCommands } from "./program-messages.ts";
 
 /** The global options every command sees. */
@@ -100,6 +101,7 @@ export function program(env: Env, ran: (c: Context) => void): Command {
     .command("logout")
     .description("revoke this device's token and forget it")
     .action(person((c) => account.logout(env, c.json)));
+  adminCommands(root, env, context, person);
   messageCommands(root, env, context);
   return root;
 }
