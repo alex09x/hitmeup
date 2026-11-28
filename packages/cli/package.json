@@ -3,9 +3,13 @@
   "version": "0.1.0",
   "type": "module",
   "main": "src/index.ts",
+  "bin": {
+    "hmu": "src/main.ts"
+  },
   "dependencies": {
     "@hitmeup/client": "workspace:*",
     "@hitmeup/proto": "workspace:*",
-    "commander": "14.0.1"
+    "commander": "14.0.1",
+    "zod": "4.1.12"
   }
 }

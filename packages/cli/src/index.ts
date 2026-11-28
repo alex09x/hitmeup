@@ -8,4 +8,9 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-export {};
+// `hmu` as a library, so tests run it in-process (crates/hmu).
+
+export * as creds from "./creds.ts";
+export * from "./env.ts";
+export * from "./failure.ts";
+export * from "./program.ts";
