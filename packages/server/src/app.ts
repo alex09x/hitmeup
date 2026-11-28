@@ -17,7 +17,10 @@ import { speaksVersion, versionRefused } from "./auth.ts";
 import { errorResponse, toApi } from "./errors.ts";
 import * as device from "./routes/device.ts";
 import { devicePage } from "./routes/device-page.ts";
+import * as groupMembers from "./routes/group-members.ts";
+import * as groups from "./routes/groups.ts";
 import * as me from "./routes/me.ts";
+import * as membership from "./routes/membership.ts";
 import * as pages from "./routes/pages.ts";
 import * as projects from "./routes/projects.ts";
 import type { AppState } from "./state.ts";
@@ -44,6 +47,14 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("GET", "/projects/:p", projects.get);
   on("GET", "/projects/:p/members", projects.members);
   on("PATCH", "/projects/:p/members/:id", projects.patchMember);
+  on("DELETE", "/projects/:p/members/:id", membership.remove);
+  on("POST", "/projects/:p/invites", membership.invite);
+  on("POST", "/invites/:token/accept", membership.accept);
+  on("POST", "/projects/:p/groups", groups.create);
+  on("GET", "/projects/:p/groups", groups.list);
+  on("GET", "/projects/:p/groups/:g", groups.get);
+  on("PUT", "/projects/:p/groups/:g/members/:id", groupMembers.putMember);
+  on("DELETE", "/projects/:p/groups/:g/members/:id", groupMembers.removeMember);
 }
 
 /**

@@ -24,6 +24,7 @@ import { loadConfig, serverDbPath } from "./config.ts";
 import { init } from "./init.ts";
 import { splitListen } from "./listen.ts";
 import { closeAll } from "./projects.ts";
+import { reconcileMemberships } from "./routes/membership.ts";
 import { newState, TICK_MS } from "./state.ts";
 
 function runInit(config: string | undefined): void {
@@ -52,6 +53,12 @@ function runServe(config: string | undefined, webAssets: string | undefined): vo
   const clock = testMode ? fileClock(testClock) : systemClock;
   const ticks = Number(process.env.HMUD_TEST_TICKS ?? "");
   const state = newState(c, db, clock, Number.isInteger(ticks) && ticks > 0 ? ticks : TICK_MS);
+  // A crash between a project's commit and the membership index write left
+  // them apart: repaired before serving; a project that can't be is named.
+  const repair = reconcileMemberships(db, state.projects, clock.nowMs());
+  if (repair.changed > 0) console.warn(`membership index repaired: ${repair.changed}`);
+  for (const [p, e] of repair.failed)
+    console.error(`membership repair failed for project ${p}: ${e.message}`);
   const { hostname, port } = splitListen(c.listen);
   const app = router(state);
   const server = Bun.serve({ hostname, port, fetch: app.fetch, idleTimeout: 0 });

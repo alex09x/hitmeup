@@ -8,17 +8,33 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// What wakes open streams (hitmeup-server hub.rs, the part routes need now):
-// a changed credential makes every open stream check its own again.
+// Wakes open streams when a project's event log grows (hitmeup-server
+// hub.rs). The signal only carries the project id; streams read the log
+// themselves, so a lost signal costs a re-read, never an event. An empty id
+// says that credentials changed: every stream checks its own again.
 
 export interface EventHub {
-  /** Listeners woken when a token, device or session may have ended. */
-  credentials: Set<() => void>;
+  /** Called with the project id of new events, or "" when credentials changed. */
+  listeners: Set<(projectId: string) => void>;
+  /** Counts every signal, for work that follows any change. */
+  changes: number;
 }
 
-export const newHub = (): EventHub => ({ credentials: new Set() });
+export const newHub = (): EventHub => ({ listeners: new Set(), changes: 0 });
 
-/** Tell every open stream to check its credential again. */
-export function credentialsChanged(h: EventHub): void {
-  for (const f of h.credentials) f();
+function send(h: EventHub, projectId: string): void {
+  h.changes += 1;
+  for (const f of h.listeners) f(projectId);
+}
+
+/** Signal new events in `projectId`. */
+export const notify = (h: EventHub, projectId: string) => send(h, projectId);
+
+/** Signal that credentials changed (a device revoked, a session ended). */
+export const credentialsChanged = (h: EventHub) => send(h, "");
+
+/** Listen to every signal; the returned function stops listening. */
+export function subscribe(h: EventHub, f: (projectId: string) => void): () => void {
+  h.listeners.add(f);
+  return () => h.listeners.delete(f);
 }

@@ -9,55 +9,13 @@
  */
 
 // Projects and members over HTTP with bearer tokens (hitmeup-server
-// tests/projects.rs; its groups test is in groups.test.ts).
+// tests/projects.rs; its groups test is in groups-membership.test.ts).
 
 import { expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { accountById } from "@hitmeup/store/src/server/accounts.ts";
-import { expectError, type TestServer, testServer } from "./support.ts";
-
-type Json = Record<string, unknown> & { items?: Record<string, unknown>[] };
-
-/** `method path` as `token`, with a JSON body when given. */
-export function call(srv: TestServer, method: string, path: string, token: string, body?: unknown) {
-  const headers: Record<string, string> = { "Hmu-Version": "1", authorization: `Bearer ${token}` };
-  if (body !== undefined) headers["content-type"] = "application/json";
-  return srv.send(path, {
-    method,
-    headers,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-}
-
-/** The body of a successful answer. */
-export async function ok(r: Promise<Response>): Promise<Json> {
-  const res = await r;
-  const text = await res.text();
-  if (res.status < 200 || res.status > 299) throw new Error(`${res.status}: ${text}`);
-  return text === "" ? {} : (JSON.parse(text) as Json);
-}
-
-/** A token on a new account `name`, and the account id. */
-export function login(srv: TestServer, name: string): [string, string] {
-  const a = srv.createAccount(name);
-  return [srv.cliToken(a.id), a.id];
-}
-
-/** alex (owner of "shop") and bob (a member, via the fixture). */
-export async function shop(
-  srv: TestServer,
-): Promise<{ alex: string; bob: string; pid: string; bobPid: string }> {
-  const [alex] = login(srv, "alex");
-  const [bob, bobAcc] = login(srv, "bob");
-  const p = await ok(
-    call(srv, "POST", "/v1/projects", alex, { name: "shop", display_name: "Shop" }),
-  );
-  const pid = String(p.id);
-  const account = accountById(srv.db, bobAcc);
-  if (account === null) throw new Error("no account");
-  return { alex, bob, pid, bobPid: srv.addProjectMember(pid, account, "member") };
-}
+import { expectError, testServer } from "./support.ts";
+import { call, login, ok, shop } from "./team.ts";
 
 test("create, list, get and privacy", async () => {
   const srv = testServer();
