@@ -20,6 +20,7 @@ import { isKind, StoreError } from "../src/error.ts";
 import { backupPath, currentVersion, run } from "../src/migrate.ts";
 import { SERVER } from "../src/schema/index.ts";
 import { openServer, schemaVersion, serverId } from "../src/server/index.ts";
+import { copiesOn } from "../src/template.ts";
 import { tempDir } from "./support.ts";
 
 const latest = () => SERVER[SERVER.length - 1]?.[0] ?? 0;
@@ -40,7 +41,9 @@ describe("open and migrate", () => {
       av: c.query<{ auto_vacuum: number }, []>("PRAGMA auto_vacuum").get()?.auto_vacuum,
       bt: c.query<{ timeout: number }, []>("PRAGMA busy_timeout").get()?.timeout,
     }));
-    expect(p).toEqual({ fk: 1, jm: "wal", sync: 2, av: 2, bt: 5000 });
+    // FULL (2) for a server; a test process with copies on (test/preload.ts)
+    // drops fsync (OFF, 0), as its databases are thrown away.
+    expect(p).toEqual({ fk: 1, jm: "wal", sync: copiesOn() ? 0 : 2, av: 2, bt: 5000 });
     expect(schemaVersion(db)).toBe(latest());
     expect(serverId(db)).toHaveLength(26);
     close(db);

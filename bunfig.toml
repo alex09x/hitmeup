@@ -1,0 +1,4 @@
+# Test processes only: new databases start as copies of migrated ones
+# (packages/store/test/preload.ts). A server never loads this.
+[test]
+preload = ["./packages/store/test/preload.ts"]

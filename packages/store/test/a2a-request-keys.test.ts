@@ -152,6 +152,9 @@ describe("A2A request keys", () => {
     expect(a2aMessageKey(f.db, f.peer, "k-2")).toBeNull();
   });
 
+  // A real upgrade: the file goes back to v46 and every migration since runs
+  // again on open (about 1 s alone, several under a loaded suite), so this
+  // one test gets more than bun's 5 s default.
   test("the upgrade keeps older keys and counts older requests handed", () => {
     const f = setup();
     ask(f, ["M1", "AG"], ["k-1", "d1"], 7, 100);
@@ -212,5 +215,5 @@ describe("A2A request keys", () => {
     expect(handed?.h ?? null).not.toBeNull();
     expect("not_cancelable" in cancelA2aTask(db, peer, "AG", "T-M1", 200)).toBe(true);
     closeProject(db);
-  });
+  }, 30_000);
 });
