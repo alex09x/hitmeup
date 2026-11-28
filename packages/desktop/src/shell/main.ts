@@ -82,6 +82,10 @@ function startNet(win: BrowserWindow, gate: LineGate): ChildProcess {
   };
   const life = net as unknown as { on(event: string, f: (x: unknown) => void): void };
   life.on("error", (e) => stopped(`The network side did not start: ${(e as Error).message}`));
+  // Its input closed before it exits (EPIPE on a write): said as a stop, never an unhandled error.
+  net.stdin?.on("error", (e: Error) =>
+    stopped(`The network side stopped taking requests (${e.message}): restart the app.`),
+  );
   // "close", not "exit": its stdout is read to the end first, so a last answer (an
   // appearance kept) reaches the page before it is told nothing more will come.
   life.on("close", (code) =>

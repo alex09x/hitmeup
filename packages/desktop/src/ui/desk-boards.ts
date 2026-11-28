@@ -240,17 +240,21 @@ export class BoardsState {
     return agentPanel(this.d);
   }
 
-  /** The agent panel is opened over the transcript (a narrow window, as the stylesheet draws it). */
-  panelCovers(): boolean {
+  /** The window is narrow (1000px or less), where the stylesheet draws the agent panel as a strip. */
+  narrow(): boolean {
     const q = this.d.doc.defaultView?.matchMedia?.("(max-width: 1000px)");
-    // The window crossing the width redraws the desk, so what is covered follows the layout.
+    // The window crossing the width redraws the desk, so what is covered and focused follows the layout.
     if (q !== undefined && this.unwatchWidth === undefined) {
       const redraw = () => this.d.notify();
       q.addEventListener?.("change", redraw);
       this.unwatchWidth = () => q.removeEventListener?.("change", redraw);
     }
-    const narrow = q?.matches === true;
-    return narrow && this.agent?.panelOpen === true && agentOfOpen(this.d) !== undefined;
+    return q?.matches === true;
+  }
+
+  /** The agent panel is opened over the transcript (a narrow window, as the stylesheet draws it). */
+  panelCovers(): boolean {
+    return this.narrow() && this.agent?.panelOpen === true && agentOfOpen(this.d) !== undefined;
   }
 
   /** How to stop redrawing on the window's width. */

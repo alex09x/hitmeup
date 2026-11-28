@@ -81,7 +81,7 @@ export class SettingsState {
       on: {
         // Typed while a save is read back: kept through that read.
         input: () => {
-          if (this.unverified) this.touched.add("max_words");
+          if (this.unverified || this.readBack) this.touched.add("max_words");
         },
       },
     });
@@ -248,7 +248,8 @@ export function editSettings(
   const s = d.boards.settings;
   if (s !== undefined && !s.saving && s.draft !== undefined) {
     s.draft[field] = value;
-    if (s.unverified) s.touched.add(field);
+    // A read-back on its way (after any save, a refused one too) rebases the draft: kept through it.
+    if (s.unverified || s.readBack) s.touched.add(field);
   }
   d.notify();
 }

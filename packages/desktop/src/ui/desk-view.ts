@@ -312,4 +312,10 @@ export function render(d: Desk): void {
   const now = doc.activeElement;
   if (pane.inert && (now === null || now === doc.body || pane.contains(now)))
     named(d.el, "agent-panel-toggle")?.focus();
+  // The window widened: the toggle is not drawn there, so the panel's first control takes its focus.
+  else if (
+    !d.boards.narrow() &&
+    (now as HTMLElement | null)?.dataset?.test === "agent-panel-toggle"
+  )
+    named(d.el, "Profile")?.focus();
 }
