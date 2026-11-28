@@ -53,6 +53,8 @@ export class SettingsState {
   note: string | undefined;
   /** A save took effect (or may have) and the server's values are not read since. */
   unverified = false;
+  /** What was chosen meanwhile: kept through that read. */
+  readonly touched = new Set<keyof Messages>();
   inviteRole = "member";
   inviteAsked = 0;
   inviting = false;
@@ -171,9 +173,13 @@ export function onSettings(
   }
   const now = fromServer(r.value[0], r.value[1]);
   const mine = draft !== undefined && s.was !== undefined ? rebase(draft, s.was, now) : now;
+  // Chosen while a save was being read back: kept, even when it matches the old baseline.
+  if (draft !== undefined) for (const k of s.touched) mine[k] = draft[k];
+  s.touched.clear();
   // The draft is edited in place: never the baseline's own object.
   s.was = now;
   s.draft = { ...mine };
+  if (s.note === WAIT_FOR_READ) s.note = undefined;
   s.unverified = false;
   s.unread = undefined;
   if (s.words.value !== mine.max_words) s.words.value = mine.max_words;
@@ -182,9 +188,18 @@ export function onSettings(
 /** Edit the draft with `f` (not while a save is on its way). */
 export function editSettings(d: Desk, f: (m: Messages) => void): void {
   const s = d.boards.settings;
-  if (s !== undefined && !s.saving && s.draft !== undefined) f(s.draft);
+  if (s !== undefined && !s.saving && s.draft !== undefined) {
+    const before = { ...s.draft };
+    f(s.draft);
+    if (s.unverified) for (const k of KEYS) if (before[k] !== s.draft[k]) s.touched.add(k);
+  }
   d.notify();
 }
+
+const KEYS = ["messages", "files", "mode", "locale", "max_words"] as const;
+
+/** Said when Save waits for the server's values after an earlier save. */
+const WAIT_FOR_READ = "Reading what the server kept first; press Save again once it is read.";
 
 function lock(s: SettingsState, saving: boolean): void {
   s.saving = saving;
@@ -198,7 +213,7 @@ export function saveSettings(d: Desk): void {
   if (s === undefined || now === undefined || s.was === undefined || s.saving) return;
   // A save took effect (or may have) but what the server kept is not read yet: the baseline is old, so a diff against it could miss a change.
   if (s.unverified) {
-    s.note = "Reading what the server kept first; trying again.";
+    s.note = WAIT_FOR_READ;
     d.notify();
     return;
   }

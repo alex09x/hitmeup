@@ -33,7 +33,9 @@
 .tint {
   color: var(--hmu-tint);
 }
-.name {
+.board .name,
+.card .name,
+.project-line .name {
   width: 200px;
   flex: none;
   overflow: hidden;
@@ -221,7 +223,7 @@
   flex-direction: column;
   gap: 10px;
 }
-.service {
+.agent-panel .service {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -229,7 +231,7 @@
   border-radius: 10px;
   background: var(--hmu-service-bg);
 }
-.service > .bold {
+.agent-panel .service > .bold {
   color: var(--hmu-service);
 }
 .device {
@@ -255,4 +257,23 @@
 .pane-body > .link {
   color: var(--hmu-accent);
   text-align: left;
+}
+
+/* A narrow window: the transcript and its composer keep their room (the
+   agent panel gives way), and Settings puts its sections above the one shown. */
+@media (max-width: 1000px) {
+  .agent-panel {
+    display: none;
+  }
+  .settings {
+    flex-direction: column;
+  }
+  .settings > .nav {
+    width: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .settings > .grow {
+    width: 100%;
+  }
 }

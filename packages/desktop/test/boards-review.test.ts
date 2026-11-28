@@ -201,7 +201,7 @@ test("after a save took effect, the next one waits for the server's values", () 
   r.click("settings-save");
   expect(r.asked().filter((c) => c.c === "save_settings")).toEqual([]);
   expect(r.find("settings-note")?.textContent).toBe(
-    "Reading what the server kept first; trying again.",
+    "Reading what the server kept first; press Save again once it is read.",
   );
   r.desk.refresh();
   const again = r.asked().find((c) => c.c === "settings");

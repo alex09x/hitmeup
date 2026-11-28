@@ -55,13 +55,17 @@ export function useCa(d: Desk): void {
   const typed = (s.input?.value ?? "").trim();
   s.note = undefined;
   s.using = true;
+  // The file asked is the one shown until the root answers.
+  if (s.input !== undefined) s.input.readOnly = true;
   d.onUseCa(typed === "" ? undefined : typed);
   d.notify();
 }
 
 /** The root could not use the file: why. */
 export function caRefused(d: Desk, why: string): void {
-  d.boards.servers.using = false;
-  d.boards.servers.note = `Not used: ${why}`;
+  const s = d.boards.servers;
+  s.using = false;
+  if (s.input !== undefined) s.input.readOnly = false;
+  s.note = `Not used: ${why}`;
   d.notify();
 }

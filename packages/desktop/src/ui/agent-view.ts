@@ -57,9 +57,12 @@ function resume(d: Desk, name: string): HTMLElement {
 function requestPart(d: Desk, name: string): HTMLElement[] {
   const doc = d.doc;
   const r = requestPanel(d);
+  const stale = d.boards.agent?.traceStale;
+  // The first read failed: why, never "nothing traced".
+  if (r === undefined && stale !== undefined)
+    return [note(doc, `Could not read the trace; trying again. ${stale}`, "request-stale")];
   if (r === undefined)
     return [note(doc, `Nothing you sent to ${name} is traced here yet.`, "no-request")];
-  const stale = d.boards.agent?.traceStale;
   return [
     // A failed read: the trace shown is only the last known.
     ...(stale === undefined

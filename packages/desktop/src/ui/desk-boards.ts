@@ -236,4 +236,9 @@ export class BoardsState {
   openProfile(project: string, agent: string): void {
     showProfile(this.d, project, agent);
   }
+
+  /** The desk is closed: what outlives it (the system's theme change) lets it go. */
+  close(): void {
+    this.appearance.close();
+  }
 }

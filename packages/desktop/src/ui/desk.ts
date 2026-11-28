@@ -340,6 +340,7 @@ export class Desk {
     this.closed = true;
     for (const t of this.timers) clearInterval(t);
     this.attach.close();
+    this.boards.close();
     this.port.stop();
   }
 }

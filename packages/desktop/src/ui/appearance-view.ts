@@ -75,12 +75,16 @@ function previews(doc: Document, a: Appearance): HTMLElement {
 /** The Appearance pane's body. */
 export function appearanceView(d: Desk): HTMLElement[] {
   const doc = d.doc;
-  const now = d.boards.appearance.chosen;
+  const s = d.boards.appearance;
+  const now = s.chosen;
+  // The pane is drawn anew on a choice: its button takes the focus back, unless the person moved elsewhere.
+  const active = doc.activeElement;
+  const refocus = active === null || active === doc.body || !active.isConnected;
   const choices = ALL.map((a) => {
     const [name, says] = label(a);
     const on = a === now;
     // A native button: Tab and Enter choose it; aria-pressed says which one is chosen.
-    return h(
+    const b = h(
       doc,
       "button",
       {
@@ -99,6 +103,8 @@ export function appearanceView(d: Desk): HTMLElement[] {
         h(doc, "div", { class: "muted" }, says),
       ),
     );
+    if (refocus && s.focus === a) d.focusNext = b;
+    return b;
   });
   const note = d.boards.appearance.note;
   return [

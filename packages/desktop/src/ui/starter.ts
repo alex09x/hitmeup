@@ -82,7 +82,11 @@ export class HostStarter implements Starter {
     const n = this.desks;
     this.line.send({ k: "desk_start", desk: n });
     return {
-      send: (cmd) => this.line.send({ k: "desk", desk: n, cmd }),
+      send: (cmd) => {
+        // The network process is gone: nothing sent now would be answered, so the desk sees it as not sent.
+        if (this.stopped !== undefined) throw new Error(this.stopped);
+        this.line.send({ k: "desk", desk: n, cmd });
+      },
       onEvent: (f) => this.deskEvents.set(n, f),
       stop: () => {
         this.deskEvents.delete(n);

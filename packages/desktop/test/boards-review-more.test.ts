@@ -1,0 +1,155 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The boards' fences from the second OCR review: what nothing will answer
+// is said, never "Loading…"; a first trace that failed is said; reopening
+// the DM releases a Resume it replaced; a choice made while a save is read
+// back survives that read; the CA file asked stays in its field; a desk
+// sends nothing once the network process stopped; a closed desk stops
+// following the system's theme.
+
+import { expect, test } from "bun:test";
+import type { FromHost } from "../src/host.ts";
+import { open } from "../src/ui/desk-newdm.ts";
+import { profile as profileOf, shownDevices } from "../src/ui/desk-profile.ts";
+import { settingsDraft } from "../src/ui/desk-settings.ts";
+import { HostStarter } from "../src/ui/starter.ts";
+import {
+  acts,
+  agentView,
+  builderDm,
+  inDm,
+  load,
+  openDm,
+  tracedAs,
+  traces,
+  viewAs,
+  viewGens,
+} from "./agent-support.ts";
+import { boardsRig } from "./boards-support.ts";
+import { group, page } from "./support.ts";
+
+test("a profile nothing can read says the network side stopped", () => {
+  const [r] = boardsRig([builderDm()]);
+  r.stopped = true;
+  r.desk.boards.openProfile("P", "id-builder");
+  const p = profileOf(r.desk);
+  expect(p?.ok === false && p.why).toContain("network side stopped");
+  const v = shownDevices(r.desk);
+  expect(v?.ok === false && v.why).toContain("network side stopped");
+});
+
+test("a first trace that failed is said, never 'nothing traced'", () => {
+  const [r] = boardsRig([builderDm()]);
+  load(r, [inDm("M1", 1, ["alex", "human"], "rebuild")]);
+  openDm(r);
+  const [t] = traces(r.asked());
+  tracedAs(r, "M1", t?.[1] ?? 0, { ok: false, why: "503" });
+  expect(r.find("request-stale")?.textContent).toBe("Could not read the trace; trying again. 503");
+  expect(r.find("no-request")).toBeNull();
+});
+
+test("reopening the DM releases a Resume whose read it replaced", () => {
+  const [r] = boardsRig([group("G", "ops"), builderDm()]);
+  openDm(r);
+  viewAs(r, viewGens(r.asked())[0] ?? 0, { ok: true, value: agentView("alex", true) });
+  r.click("resume-agent");
+  acts(r);
+  const ops = r.desk.sidebar()?.groups[0];
+  if (ops === undefined) throw new Error("no group");
+  open(r.desk, ops);
+  openDm(r);
+  viewAs(r, viewGens(r.asked()).at(-1) ?? 0, { ok: true, value: agentView("alex", true) });
+  expect(r.find("resume-agent")?.textContent).toBe("Resume builder");
+});
+
+test("a choice made while a save is read back survives that read", () => {
+  const [r] = boardsRig();
+  const me = { id: "id-alex", name: "alex", kind: "human", role: "owner", roles: [] };
+  r.event({ e: "members", project: "P", members: page([me]) });
+  r.click("settings");
+  const read = (g: number, files: string) =>
+    r.event({
+      e: "settings",
+      project: "P",
+      generation: g,
+      result: {
+        ok: true,
+        value: [
+          { messages: "forever", attachments: files },
+          { mode: "warn", max_words: 25, locale: "en" },
+        ],
+      },
+    });
+  const first = r.asked().find((c) => c.c === "settings");
+  read(first?.c === "settings" ? first.generation : 0, "90d");
+  r.click("files-7d");
+  r.click("settings-save");
+  const save = r.asked().find((c) => c.c === "save_settings");
+  const g = save?.c === "save_settings" ? save.generation : 0;
+  r.event({ e: "settings_saved", project: "P", generation: g, retention: { kind: "saved" } });
+  r.event({ e: "settings", project: "P", generation: g, result: { ok: false, why: "503" } });
+  // 90 days again (the old baseline), then the read-back: kept as chosen.
+  r.click("files-90d");
+  r.click("settings-save");
+  r.desk.refresh();
+  const again = r.asked().find((c) => c.c === "settings");
+  read(again?.c === "settings" ? again.generation : 0, "7d");
+  expect(settingsDraft(r.desk)?.files).toBe("90d");
+  expect(r.find("settings-note")).toBeNull();
+});
+
+test("the CA file asked stays in its field until the root answers", () => {
+  const [r] = boardsRig();
+  r.desk.onUseCa = () => {};
+  r.desk.boards.show("servers");
+  r.click("use-ca");
+  expect((r.find("ca-path") as HTMLInputElement).readOnly).toBe(true);
+  r.desk.caRefused("bad PEM");
+  expect((r.find("ca-path") as HTMLInputElement).readOnly).toBe(false);
+});
+
+test("a desk sends nothing once the network process stopped", () => {
+  const sent: unknown[] = [];
+  let deliver: (m: FromHost) => void = () => {};
+  const s = new HostStarter({
+    send: (m) => void sent.push(m),
+    onMessage: (f) => {
+      deliver = f;
+    },
+  });
+  const port = s.desk({ server: "https://h", username: "alex", device_id: "D" });
+  port.send({ c: "retry_now" });
+  deliver({ k: "stopped", why: "gone" });
+  expect(() => port.send({ c: "retry_now" })).toThrow("gone");
+  expect(sent.length).toBe(2);
+});
+
+test("a closed desk stops following the system's theme", () => {
+  const [r] = boardsRig();
+  const q = r.win.matchMedia("(prefers-color-scheme: light)");
+  let added = 0;
+  let removed = 0;
+  const add = q.addEventListener.bind(q);
+  const remove = q.removeEventListener.bind(q);
+  r.win.matchMedia = (() => q) as typeof r.win.matchMedia;
+  q.addEventListener = ((...a: Parameters<typeof add>) => {
+    added += 1;
+    add(...a);
+  }) as typeof q.addEventListener;
+  q.removeEventListener = ((...a: Parameters<typeof remove>) => {
+    removed += 1;
+    remove(...a);
+  }) as typeof q.removeEventListener;
+  r.desk.setAppearance("system");
+  expect(added).toBe(1);
+  r.desk.close();
+  expect(removed).toBe(1);
+});

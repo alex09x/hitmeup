@@ -26,8 +26,10 @@ export class AppearanceState {
   note: string | undefined;
   /** How many choices were asked to be kept (the newest one's answer is said). */
   asked = 0;
-  /** The system's change is followed (once). */
-  private watched = false;
+  /** The system's change is followed (once): how to stop following it. */
+  private unwatch: (() => void) | undefined;
+  /** The choice just made: its button takes the focus again when the pane is drawn anew. */
+  focus: Appearance | undefined;
 
   /** What the network process kept or read: `value` as the choice. */
   set(value: string): void {
@@ -46,18 +48,18 @@ export class AppearanceState {
 
   /** Follow the system's change once: drawn again when it changes. */
   watch(d: Desk): void {
-    if (this.watched) return;
-    this.watched = true;
+    if (this.unwatch !== undefined) return;
     const q = d.doc.defaultView?.matchMedia?.(SYSTEM_LIGHT);
     const follow = () => {
-      // A desk replaced since (a new sign-in, another CA file) no longer themes the window: it stops following.
-      if (!d.el.isConnected) {
-        q?.removeEventListener?.("change", follow);
-        return;
-      }
       if (this.chosen === "system") apply(d);
     };
     q?.addEventListener?.("change", follow);
+    this.unwatch = () => q?.removeEventListener?.("change", follow);
+  }
+
+  /** The desk is closed (replaced by another): it no longer follows the system, nor keeps itself alive through it. */
+  close(): void {
+    this.unwatch?.();
   }
 }
 
@@ -73,6 +75,7 @@ export function chooseAppearance(d: Desk, a: Appearance): void {
   s.note = undefined;
   s.watch(d);
   apply(d);
+  s.focus = a;
   s.asked += 1;
   const mine = s.asked;
   void d.starter.keepAppearance(a).then((r) => {

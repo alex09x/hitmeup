@@ -105,8 +105,12 @@ export function watchAgent(d: Desk, row: ChatRow): void {
   const a = d.boards.agent;
   if (a === undefined || !sameKey(a.key, row.key))
     d.boards.agent = new AgentDm(row.key, row.peer[0], row.peer[1]);
-  // Opened again: the devices, a privileged list, are hidden until read again (access may have changed).
-  else a.devices = undefined;
+  else {
+    // Opened again: the devices, a privileged list, are hidden until read again (access may have changed);
+    // a Resume whose read these new reads replace is no longer waited for.
+    a.devices = undefined;
+    a.resuming = undefined;
+  }
   askDevices(d);
   askView(d);
   checkTrace(d);
@@ -121,12 +125,18 @@ export function resyncAgent(d: Desk): void {
     return;
   }
   a.devices = undefined;
+  a.resuming = undefined;
   if (a.view !== undefined && a.viewStale === undefined)
     a.viewStale = "Reconnected; reading it again.";
   askDevices(d);
   askView(d);
-  // A trace asked before the reconnect may never be answered: asked again, if shown.
+  // A trace asked before the reconnect may never be answered: asked again if shown, else no longer waited for
+  // (its late answer never counts), so the refresh asks it once the DM is shown again.
   if (agentOfOpen(d) !== undefined) traceSubject(d);
+  else {
+    a.asked = d.generation();
+    a.inFlight = false;
+  }
 }
 
 function subjectNow(d: Desk, key: ChatKey): string | undefined {

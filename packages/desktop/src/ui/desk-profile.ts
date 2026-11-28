@@ -71,6 +71,11 @@ export function refreshProfile(d: Desk): void {
       agent: p.agent,
       generation: p.viewAsked,
     });
+    // Not sent: said (never "Loading…" for what nothing will answer); a view shown stays, said last known.
+    if (!p.viewPending) {
+      if (p.view?.ok === true) p.stale = STOPPED;
+      else p.view = { ok: false, why: STOPPED };
+    }
   }
   if (!p.devicesPending) {
     p.devicesAsked = d.generation();
@@ -80,6 +85,7 @@ export function refreshProfile(d: Desk): void {
       agent: p.agent,
       generation: p.devicesAsked,
     });
+    if (!p.devicesPending) p.devices = { ok: false, why: STOPPED };
   }
 }
 
