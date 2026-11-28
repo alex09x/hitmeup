@@ -51,8 +51,9 @@ export function previewCommand(line: string): string | undefined {
   try {
     const m = JSON.parse(line) as { k?: unknown; cmd?: { c?: unknown } };
     if (typeof m?.k !== "string" || !ALLOWED.has(m.k)) return undefined;
-    // A desk's upload reads a file of this machine by its path: the preview's page has none to give.
-    if (m.k === "desk" && m.cmd?.c === "upload") return undefined;
+    // A desk's command names what it is; an upload reads a file of this machine by its path, and
+    // the preview's page has none to give.
+    if (m.k === "desk" && (typeof m.cmd?.c !== "string" || m.cmd.c === "upload")) return undefined;
     return line;
   } catch {
     return undefined;

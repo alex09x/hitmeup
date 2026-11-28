@@ -19,6 +19,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { app, BrowserWindow, clipboard, dialog, type IpcMainEvent, ipcMain, shell } from "electron";
+import type { BoardLink } from "../protocol.ts";
 import { closeBoard, openBoard } from "./board.ts";
 import { takeBoard } from "./board-url.ts";
 import { DeskIds, isDeskStop } from "./desk-ids.ts";
@@ -59,6 +60,14 @@ function startNet(win: BrowserWindow, gate: LineGate, desks: DeskIds): ChildProc
   // Said once: a process that did not start reports "error" and then "close", and one that stops
   // says why itself before it exits; the first why is the useful one.
   let said = false;
+  // Once it stops (said, ended, exited), no desk's sign-in is behind a board: none opens, a late
+  // answer still read from its output neither.
+  let gone = false;
+  const end = () => {
+    gone = true;
+    closeBoard();
+  };
+  const open = (link: BoardLink) => (gone ? "The network side stopped." : openBoard(link));
   net.stdout?.setEncoding("utf8");
   net.stdout?.on("data", (chunk: string) => {
     buf += chunk;
@@ -68,7 +77,7 @@ function startNet(win: BrowserWindow, gate: LineGate, desks: DeskIds): ChildProc
       if (line.trim() === "" || win.isDestroyed()) continue;
       const stop = stopOf(line);
       // The network side stopping ends every desk's sign-in here: the board goes with them.
-      if (stop !== undefined) closeBoard();
+      if (stop !== undefined) end();
       // A stop without a why the page can show is not passed on: the stop on "close" says it.
       if (stop === "none") continue;
       if (stop === "why") {
@@ -80,19 +89,22 @@ function startNet(win: BrowserWindow, gate: LineGate, desks: DeskIds): ChildProc
       if (page === undefined) continue;
       // The board's link is opened here, from the network process's own answer; the page only
       // learns whether it opened.
-      gate.line(takeBoard(page, openBoard));
+      gate.line(takeBoard(page, open));
     }
   });
   // (One that fails before the page listens is held by the gate.)
   const stopped = (why: string) => {
     // Stopped, said or not: no desk's sign-in is behind the board any more.
-    closeBoard();
+    end();
     if (said) return;
     said = true;
     if (!win.isDestroyed()) gate.line(JSON.stringify({ k: "stopped", why }));
   };
   const life = net as unknown as { on(event: string, f: (x: unknown) => void): void };
   life.on("error", (e) => stopped(`The network side did not start: ${(e as Error).message}`));
+  // Exited: the board goes at once (its "close" may wait on an output another process holds); the
+  // page is told on "close", after its last output is read.
+  life.on("exit", end);
   // Its input closed before it exits (EPIPE on a write): handled, never an unhandled error, and
   // kept as the why; the stop itself is said on "close", after its stdout is read to the end.
   let inputWhy: string | undefined;

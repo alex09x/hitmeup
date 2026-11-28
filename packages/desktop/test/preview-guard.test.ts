@@ -16,9 +16,11 @@ import { isLoopback, PreviewGuard, previewCommand, SAY_HEADER } from "./preview/
 
 test("the page may ask only its desks and its looks, one command at a time", () => {
   for (const k of ["desk_start", "desk", "desk_stop", "appearance", "star", "hello"]) {
-    const line = JSON.stringify({ k, desk: 1 });
+    const line = JSON.stringify({ k, desk: 1, cmd: { c: "refresh" } });
     expect(previewCommand(line)).toBe(line);
   }
+  // A desk's command that names none.
+  expect(previewCommand(JSON.stringify({ k: "desk", desk: 1 }))).toBeUndefined();
   for (const line of [
     JSON.stringify({ k: "stage_ca", req: 1, path: "/etc/passwd" }),
     JSON.stringify({ k: "commit", req: 1 }),
