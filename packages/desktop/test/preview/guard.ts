@@ -16,11 +16,12 @@
 // loopback the request must name a loopback host too (another site's name
 // made to point at this machine is refused), and `/say` is a POST with a
 // header of its own, which no other site's page can send without asking
-// first (CORS). It is plain HTTP: off loopback, for a network you trust (the
-// token crosses it as it is). Only a loopback address (127.x.x.x, ::1) is
-// open; a name, `localhost` too, asks the token.
+// first (CORS). Off loopback it serves over TLS only (previewTls), so the
+// token never crosses a network in the clear. Only a loopback address
+// (127.x.x.x, ::1) is open; a name, `localhost` too, asks the token.
 
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createPrivateKey, randomBytes, timingSafeEqual, X509Certificate } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 
 /** Whether address `host` (PREVIEW_HOST, as bound) is a loopback IP address. */
@@ -53,10 +54,43 @@ export function previewCommand(line: string): string | undefined {
     if (typeof m?.k !== "string" || !ALLOWED.has(m.k)) return undefined;
     // A desk's command names what it is; an upload reads a file of this machine by its path, and
     // the preview's page has none to give.
-    if (m.k === "desk" && (typeof m.cmd?.c !== "string" || m.cmd.c === "upload")) return undefined;
+    const c = m.cmd?.c;
+    if (m.k === "desk" && (typeof c !== "string" || c.trim() === "" || c === "upload"))
+      return undefined;
     return line;
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * The preview's TLS: none on loopback (nothing crosses a network), and off
+ * it only with a certificate and its key (PEM file paths), else why it
+ * cannot start: its token must never cross a network in the clear.
+ */
+export function previewTls(
+  guard: PreviewGuard,
+  cert: string | undefined,
+  key: string | undefined,
+): { cert: string; key: string } | undefined | Error {
+  if (guard.token === undefined) return undefined;
+  if (!cert || !key)
+    return new Error(
+      "off loopback it serves over TLS only: set PREVIEW_CERT and PREVIEW_KEY (PEM files), or PREVIEW_HOST=127.0.0.1",
+    );
+  // Read and checked now, so a wrong file is said before anything starts.
+  try {
+    const c = readFileSync(cert, "utf8");
+    const k = readFileSync(key, "utf8");
+    // The key must be the certificate's own: a pair from two files that do not go together is
+    // refused here, not by the server once everything has started.
+    if (!new X509Certificate(c).checkPrivateKey(createPrivateKey(k)))
+      return new Error("PREVIEW_KEY is not the key of PREVIEW_CERT");
+    return { cert: c, key: k };
+  } catch (e) {
+    return new Error(
+      `PREVIEW_CERT or PREVIEW_KEY is not a PEM certificate and key: ${(e as Error).message}`,
+    );
   }
 }
 

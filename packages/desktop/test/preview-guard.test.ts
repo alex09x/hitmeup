@@ -12,7 +12,51 @@
 // anywhere else, and its WebSocket only from its own page.
 
 import { expect, test } from "bun:test";
-import { isLoopback, PreviewGuard, previewCommand, SAY_HEADER } from "./preview/guard.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  isLoopback,
+  PreviewGuard,
+  previewCommand,
+  previewTls,
+  SAY_HEADER,
+} from "./preview/guard.ts";
+
+test("off loopback the preview serves over TLS only", () => {
+  expect(previewTls(new PreviewGuard("127.0.0.1"), undefined, undefined)).toBeUndefined();
+  const off = new PreviewGuard("0.0.0.0");
+  expect(previewTls(off, undefined, undefined)).toBeInstanceOf(Error);
+  expect(previewTls(off, "/c.pem", undefined)).toBeInstanceOf(Error);
+  // Files that are not there, or not PEM: said before anything starts.
+  expect(previewTls(off, "/no/c.pem", "/no/k.pem")).toBeInstanceOf(Error);
+  const dir = mkdtempSync(join(tmpdir(), "hmu-preview-tls-"));
+  try {
+    const pair = (name: string) =>
+      Bun.spawnSync(
+        [
+          "openssl",
+          "req",
+          "-x509",
+          "-newkey",
+          "ec",
+          "-pkeyopt",
+          "ec_paramgen_curve:prime256v1",
+        ].concat(["-nodes", "-subj", "/CN=p", "-keyout", `${name}k.pem`, "-out", `${name}c.pem`]),
+        { cwd: dir, stdout: "ignore", stderr: "ignore" },
+      ).exitCode;
+    expect(pair("")).toBe(0);
+    expect(pair("other-")).toBe(0);
+    writeFileSync(join(dir, "bad.pem"), "not a certificate");
+    expect(previewTls(off, join(dir, "bad.pem"), join(dir, "k.pem"))).toBeInstanceOf(Error);
+    // A key of another certificate.
+    expect(previewTls(off, join(dir, "c.pem"), join(dir, "other-k.pem"))).toBeInstanceOf(Error);
+    const tls = previewTls(off, join(dir, "c.pem"), join(dir, "k.pem"));
+    expect(tls instanceof Error || tls === undefined).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("the page may ask only its desks and its looks, one command at a time", () => {
   for (const k of ["desk_start", "desk", "desk_stop", "appearance", "star", "hello"]) {
@@ -21,6 +65,7 @@ test("the page may ask only its desks and its looks, one command at a time", () 
   }
   // A desk's command that names none.
   expect(previewCommand(JSON.stringify({ k: "desk", desk: 1 }))).toBeUndefined();
+  expect(previewCommand(JSON.stringify({ k: "desk", desk: 1, cmd: { c: " " } }))).toBeUndefined();
   for (const line of [
     JSON.stringify({ k: "stage_ca", req: 1, path: "/etc/passwd" }),
     JSON.stringify({ k: "commit", req: 1 }),

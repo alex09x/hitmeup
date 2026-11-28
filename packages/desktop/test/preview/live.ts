@@ -14,15 +14,27 @@
 // sign-in, and the shell's preload played over a WebSocket. For looking at
 // every board as it is; not part of the app. Serves on PREVIEW_HOST:PREVIEW_PORT
 // (127.0.0.1:8471) for SECONDS (300); on an address that is not loopback,
-// only with the token it says at start (guard.ts). Bob says more with
-// `curl -X POST -H 'hmu-preview: 1' 'http://HOST:PORT/say?text=…'` (and `&t=`).
+// only over TLS (PREVIEW_CERT, PREVIEW_KEY) and with the token it says at
+// start (guard.ts). Bob says more with
+// `curl -X POST -H 'hmu-preview: 1' 'http://127.0.0.1:PORT/say?text=…'`
+// (off loopback: `https://HOST:PORT/say?text=…&t=TOKEN`).
 
 import { join } from "node:path";
 import { messages } from "@hitmeup/client";
 import { startTestHmud } from "@hitmeup/server/src/testing.ts";
 import type { Subprocess } from "bun";
 import { cli, desktopOf } from "../server-support.ts";
-import { PreviewGuard, previewCommand } from "./guard.ts";
+import { PreviewGuard, previewCommand, previewTls } from "./guard.ts";
+
+const host = process.env.PREVIEW_HOST ?? "127.0.0.1";
+const guard = new PreviewGuard(host);
+// Off loopback the token crosses the network: only over TLS (PREVIEW_CERT and PREVIEW_KEY, PEM
+// files, read and checked here, before anything starts).
+const tls = previewTls(guard, process.env.PREVIEW_CERT, process.env.PREVIEW_KEY);
+if (tls instanceof Error) {
+  console.error(`live preview: ${tls.message}`);
+  process.exit(2);
+}
 
 const here = import.meta.dir;
 const assets = join(here, "../../assets");
@@ -61,10 +73,9 @@ const page = `<!doctype html><html><head><meta charset="utf-8"><title>hitmeup</t
 const js = { "content-type": "text/javascript" };
 
 const nets = new Map<unknown, Subprocess<"pipe", "pipe", "inherit">>();
-const host = process.env.PREVIEW_HOST ?? "127.0.0.1";
-const guard = new PreviewGuard(host);
 const server = Bun.serve({
   hostname: host,
+  ...(tls === undefined ? {} : { tls }),
   port: Number(process.env.PREVIEW_PORT ?? 8471),
   fetch(req, s) {
     const path = new URL(req.url).pathname;
