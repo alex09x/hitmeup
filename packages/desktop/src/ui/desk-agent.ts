@@ -265,7 +265,11 @@ export function onDmView(
     a.view = v.value as Json;
     a.viewTaken = generation;
     a.viewStale = undefined;
-  } else a.viewStale = v.why;
+  } else {
+    a.viewStale = v.why;
+    // A Resume's own read that failed: what it did is unknown, so the view is read again now.
+    if (resumed) askView(d);
+  }
 }
 
 /** The request panel of the open agent DM, if its subject's trace is here. */
