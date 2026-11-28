@@ -27,6 +27,7 @@ import { closeAll } from "./projects.ts";
 import { reconcileMemberships } from "./routes/membership.ts";
 import { newState, TICK_MS } from "./state.ts";
 import { websocket } from "./stream-socket.ts";
+import { startTicks } from "./ticks.ts";
 
 function runInit(config: string | undefined): void {
   const c = loadConfig(config ?? null);
@@ -65,10 +66,12 @@ function runServe(config: string | undefined, webAssets: string | undefined): vo
   const server = Bun.serve({ hostname, port, fetch: app.fetch, websocket, idleTimeout: 0 });
   // The first line a test process reads: where this server listens.
   console.log(`hmud ready ${server.hostname}:${server.port} public_url=${c.public_url}`);
+  const stopTicks = startTicks(state);
   let stopping = false;
   const stop = () => {
     if (stopping) return;
     stopping = true;
+    stopTicks();
     console.log("hmud shutting down");
     state.stopping = true;
     server.stop().then(() => {

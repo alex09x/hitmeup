@@ -1,0 +1,60 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The server's background work on a timer (hitmeup-server app_ticks.rs).
+// Each pass is a function of its own, so a test runs one pass when it wants
+// it instead of waiting for the timer. The replica, webhook and A2A passes
+// come with those parts; the agent connection checks with worker_machine.
+
+import { autoRevokeUnusedDevices } from "@hitmeup/store/src/server/devices.ts";
+import { UNUSED_DEVICE_MS } from "./auth.ts";
+import { collect } from "./routes/blobs.ts";
+import { closeDue } from "./routes/collections.ts";
+import { run as retention } from "./routes/retention.ts";
+import { type AppState, now as stNow } from "./state.ts";
+
+/** The sweep's period. */
+export const SWEEP_MS = 60_000;
+
+/** One step of the sweep: its count, or the failure logged (a failed step never stops the others). */
+function step(name: string, what: string, f: () => number): void {
+  try {
+    const n = f();
+    if (n > 0) console.log(`${what}: ${n}`);
+  } catch (e) {
+    console.warn(`${name} failed:`, e);
+  }
+}
+
+/** One sweep at the state's now: unused devices, retention, due collections, unneeded attachment bytes. */
+export function sweepOnce(st: AppState): void {
+  const now = stNow(st);
+  step("unused-device sweep", "revoked devices that never signed in", () =>
+    autoRevokeUnusedDevices(st.db, now - UNUSED_DEVICE_MS, now),
+  );
+  // Retention: what expired goes (its files are then unreferenced).
+  step("retention cleanup", "retention removed messages and files", () =>
+    retention(st.db, st.projects, st.hub, now),
+  );
+  // ask --collect: due collections close and post their digests.
+  step("closing collections", "closed collections", () =>
+    closeDue(st.db, st.projects, st.hub, now, st.msgLimits.inboxWake),
+  );
+  // Attachment bytes nothing needs any more.
+  step("blob collection", "collected attachment blobs", () => collect(st.db, st.projects, now));
+}
+
+/** Run the sweep every SWEEP_MS until the server stops; the stop function. */
+export function startTicks(st: AppState): () => void {
+  const sweep = setInterval(() => {
+    if (!st.stopping) sweepOnce(st);
+  }, SWEEP_MS);
+  return () => clearInterval(sweep);
+}
