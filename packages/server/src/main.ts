@@ -47,7 +47,8 @@ function runServe(config: string | undefined, webAssets: string | undefined): vo
   if (countAccounts(db) === 0) console.warn("no owner yet; run `hmud init` for the setup link");
   // Test mode only: a separate test process sets the time and the pace of the background work.
   const testClock = process.env.HMUD_TEST_CLOCK;
-  const clock = testClock !== undefined && testClock !== "" ? fileClock(testClock) : systemClock;
+  const testMode = testClock !== undefined && testClock !== "";
+  const clock = testMode ? fileClock(testClock) : systemClock;
   const ticks = Number(process.env.HMUD_TEST_TICKS ?? "");
   const state = newState(c, db, clock, Number.isInteger(ticks) && ticks > 0 ? ticks : TICK_MS);
   const { hostname, port } = splitListen(c.listen);
@@ -55,7 +56,10 @@ function runServe(config: string | undefined, webAssets: string | undefined): vo
   const server = Bun.serve({ hostname, port, fetch: app.fetch, idleTimeout: 0 });
   // The first line a test process reads: where this server listens.
   console.log(`hmud ready ${server.hostname}:${server.port} public_url=${c.public_url}`);
+  let stopping = false;
   const stop = () => {
+    if (stopping) return;
+    stopping = true;
     console.log("hmud shutting down");
     state.stopping = true;
     server.stop().then(() => {
@@ -65,6 +69,13 @@ function runServe(config: string | undefined, webAssets: string | undefined): vo
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
+  // A test process holds our stdin: when it goes away (a test that failed or
+  // ended without stopping us), so do we.
+  if (testMode) {
+    process.stdin.on("end", stop);
+    process.stdin.on("close", stop);
+    process.stdin.resume();
+  }
 }
 
 const program = new Command("hmud").description("hitmeup server").version("0.1.0");
