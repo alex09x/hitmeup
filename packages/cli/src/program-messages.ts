@@ -12,8 +12,9 @@
 // client each runs with: the person's login, or the agent of --as.
 
 import { type Command, InvalidArgumentError } from "commander";
-import type { Env } from "./env.ts";
-import { fail } from "./failure.ts";
+import { type AsAgent, clientAs } from "./agent.ts";
+import { type Env, EXIT_AUTH } from "./env.ts";
+import { Failure, fail } from "./failure.ts";
 import { session } from "./io.ts";
 import * as m from "./messages.ts";
 import type { Context } from "./program.ts";
@@ -30,20 +31,36 @@ const many = (v: string, all: string[] = []) => [...all, v];
 
 /** Add the message commands to `root`; `context` reads the global options. */
 export function messageCommands(root: Command, env: Env, context: () => Context): void {
-  const scope = (): m.Scope => {
-    const c = context();
-    if (c.as !== undefined) {
-      throw fail(
-        "client.as_agent",
-        `acting as an agent (--as ${c.as}) needs agent sessions, which this hmu does not have yet; run without --as`,
-      );
-    }
-    return { client: session(env).client, project: c.project, as: c.as, json: c.json };
-  };
+  // As a person: the login. As an agent: its session, and its project by
+  // default. When the cached session ended (a pause, a revoke, a renewal
+  // elsewhere), the command runs once more with the newer session or a new
+  // sign-in.
   const run =
     <A extends unknown[]>(f: (s: m.Scope, ...a: A) => Promise<void>) =>
-    (...a: A) =>
-      f(scope(), ...a);
+    async (...a: A) => {
+      const c = context();
+      if (c.as === undefined) {
+        await f(
+          { client: session(env).client, project: c.project, as: undefined, json: c.json },
+          ...a,
+        );
+        return;
+      }
+      const as = c.as;
+      const first = await clientAs(env, as);
+      const scope = (x: AsAgent): m.Scope => ({
+        client: x.client,
+        project: c.project ?? x.key.project_id,
+        as,
+        json: c.json,
+      });
+      try {
+        await f(scope(first), ...a);
+      } catch (e) {
+        if (!(e instanceof Failure) || e.code !== EXIT_AUTH) throw e;
+        await f(scope(await clientAs(env, as, first.session.token)), ...a);
+      }
+    };
 
   root
     .command("send <chat> <body...>")
