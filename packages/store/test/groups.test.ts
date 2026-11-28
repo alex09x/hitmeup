@@ -141,6 +141,8 @@ describe("groups and seats", () => {
     }
     expect(addGroupMemberIfAbsent(db, "G1", "BOB", "reader", "OWN", 10)).toBe(true);
     expect(addGroupMemberIfAbsent(db, "G1", "BOB", "admin", "OWN", 11)).toBe(false);
+    // The existing seat keeps its role (tests/group_seats.rs).
+    expect(groupMembers(db, "G1").find((m) => m.principal_id === "BOB")?.role).toBe("reader");
     putGroupMember(db, "G1", "BOB", "member", "OWN", 12);
     expect(groupMembers(db, "G1").find((m) => m.principal_id === "BOB")?.role).toBe("member");
     expect(webChatGrants(db, "BOB", false)).toEqual([["G1", "ops", "all", "members", "member", 0]]);
