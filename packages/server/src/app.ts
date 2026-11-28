@@ -15,6 +15,10 @@
 import { type Context, Hono } from "hono";
 import { speaksVersion, versionRefused } from "./auth.ts";
 import { errorResponse, toApi } from "./errors.ts";
+import * as agentAuth from "./routes/agent-auth.ts";
+import * as agentRuntime from "./routes/agent-runtime.ts";
+import * as agentSessions from "./routes/agent-sessions.ts";
+import * as agents from "./routes/agents.ts";
 import * as changes from "./routes/changes.ts";
 import * as chatList from "./routes/chat-list.ts";
 import * as collections from "./routes/collections.ts";
@@ -78,6 +82,21 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("POST", "/projects/:p/deliveries/:msg/ack", inbox.ack);
   on("POST", "/projects/:p/deliveries/:msg/take", inbox.take);
   on("GET", "/inbox", inbox.inbox);
+  on("POST", "/projects/:p/agents", agents.create);
+  on("GET", "/projects/:p/agents/:a", agents.get);
+  on("PATCH", "/projects/:p/agents/:a", agents.patch);
+  on("POST", "/projects/:p/agents/:a/enrollment-codes", agents.enrollmentCode);
+  on("GET", "/projects/:p/agents/:a/devices", agents.devices);
+  on("DELETE", "/projects/:p/agents/:a/devices/:d", agents.revokeDevice);
+  on("PUT", "/projects/:p/agents/:a/runtime", agentRuntime.put);
+  on("POST", "/projects/:p/agents/:a/pause", agents.pause);
+  on("POST", "/projects/:p/agents/:a/resume", agents.resume);
+  on("POST", "/projects/:p/agents/:a/service-tokens", agents.serviceToken);
+  on("POST", "/enroll/challenge", agentAuth.enrollChallenge);
+  on("POST", "/enroll", agentAuth.enroll);
+  on("POST", "/agent-auth/challenge", agentSessions.challenge);
+  on("POST", "/agent-auth/session", agentSessions.session);
+  on("POST", "/agent-auth/renew", agentSessions.renew);
 }
 
 /**
