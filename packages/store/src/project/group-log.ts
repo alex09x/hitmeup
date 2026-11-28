@@ -153,8 +153,12 @@ export function appendGroupEvent(
   return head.head;
 }
 
-const text = (c: Database, sql: string, ...args: (string | null)[]) =>
-  c.query<{ t: string }, (string | null)[]>(sql).get(...args)?.t ?? "";
+/** The one text a query gives; no row is an error, as Rust's query_row. */
+function text(c: Database, sql: string, ...args: (string | null)[]): string {
+  const row = c.query<{ t: string }, (string | null)[]>(sql).get(...args);
+  if (row === null) throw new StoreError({ kind: "sqlite", message: "Query returned no rows" });
+  return row.t;
+}
 
 /** The canonical body of message `id`'s creation: the COMPLETE frozen message. */
 function createdBody(c: Database, id: string): string {
