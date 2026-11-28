@@ -13,7 +13,7 @@
 // device code as soon as the CLI starts waiting. The server's clock is a
 // manual one that each `hmu` sleep moves.
 
-import { afterAll } from "bun:test";
+import { afterAll, setDefaultTimeout } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,6 +34,9 @@ export class Buf {
     return t;
   }
 }
+
+// Process tests run real commands and servers: more than the default 5 s.
+setDefaultTimeout(60_000);
 
 const made: Harness[] = [];
 afterAll(async () => {
