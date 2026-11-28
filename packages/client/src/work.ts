@@ -1,0 +1,80 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The board: Requests, their Tickets, and what waits for a person
+// (crates/hitmeup-client/src/work.rs). A change names the revision it was
+// decided on (`if_rev`); the server answers `work.stale` for an older one.
+
+import type { shape } from "@hitmeup/proto";
+import { patchJson, postJson, putJson } from "./admin.ts";
+import type { Client } from "./client.ts";
+import { getJson, json } from "./messaging.ts";
+import { segment } from "./types.ts";
+
+const requests = (p: string) => `/v1/projects/${segment(p)}/requests`;
+const request = (p: string, code: string) => `${requests(p)}/${segment(code)}`;
+const ticket = (p: string, code: string, n: number) => `${request(p, code)}/tickets/${n}`;
+
+/** A move to state `to`, decided on revision `ifRev`. */
+export interface Move {
+  to: string;
+  ifRev: number;
+  note?: string;
+}
+const moveBody = (m: Move) => ({ to: m.to, if_rev: m.ifRev, note: m.note ?? null });
+
+/** Write a Request: `{chat, title, text?, code?}`; with `key`, a retry answers with the first. */
+export const requestNew = (c: Client, p: string, body: unknown, key?: string) =>
+  json(c, "POST", requests(p), body, key);
+
+/** The Requests the caller may see; `states` such as `inbox,shaping`. */
+export const requestList = (c: Client, p: string, states?: string) =>
+  getJson(c, states === undefined ? requests(p) : `${requests(p)}?state=${segment(states)}`);
+
+/** One Request with its Tickets and its journal. */
+export const requestGet = (c: Client, p: string, code: string) => getJson(c, request(p, code));
+
+/** Write a Request's spec. */
+export const requestSpec = (c: Client, p: string, code: string, spec: string, ifRev: number) =>
+  putJson(c, `${request(p, code)}/spec`, { spec, if_rev: ifRev });
+
+/** Answer the shaping agent's questions. */
+export const requestAnswer = (c: Client, p: string, code: string, answer: shape.Answer) =>
+  postJson(c, `${request(p, code)}/answer`, answer);
+
+/** Send a Request back to shaping with a note. */
+export const requestReturn = (c: Client, p: string, code: string, ifRev: number, note: string) =>
+  postJson(c, `${request(p, code)}/return`, { if_rev: ifRev, note });
+
+/** Move a Request. */
+export const requestMove = (c: Client, p: string, code: string, m: Move) =>
+  postJson(c, `${request(p, code)}/move`, moveBody(m));
+
+/** Write a Ticket: `{title, text?, criteria?, profile?, blocked_by?}`; with `key`, retry-safe. */
+export const ticketNew = (c: Client, p: string, code: string, body: unknown, key?: string) =>
+  json(c, "POST", `${request(p, code)}/tickets`, body, key);
+
+/** One Ticket with its journal. */
+export const ticketGet = (c: Client, p: string, code: string, n: number) =>
+  getJson(c, ticket(p, code, n));
+
+/** Change a Ticket: `{if_rev, title?, text?, criteria?, profile?, blocked_by?}`. */
+export const ticketEdit = (c: Client, p: string, code: string, n: number, body: unknown) =>
+  patchJson(c, ticket(p, code, n), body);
+
+/** Move a Ticket. */
+export const ticketMove = (c: Client, p: string, code: string, n: number, m: Move) =>
+  postJson(c, `${ticket(p, code, n)}/move`, moveBody(m));
+
+/** Every Request the caller may see, each with its Tickets. */
+export const board = (c: Client, p: string) => getJson(c, `/v1/projects/${segment(p)}/board`);
+
+/** What waits for the caller, each with the commands that clear it. */
+export const waiting = (c: Client, p: string) => getJson(c, `/v1/projects/${segment(p)}/waiting`);

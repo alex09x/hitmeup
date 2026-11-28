@@ -10,7 +10,11 @@
 
 // The hitmeup API client (crates/hitmeup-client).
 
+export * as admin from "./admin.ts";
 export * from "./ca.ts";
 export * from "./client.ts";
 export * from "./error.ts";
+export * as login from "./login.ts";
+export * as messages from "./messaging.ts";
 export * from "./types.ts";
+export * as work from "./work.ts";
