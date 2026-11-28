@@ -8,23 +8,35 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The desk's other boards (crates/hitmeup-desktop src/desk_agent.rs,
+// The boards around the desk (crates/hitmeup-desktop src/desk_agent.rs,
 // desk_profile.rs, desk_projects.rs, desk_settings.rs, desk_members.rs,
 // desk_invite.rs, desk_you.rs, desk_appearance.rs, desk_servers.rs and
-// their views): the agent DM panel, the agent profile, the Projects board,
-// a project's settings, the person's devices and passkeys, the appearance
-// and Settings › Servers. The desk talks to them only through this class:
-// it hands each event over, asks each pane's view, and tells them what the
+// their views): the agent DM panel and profile, all projects, a project's
+// settings, the person's devices and passkeys, the appearance and the
+// servers. The desk calls these methods; each board's state and view are in
+// desk-<board>.ts and <board>-view.ts. Each hook says when the
 // desk does (a chat opened, offline, the projects found again).
 
 import type { ChatRow } from "@hitmeup/desktop-core/src/present.ts";
+import type { Outcome } from "@hitmeup/desktop-core/src/settings.ts";
 import type { Event } from "../protocol.ts";
 import { appearanceView } from "./appearance-view.ts";
 import type { Desk, Pane } from "./desk.ts";
 import { AppearanceState, appearanceKept, apply } from "./desk-appearance.ts";
+import { onInvited, onMemberActed } from "./desk-members.ts";
 import { caRefused, ServersState, showServers } from "./desk-servers.ts";
+import {
+  onSaved,
+  onSettings,
+  openSettings,
+  refreshSettings,
+  retainSettings,
+  type SettingsState,
+  showSettings,
+} from "./desk-settings.ts";
 import { onYou, onYouActed, refreshYou, resyncYou, showYou, YouState } from "./desk-you.ts";
 import { serversView } from "./servers-view.ts";
+import { settingsView } from "./settings-view.ts";
 import { youView } from "./you-view.ts";
 
 export class BoardsState {
@@ -36,6 +48,8 @@ export class BoardsState {
   readonly servers = new ServersState();
   /** "You": the account's devices and passkeys. */
   readonly you = new YouState();
+  /** A project's settings, once shown (kept while its project is listed). */
+  settings: SettingsState | undefined;
 
   constructor(readonly d: Desk) {}
 
@@ -60,8 +74,9 @@ export class BoardsState {
     caRefused(this.d, why);
   }
 
-  /** Every 15 s (the desk's refresh): the agent panes read again what is due. */
+  /** Every 15 s (the desk's refresh): what failed to read is read again. */
   tick(): void {
+    refreshSettings(this.d);
     refreshYou(this.d);
   }
 
@@ -70,7 +85,7 @@ export class BoardsState {
 
   /** The project the settings show, if they are shown. */
   settingsProject(): string | undefined {
-    return undefined;
+    return this.settings?.project;
   }
 
   /** Chat `row` was opened: a DM with an agent gets its panel. */
@@ -79,17 +94,51 @@ export class BoardsState {
   /** An event for these boards (the desk takes its own part first). */
   onEvent(e: Event): void {
     const d = this.d;
-    // Found again (a reconnect): what was read is read again.
-    if (e.e === "projects") resyncYou(d);
-    else if (e.e === "you") onYou(d, e.generation, e.result);
-    else if (e.e === "you_acted") onYouActed(d, e.generation, e.result);
+    switch (e.e) {
+      // Found again (a reconnect): what was read is read again.
+      case "projects":
+        retainSettings(d);
+        resyncYou(d);
+        break;
+      case "settings":
+        onSettings(d, e.project, e.generation, e.result);
+        break;
+      case "settings_saved":
+        onSaved(
+          d,
+          e.project,
+          e.generation,
+          e.retention as Outcome | undefined,
+          e.style as Outcome | undefined,
+        );
+        break;
+      case "invited":
+        onInvited(d, e.project, e.generation, e.result);
+        break;
+      case "member_acted":
+        onMemberActed(d, e.project, e.generation, e.result);
+        break;
+      case "you":
+        onYou(d, e.generation, e.result);
+        break;
+      case "you_acted":
+        onYouActed(d, e.generation, e.result);
+        break;
+      default:
+        break;
+    }
   }
 
   /** The title and body of pane `p` when it is one of these boards. */
   view(p: Pane): [string, HTMLElement[]] | undefined {
-    if (p.pane === "appearance") return ["Appearance", appearanceView(this.d)];
-    if (p.pane === "servers") return ["Servers", serversView(this.d)];
-    if (p.pane === "you") return ["You", youView(this.d)];
+    const d = this.d;
+    if (p.pane === "appearance") return ["Appearance", appearanceView(d)];
+    if (p.pane === "servers") return ["Servers", serversView(d)];
+    if (p.pane === "you") return ["You", youView(d)];
+    if (p.pane === "settings") {
+      const name = d.projects.find(([id]) => id === this.settings?.project)?.[1] ?? "";
+      return [`Settings · ${name}`, settingsView(d)];
+    }
     return undefined;
   }
 
@@ -100,20 +149,24 @@ export class BoardsState {
 
   /** Open a board from the rail or the sidebar: `projects`, `you`, `servers`, the current project's `settings`. */
   show(pane: "projects" | "you" | "servers" | "settings"): void {
-    if (pane === "servers") {
-      showServers(this.d);
-      return;
+    const d = this.d;
+    if (pane === "servers") showServers(d);
+    else if (pane === "you") showYou(d);
+    else if (pane === "settings") openSettings(d);
+    else {
+      d.pane = { pane };
+      d.notify();
     }
-    if (pane === "you") {
-      showYou(this.d);
-      return;
-    }
-    this.d.pane = { pane };
-    this.d.notify();
   }
 
   /** Open project `project`'s settings at a section (an empty group's Invite and Make an agent). */
-  openSettings(_project: string, _section: "invites" | "agents"): void {
-    this.show("settings");
+  openSettings(project: string, section: "invites" | "agents"): void {
+    showSettings(this.d, project, section);
+  }
+
+  /** Open agent `agent`'s profile in project `project` (Settings › Agents). */
+  openProfile(_project: string, _agent: string): void {
+    this.d.pane = { pane: "profile" };
+    this.d.notify();
   }
 }

@@ -1,0 +1,281 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// A project's settings on the desk (crates/hitmeup-desktop src/
+// desk_settings.rs): its sections; "Messages and files" read from the
+// server, edited, saved (only what changed; then read again) or put back.
+// Each read has a desk-lifetime generation: only the newest asked counts. A
+// fresh read keeps the person's unsaved edits; the controls are locked while
+// a save is on its way; each part's outcome is said; a failed read is asked
+// again on the refresh, the edits kept meanwhile; a stopped network side is
+// said. The server decides again: only owners and admins change settings.
+// Members and invites are in desk-members.ts.
+
+import type { Member } from "@hitmeup/desktop-core/src/jump.ts";
+import {
+  changes,
+  fromServer,
+  type Messages,
+  mayEdit,
+  type Outcome,
+  problem,
+  rebase,
+  saveNote,
+  unsaved,
+} from "@hitmeup/desktop-core/src/settings.ts";
+import type { Res } from "../protocol.ts";
+import type { Desk } from "./desk.ts";
+import { STOPPED } from "./desk-you.ts";
+import { h } from "./dom.ts";
+
+export type Section = "members" | "agents" | "messages" | "invites";
+
+/** The settings shown. */
+export class SettingsState {
+  /** As the server has it, and as edited. */
+  was: Messages | undefined;
+  draft: Messages | undefined;
+  /** Why the last read failed (the values shown may be older). */
+  unread: string | undefined;
+  /** The longest sentence, as typed (kept across drawings). */
+  readonly words: HTMLInputElement;
+  asked = 0;
+  reading = false;
+  saving = false;
+  /** What became of the last save, or why it can't be. */
+  note: string | undefined;
+  inviteRole = "member";
+  inviteAsked = 0;
+  inviting = false;
+  invite: Res<unknown> | undefined;
+  /** The member removal waiting to be confirmed (`member:<id>`). */
+  confirm: string | undefined;
+  /** The newest member action asked, and what became of it. */
+  memberAsked = 0;
+  done: string | undefined;
+
+  constructor(
+    doc: Document,
+    readonly project: string,
+    public section: Section,
+  ) {
+    this.words = h(doc, "input", {
+      class: "field words",
+      test: "settings-words",
+      placeholder: "25",
+    });
+  }
+}
+
+/** Show project `project`'s settings at `section`. */
+export function showSettings(d: Desk, project: string, section: Section): void {
+  d.boards.settings = new SettingsState(d.doc, project, section);
+  d.pane = { pane: "settings" };
+  readSettings(d);
+  d.notify();
+}
+
+/** The current project's settings (Messages and files). */
+export function openSettings(d: Desk): void {
+  if (d.current !== undefined) showSettings(d, d.current, "messages");
+}
+
+export function readSettings(d: Desk): void {
+  const s = d.boards.settings;
+  if (s === undefined) return;
+  const g = d.generation();
+  s.asked = g;
+  s.reading = true;
+  if (!d.ask({ c: "settings", project: s.project, generation: g })) {
+    s.reading = false;
+    s.unread = STOPPED;
+  }
+}
+
+/** The refresh: settings whose last read failed are read again, when nothing is on its way. */
+export function refreshSettings(d: Desk): void {
+  const s = d.boards.settings;
+  const due =
+    d.pane.pane === "settings" &&
+    s !== undefined &&
+    s.unread !== undefined &&
+    !s.reading &&
+    !s.saving &&
+    s.unread !== STOPPED;
+  if (due) readSettings(d);
+}
+
+/** The name of the settings' project. */
+export function settingsProjectName(d: Desk): string | undefined {
+  const s = d.boards.settings;
+  return s === undefined ? undefined : d.projects.find(([id]) => id === s.project)?.[1];
+}
+
+export function setSection(d: Desk, section: Section): void {
+  const s = d.boards.settings;
+  if (s !== undefined) {
+    s.section = section;
+    s.confirm = undefined;
+    s.done = undefined;
+  }
+  d.notify();
+}
+
+/** The members of the settings' project (undefined: not read yet). */
+export function settingsMembers(d: Desk): Member[] | undefined {
+  const s = d.boards.settings;
+  return s === undefined ? [] : d.members.get(s.project);
+}
+
+/** The person's role in the settings' project. */
+export const settingsRole = (d: Desk): string | undefined =>
+  (settingsMembers(d) ?? []).find((m) => m.name === d.me && m.kind === "human")?.role;
+
+export const settingsMayEdit = (d: Desk) => mayEdit(settingsRole(d));
+
+const owns = (d: Desk, project: string, generation: number) => {
+  const s = d.boards.settings;
+  return s !== undefined && s.project === project && s.asked === generation;
+};
+
+/** The values as edited now (the longest sentence as typed). */
+export function settingsDraft(d: Desk): Messages | undefined {
+  const s = d.boards.settings;
+  if (s?.draft === undefined) return undefined;
+  return { ...s.draft, max_words: s.words.value };
+}
+
+/** The server's values came (or why not): the baseline is the server's; unsaved edits stay. */
+export function onSettings(
+  d: Desk,
+  project: string,
+  generation: number,
+  r: Res<[unknown, unknown]>,
+): void {
+  const s = d.boards.settings;
+  if (s === undefined || !owns(d, project, generation)) return;
+  const draft = settingsDraft(d);
+  s.reading = false;
+  if (!r.ok) {
+    s.unread = r.why;
+    return;
+  }
+  const now = fromServer(r.value[0], r.value[1]);
+  const mine = draft !== undefined && s.was !== undefined ? rebase(draft, s.was, now) : now;
+  // The draft is edited in place: never the baseline's own object.
+  s.was = now;
+  s.draft = { ...mine };
+  s.unread = undefined;
+  if (s.words.value !== mine.max_words) s.words.value = mine.max_words;
+}
+
+/** Edit the draft with `f` (not while a save is on its way). */
+export function editSettings(d: Desk, f: (m: Messages) => void): void {
+  const s = d.boards.settings;
+  if (s !== undefined && !s.saving && s.draft !== undefined) f(s.draft);
+  d.notify();
+}
+
+function lock(s: SettingsState, saving: boolean): void {
+  s.saving = saving;
+  s.words.disabled = saving;
+}
+
+/** Save what changed (once at a time; the controls locked meanwhile); or say why not. */
+export function saveSettings(d: Desk): void {
+  const s = d.boards.settings;
+  const now = settingsDraft(d);
+  if (s === undefined || now === undefined || s.was === undefined || s.saving) return;
+  const why = settingsMayEdit(d)
+    ? problem(now)
+    : "Only the project's owners and admins change these.";
+  const [retention, style] = changes(now, s.was);
+  const note =
+    why ?? (retention === undefined && style === undefined ? "Nothing changed." : undefined);
+  if (note !== undefined) {
+    s.note = note;
+    d.notify();
+    return;
+  }
+  const g = d.generation();
+  s.asked = g;
+  s.note = undefined;
+  s.reading = false;
+  lock(s, true);
+  const ask: {
+    c: "save_settings";
+    project: string;
+    generation: number;
+    retention?: unknown;
+    style?: unknown;
+  } = {
+    c: "save_settings",
+    project: s.project,
+    generation: g,
+  };
+  if (retention !== undefined) ask.retention = retention;
+  if (style !== undefined) ask.style = style;
+  if (!d.ask(ask)) {
+    lock(s, false);
+    s.note = STOPPED;
+  }
+  d.notify();
+}
+
+/** What became of each part of a save (what was kept comes next). */
+export function onSaved(
+  d: Desk,
+  project: string,
+  generation: number,
+  retention: Outcome | undefined,
+  style: Outcome | undefined,
+): void {
+  const s = d.boards.settings;
+  if (s === undefined || !owns(d, project, generation)) return;
+  lock(s, false);
+  s.reading = true;
+  s.note = saveNote(retention, style);
+}
+
+/** Put the server's values back. */
+export function cancelSettings(d: Desk): void {
+  const s = d.boards.settings;
+  if (s !== undefined && !s.saving) {
+    s.draft = s.was === undefined ? undefined : { ...s.was };
+    s.note = undefined;
+    s.words.value = s.was?.max_words ?? "";
+  }
+  d.notify();
+}
+
+/**
+ * The edits that differ from the last values read, and whether that read
+ * confirms them as the server's NOW (true: a fresh read stands, they are not
+ * stored; false: the last read failed or one is on its way, they are only the
+ * last known values).
+ */
+export function settingsUnsaved(d: Desk): [boolean, [string, string][]] | undefined {
+  const s = d.boards.settings;
+  const draft = settingsDraft(d);
+  if (s === undefined || draft === undefined || s.was === undefined) return undefined;
+  const list = unsaved(draft, s.was);
+  const confirmed = s.unread === undefined && !s.reading && !s.saving;
+  return list.length === 0 ? undefined : [confirmed, list];
+}
+
+/** The projects now: settings of one no longer listed go; else they are read again (a resync; the edits stay). */
+export function retainSettings(d: Desk): void {
+  const s = d.boards.settings;
+  if (s === undefined) return;
+  if (!d.projects.some(([id]) => id === s.project)) {
+    d.boards.settings = undefined;
+    if (d.pane.pane === "settings") d.pane = { pane: "for_you" };
+  } else if (!s.saving) readSettings(d);
+}
