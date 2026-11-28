@@ -135,6 +135,9 @@ export class EventStream {
   }
 }
 
+/** What the server says to a stream request that only lacks the WebSocket upgrade. */
+const UPGRADE_ONLY = "Connect with a WebSocket upgrade";
+
 /**
  * Why the upgrade was refused. A WebSocket does not show the refusal's body,
  * so the same request is made once more as a plain GET to read the server's
@@ -148,6 +151,12 @@ async function refusal(c: Client, path: string): Promise<ClientError> {
     return e instanceof ClientError ? e : ClientError.transport(String(e));
   }
   const env = Envelope.safeParse(await r.json().catch(() => undefined));
+  // The server checks the credential and the cursor before it asks for the
+  // upgrade: when only the upgrade is missing, it would have taken this
+  // request, so the upgrade failed on the way (a dropped connection).
+  if (env.success && r.status === 400 && env.data.error.message.startsWith(UPGRADE_ONLY)) {
+    return ClientError.transport("the stream failed before it opened");
+  }
   if (env.success) return ClientError.fromServer({ ...env.data.error, status: r.status });
   return ClientError.protocol(`HTTP ${r.status} on the stream upgrade`);
 }
