@@ -18,12 +18,15 @@
 import { opened, read, type Store, store, write } from "../conn.ts";
 import * as migrate from "../migrate.ts";
 import { BLOBS } from "../schema/index.ts";
+import { seed } from "../template.ts";
 
 /** The bytes store of one project. */
 export type BlobBytes = Store & { readonly kind: "blobs" };
 
 /** Open (creating if needed) `blobs.db` at `path`. */
 export function openBlobs(path: string): BlobBytes {
+  // A test process starts a new one as a copy of a migrated empty one.
+  seed("blobs", path, BLOBS, (c, p) => migrate.run(c, p, BLOBS));
   return opened(path, (c) => {
     migrate.run(c, path, BLOBS);
     return { ...store(path, c), kind: "blobs" };
