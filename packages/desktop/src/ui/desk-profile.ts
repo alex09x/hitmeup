@@ -32,6 +32,7 @@ import { type HowItRuns, howItRuns } from "@hitmeup/desktop-core/src/agent-runti
 import type { AgentAct, Res } from "../protocol.ts";
 import type { Desk } from "./desk.ts";
 import { openPerson } from "./desk-newdm.ts";
+import { STOPPED } from "./desk-you.ts";
 
 type Json = Record<string, unknown>;
 
@@ -61,15 +62,24 @@ export class ProfileState {
 export function refreshProfile(d: Desk): void {
   const p = d.boards.profile;
   if (p === undefined) return;
+  // A read not sent waits for nothing: the next refresh asks it again.
   if (!p.viewPending) {
     p.viewAsked = d.generation();
-    p.viewPending = true;
-    d.ask({ c: "agent", project: p.project, agent: p.agent, generation: p.viewAsked });
+    p.viewPending = d.ask({
+      c: "agent",
+      project: p.project,
+      agent: p.agent,
+      generation: p.viewAsked,
+    });
   }
   if (!p.devicesPending) {
     p.devicesAsked = d.generation();
-    p.devicesPending = true;
-    d.ask({ c: "agent_devices", project: p.project, agent: p.agent, generation: p.devicesAsked });
+    p.devicesPending = d.ask({
+      c: "agent_devices",
+      project: p.project,
+      agent: p.agent,
+      generation: p.devicesAsked,
+    });
   }
 }
 
@@ -87,6 +97,11 @@ export function profileOffline(d: Desk): void {
   if (p === undefined) return;
   p.unchecked = true;
   p.uncheckedAfter = p.viewAsked;
+  // The devices, a privileged list, are hidden until a fresh read; a reply asked before never shows them again.
+  p.devices = undefined;
+  p.devicesAsked = d.generation();
+  p.devicesPending = false;
+  p.confirm = undefined;
 }
 
 /** The projects now: a profile of a project no longer listed goes (its pane too); else its devices are hidden and everything is read again. */
@@ -98,8 +113,6 @@ export function resyncProfile(d: Desk): void {
     if (d.pane.pane === "profile") d.pane = { pane: "for_you" };
     return;
   }
-  p.devices = undefined;
-  p.devicesPending = false;
   p.viewPending = false;
   profileOffline(d);
   refreshProfile(d);
@@ -185,9 +198,11 @@ function act(d: Desk, a: AgentAct): void {
   const g = d.generation();
   p.viewAsked = g;
   p.devicesAsked = g;
-  p.viewPending = true;
-  p.devicesPending = true;
-  d.ask({ c: "agent_act", project: p.project, agent: p.agent, act: a, generation: g });
+  const sent = d.ask({ c: "agent_act", project: p.project, agent: p.agent, act: a, generation: g });
+  // Not sent: nothing is waited for, and the stopped network side is said.
+  p.viewPending = sent;
+  p.devicesPending = sent;
+  if (!sent) p.stale = STOPPED;
 }
 
 /** Pause a running agent, resume a paused one (owner or admin). */

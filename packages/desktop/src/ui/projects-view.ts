@@ -86,7 +86,7 @@ function card(d: Desk, c: Card): HTMLElement {
         doc,
         "div",
         { class: "grow" },
-        h(doc, "div", { class: "bold" }, c.name),
+        openButton(d, c),
         h(doc, "div", { class: "muted small" }, c.role),
       ),
       badge(doc, c),
@@ -102,13 +102,34 @@ function card(d: Desk, c: Card): HTMLElement {
   );
 }
 
+/** The project's name as a native button: the card opens by keyboard too (the star beside it, never inside it). */
+function openButton(d: Desk, c: Card, extra = ""): HTMLElement {
+  return h(
+    d.doc,
+    "button",
+    {
+      class: `bold plain ${extra}`.trim(),
+      type: "button",
+      test: `open-${c.id}`,
+      on: {
+        click: (e) => {
+          // The card's own click opens it once.
+          e.stopPropagation();
+          d.chooseProject(c.id);
+        },
+      },
+    },
+    c.name,
+  );
+}
+
 function line(d: Desk, c: Card): HTMLElement {
   const doc = d.doc;
   return h(
     doc,
     "div",
     { class: "project-line", test: `card-${c.id}`, on: { click: () => d.chooseProject(c.id) } },
-    h(doc, "div", { class: "bold name" }, c.name),
+    openButton(d, c, "name"),
     h(doc, "div", { class: "muted" }, c.role),
     h(doc, "div", { class: "muted grow" }, c.last),
     badge(doc, c),

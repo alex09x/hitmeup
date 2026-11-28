@@ -26,6 +26,12 @@ export class ServersState {
   input: HTMLInputElement | undefined;
   /** Why the last file could not be used. */
   note: string | undefined;
+  /**
+   * A file is on its way to the root (checked, saved, the desk swapped):
+   * no other is asked meanwhile, so the file saved and the one in use never
+   * disagree. A refusal ends it; a success replaces this desk.
+   */
+  using = false;
 }
 
 /** Open Settings › Servers: the field shows the CA file trusted now. */
@@ -44,14 +50,18 @@ export function showServers(d: Desk): void {
 
 /** The field's file, asked to be used (empty: the system's only). */
 export function useCa(d: Desk): void {
-  const typed = (d.boards.servers.input?.value ?? "").trim();
-  d.boards.servers.note = undefined;
+  const s = d.boards.servers;
+  if (s.using) return;
+  const typed = (s.input?.value ?? "").trim();
+  s.note = undefined;
+  s.using = true;
   d.onUseCa(typed === "" ? undefined : typed);
   d.notify();
 }
 
 /** The root could not use the file: why. */
 export function caRefused(d: Desk, why: string): void {
+  d.boards.servers.using = false;
   d.boards.servers.note = `Not used: ${why}`;
   d.notify();
 }

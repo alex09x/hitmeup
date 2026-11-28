@@ -57,6 +57,8 @@ export class ProjectsState {
   seq = 0;
   /** Stars asked and not answered yet. */
   starring = 0;
+  /** Stars the network process could not keep: as chosen for this run (on or off). */
+  readonly unkept = new Map<string, boolean>();
 }
 
 const state = (d: Desk) => d.boards.projects;
@@ -120,9 +122,21 @@ export async function toggleFavorite(d: Desk, id: string): Promise<void> {
     r = { ok: false, why: e instanceof Error ? e.message : String(e) };
   }
   s.starring -= 1;
-  // The network process changes the file in the order asked: the last answer has every star; an earlier one is not shown over a later click.
-  if (!r.ok) s.note = `Favorites are not kept: ${r.why}`;
-  else if (s.starring === 0) d.boards.favorites = new Set(r.value);
+  if (r.ok) s.unkept.delete(id);
+  else {
+    // Not kept: the star stays as chosen for this run, whatever a later answer about another project lists.
+    s.note = `Favorites are not kept: ${r.why}`;
+    s.unkept.set(id, on);
+  }
+  // The network process changes the file in the order asked: the last answer has every kept star; an earlier one is not shown over a later click.
+  if (r.ok && s.starring === 0) {
+    const all = new Set(r.value);
+    for (const [p, starred] of s.unkept) {
+      if (starred) all.add(p);
+      else all.delete(p);
+    }
+    d.boards.favorites = all;
+  }
   d.notify();
 }
 
@@ -197,6 +211,14 @@ const sameAs = (a: [number, string] | undefined, b: [number, string] | undefined
 export function onJoined(d: Desk, r: Res<[string, string]>, uncertain: boolean): void {
   const s = state(d);
   lock(s, false);
+  // The locked field lost the focus: it takes it again (Enter asks again), unless the person moved elsewhere.
+  const active = d.doc.activeElement;
+  if (
+    s.form !== undefined &&
+    d.pane.pane === "projects" &&
+    (active === null || active === d.doc.body || active === s.form.input)
+  )
+    d.focusNext = s.form.input;
   if (r.ok) {
     s.form = undefined;
     s.attempt = undefined;

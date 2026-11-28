@@ -34,7 +34,7 @@ export interface Starter {
   stageCa(path: string | undefined): Promise<{ result: Res<Who>; commit: () => Promise<Res<Who>> }>;
   /** Star a project or not: the favorites now. */
   star(project: string, on: boolean): Promise<Res<string[]>>;
-  /** Keep the appearance chosen for the next start: done, or why not. */
+  /** Keep the appearance chosen: kept, or why not. */
   keepAppearance(value: string): Promise<Res<null>>;
 }
 
@@ -45,15 +45,21 @@ export class HostStarter implements Starter {
   private deskEvents = new Map<number, (e: Event) => void>();
   private waiting = new Map<number, (m: FromHost) => void>();
   private signInEvents: ((m: FromHost & { k: "signin" }) => void) | undefined;
-  /** Who waits for each appearance asked to be kept, in order. */
-  private kept: ((r: Res<null>) => void)[] = [];
+  /** The appearances asked to be kept, oldest first: the network process answers them in that order. */
+  private keeping: ((r: Res<null>) => void)[] = [];
+  /** Why the network process stopped, once it has. */
+  private stopped: string | undefined;
 
   constructor(private readonly line: Line<ToHost, FromHost>) {
     line.onMessage((m) => {
       if (m.k === "desk") this.deskEvents.get(m.desk)?.(m.ev);
       else if (m.k === "signin") this.signInEvents?.(m);
-      else if (m.k === "appearance_kept") this.kept.shift()?.(m.result);
-      else if ("req" in m) {
+      else if (m.k === "appearance_kept") this.keeping.shift()?.(m.result);
+      else if (m.k === "stopped") {
+        // Nothing will answer any more: each keep on its way, and every later one, is not kept.
+        this.stopped = m.why;
+        for (const f of this.keeping.splice(0)) f({ ok: false, why: m.why });
+      } else if ("req" in m) {
         const f = this.waiting.get(m.req);
         this.waiting.delete(m.req);
         f?.(m);
@@ -117,10 +123,17 @@ export class HostStarter implements Starter {
   }
 
   keepAppearance(value: string): Promise<Res<null>> {
-    // The network process answers these in the order asked.
+    if (this.stopped !== undefined) return Promise.resolve({ ok: false, why: this.stopped });
     return new Promise((r) => {
-      this.kept.push(r);
-      this.line.send({ k: "appearance", value });
+      // Queued before it is sent: an answer can come within the send.
+      this.keeping.push(r);
+      try {
+        this.line.send({ k: "appearance", value });
+      } catch (e) {
+        // Not sent: no answer will come for it, so it leaves the queue.
+        this.keeping.splice(this.keeping.indexOf(r), 1);
+        r({ ok: false, why: e instanceof Error ? e.message : String(e) });
+      }
     });
   }
 }

@@ -114,8 +114,8 @@ export function youView(d: Desk): HTMLElement[] {
     link(d, "you-appearance"),
     h(
       doc,
-      "a",
-      { class: "link", test: "you-servers", on: { click: () => showServers(d) } },
+      "button",
+      { class: "link", type: "button", test: "you-servers", on: { click: () => showServers(d) } },
       "Servers: the server and its CA file",
     ),
   ];

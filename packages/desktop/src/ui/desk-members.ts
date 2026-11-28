@@ -45,6 +45,8 @@ function memberAct(d: Desk, member: string, act: MemberAct): void {
   if (s === undefined) return;
   const g = d.generation();
   s.done = undefined;
+  // A new action supersedes a removal waiting to be confirmed: it is asked again.
+  s.confirm = undefined;
   s.memberAsked = g;
   if (!d.ask({ c: "member_act", project: s.project, member, act, generation: g })) s.done = STOPPED;
 }
@@ -81,7 +83,11 @@ export function onMemberActed(d: Desk, project: string, generation: number, r: R
 
 /** The roles an invite may give here, and the one chosen. */
 export function inviteChoice(d: Desk): [string[], string] {
-  return [inviteRoles(settingsRole(d)), d.boards.settings?.inviteRole ?? "member"];
+  const roles = inviteRoles(settingsRole(d));
+  const s = d.boards.settings;
+  // A role no longer given here (the person's own changed): member, as chosen and as sent.
+  if (s !== undefined && !s.inviting && !roles.includes(s.inviteRole)) s.inviteRole = "member";
+  return [roles, s?.inviteRole ?? "member"];
 }
 
 /** Choose the role (not while an invite is asked). */
@@ -95,6 +101,7 @@ export function chooseInviteRole(d: Desk, role: string): void {
 export function makeInvite(d: Desk): void {
   const s = d.boards.settings;
   if (s === undefined || s.inviting) return;
+  inviteChoice(d);
   const g = d.generation();
   s.inviting = true;
   s.invite = undefined;

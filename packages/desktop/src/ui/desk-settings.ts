@@ -51,6 +51,8 @@ export class SettingsState {
   saving = false;
   /** What became of the last save, or why it can't be. */
   note: string | undefined;
+  /** A save took effect (or may have) and the server's values are not read since. */
+  unverified = false;
   inviteRole = "member";
   inviteAsked = 0;
   inviting = false;
@@ -172,6 +174,7 @@ export function onSettings(
   // The draft is edited in place: never the baseline's own object.
   s.was = now;
   s.draft = { ...mine };
+  s.unverified = false;
   s.unread = undefined;
   if (s.words.value !== mine.max_words) s.words.value = mine.max_words;
 }
@@ -193,6 +196,12 @@ export function saveSettings(d: Desk): void {
   const s = d.boards.settings;
   const now = settingsDraft(d);
   if (s === undefined || now === undefined || s.was === undefined || s.saving) return;
+  // A save took effect (or may have) but what the server kept is not read yet: the baseline is old, so a diff against it could miss a change.
+  if (s.unverified) {
+    s.note = "Reading what the server kept first; trying again.";
+    d.notify();
+    return;
+  }
   const why = settingsMayEdit(d)
     ? problem(now)
     : "Only the project's owners and admins change these.";
@@ -242,6 +251,8 @@ export function onSaved(
   lock(s, false);
   s.reading = true;
   s.note = saveNote(retention, style);
+  // Something may be stored now: the next save waits for a fresh read of the server's values.
+  s.unverified = [retention, style].some((o) => o !== undefined && o.kind !== "refused");
 }
 
 /** Put the server's values back. */

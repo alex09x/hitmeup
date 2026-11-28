@@ -33,7 +33,9 @@ export function serversView(d: Desk): HTMLElement[] {
         "Server CA file: only for a server whose certificate this computer does not trust. Ask its admin for the file.",
       ),
       s.input,
-      button(doc, "Use this CA file", true, () => useCa(d), "use-ca"),
+      s.using
+        ? button(doc, "Using it…", true, undefined, "use-ca")
+        : button(doc, "Use this CA file", true, () => useCa(d), "use-ca"),
       s.note === undefined ? null : h(doc, "div", { class: "pink", test: "servers-note" }, s.note),
     ),
   ];

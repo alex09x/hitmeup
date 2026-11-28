@@ -100,6 +100,8 @@ export function resyncYou(d: Desk): void {
   const s = state(d);
   s.lists = undefined;
   s.stale = undefined;
+  // A removal asked before is asked again once the lists are read again.
+  s.confirm = undefined;
   s.floor = d.generation();
   s.taken = Math.max(s.taken, s.floor);
   if (d.pane.pane === "you") readYou(d);
@@ -140,8 +142,12 @@ export function keptPasskey(d: Desk): string | undefined {
   return l?.ok === true ? passkeyKept(l.value[1]) : undefined;
 }
 
-/** Ask for `what` once: true when it was asked already (do it now). */
+/** Ask for `what` once: true when it was asked already (do it now). Never while an action is on its way: its answer is said first. */
 function confirmed(s: YouState, what: string): boolean {
+  if (s.acting !== undefined) {
+    s.done = "Waiting for the last change first.";
+    return false;
+  }
   if (s.confirm === what) {
     s.confirm = undefined;
     return true;

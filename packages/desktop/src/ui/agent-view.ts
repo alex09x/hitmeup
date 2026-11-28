@@ -43,8 +43,15 @@ function pausedNotice(d: Desk): HTMLElement | null {
       doc,
       `${name} gets no new work and can't sign in. Requests wait for it; they go out when it is resumed.`,
     ),
-    may ? button(doc, `Resume ${name}`, false, () => resumeFromDm(d), "resume-agent") : null,
+    may ? resume(d, name) : null,
   );
+}
+
+/** Resume, or that it is on its way (a disabled button: asked once). */
+function resume(d: Desk, name: string): HTMLElement {
+  if (d.boards.agent?.resuming !== undefined)
+    return button(d.doc, "Resuming…", false, undefined, "resume-agent");
+  return button(d.doc, `Resume ${name}`, false, () => resumeFromDm(d), "resume-agent");
 }
 
 function requestPart(d: Desk, name: string): HTMLElement[] {
@@ -52,7 +59,12 @@ function requestPart(d: Desk, name: string): HTMLElement[] {
   const r = requestPanel(d);
   if (r === undefined)
     return [note(doc, `Nothing you sent to ${name} is traced here yet.`, "no-request")];
+  const stale = d.boards.agent?.traceStale;
   return [
+    // A failed read: the trace shown is only the last known.
+    ...(stale === undefined
+      ? []
+      : [note(doc, `Not up to date; trying again. ${stale}`, "request-stale")]),
     h(doc, "div", { class: "semibold", test: "request-title" }, r.title),
     ...r.lines.map(([label, value]) =>
       h(
@@ -97,8 +109,13 @@ export function agentPanel(d: Desk): HTMLElement | undefined {
   const name = open[1];
   const profile = h(
     doc,
-    "a",
-    { class: "link", test: "Profile", on: { click: () => showProfile(d, a.key[0], a.agent) } },
+    "button",
+    {
+      class: "link",
+      type: "button",
+      test: "Profile",
+      on: { click: () => showProfile(d, a.key[0], a.agent) },
+    },
     `${name}'s profile`,
   );
   // The fields and the devices scroll under the profile link: a long device list stays reachable.

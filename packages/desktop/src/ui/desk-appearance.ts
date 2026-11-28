@@ -49,9 +49,15 @@ export class AppearanceState {
     if (this.watched) return;
     this.watched = true;
     const q = d.doc.defaultView?.matchMedia?.(SYSTEM_LIGHT);
-    q?.addEventListener?.("change", () => {
+    const follow = () => {
+      // A desk replaced since (a new sign-in, another CA file) no longer themes the window: it stops following.
+      if (!d.el.isConnected) {
+        q?.removeEventListener?.("change", follow);
+        return;
+      }
       if (this.chosen === "system") apply(d);
-    });
+    };
+    q?.addEventListener?.("change", follow);
   }
 }
 

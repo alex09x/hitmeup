@@ -21,8 +21,8 @@ import { h } from "./dom.ts";
 export const link = (d: Desk, test: string) =>
   h(
     d.doc,
-    "a",
-    { class: "link", test, on: { click: () => showAppearance(d) } },
+    "button",
+    { class: "link", type: "button", test, on: { click: () => showAppearance(d) } },
     "Appearance: dark, light or as the system",
   );
 
@@ -79,13 +79,15 @@ export function appearanceView(d: Desk): HTMLElement[] {
   const choices = ALL.map((a) => {
     const [name, says] = label(a);
     const on = a === now;
+    // A native button: Tab and Enter choose it; aria-pressed says which one is chosen.
     return h(
       doc,
-      "div",
+      "button",
       {
         class: on ? "choice on" : "choice",
+        type: "button",
         test: `appearance-${a}`,
-        role: "button",
+        "aria-pressed": on ? "true" : "false",
         on: { click: () => chooseAppearance(d, a) },
       },
       previews(doc, a),
