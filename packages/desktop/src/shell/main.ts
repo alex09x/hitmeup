@@ -67,6 +67,8 @@ function startNet(win: BrowserWindow, gate: LineGate, desks: DeskIds): ChildProc
       buf = buf.slice(nl + 1);
       if (line.trim() === "" || win.isDestroyed()) continue;
       const stop = stopOf(line);
+      // The network side stopping ends every desk's sign-in here: the board goes with them.
+      if (stop !== undefined) closeBoard();
       // A stop without a why the page can show is not passed on: the stop on "close" says it.
       if (stop === "none") continue;
       if (stop === "why") {
@@ -83,6 +85,8 @@ function startNet(win: BrowserWindow, gate: LineGate, desks: DeskIds): ChildProc
   });
   // (One that fails before the page listens is held by the gate.)
   const stopped = (why: string) => {
+    // Stopped, said or not: no desk's sign-in is behind the board any more.
+    closeBoard();
     if (said) return;
     said = true;
     if (!win.isDestroyed()) gate.line(JSON.stringify({ k: "stopped", why }));

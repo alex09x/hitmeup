@@ -28,6 +28,10 @@ declare module "electron" {
       ) => void,
     ): void;
     on(event: "render-process-gone" | "did-navigate", f: () => void): void;
+    on(
+      event: "select-bluetooth-device",
+      f: (e: { preventDefault(): void }, devices: unknown[], pick: (id: string) => void) => void,
+    ): void;
     setWindowOpenHandler(f: (details: { url: string }) => { action: "deny" }): void;
   }
   export class BrowserWindow {

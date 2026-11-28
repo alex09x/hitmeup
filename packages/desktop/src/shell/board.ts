@@ -150,6 +150,11 @@ function makeWindow(origin: string, ca: Ca | undefined): BrowserWindow {
     ses.clearStorageData().catch(() => undefined);
     ses.clearCache().catch(() => undefined);
   });
+  // Nor a nearby device (Web Bluetooth picks one by itself unless told not to).
+  win.webContents.on("select-bluetooth-device", (e, _devices, pick) => {
+    e.preventDefault();
+    pick("");
+  });
   win.webContents.on("will-navigate", (e, to) => elsewhere(e, to, origin, true, false));
   // A redirect (the link's own to the board, or any later one) is held to the same server too.
   win.webContents.on("will-redirect", (e, to, _inPlace, mainFrame) =>
