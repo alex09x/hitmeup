@@ -48,3 +48,9 @@ replaces it).
 - Start each new source file with the project header (copy it from
   packages/proto/src/index.ts).
 - No tool signatures (`Co-Authored-By`, `Generated with`) in commits or files.
+
+## Commits
+
+Every commit message is in English: the subject and the body, whatever
+language the request or the card it comes from is in. Do not put tool
+signatures (`Co-Authored-By`, `Generated with`) in commit messages.
