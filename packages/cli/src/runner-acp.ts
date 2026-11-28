@@ -79,7 +79,7 @@ export interface Session {
 const now = () => Date.now();
 
 /** A JSON-RPC peer on a line stream. */
-class Peer {
+export class Peer {
   #next = 1;
   readonly #waiting = new Map<number, { ok: (v: unknown) => void; fail: (e: J) => void }>();
   #buf = "";

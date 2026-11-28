@@ -1,0 +1,336 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The worker's passes (crates/hmu/src/worker_schedule.rs,
+// worker_limits_poll.rs and the loop of worker_supervisor.rs): which roles
+// get a lane now. Agent Runs (plan, build, review) and chat answers run side
+// by side up to the machine's limits; the Queue has a lane of its own; a
+// role's unsettled lanes go first. Beside the lanes: the daily sweep, the
+// connection checks, the Codex week every five minutes.
+
+import { join } from "node:path";
+import type { Client } from "@hitmeup/client";
+import { files } from "@hitmeup/client";
+import { type Env, EXIT_AUTH } from "./env.ts";
+import { api, type Failure } from "./failure.ts";
+import { Stop } from "./host-stop.ts";
+import { type Limits, limitsBlocked, loadLimits } from "./route-config.ts";
+import { addLimits, providers, reread } from "./route-limits.ts";
+import { onSaved } from "./route-quota.ts";
+import { local, login, machine } from "./worker-auth.ts";
+import { active, type Cached, cap, eligible, refresh } from "./worker-catalog.ts";
+import { serveChecks } from "./worker-chat.ts";
+import { address, InstallSlot, journals, pendingLanes } from "./worker-install.ts";
+import { Managed, runningOf, SWEEP_EVERY_MS, seated, sweep, Wake } from "./worker-lanes-util.ts";
+import { loadPolicy, type Policy, report as policyReport } from "./worker-policy.ts";
+import { stateDir } from "./worker-state.ts";
+import { directory, drive, eligibleSlots, installSlots } from "./worker-supervisor.ts";
+
+const LIMITS_EVERY_MS = 300_000;
+const UNCATALOGUED =
+  "this machine has no agent catalog yet, and its Runs start only agents of it: add one in Settings → Agents, or let the next pass of `hmu worker run` bring the recipes' providers into it";
+
+/** The lanes that run now. */
+export class Lanes {
+  /** Each running lane (`addr\0lane`), with its tool ("*") when it is an agent Run. */
+  readonly busy = new Map<string, string | undefined>();
+  readonly #tasks = new Set<Promise<void>>();
+  #wakeup: () => void = () => {};
+  said: string | undefined;
+  catalogSaid: string | undefined;
+  readonly floors = new Map<string, string>();
+  swept: number | undefined;
+  limitsRead: number | undefined;
+  worktrees: string | undefined;
+  /** The failures of ended lanes, said by the loop. */
+  readonly failures: string[] = [];
+
+  /** Run `task` as lane `key`; it is free again when it ends. */
+  spawn(key: string, tool: string | undefined, task: () => Promise<void>): void {
+    this.busy.set(key, tool);
+    const p = task()
+      .catch((e) => {
+        this.failures.push(`${key.split("\0")[0]}: ${(e as Failure).message ?? String(e)}`);
+      })
+      .finally(() => {
+        this.busy.delete(key);
+        this.#tasks.delete(p);
+        this.#wakeup();
+      });
+    this.#tasks.add(p);
+  }
+
+  get empty(): boolean {
+    return this.#tasks.size === 0;
+  }
+
+  /** Resolves when a lane ends. */
+  ended(): Promise<void> {
+    return new Promise((r) => {
+      this.#wakeup = r;
+    });
+  }
+
+  async settleAll(): Promise<void> {
+    while (this.#tasks.size > 0) await Promise.allSettled([...this.#tasks]);
+  }
+
+  /** Agent lanes now, in all. */
+  agentLanes(): number {
+    return [...this.busy.values()].filter((t) => t !== undefined).length;
+  }
+}
+
+/** Whether one more lane that launches a catalog agent fits: under the total, and under the agents' free places. */
+function catalogRoom(config: string, c: Cached, p: Policy, limits: Limits, lanes: Lanes): boolean {
+  const n = lanes.agentLanes();
+  if (n >= limits.max) return false;
+  let agents: ReturnType<typeof eligible>;
+  try {
+    agents = eligible(c, p.trust);
+  } catch {
+    return false;
+  }
+  let free = 0;
+  for (const a of agents) {
+    const k = cap(c, a.name);
+    if (k === undefined) return true;
+    free += Math.max(k - runningOf(config, a.name), 0);
+  }
+  return Math.max(n - seated(config), 0) < free;
+}
+
+/** The machine's report: recipes, agents at work, limits, providers' weeks, the guard. */
+function machineReport(
+  config: string,
+  p: Policy,
+  limits: Limits,
+  lanes: Lanes,
+  blocked: string | undefined,
+  c: Cached | undefined,
+) {
+  const r = policyReport(p);
+  addLimits(r, config, c, p, Date.now());
+  const running = lanes.agentLanes();
+  r.running = running;
+  r.parallel = { max: limits.max, tools: limits.tools };
+  if (blocked !== undefined) r.blocked = blocked;
+  if (running > 0) r.active = `${running} of ${limits.max} agents working`;
+  return r;
+}
+
+/** One pass: report, look at the grants, start what may start; how many lanes started. */
+export async function pass(
+  env: Env,
+  c: Client,
+  delegated: boolean,
+  locks: Managed,
+  lanes: Lanes,
+  stop: Stop,
+): Promise<number> {
+  const m = machine(env);
+  const config = env.configDir;
+  const [catalog, stale] = await refresh(c, config);
+  if (stale !== lanes.catalogSaid) {
+    if (stale !== undefined) env.out(`agent catalog not read (${stale}); the kept copy is used\n`);
+    lanes.catalogSaid = stale;
+  }
+  let p: Policy;
+  let limits: Limits;
+  try {
+    p = loadPolicy(config);
+    limits = loadLimits(config, env.var);
+  } catch (e) {
+    throw local((e as Error).message);
+  }
+  const blocked = limitsBlocked(limits, stateDir(config), env.var);
+  // The Codex week, beside the lanes, every five minutes, when some agent goes to Codex.
+  if (
+    providers(catalog, p).includes("codex") &&
+    !lanes.busy.has("limits\0") &&
+    (lanes.limitsRead === undefined || Date.now() - lanes.limitsRead >= LIMITS_EVERY_MS)
+  ) {
+    lanes.limitsRead = Date.now();
+    lanes.spawn("limits\0", undefined, async () => {
+      await reread(config, env.var);
+    });
+  }
+  const managed = catalog !== undefined && active(catalog) ? catalog : undefined;
+  try {
+    await c.call("PUT", "/v1/worker/report", {
+      body: machineReport(config, p, limits, lanes, blocked, managed),
+    });
+  } catch (e) {
+    throw api(e);
+  }
+  let latest: Awaited<ReturnType<typeof directory>>;
+  try {
+    latest = await directory(c);
+  } catch (e) {
+    throw api(e);
+  }
+  const [grants, hints] = latest;
+  // The connection checks the owner asked for, beside the lanes.
+  if (!lanes.busy.has("checks\0")) {
+    lanes.spawn("checks\0", undefined, async () => {
+      const n = await serveChecks(c, config);
+      if (n > 0) env.out(`answered ${n} agent connection checks\n`);
+    });
+  }
+  let jobs = eligibleSlots(config, p, grants);
+  locks.retain(jobs, (a) => [...lanes.busy.keys()].some((k) => k.startsWith(`${a}\0`)));
+  lanes.worktrees = limits.worktrees;
+  if (
+    limits.worktrees !== undefined &&
+    !lanes.busy.has("sweep\0") &&
+    (lanes.swept === undefined || Date.now() - lanes.swept >= SWEEP_EVERY_MS)
+  ) {
+    lanes.swept = Date.now();
+    const [root, days] = [limits.worktrees, limits.keepDays];
+    lanes.spawn("sweep\0", undefined, async () => {
+      const gone = await sweep(root, days);
+      if (gone.length > 0) env.out(`swept ${gone.length} Run folders older than ${days} days\n`);
+    });
+  }
+  jobs = installSlots(env, m, p, locks, jobs);
+  if (blocked !== lanes.said) {
+    if (blocked !== undefined) env.out(`nothing taken: ${blocked}\n`);
+    lanes.said = blocked;
+  }
+  let started = 0;
+  const start = (s: InstallSlot, lane: number, recovering: boolean, tool: string | undefined) => {
+    const root = lanes.worktrees === undefined ? undefined : join(lanes.worktrees, s.grant.project);
+    lanes.spawn(`${address(s)}\0${lane}`, tool, () =>
+      drive(env, s, lane, root, recovering, delegated, stop),
+    );
+    started += 1;
+  };
+  const room = () => managed !== undefined && catalogRoom(config, managed, p, limits, lanes);
+  for (const s of jobs) {
+    const ready = hints.has(s.role.device_id);
+    const pending = pendingLanes(config, s);
+    const idle = (k: number) => !lanes.busy.has(`${address(s)}\0${k}`);
+    if (s.role.role === "queue") {
+      if (idle(0) && (ready || pending.length > 0)) start(s, 0, pending.length > 0, undefined);
+      continue;
+    }
+    if (s.role.role === "chat") {
+      const recovering = pending.length > 0;
+      if (idle(0) && (recovering || (ready && room()))) start(s, 0, recovering, "*");
+      continue;
+    }
+    // Unsettled work first: it takes no new claim.
+    for (const k of pending.filter(idle)) start(s, k, true, "*");
+    if (!ready || blocked !== undefined) continue;
+    const wait = managed === undefined ? `${UNCATALOGUED}; no work is taken` : undefined;
+    if (lanes.floors.get(address(s)) !== wait) {
+      if (wait !== undefined && ![...lanes.floors.values()].includes(wait))
+        env.out(`nothing taken: ${wait}\n`);
+      if (wait !== undefined) lanes.floors.set(address(s), wait);
+      else lanes.floors.delete(address(s));
+    }
+    if (wait !== undefined) continue;
+    // As many new lanes as there is room for: one that finds no work ends at once.
+    while (room()) {
+      let k = 0;
+      while (!idle(k) || pending.includes(k)) k++;
+      start(s, k, false, "*");
+    }
+  }
+  if (started > 0) {
+    await c
+      .call("PUT", "/v1/worker/report", {
+        body: machineReport(config, p, limits, lanes, blocked, managed),
+      })
+      .catch((e) => {
+        throw api(e);
+      });
+  }
+  // A slot file of an older worker goes once its role has settled.
+  const raw = files.loadJson(stateDir(config), "slot.json");
+  if (raw !== undefined && !journals(config, InstallSlot.parse(raw)))
+    files.remove(stateDir(config), "slot.json");
+  return started;
+}
+
+const retry = (f: Failure) =>
+  f.code !== EXIT_AUTH && (f.errorCode === "client.transport" || f.server?.retryable === true);
+
+/** The worker and its Queue run on macOS; `$HMU_WORKER_ANY_OS` lets their tests run elsewhere. */
+export const supported = (env: Env) =>
+  process.platform === "darwin" || env.var("HMU_WORKER_ANY_OS") !== undefined;
+
+/** `hmu worker run [--once]`: pass after pass, lanes side by side, until stopped. */
+export async function runWorker(
+  env: Env,
+  once: boolean,
+  delegated: boolean,
+  given?: Stop,
+): Promise<void> {
+  if (!supported(env)) throw local("This worker is supported on macOS.");
+  const stop = given ?? new Stop();
+  using _ = given === undefined ? stop : undefined;
+  const m = machine(env);
+  const locks = new Managed();
+  const lanes = new Lanes();
+  let saved = false;
+  const off = onSaved(() => {
+    saved = true;
+  });
+  try {
+    while (!stop.isSet) {
+      let session: [Client, string];
+      try {
+        session = await login(m);
+      } catch (e) {
+        if (!once && retry(e as Failure)) {
+          await stop.sleep(env.sleep(5000));
+          continue;
+        }
+        throw e;
+      }
+      const [c, token] = session;
+      const events = new Wake();
+      const began = Date.now();
+      try {
+        while (!stop.isSet && Date.now() - began < 13 * 60_000) {
+          try {
+            await pass(env, c, delegated, locks, lanes, stop);
+          } catch (e) {
+            const f = e as Failure;
+            if (stop.isSet) break;
+            if (f.code === EXIT_AUTH || retry(f)) {
+              await stop.sleep(env.sleep(5000));
+              break;
+            }
+            await lanes.settleAll();
+            throw f;
+          }
+          if (stop.isSet || once) {
+            await lanes.settleAll();
+            for (const f of lanes.failures.splice(0)) env.out(`${f}\n`);
+            return;
+          }
+          // Wait for a lane to end, new work, or a new week stored; then look again.
+          if (lanes.empty) await events.wait(m, token, stop);
+          else if (!saved) await Promise.race([lanes.ended(), events.wait(m, token, stop)]);
+          saved = false;
+          for (const f of lanes.failures.splice(0)) env.out(`${f}\n`);
+          await stop.sleep(env.sleep(200));
+        }
+      } finally {
+        events.close();
+      }
+    }
+    await lanes.settleAll();
+  } finally {
+    off();
+  }
+}

@@ -1,0 +1,269 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The worker's chat answers and connection checks (crates/hmu/src/worker_chat.rs
+// and worker_check.rs). A chat message is answered only through an agent of
+// the machine's catalog whose command is allowed here, over ACP, in a
+// private temporary folder; never through the recipe's own command. A check
+// starts the agent's command (the one the web asked about, allowed here) in
+// an empty folder, opens one ACP session, never prompts, and reads what it
+// offers or a plain reason.
+
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Client, segment } from "@hitmeup/client";
+import {
+  type CheckResult,
+  commandDigest,
+  type Effort,
+  MODELS_MAX,
+  modelId,
+  type Reason,
+  textLine,
+} from "@hitmeup/proto";
+import type { HostConfig } from "./host-config.ts";
+import type { RunOut } from "./host-reply.ts";
+import { childEnv, killGroup } from "./host-run.ts";
+import { RefusedError } from "./route.ts";
+import { chooseChat } from "./route-catalog.ts";
+import { after } from "./route-limits.ts";
+import { type Seen, save as saveWeek } from "./route-quota.ts";
+import { Feed } from "./run-activity.ts";
+import { Peer, runAcp } from "./runner-acp.ts";
+import { activeCatalog, agentOf, forCheck, loadCatalog, refresh, still } from "./worker-catalog.ts";
+import { loadPolicy } from "./worker-policy.ts";
+
+/** A new private temporary folder (0700, with `tmp` in it); call `drop` when done. */
+export function workFolder(): { dir: string; drop: () => void } {
+  const root = join(tmpdir(), `hmu-chat-${randomBytes(16).toString("hex")}`);
+  mkdirSync(root, { mode: 0o700 });
+  const dir = realpathSync(root);
+  mkdirSync(join(dir, "tmp"));
+  return { dir, drop: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+const UNCATALOGUED =
+  "this machine has no agent catalog yet, and its Runs start only agents of it: add one in Settings → Agents, or let the next pass of `hmu worker run` bring the recipes' providers into it";
+
+/** One chat answer of the worker's chat role, through the catalog's chosen agent. */
+export async function chatRun(
+  config: string,
+  cfg: HostConfig,
+  prompt: string,
+  cancel: Promise<string>,
+  v: (k: string) => string | undefined,
+): Promise<RunOut> {
+  const c = activeCatalog(config);
+  if (c === undefined) return { text: "", failed: UNCATALOGUED };
+  let chosen: Awaited<ReturnType<typeof chooseChat>>;
+  try {
+    chosen = await chooseChat(config, c, prompt, v, Date.now());
+  } catch (e) {
+    return { text: "", failed: e instanceof RefusedError ? e.refused.said : (e as Error).message };
+  }
+  const work = workFolder();
+  try {
+    if (chosen.agent === undefined || chosen.want === undefined)
+      return { text: "", failed: "the chooser named no agent for chat" };
+    try {
+      still(config, chosen.agent, chosen.argv);
+    } catch (e) {
+      return { text: "", failed: (e as Error).message };
+    }
+    const feed = new Feed("acp", work.dir);
+    const week: { seen?: Seen } = {};
+    const claude: { seen?: Seen } = {};
+    const done = await runAcp(
+      chosen.argv,
+      [["TMPDIR", join(work.dir, "tmp")]],
+      { cwd: work.dir, prompt, want: chosen.want, options: {}, feed, week, claude },
+      cfg.timeout_s * 1000,
+      cancel,
+    );
+    // The week the agent reported is kept, and a Codex week read again, however it ended.
+    if (claude.seen !== undefined) saveWeek(config, "claude", claude.seen);
+    await after(config, chosen.argv, week.seen, v);
+    if (!done.ok()) return { text: "", failed: done.stopped ?? "The chat agent failed." };
+    const text = feed.lastMessage ?? "";
+    if (Buffer.byteLength(text) > cfg.max_output_bytes)
+      return { text: "", failed: `the chat agent wrote more than ${cfg.max_output_bytes} bytes` };
+    return { text: text.trim() };
+  } finally {
+    chosen.release?.();
+    work.drop();
+  }
+}
+
+// Connection checks.
+
+/** How long an agent has to answer a check (ms). */
+export const CHECK_LIMIT_MS = 60_000;
+
+const not = (reason: Reason): CheckResult => ({ answered: false, models: [], efforts: [], reason });
+
+type J = Record<string, unknown>;
+const o = (v: unknown): J =>
+  v !== null && typeof v === "object" && !Array.isArray(v) ? (v as J) : {};
+const arr = (v: unknown) => (Array.isArray(v) ? v : []);
+
+/** The values of the select option of `category` in `options`. */
+const values = (options: unknown[], category: string) =>
+  options
+    .map(o)
+    .filter((x) => x.category === category)
+    .flatMap((x) => arr(x.options))
+    .flatMap((v) => (Array.isArray(o(v).options) ? arr(o(v).options) : [v]))
+    .map(o);
+
+/** What `initialize` and `session/new` said. */
+export function readCheck(init: unknown, session: unknown): CheckResult {
+  const options = arr(o(session).configOptions);
+  const models: { id: string; name: string }[] = [];
+  for (const v of values(options, "model")) {
+    const id = v.value;
+    if (typeof id !== "string" || !modelId(id)) continue;
+    if (models.length < MODELS_MAX && !models.some((m) => m.id === id)) {
+      const name = typeof v.name === "string" ? v.name.trim() : "";
+      models.push({ id, name: textLine(name, 120) ? name : "" });
+    }
+  }
+  const offered = values(options, "thought_level").map((v) => v.value);
+  const efforts = (["low", "medium", "high"] as Effort[]).filter((e) => offered.includes(e));
+  const r: CheckResult = { answered: true, models, efforts };
+  const version = o(o(init).agentInfo).version;
+  if (typeof version === "string" && version.trim() !== "" && textLine(version.trim(), 80))
+    r.version = version.trim();
+  return r;
+}
+
+/** Start `argv` in an empty temporary folder, open one ACP session, read it, end its whole group. */
+export function probe(argv: string[], limitMs: number): Promise<CheckResult> {
+  const [program, ...args] = argv;
+  if (program === undefined) return Promise.resolve(not("program_missing"));
+  let work: ReturnType<typeof workFolder>;
+  try {
+    work = workFolder();
+  } catch {
+    return Promise.resolve(not("other"));
+  }
+  const cwd = join(work.dir, "cwd");
+  mkdirSync(cwd);
+  return new Promise((resolve) => {
+    let settled = false;
+    let exited = false;
+    const finish = (r: CheckResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      killGroup(child.pid);
+      work.drop();
+      resolve(r);
+    };
+    const child = spawn(program, args, {
+      cwd,
+      env: { ...childEnv(), TMPDIR: join(work.dir, "tmp") },
+      detached: true,
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    const timer = setTimeout(() => finish(not("timeout")), limitMs);
+    child.on("error", (e: NodeJS.ErrnoException) =>
+      finish(
+        not(
+          e.code === "ENOENT"
+            ? "program_missing"
+            : e.code === "EACCES"
+              ? "not_executable"
+              : "other",
+        ),
+      ),
+    );
+    child.on("exit", () => {
+      exited = true;
+    });
+    child.stdin.on("error", () => {});
+    const peer = new Peer(
+      (line) => child.stdin.write(`${line}\n`),
+      () => {},
+      () => {
+        throw new Error("unsupported");
+      },
+    );
+    child.stdout.on("data", (b: Buffer) => peer.feed(b.toString("utf8")));
+    child.stdout.on("close", () => peer.end());
+    (async () => {
+      const init = await peer.request("initialize", {
+        protocolVersion: 1,
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientInfo: { name: "hmu" },
+      });
+      const session = await peer.request("session/new", { cwd, mcpServers: [] });
+      return readCheck(init, session);
+    })().then(finish, async () => {
+      // Ended by itself when the talk broke: it exited early rather than not answering.
+      await Bun.sleep(500);
+      finish(not(exited ? "crashed" : "no_acp_answer"));
+    });
+  });
+}
+
+/** Check agent `agent` (its command at `digest`) with the kept catalog and the approvals here. */
+export async function check(
+  config: string,
+  agent: string,
+  digest: string,
+  limitMs = CHECK_LIMIT_MS,
+): Promise<CheckResult> {
+  let c: ReturnType<typeof loadCatalog>;
+  let trust: ReturnType<typeof loadPolicy>["trust"];
+  try {
+    c = loadCatalog(config);
+    trust = loadPolicy(config).trust;
+  } catch {
+    return not("other");
+  }
+  if (c === undefined || !/^[0-9a-fA-F]{64}$/.test(digest)) return not("other");
+  const argv = forCheck(c, trust, agent, digest);
+  return typeof argv === "string" ? not(argv) : probe(argv, limitMs);
+}
+
+/** `hmu worker check NAME`: the catalog agent NAME as it is now; the result. */
+export async function checkByName(
+  config: string,
+  c: Client | undefined,
+  name: string,
+): Promise<CheckResult> {
+  if (c !== undefined) await refresh(c, config);
+  const kept = loadCatalog(config);
+  if (kept === undefined) throw new Error("This machine keeps no agent catalog.");
+  const a = agentOf(kept, name);
+  if (a === undefined) throw new Error(`This machine's agent catalog has no agent \`${name}\`.`);
+  return check(config, a.name, commandDigest(a.command, a.name));
+}
+
+/** Answer the checks the server holds for this machine, one at a time; how many. */
+export async function serveChecks(c: Client, config: string): Promise<number> {
+  let done = 0;
+  for (;;) {
+    const taken = o(await c.call("POST", "/v1/worker/agent-checks/take", { body: {} }));
+    const ch = o(taken.check);
+    if (typeof ch.id !== "string" || typeof ch.agent !== "string" || typeof ch.digest !== "string")
+      return done;
+    await refresh(c, config);
+    const result = await check(config, ch.agent, ch.digest);
+    // A check the server dropped meanwhile (the command changed) is gone.
+    await c
+      .call("PUT", `/v1/worker/agent-checks/${segment(ch.id)}`, { body: result })
+      .catch(() => {});
+    done += 1;
+  }
+}

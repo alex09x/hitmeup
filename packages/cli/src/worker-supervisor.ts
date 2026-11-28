@@ -1,0 +1,210 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// One lock, many lanes (crates/hmu/src/worker_supervisor.rs): the worker
+// reads its grants, installs the roles it may run, and drives each role's
+// Runner (or host) in a lane of its own, scoped to the role's key, policy
+// and state, with the machine's chooser of agents.
+
+import { type Client, files } from "@hitmeup/client";
+import type { Env } from "./env.ts";
+import type { Failure } from "./failure.ts";
+import { serveHost } from "./host.ts";
+import type { Stop } from "./host-stop.ts";
+import type { Chosen, Router } from "./route.ts";
+import { catalogBlocked, chooseRun } from "./route-catalog.ts";
+import { after } from "./route-limits.ts";
+import { serveRunner } from "./runner.ts";
+import { local } from "./worker-auth.ts";
+import { activeCatalog, still } from "./worker-catalog.ts";
+import { chatRun } from "./worker-chat.ts";
+import {
+  address,
+  type Grant,
+  Grant as GrantShape,
+  eligible as grantEligible,
+  type InstallSlot,
+  installedSlots,
+  install as installRole,
+  journals,
+  policyPath,
+  roleState,
+  InstallSlot as SlotShape,
+} from "./worker-install.ts";
+import { inLane } from "./worker-lanes.ts";
+import type { Managed } from "./worker-lanes-util.ts";
+import type { Policy } from "./worker-policy.ts";
+import { within } from "./worker-scope.ts";
+import { agentReference, type Machine, persist, stateDir } from "./worker-state.ts";
+
+const UNCATALOGUED =
+  "this machine has no agent catalog yet, and its Runs start only agents of it: add one in Settings → Agents, or let the next pass of `hmu worker run` bring the recipes' providers into it";
+
+/** The grants of this machine, and the devices the server says have work ready. */
+export async function directory(c: Client): Promise<[Grant[], Set<string>]> {
+  const v = (await c.call("GET", "/v1/worker/grants")) as { items?: unknown };
+  if (!Array.isArray(v?.items)) throw local("Worker grant reply has no items.");
+  const grants: Grant[] = [];
+  const ready = new Set<string>();
+  for (const item of v.items) {
+    const g = GrantShape.safeParse(item);
+    if (!g.success) throw local("Invalid worker grant reply.");
+    for (const r of (item as { roles?: { ready?: unknown; device_id?: unknown }[] }).roles ?? []) {
+      if (r.ready !== false && typeof r.device_id === "string") ready.add(r.device_id);
+    }
+    grants.push(g.data);
+  }
+  return [grants, ready];
+}
+
+const same = (a: InstallSlot, b: InstallSlot) =>
+  JSON.stringify(a.grant) === JSON.stringify(b.grant) &&
+  JSON.stringify(a.role) === JSON.stringify(b.role);
+
+/** The roles the grants offer and the policy allows; a role with unsettled work is never forgotten. */
+export function eligibleSlots(config: string, p: Policy, latest: Grant[]): InstallSlot[] {
+  const jobs: InstallSlot[] = [];
+  for (const g of latest) {
+    for (const r of g.roles) {
+      try {
+        grantEligible(p, g, r);
+        jobs.push({ grant: g, role: r });
+      } catch {
+        // Not this machine's to run.
+      }
+    }
+  }
+  const raw = files.loadJson(stateDir(config), "slot.json");
+  const activeSlot = raw === undefined ? undefined : SlotShape.parse(raw);
+  for (const old of [...installedSlots(config), ...(activeSlot ? [activeSlot] : [])]) {
+    const replaced = jobs.some(
+      (s) => s.grant.project_id === old.grant.project_id && s.role.role === old.role.role,
+    );
+    const pending = journals(config, old);
+    if (
+      ((activeSlot !== undefined && same(activeSlot, old)) || pending) &&
+      !jobs.some((s) => same(s, old)) &&
+      (pending || !replaced)
+    ) {
+      throw local(
+        "An occupied/recovering role lost or changed its grant. Resolve its journal before accepting new work.",
+      );
+    }
+  }
+  return jobs;
+}
+
+/** Lock and install each role; one that cannot be is said once and left out. */
+export function installSlots(
+  env: Env,
+  m: Machine,
+  p: Policy,
+  locks: Managed,
+  jobs: InstallSlot[],
+): InstallSlot[] {
+  const installed = installedSlots(env.configDir);
+  const ready: InstallSlot[] = [];
+  let failure: Failure | undefined;
+  for (const s of jobs) {
+    try {
+      locks.acquire(env.configDir, s);
+      installRole(env.configDir, m, p, s);
+    } catch (e) {
+      const why = (e as Error).message;
+      locks.release(s);
+      if (locks.status(address(s), why)) env.out(`${address(s)} unavailable: ${why}\n`);
+      failure = local(why);
+      continue;
+    }
+    if (locks.status(address(s), undefined)) env.out(`${address(s)} available.\n`);
+    if (!installed.some((old) => same(old, s))) installed.push(s);
+    ready.push(s);
+  }
+  if (ready.length === 0 && failure !== undefined) throw failure;
+  persist(env.configDir, "installed.json", JSON.stringify(installed));
+  return ready;
+}
+
+/** The chooser of a role's Runs: the machine's catalog through Jev. */
+function router(env: Env, s: InstallSlot): Router {
+  return {
+    async choose(h, now): Promise<Chosen> {
+      const c = activeCatalog(env.configDir);
+      if (c === undefined)
+        throw new (await import("./route.ts")).RefusedError({
+          said: UNCATALOGUED,
+          kept: UNCATALOGUED,
+        });
+      const chosen = await chooseRun(env.configDir, c, s.role.role, h, env.var, now);
+      const name = chosen.agent;
+      return name === undefined
+        ? chosen
+        : {
+            ...chosen,
+            still: (argv: string[]) => still(env.configDir, name, argv),
+            after: (argv: string[]) => after(env.configDir, argv, undefined, env.var),
+          };
+    },
+    async blocked(now) {
+      const c = activeCatalog(env.configDir);
+      return c === undefined
+        ? `${UNCATALOGUED}; no work is taken`
+        : catalogBlocked(env.configDir, c, now);
+    },
+  };
+}
+
+/** Drive one lane of role `s`: its Runner (or host) once, in the role's scope. */
+export async function drive(
+  env: Env,
+  s: InstallSlot,
+  lane: number,
+  root: string | undefined,
+  recovery: boolean,
+  delegated: boolean,
+  stop: Stop,
+): Promise<void> {
+  const addr = address(s);
+  const key = agentReference(env.configDir, s.grant.project, s.role.agent);
+  if (key === undefined) throw local("Missing worker binding.");
+  if (key.device_id !== s.role.device_id || key.agent_id !== s.role.agent_id)
+    throw local("Worker scope no longer matches its binding.");
+  // A local-only signal lets the driver reconcile without claiming fresh work.
+  const lenv: Env = {
+    ...env,
+    var: (k) => (k === "HMU_WORKER_RECOVER_ONLY" ? (recovery ? "1" : "0") : env.var(k)),
+  };
+  const slot = {
+    agentId: s.role.agent_id,
+    policy: policyPath(env.configDir, s),
+    state: roleState(env.configDir, s),
+    key,
+    router: router(lenv, s),
+    chat: (cfg: Parameters<typeof chatRun>[1], prompt: string, cancel: Promise<string>) =>
+      chatRun(env.configDir, cfg, prompt, cancel, env.var),
+  };
+  const run = (): Promise<void> => {
+    switch (s.role.role) {
+      case "chat":
+        return serveHost(lenv, addr, true, stop);
+      case "queue":
+        throw local(
+          "the Queue of this hmu comes with the queue port; run the Rust hmu queue for now",
+        );
+      case "shape":
+        return serveRunner(lenv, addr, true, true, delegated, stop);
+      default:
+        return serveRunner(lenv, addr, true, false, delegated, stop);
+    }
+  };
+  await within(slot, () => inLane(root === undefined ? { lane } : { lane, root }, run));
+}
+
+export { journals };

@@ -359,9 +359,11 @@ export async function serveHost(
   env: Env,
   addr: string,
   once: boolean,
-  stop = new Stop(),
+  given?: Stop,
 ): Promise<void> {
-  using _ = stop;
+  // A stop of its own when none is given (the worker gives its own to every lane).
+  const stop = given ?? new Stop();
+  using _ = given === undefined ? stop : undefined;
   const own = await openHost(env, addr, once, stop);
   if (own === undefined) return;
   const k = own.key;

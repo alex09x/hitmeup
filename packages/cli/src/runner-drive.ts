@@ -118,6 +118,8 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
       activity: post.send,
       ...(chosen.want ? { want: chosen.want } : {}),
       cancel: ended,
+      ...(chosen.still ? { still: chosen.still } : {}),
+      ...(chosen.after ? { after: chosen.after } : {}),
     });
     const built = build(job).then((r) => ({ kind: "built" as const, r }));
     type Out =

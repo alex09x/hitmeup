@@ -29,6 +29,7 @@ import {
 } from "./program-live.ts";
 import { messageCommands, scoped } from "./program-messages.ts";
 import { workCommands } from "./program-work.ts";
+import { workerCommands } from "./program-worker.ts";
 
 /** The global options every command sees. */
 export interface Context {
@@ -114,6 +115,7 @@ export function program(env: Env, ran: (c: Context) => void): Command {
   const run = scoped(env, context);
   messageCommands(root, env, run);
   workCommands(root, env, run, context);
+  workerCommands(root, env);
   liveCommands(root, env, context);
   mcpCommand(root, env, context);
   hookCommands(root, env, context);

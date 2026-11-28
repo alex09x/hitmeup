@@ -235,11 +235,13 @@ export async function serveRunner(
   once: boolean,
   shape: boolean,
   delegated: boolean,
-  stop = new Stop(),
+  given?: Stop,
 ): Promise<void> {
   if (addr === undefined)
     throw fail("client.usage", "which agent? `hmu --as project/agent runner`.");
-  using _ = stop;
+  // A stop of its own when none is given (the worker gives its own to every lane).
+  const stop = given ?? new Stop();
+  using _ = given === undefined ? stop : undefined;
   const own = await openHost(env, addr, once, stop);
   if (own === undefined) return;
   const k = own.key;

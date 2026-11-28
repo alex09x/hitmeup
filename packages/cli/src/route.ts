@@ -35,6 +35,10 @@ export interface Chosen {
   agent?: string;
   /** Its place among the agents that run now, released when the Run ends. */
   release?: () => void;
+  /** Just before the agent starts: its command is still the catalog's and allowed here (throws why not). */
+  still?: (argv: string[]) => void;
+  /** After the agent ran, however it ended: the weeks it reported, a Codex week read again. */
+  after?: (argv: string[]) => Promise<void>;
 }
 
 /** Why a Run gets no command: the line for the console, and the one its record keeps. */
