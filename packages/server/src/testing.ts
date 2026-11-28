@@ -59,10 +59,19 @@ export function startTestHmud(): TestHmud {
     idleTimeout: 0,
   });
   const url = `http://127.0.0.1:${server.port}`;
-  const db = openServer(join(dataDir, "server.db"));
-  const config = { ...DEFAULT_CONFIG, egress_allow: [], data_dir: dataDir, public_url: url };
-  const state = newState(config, db, systemClock);
-  app = router(state);
+  let db: ReturnType<typeof openServer>;
+  let state: AppState;
+  try {
+    db = openServer(join(dataDir, "server.db"));
+    const config = { ...DEFAULT_CONFIG, egress_allow: [], data_dir: dataDir, public_url: url };
+    state = newState(config, db, systemClock);
+    app = router(state);
+  } catch (e) {
+    // A server that cannot start leaves no port or folder behind.
+    server.stop(true);
+    rmSync(dataDir, { recursive: true, force: true });
+    throw e;
+  }
   const decide = (userCode: string, ok: boolean, accountId: string) =>
     decideDeviceCode(db, normalizeUserCode(userCode), ok, accountId, now(state));
   return {
