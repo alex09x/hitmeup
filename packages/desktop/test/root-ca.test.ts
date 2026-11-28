@@ -125,6 +125,33 @@ test("a CA file kept whose new desk cannot start: the old desk stays and says so
   expect(desk.boards.servers.note).toBe(`Not used: Can't read /ca/b.pem: no such file. ${said}`);
 });
 
+test("the commit answered, then the network side stopped: the new desk says the file is saved", async () => {
+  const fake = new Fake();
+  const { root } = rootWith(fake, who("alex", "D1"));
+  openOpsOf(fake, 0, root);
+  theDesk(root).onUseCa("/ca/b.pem");
+  await wait(20);
+  const next = theDesk(root);
+  expect(fake.desks[1]?.who.ca_file).toBe("/ca/b.pem");
+  // Its first try fails and is retried; before it ever connects, the network side stops.
+  fake.desks[1]?.event({ e: "status", line: "offline, retrying in 2s" });
+  fake.desks[1]?.event({ e: "status", line: "the network side stopped" });
+  // Shown where it is said.
+  expect(next.pane).toEqual({ pane: "servers" });
+  expect(next.boards.servers.note).toBe(
+    "/ca/b.pem is saved for the next start, but not in use yet: the network side stopped. Restart hitmeup to use it.",
+  );
+  // A desk that had connected says nothing of it.
+  const fake2 = new Fake();
+  const r2 = rootWith(fake2, who("alex", "D1")).root;
+  openOpsOf(fake2, 0, r2);
+  theDesk(r2).onUseCa("/ca/c.pem");
+  await wait(20);
+  fake2.desks[1]?.event({ e: "status", line: "connected" });
+  fake2.desks[1]?.event({ e: "status", line: "the network side stopped" });
+  expect(theDesk(r2).boards.servers.note).toBeUndefined();
+});
+
 test("a job of a desk replaced by signing in again writes nothing", async () => {
   const fake = new Fake();
   const { root } = rootWith(fake, who("alex", "D1"));

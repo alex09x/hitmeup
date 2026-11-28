@@ -150,6 +150,10 @@ export class Desk {
   onSignInNeeded: (why: string) => void = () => {};
   /** Settings › Servers: the same sign-in trusting another CA file (none: the system's only). */
   onUseCa: (path: string | undefined) => void = () => {};
+  /** The network side stopped before this desk ever connected (Root: a CA file just saved is said). */
+  onStoppedUnstarted: (() => void) | undefined;
+  /** Whether this desk has ever been connected (its first try may fail and be retried). */
+  everConnected = false;
   private ticks = 0;
   private queued = false;
   private closed = false;

@@ -161,6 +161,9 @@ export type Event =
   /** The shell to the page: the board opened, or why not. */
   | { e: "board"; result: Res<null> };
 
+/** A desk's status once the network side has stopped (nothing it asks is answered any more). */
+export const NETWORK_STOPPED = "the network side stopped";
+
 /**
  * A one-time link to the web board, with the sign-in's own server (the board
  * window opens only links of it) and the CA (PEM) that sign-in's client read

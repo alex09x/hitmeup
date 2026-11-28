@@ -17,10 +17,11 @@
 // neither.
 
 import { signInAgain } from "@hitmeup/desktop-core/src/notices.ts";
-import type { Who } from "../protocol.ts";
+import { NETWORK_STOPPED, type Who } from "../protocol.ts";
 import { Desk, type Handoff } from "./desk.ts";
 import type { Kept } from "./desk-boards.ts";
 import { showKeptStars } from "./desk-projects.ts";
+import { showServers } from "./desk-servers.ts";
 import type { Shell } from "./dom.ts";
 import { SignIn } from "./signin.ts";
 import type { Starter } from "./starter.ts";
@@ -132,7 +133,16 @@ export class Root {
       if (gone !== undefined) return d.caRefused(gone, { saved: done.value.ca_file });
       const handoff = d.handoff(done.value, true);
       d.close();
-      this.show({ kind: "desk", d: this.desk(done.value, handoff) });
+      const next = this.desk(done.value, handoff);
+      // Gone only after the commit was answered (its stop came next): the new desk never starts,
+      // and says what became of the file instead of the old one.
+      const saved = { saved: done.value.ca_file };
+      next.onStoppedUnstarted = () => {
+        // Where it is said, in front of the person who just asked for the file.
+        showServers(next);
+        next.caRefused(NETWORK_STOPPED, saved);
+      };
+      this.show({ kind: "desk", d: next });
     };
     d.onSignInNeeded = async (why) => {
       // A desk replaced since no longer owns the screen or the device.

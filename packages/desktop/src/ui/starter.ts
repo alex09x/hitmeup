@@ -13,7 +13,7 @@
 // its own). Each answer comes back to the request that asked it.
 
 import type { FromHost, Line, ToHost } from "../host.ts";
-import type { Cmd, Event, Res, Who } from "../protocol.ts";
+import { type Cmd, type Event, NETWORK_STOPPED, type Res, type Who } from "../protocol.ts";
 import type { SignInPort } from "./signin.ts";
 
 /** A desk's side of its network worker. */
@@ -71,8 +71,7 @@ export class HostStarter implements Starter {
           w.fail(m.why);
         }
         // Every open desk says so in its status, as it does when a command cannot be sent.
-        for (const f of [...this.deskEvents.values()])
-          f({ e: "status", line: "the network side stopped" });
+        for (const f of [...this.deskEvents.values()]) f({ e: "status", line: NETWORK_STOPPED });
       } else if ("req" in m) {
         const w = this.waiting.get(m.req);
         this.waiting.delete(m.req);

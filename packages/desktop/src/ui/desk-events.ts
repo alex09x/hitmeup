@@ -18,6 +18,7 @@ import { lostAccess } from "@hitmeup/desktop-core/src/notices.ts";
 import { sidebarOf } from "@hitmeup/desktop-core/src/present.ts";
 import { type ChatKey, type Entry, Live, type Snapshot } from "@hitmeup/desktop-core/src/view.ts";
 import type { Event } from "../protocol.ts";
+import { NETWORK_STOPPED } from "../protocol.ts";
 import { type Desk, k, sameKey } from "./desk.ts";
 import { fenceChat, onUpload, retainFiles, unfenceChat } from "./desk-attach.ts";
 import { onBoard } from "./desk-board-link.ts";
@@ -47,9 +48,14 @@ export function onEvent(d: Desk, ev: Event): void {
         d.members.set(ev.project, membersFromList(ev.project, ev.members));
       break;
     case "status":
+      // The network side stopped before this desk ever connected: what it was started for (a CA
+      // file just saved) is said (Root sets it).
+      if (ev.line === NETWORK_STOPPED && !d.everConnected) d.onStoppedUnstarted?.();
+      if (ev.line === "connected") d.everConnected = true;
       d.status = ev.line;
       break;
     case "connection":
+      if (ev.offline === undefined) d.everConnected = true;
       onConnection(d, ev.offline);
       break;
     case "pinned":
