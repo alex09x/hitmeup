@@ -167,7 +167,8 @@ export function onProfileDevices(
   const p = d.boards.profile;
   if (p === undefined || !owns(p, project, agent, generation, true)) return;
   p.devicesPending = false;
-  p.devices = r;
+  // Offline, a privileged list is not shown, even one a read answered meanwhile: read again once connected.
+  p.devices = d.offlineUntil === undefined ? r : undefined;
 }
 
 /** The profile as shown, once its view is here; or why not. */

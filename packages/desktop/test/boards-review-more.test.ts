@@ -225,3 +225,77 @@ test("a closed desk stops following the system's theme", () => {
   r.desk.close();
   expect(removed).toBe(1);
 });
+
+test("a project's settings with a save on its way come back as they were after another project's", () => {
+  const [r] = boardsRig();
+  r.event({
+    e: "projects",
+    projects: [
+      ["P", "shop"],
+      ["Q", "lab"],
+    ],
+  });
+  const me = { id: "id-alex", name: "alex", kind: "human", role: "owner", roles: [] };
+  r.event({ e: "members", project: "P", members: page([me]) });
+  r.desk.boards.openSettings("P", "agents");
+  const first = r.asked().find((c) => c.c === "settings");
+  r.event({
+    e: "settings",
+    project: "P",
+    generation: first?.c === "settings" ? first.generation : 0,
+    result: {
+      ok: true,
+      value: [
+        { messages: "forever", attachments: "90d" },
+        { mode: "warn", max_words: 25, locale: "en" },
+      ],
+    },
+  });
+  r.click("section-messages");
+  r.click("files-7d");
+  r.click("settings-save");
+  const save = r.asked().find((c) => c.c === "save_settings");
+  const g = save?.c === "save_settings" ? save.generation : 0;
+  r.desk.boards.openSettings("Q", "invites");
+  r.event({ e: "settings_saved", project: "P", generation: g, retention: { kind: "saved" } });
+  r.desk.boards.openSettings("P", "agents");
+  // The save's outcome reached P's settings while Q's were shown, and its read-back counts.
+  expect(r.desk.boards.settings?.note).toBe("Saved.");
+  r.event({
+    e: "settings",
+    project: "P",
+    generation: g,
+    result: {
+      ok: true,
+      value: [
+        { messages: "forever", attachments: "7d" },
+        { mode: "warn", max_words: 25, locale: "en" },
+      ],
+    },
+  });
+  expect(r.desk.boards.settings?.was?.files).toBe("7d");
+  expect(r.desk.boards.settings?.unverified).toBe(false);
+});
+
+test("a device read answered while offline is not shown", () => {
+  const [r] = boardsRig([builderDm()]);
+  openDm(r);
+  r.event({ e: "connection", offline: { until: r.shell.now() + 60_000, why: "down" } });
+  r.desk.refresh();
+  const g = deviceGens(r.asked()).at(-1) ?? 0;
+  devicesAs(r, g, { ok: true, value: devicesOf(["ram7"]) });
+  expect(r.find("device-ram7")).toBeNull();
+});
+
+test("a reconnect releases a Resume even while another chat is open", () => {
+  const [r] = boardsRig([group("G", "ops"), builderDm()]);
+  openDm(r);
+  viewAs(r, viewGens(r.asked())[0] ?? 0, { ok: true, value: agentView("alex", true) });
+  r.click("resume-agent");
+  acts(r);
+  const ops = r.desk.sidebar()?.groups[0];
+  if (ops === undefined) throw new Error("no group");
+  open(r.desk, ops);
+  r.event({ e: "projects", projects: [["P", "shop"]] });
+  expect(r.desk.boards.resumes.size).toBe(0);
+});

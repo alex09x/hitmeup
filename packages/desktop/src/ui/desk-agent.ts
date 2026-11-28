@@ -141,8 +141,6 @@ export function resyncAgent(d: Desk): void {
     return;
   }
   a.devices = undefined;
-  // A Resume's read asked before the reconnect may never come: no longer waited for.
-  d.boards.resumes.clear();
   if (a.view !== undefined && a.viewStale === undefined)
     a.viewStale = "Reconnected; reading it again.";
   askDevices(d);
@@ -219,7 +217,8 @@ export function onDmDevices(
   if (a === undefined || a.key[0] !== project || a.agent !== agent || a.devicesAsked !== generation)
     return;
   a.devicesPending = false;
-  a.devices = r;
+  // Offline, a privileged list is not shown, even one a read answered meanwhile: read again once connected.
+  a.devices = d.offlineUntil === undefined ? r : undefined;
 }
 
 /** The agent's view came: the panel takes its own newest read; a failed one keeps the last, said last known. */

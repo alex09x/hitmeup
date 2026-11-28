@@ -129,7 +129,8 @@ export async function toggleFavorite(d: Desk, id: string): Promise<void> {
   }
   s.starring -= 1;
   const newest = s.lastStar.get(id) === mine;
-  if (!r.ok) s.note = `Favorites are not kept: ${r.why}`;
+  // Said only for the project's newest star: a later one kept supersedes an earlier failure.
+  if (newest && !r.ok) s.note = `Favorites are not kept: ${r.why}`;
   if (newest && r.ok) s.unkept.delete(id);
   // Not kept: the star stays as chosen for this run, whatever a later answer about another project lists.
   else if (newest) s.unkept.set(id, on);
@@ -195,12 +196,13 @@ export function submitForm(d: Desk, given: string): void {
   s.note = undefined;
   // This request is itself the check of any lost answer.
   s.reconcile = undefined;
+  const hadFocus = d.doc.activeElement === f.input;
   lock(s, true);
   if (!d.ask(ask)) {
-    // Nothing will answer: say so, keep the text, and the field keeps the focus it had.
+    // Nothing will answer: say so, keep the text; the field gets back the focus it had (only if it had it).
     lock(s, false);
     s.note = STOPPED;
-    d.focusNext = f.input;
+    if (hadFocus) d.focusNext = f.input;
   }
   d.notify();
 }

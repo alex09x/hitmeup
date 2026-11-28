@@ -20,6 +20,14 @@ import { button, h } from "./dom.ts";
 export function serversView(d: Desk): HTMLElement[] {
   const doc = d.doc;
   const s = d.boards.servers;
+  const use = button(
+    doc,
+    s.using ? "Using it…" : "Use this CA file",
+    true,
+    () => useCa(d),
+    "use-ca",
+  );
+  if (s.using) use.setAttribute("aria-disabled", "true");
   return [
     h(
       doc,
@@ -33,9 +41,8 @@ export function serversView(d: Desk): HTMLElement[] {
         "Server CA file: only for a server whose certificate this computer does not trust. Ask its admin for the file.",
       ),
       s.input,
-      s.using
-        ? button(doc, "Using it…", true, undefined, "use-ca")
-        : button(doc, "Use this CA file", true, () => useCa(d), "use-ca"),
+      // While a file is on its way the button is pending yet focusable (useCa does nothing then).
+      use,
       s.note === undefined ? null : h(doc, "div", { class: "pink", test: "servers-note" }, s.note),
     ),
   ];

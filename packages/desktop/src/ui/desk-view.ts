@@ -283,6 +283,9 @@ export function render(d: Desk): void {
   const next = d.focusNext;
   d.focusNext = undefined;
   if (next?.isConnected) next.focus();
+  // Asked for a control drawn anew since (Jump closed, back to a board's button): its replacement.
+  else if (next?.dataset.test !== undefined && named(d.el, next.dataset.test) !== null)
+    named(d.el, next.dataset.test)?.focus();
   else if (active?.isConnected && active !== doc.body) {
     active.focus();
     const [from, to] = sel ?? [null, null];

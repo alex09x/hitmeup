@@ -45,7 +45,11 @@ function startNet(win: BrowserWindow, gate: LineGate): ChildProcess {
       if (line.trim() !== "" && !win.isDestroyed()) gate.line(line);
     }
   });
+  // Said once: a process that did not start reports "error" and then "close"; the first why is the useful one.
+  let said = false;
   const stopped = (why: string) => {
+    if (said) return;
+    said = true;
     if (!win.isDestroyed()) gate.line(JSON.stringify({ k: "stopped", why }));
   };
   const life = net as unknown as { on(event: string, f: (x: unknown) => void): void };

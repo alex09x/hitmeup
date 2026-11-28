@@ -56,7 +56,12 @@ function pausedNotice(d: Desk): HTMLElement | null {
 
 /** Resume, or that it is on its way (a disabled button: asked once). */
 function resume(d: Desk, name: string): HTMLElement {
-  if (resuming(d)) return button(d.doc, "Resuming…", false, undefined, "resume-agent");
+  if (resuming(d)) {
+    // Pending, yet focusable (aria-disabled, a click does nothing): the keyboard keeps its place on it.
+    const b = button(d.doc, "Resuming…", false, () => {}, "resume-agent");
+    b.setAttribute("aria-disabled", "true");
+    return b;
+  }
   return button(d.doc, `Resume ${name}`, false, () => resumeFromDm(d), "resume-agent");
 }
 

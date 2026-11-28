@@ -80,6 +80,8 @@ export class BoardsState {
   readonly you = new YouState();
   /** A project's settings, once shown (kept while its project is listed). */
   settings: SettingsState | undefined;
+  /** Other projects' settings with a save on its way or not read back (their answers still reach them). */
+  readonly settingsAside = new Map<string, SettingsState>();
   /** All projects: the search, the order, the forms. */
   readonly projects = new ProjectsState();
   /** The open DM with an agent (its panel). */
@@ -147,6 +149,8 @@ export class BoardsState {
     switch (e.e) {
       // Found again (a reconnect): what was read is read again.
       case "projects":
+        // A Resume's read asked before the reconnect may never come: none is waited for, whatever DM is open.
+        this.resumes.clear();
         resyncAgent(d);
         resyncProfile(d);
         retainSettings(d);
