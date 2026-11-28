@@ -43,6 +43,7 @@ import { canonical, display } from "../messaging/scope.ts";
 import { isAdmin } from "../projects.ts";
 import { displayUserCode, hash, newSecret, newUserCode, rfc3339 } from "../secret.ts";
 import { type AppState, now as stNow } from "../state.ts";
+import { maintain, reviewRoster } from "../work/queue.ts";
 import { agentView, deviceView, findAgent, isOwner, require } from "./agent-views.ts";
 import { inProject } from "./projects.ts";
 
@@ -250,7 +251,10 @@ export function revokeDevice(c: Context, st: AppState): Response {
     if (isKind(e, "not_found")) throw ApiError.addressNotFound(`device ${d}`);
     throw e;
   }
-  // The board's review roster is refreshed here once the board is ported.
+  // A review no reviewer can take any more goes to a person.
+  maintain(ip.project.id, "review roster", () =>
+    reviewRoster(ip.project, ip.db, st.msgLimits, now, ip),
+  );
   credentialsChanged(st.hub);
   notify(st.hub, ip.project.id);
   return new Response(null, { status: 204 });

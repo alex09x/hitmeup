@@ -11,11 +11,9 @@
 // A group's members (hitmeup-server routes/group_members.rs):
 // `PUT/DELETE /v1/projects/{p}/groups/{g}/members/{id}`. `if_absent` adds
 // only a principal with no active seat, in the same transaction: an existing
-// seat and its role are kept, whoever set them meanwhile.
-//
-// Open item: after a seat change the Rust server also refreshes the review
-// roster of the board (work/queue.rs review_roster). It comes with the
-// board's routes.
+// seat and its role are kept, whoever set them meanwhile. After a seat
+// change, a review whose candidate no reviewer can take any more goes to a
+// person.
 
 import { ApiError } from "@hitmeup/proto";
 import { isKind } from "@hitmeup/store";
@@ -30,6 +28,7 @@ import { jsonBody } from "../body.ts";
 import { notify } from "../hub.ts";
 import { ownerRoleIn } from "../messaging/rights.ts";
 import { type AppState, now } from "../state.ts";
+import { maintain, reviewRoster } from "../work/queue.ts";
 import { canManage, checkAdmission, checkRole, findGroup, view } from "./groups.ts";
 import { findMember, inProject } from "./projects.ts";
 
@@ -53,6 +52,9 @@ export async function putMember(c: Context, st: AppState): Promise<Response> {
   checkAdmission(target, role, ownerRoleIn(ip.db, target, g.id));
   if (req.if_absent) addGroupMemberIfAbsent(ip.db, g.id, target.id, role, ip.me.id, t);
   else putGroupMember(ip.db, g.id, target.id, role, ip.me.id, t);
+  maintain(ip.project.id, "review roster", () =>
+    reviewRoster(ip.project, ip.db, st.msgLimits, t, ip),
+  );
   notify(st.hub, ip.project.id);
   return c.json(view(ip.db, g));
 }
@@ -71,6 +73,9 @@ export function removeMember(c: Context, st: AppState): Response {
     if (isKind(e, "not_found")) throw ApiError.addressNotFound(`${id} in #${g.name}`);
     throw e;
   }
+  maintain(ip.project.id, "review roster", () =>
+    reviewRoster(ip.project, ip.db, st.msgLimits, t, ip),
+  );
   notify(st.hub, ip.project.id);
   return c.body(null, 204);
 }
