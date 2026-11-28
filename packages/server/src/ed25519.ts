@@ -59,6 +59,21 @@ export function publicOf(seed: Uint8Array): Uint8Array {
 export const signWith = (seed: Uint8Array, msg: string): Uint8Array =>
   new Uint8Array(sign(null, Buffer.from(msg), privateOf(seed)));
 
+/** Whether `sig` is `key`'s signature over `msg` as ed25519-dalek's `verify` checks it (a canonical S; weak keys are not refused). */
+export function verifyPlain(key: Uint8Array, msg: string, sig: Uint8Array): boolean {
+  if (key.length !== 32 || sig.length !== 64) return false;
+  try {
+    const k = createPublicKey({
+      key: Buffer.concat([SPKI_ED25519, key]),
+      format: "der",
+      type: "spki",
+    });
+    return verify(null, Buffer.from(msg), k, sig);
+  } catch {
+    return false;
+  }
+}
+
 /** Whether `sig` (64 bytes) is `key`'s (32 raw bytes) signature over `msg`, strictly. */
 export function verifyStrict(key: Uint8Array, msg: string, sig: Uint8Array): boolean {
   if (key.length !== 32 || sig.length !== 64) return false;

@@ -24,7 +24,7 @@
 // - Each entry is queued in `fed_outbox` for every active link sharing the
 //   group, in the same transaction.
 //
-// The paged export (group_page) comes with expiry and edits.
+// The paged export is group-page.ts.
 
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
@@ -76,7 +76,8 @@ export function canon(a: string): string {
 
 const sha256 = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
 
-function eventsTx(c: Database, gid: string, after: number, limit: number): GroupEvent[] {
+/** Entries of `gid` after `after`, in gseq order, at most `limit`, inside the caller's transaction. */
+export function eventsTx(c: Database, gid: string, after: number, limit: number): GroupEvent[] {
   return c
     .query<GroupEvent, [string, number, number]>(
       `SELECT ${COLS} FROM group_events WHERE group_id=?1 AND gseq > ?2 ORDER BY gseq LIMIT ?3`,

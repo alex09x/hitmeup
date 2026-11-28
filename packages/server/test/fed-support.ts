@@ -13,7 +13,7 @@
 // may call loopback, as the Rust TestServer), link invites and accepts, and
 // a project's `/fed/v1` API called signed with any key.
 
-import { ulid } from "@hitmeup/proto";
+import { type Limits, ulid } from "@hitmeup/proto";
 import { type Link, links } from "@hitmeup/store/src/project/links.ts";
 import { newEgress } from "../src/egress.ts";
 import { sign } from "../src/fed/sig.ts";
@@ -38,10 +38,14 @@ export function listenFed(srv: TestServer, publicUrl?: string): string {
   return url;
 }
 
-/** The team `name` on a listening server (see listenFed); `url` is where it listens. */
-export async function fedTeam(name = "shop", publicUrl?: string): Promise<Team & { url: string }> {
+/** The team `name` on a listening server (see listenFed), with message `limits` changed if given; `url` is where it listens. */
+export async function fedTeam(
+  name = "shop",
+  opts: { publicUrl?: string; limits?: Partial<Limits> } = {},
+): Promise<Team & { url: string }> {
   const srv = testServer();
-  const url = listenFed(srv, publicUrl);
+  srv.state.msgLimits = { ...srv.state.msgLimits, ...opts.limits };
+  const url = listenFed(srv, opts.publicUrl);
   const t = await team(srv, name);
   return { ...t, url };
 }

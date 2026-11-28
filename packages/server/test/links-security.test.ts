@@ -225,7 +225,7 @@ test("a lost answer retried through the API links one instance", async () => {
         });
       },
     });
-    const a = await fedTeam("shop", `http://127.0.0.1:${proxy.port}`);
+    const a = await fedTeam("shop", { publicUrl: `http://127.0.0.1:${proxy.port}` });
     target = a.url;
     const b = await fedTeam();
     const code = await invite(a, a.alex, { allow_dm: true });
