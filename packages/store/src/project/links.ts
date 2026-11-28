@@ -17,12 +17,12 @@ import type { Database } from "bun:sqlite";
 import { isUlid } from "@hitmeup/proto";
 import { read, write } from "../conn.ts";
 import { StoreError } from "../error.ts";
-import { notPorted } from "../not-ported.ts";
 import { immediate } from "../tx.ts";
 import { syncAllTx } from "./group-directory.ts";
 import { shareGroupsTx } from "./group-log.ts";
 import type { ProjectDb } from "./index.ts";
 import { createReplicasTx } from "./replica.ts";
+import { revokeTx } from "./work-delegate-runner.ts";
 
 export interface Link {
   id: string;
@@ -279,7 +279,7 @@ export function revokeLink(db: ProjectDb, which: string, now: number): Link | nu
       const l = resolveTx(tx, which);
       if (l === null) return null;
       tx.query("UPDATE links SET state='revoked', revoked_at=?2 WHERE id=?1").run(l.id, now);
-      revokeDelegationsTx(tx, l.id);
+      revokeTx(db, tx, l.id, now);
       const shared = tx
         .query<{ id: string }, [string]>(
           "SELECT json_extract(value, '$.id') AS id FROM json_each(?1) WHERE json_type(value, '$.id') = 'text'",
@@ -290,18 +290,4 @@ export function revokeLink(db: ProjectDb, which: string, now: number): Link | nu
       return { ...l, state: "revoked", revoked_at: now };
     }),
   );
-}
-
-/**
- * The board's part of a revoke (work_delegate runner.rs revoke_tx): every
- * open delegation over the link ends. With none open there is nothing to
- * do, as in Rust; ending one comes with the board.
- */
-function revokeDelegationsTx(tx: Database, linkId: string): void {
-  const open = tx
-    .query(
-      "SELECT 1 FROM work_delegations WHERE link_id=?1 AND state NOT IN ('cancelled','revoked','accepted','refused')",
-    )
-    .get(linkId);
-  if (open !== null) notPorted("work_delegate.revoke_tx with an open delegation");
 }

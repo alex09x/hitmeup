@@ -1,0 +1,348 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// How a Shape Run ends, and what a person does with its outcome
+// (hitmeup-store project/work_shape/outcome.rs and activity.rs): questions
+// or a draft, a failure counted up to MAX_FAILURES, a person's answers, a
+// returned draft (up to MAX_RETURNS), the lease's expiry, and the activity
+// the shaping device reports.
+
+import type { Database } from "bun:sqlite";
+import { type Answer, type activity, delegation } from "@hitmeup/proto";
+import { write } from "../conn.ts";
+import { StoreError } from "../error.ts";
+import { sameBytes } from "../ops.ts";
+import { immediate } from "../tx.ts";
+import { now as clock, type ProjectDb } from "./index.ts";
+import { atRev, type By, type Post, type Request, requestTx } from "./work.ts";
+import { finish, validateReturn } from "./work-comment-outcomes.ts";
+import { blocked, manualRecovery, pending } from "./work-comments.ts";
+import { inbound, openingCommit } from "./work-delegate.ts";
+import { activityEvent, keepTx, SHAPES } from "./work-run-activity.ts";
+import { lineTx } from "./work-run-end.ts";
+import { routeTx } from "./work-run-route.ts";
+import { rule } from "./work-sender.ts";
+import { getShape, human, lineOf, MAX_FAILURES, MAX_RETURNS, record } from "./work-shape.ts";
+import { findShapeRun, liveShape, sameDevice } from "./work-shape-attempts.ts";
+import { journal } from "./work-sources.ts";
+
+export type ShapeEnd =
+  | { kind: "questions"; base: string; questions: string; lines: readonly string[] }
+  | { kind: "draft"; base: string; spec: string; plan: string }
+  | { kind: "failed"; why: string }
+  | { kind: "rejected"; why: string };
+
+export interface ShapeReply {
+  answers: readonly Answer[];
+  key: string;
+  digest: Uint8Array;
+  session: string;
+  post: Post | null;
+  max: number;
+}
+
+const gone = () => new StoreError({ kind: "run_gone" });
+
+/** The saved outcome when `reply` repeats Shape Run `id`'s end. */
+function endAgain(c: Database, id: string, reply: ShapeReply): string | null {
+  const saved = c
+    .query<{ end_key: string; end_digest: Uint8Array; outcome: string }, [string]>(
+      "SELECT end_key,end_digest,outcome FROM work_shape_runs WHERE id=?1 AND end_key IS NOT NULL",
+    )
+    .get(id);
+  if (saved === null) return null;
+  if (saved.end_key !== reply.key) throw gone();
+  if (sameBytes(saved.end_digest, reply.digest)) return saved.outcome;
+  throw new StoreError({ kind: "idempotency_key_reused" });
+}
+
+/** Why plan `plan` names a profile outside `profiles`, when it does. */
+function profileError(c: Database, plan: string, profiles: string): string | null {
+  const row = c
+    .query<{ n: number; profile: string }, [string, string]>(
+      `SELECT t.key+1 AS n, t.value->>'profile' AS profile FROM json_each(?1) t WHERE NOT EXISTS(
+        SELECT 1 FROM json_each(?2) p WHERE p.value->>'name'=t.value->>'profile' COLLATE BINARY) ORDER BY t.key LIMIT 1`,
+    )
+    .get(plan, profiles);
+  return row === null
+    ? null
+    : `Plan Ticket ${row.n} profile '${row.profile}' is outside the approved profile list.`;
+}
+
+/** A failed Shape Run: counted, and after MAX_FAILURES a person writes the spec. The status it leaves. */
+function shapeFailed(
+  db: ProjectDb,
+  tx: Database,
+  r: Request,
+  by: By,
+  post: Post | null,
+  max: number,
+  why: string,
+): string {
+  const shape = getShape(tx, r.id);
+  if (shape === null) throw gone();
+  const failed = shape.failed + 1;
+  const [status, next] =
+    failed >= MAX_FAILURES
+      ? ["manual", "A person writes the spec."]
+      : ["ready", "The Coordinator can try again."];
+  tx.query("UPDATE work_shapes SET status=?2,failed=?3,why=?4 WHERE request_id=?1").run(
+    r.id,
+    status,
+    failed,
+    why,
+  );
+  const line =
+    post === null ? null : lineTx(db, tx, post, `${r.code}: Shape Run failed. ${why} ${next}`, max);
+  record(tx, r, "shaping", by, "shape_failed", why, line);
+  return status;
+}
+
+/** End Shape Run `id` (fence `fence`) as `end` says; the outcome (JSON), the same on a repeat. */
+export function workShapeEnd(
+  db: ProjectDb,
+  id: string,
+  fence: number,
+  asked: By,
+  reply: ShapeReply,
+  end: ShapeEnd,
+): string {
+  return write(db, (c) =>
+    immediate(c, (tx) => {
+      const by: By = { ...asked, now: clock(db) };
+      const run = findShapeRun(tx, id);
+      if (run === null) throw gone();
+      sameDevice(tx, by, reply.session, run);
+      if (fence !== run.request_rev) throw gone();
+      const saved = endAgain(tx, id, reply);
+      if (saved !== null) return saved;
+      const r = liveShape(tx, db, run, fence, by, reply.session);
+      const shape = getShape(tx, r.id);
+      if (shape === null) throw gone();
+      const base = end.kind === "questions" || end.kind === "draft" ? end.base : null;
+      if (base !== null) {
+        if (!delegation.sha(base)) {
+          throw new StoreError({
+            kind: "invalid",
+            message: "A Shape Run needs a full base commit id.",
+          });
+        }
+        const d = inbound(tx, r.id);
+        if (d !== null && base !== openingCommit(tx, d)) {
+          throw rule("Shape this delegation at its approved starting commit.");
+        }
+      }
+      let invalid: string | null = null;
+      if (end.kind === "questions") {
+        if (shape.round > 0 || (shape.returns > 0 && !pending(tx, r.id))) {
+          invalid =
+            "Only one round of questions is allowed. Put any remaining unknowns in Assumptions.";
+        }
+      } else if (end.kind === "draft") invalid = profileError(tx, end.plan, run.profiles);
+      else invalid = end.why;
+      let status: string;
+      let why: string | null = null;
+      if (invalid !== null) {
+        status = shapeFailed(db, tx, r, by, reply.post, reply.max, invalid);
+        why = invalid;
+      } else if (end.kind === "questions") {
+        tx.query(
+          "UPDATE work_shapes SET status='questions',round=1,questions=?2,failed=0,why=NULL WHERE request_id=?1",
+        ).run(r.id, end.questions);
+        if (reply.post !== null) {
+          for (const body of end.lines)
+            lineTx(db, tx, lineOf(reply.post, r.thread_id), body, reply.max);
+        }
+        status = "questions";
+      } else if (end.kind === "draft") {
+        tx.query("UPDATE work_requests SET spec=?2,spec_rev=spec_rev+1 WHERE id=?1").run(
+          r.id,
+          end.spec,
+        );
+        tx.query(
+          "UPDATE work_shapes SET status='draft',plan=?2,failed=0,why=NULL WHERE request_id=?1",
+        ).run(r.id, end.plan);
+        status = "draft";
+      } else throw new Error("unreachable: a failed end is invalid");
+      if (invalid === null) {
+        const body =
+          status === "questions"
+            ? `${r.code}: Question round 1 waits for a person.`
+            : `${r.code}: Spec revision ${r.spec_rev + 1} and its draft Ticket plan wait for approval.`;
+        const line = reply.post === null ? null : lineTx(db, tx, reply.post, body, reply.max);
+        record(tx, r, "shaping", by, "shape_finished", null, line);
+      }
+      const state = invalid !== null ? "failed" : "done";
+      if (status === "draft") finish(tx, "request", r.id, id, by, reply.answers);
+      else if (end.kind === "draft" || end.kind === "rejected")
+        validateReturn(tx, r.id, id, reply.answers);
+      else if (reply.answers.length > 0) {
+        throw new StoreError({
+          kind: "invalid",
+          message: "Only a terminal draft gives comment answers.",
+        });
+      }
+      journal(tx, r.id, r.rev + 1, id);
+      const json =
+        tx
+          .query<{ j: string }, [string, number, string | null]>(
+            "SELECT json_object('request_state','shaping','shape',?1,'rev',?2,'why',?3) AS j",
+          )
+          .get(status, r.rev + 1, why)?.j ?? "";
+      tx.query(
+        "UPDATE work_shape_runs SET state=?2,base_sha=?3,end_key=?4,end_digest=?5,outcome=?6 WHERE id=?1",
+      ).run(id, state, base, reply.key, reply.digest, json);
+      return json;
+    }),
+  );
+}
+
+/** Expire Shape Run `id` if its lease ended; whether it did. */
+export function workShapeExpire(
+  db: ProjectDb,
+  id: string,
+  post: Post | null,
+  max: number,
+): boolean {
+  return write(db, (c) =>
+    immediate(c, (tx) => {
+      const now = clock(db);
+      const run = findShapeRun(tx, id);
+      if (run === null || run.state !== "running" || run.lease_until > now) return false;
+      tx.query("UPDATE work_shape_runs SET state='expired' WHERE id=?1").run(id);
+      const r = requestTx(tx, run.request_id);
+      if (r === null) throw new StoreError({ kind: "not_found" });
+      if (r.rev === run.request_rev && !r.cancel_pending && r.state === "shaping") {
+        shapeFailed(
+          db,
+          tx,
+          r,
+          { actor: run.agent_id, role: null, now },
+          post,
+          max,
+          "The shape lease expired.",
+        );
+        journal(tx, r.id, r.rev + 1, id);
+      }
+      return true;
+    }),
+  );
+}
+
+/** A person answers question round `round` of Request `id` (at revision `rev`). */
+export function workShapeAnswer(
+  db: ProjectDb,
+  id: string,
+  rev: number,
+  round: number,
+  answers: string,
+  by: By,
+  post: Post,
+): void {
+  write(db, (c) =>
+    immediate(c, (tx) => {
+      const r = requestTx(tx, id);
+      if (r === null) throw new StoreError({ kind: "not_found" });
+      atRev(r.rev, rev);
+      human(tx, db.projectId, r, by);
+      const shape = getShape(tx, id);
+      if (shape === null) throw rule("There is no pending question round.");
+      if (
+        r.cancel_pending ||
+        r.state !== "shaping" ||
+        shape.status !== "questions" ||
+        shape.round !== round
+      ) {
+        throw rule("This question round is no longer pending.");
+      }
+      tx.query("UPDATE work_shapes SET status='ready',answers=?2,failed=0 WHERE request_id=?1").run(
+        id,
+        answers,
+      );
+      const line = lineTx(db, tx, post, null, [...post.msg.body].length);
+      record(tx, r, "shaping", by, "shape_answer", null, line);
+    }),
+  );
+}
+
+/** A person returns the draft of Request `id` with `note`. */
+export function workShapeReturn(
+  db: ProjectDb,
+  id: string,
+  rev: number,
+  note: string,
+  by: By,
+  post: Post,
+): void {
+  write(db, (c) =>
+    immediate(c, (tx) => {
+      if (getShape(tx, id)?.status === "manual") {
+        throw rule("Retry a manual draft with comment-return to carry its remaining conversation.");
+      }
+      returnShapeTx(db, tx, id, rev, note, by, post);
+    }),
+  );
+}
+
+/** Return the draft of Request `id` inside `tx`: the Coordinator shapes it again with `note`. */
+export function returnShapeTx(
+  db: ProjectDb,
+  tx: Database,
+  id: string,
+  rev: number,
+  note: string,
+  by: By,
+  post: Post,
+): void {
+  const r = requestTx(tx, id);
+  if (r === null) throw new StoreError({ kind: "not_found" });
+  atRev(r.rev, rev);
+  human(tx, db.projectId, r, by);
+  if (blocked(tx, id) && !pending(tx, id))
+    throw rule("Settle the open comments or return them with the draft.");
+  const shape = getShape(tx, id);
+  if (shape === null) throw rule("There is no draft to return.");
+  const draft = shape.status === "draft" || (shape.plan !== null && manualRecovery(tx, id));
+  if (r.state !== "shaping" || r.cancel_pending || !draft)
+    throw rule("There is no draft to return.");
+  if (shape.returns >= MAX_RETURNS)
+    throw rule("Three draft returns are used. Write the spec by hand.");
+  tx.query(
+    "UPDATE work_shapes SET status='ready',returns=returns+1,failed=0,feedback=?2 WHERE request_id=?1",
+  ).run(id, note);
+  const line = lineTx(db, tx, post, null, [...post.msg.body].length);
+  record(tx, r, "shaping", by, "shape_return", note, line);
+}
+
+/** Keep what the device of live Shape Run `id` (fence `fence`) reports. */
+export function workShapeReportActivity(
+  db: ProjectDb,
+  id: string,
+  fence: number,
+  sessionId: string,
+  asked: By,
+  source: string | null,
+  route: string | null,
+  entries: readonly activity.Entry[],
+): void {
+  write(db, (c) =>
+    immediate(c, (tx) => {
+      const by: By = { ...asked, now: clock(db) };
+      const run = findShapeRun(tx, id);
+      if (run === null) throw gone();
+      const r = liveShape(tx, db, run, fence, by, sessionId);
+      keepTx(tx, SHAPES, id, source, entries);
+      routeTx(tx, id, route);
+      if (entries.length > 0 || source !== null || route !== null) {
+        activityEvent(tx, "request", r.id, r.chat_id, r.state, r.rev, by.now);
+      }
+    }),
+  );
+}

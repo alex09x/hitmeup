@@ -36,10 +36,7 @@ test("what still throws `not ported yet`", () => {
       ),
     )
     .sort();
-  expect(calls).toEqual([
-    "project/enroll.ts: work_run_retire.retire_device_tx with a claimed Run",
-    "project/links.ts: work_delegate.revoke_tx with an open delegation",
-  ]);
+  expect(calls).toEqual([]);
   // Every call is counted: none hides behind another quote.
   const all = sources(src)
     .filter((f) => !f.endsWith("not-ported.ts"))

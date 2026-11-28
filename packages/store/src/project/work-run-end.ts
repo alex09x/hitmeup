@@ -1,0 +1,302 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// How a Run is kept and ended by its Runner (hitmeup-store
+// project/work_run_end.rs). How the server takes one away (expiry, a
+// revoked device) is work-run-retire.ts.
+//
+// Every operation names the Run and its fence, and counts only while the Run
+// is LIVE, checked in the operation's own transaction: it is `claimed` and
+// renewed in time; its device may still run; its Ticket is at the Run's
+// fence; the caller is a live session of the device that claimed it; the
+// agent may still work on the Ticket. Anything else is `run_gone`: the
+// Runner stops, and nothing on the board moves.
+//
+// - renew: the claim holds a while longer. A renewal by an agent that may
+//   not work on the Ticket any more ends the Run there.
+// - end: the Runner's facts and the agent's report. Green: the Ticket goes
+//   to Review. Not green, or failed: back to Ready for another try, counted;
+//   after MAX_FAILED in a row it waits for a person. The end has a key, and
+//   what it did is kept with the Run: a repeat answers as the first did.
+
+import type { Database } from "bun:sqlite";
+import { delegation } from "@hitmeup/proto";
+import { write } from "../conn.ts";
+import { isKind, StoreError } from "../error.ts";
+import type { Once } from "../ops.ts";
+import { immediate } from "../tx.ts";
+import { now as clock, type ProjectDb } from "./index.ts";
+import { writeTx } from "./messages.ts";
+import { type By, changedTx, logTx, type Post, type Ticket, ticketTx } from "./work.ts";
+import { finish as finishComments } from "./work-comment-outcomes.ts";
+import { finishRun, liveGuard, verifyHead } from "./work-delegate.ts";
+import { finishReview } from "./work-review.ts";
+import { retireRunTx } from "./work-run-retire.ts";
+import { type End, type EndLines, endAgain, routeTx, type Said } from "./work-run-route.ts";
+import { deviceTx, type Run, runRole, runTicketState, runTx } from "./work-runs.ts";
+import { rule, senderTx } from "./work-sender.ts";
+import { runnerTx } from "./work-setup.ts";
+import { journal } from "./work-sources.ts";
+
+export type { End, EndLines, Said, VerdictOutcome } from "./work-run-route.ts";
+
+/** Failed Runs in a row after which a Ticket waits for a person. */
+export const MAX_FAILED = 3;
+
+const gone = () => new StoreError({ kind: "run_gone" });
+
+/** Whether `facts` say the full base diff of a conflict is unavailable (an explicit null, or an incomplete diff). */
+export function conflictUnavailable(c: Database, facts: string | null): boolean {
+  return (
+    c
+      .query<{ x: number }, [string | null]>(
+        `SELECT coalesce(json_type(?1,'$.conflicts')='null',0)
+           OR EXISTS(SELECT 1 FROM json_each(?1,'$.conflicts') d
+                     WHERE json_type(d.value,'$.diff')='null') AS x`,
+      )
+      .get(facts)?.x === 1
+  );
+}
+
+/** The Run `id` if it is live at `now` (see the module), with its Ticket. */
+export function liveTx(c: Database, id: string, now: number): { run: Run; ticket: Ticket } | null {
+  const run = runTx(c, id);
+  if (run === null || run.state !== "claimed" || run.lease_until < now) return null;
+  if (runnerTx(c, run.agent_id, run.device_id) === null) return null;
+  const t = ticketTx(c, run.ticket_id);
+  if (t === null) throw new StoreError({ kind: "not_found" });
+  liveGuard(c, run, t);
+  return t.state === runTicketState(run) && t.fence === run.fence ? { run, ticket: t } : null;
+}
+
+/** A line refused for these reasons is left out: the change it tells of still happens. */
+const REFUSED = ["rate_limited", "inbox_full", "fanout_exceeded", "directory_changed"] as const;
+
+/**
+ * Write the line `post` (saying `body` instead, when given) if it can be
+ * written; its id. A line that is refused (the sender's rate, a full inbox)
+ * is left out and the change it tells of still happens: the journal entry
+ * is the record.
+ */
+export function lineTx(
+  db: ProjectDb,
+  tx: Database,
+  post: Post,
+  body: string | null,
+  max: number,
+): string | null {
+  let text = body ?? post.msg.body;
+  const chars = [...text];
+  if (chars.length > max)
+    text = `${chars
+      .slice(0, Math.max(max - 1, 0))
+      .join("")
+      .trimEnd()}…`;
+  const msg = { ...post.msg, body: text };
+  tx.run("SAVEPOINT work_line");
+  try {
+    writeTx(db, tx, msg, [], post.recipients, post.limits);
+    tx.run("RELEASE work_line");
+    return msg.id;
+  } catch (e) {
+    if (!REFUSED.some((k) => isKind(e, k))) throw e;
+    tx.run("ROLLBACK TO work_line; RELEASE work_line");
+    return null;
+  }
+}
+
+/** Keep Run `id` (fence `fence`) for `leaseMs` more, as session `sessionId` of `asked` asks; the time it holds until. */
+export function workRenewRun(
+  db: ProjectDb,
+  id: string,
+  fence: number,
+  sessionId: string,
+  leaseMs: number,
+  asked: By,
+): number {
+  let ended = false;
+  const until = write(db, (c) =>
+    immediate(c, (tx) => {
+      const by: By = { ...asked, now: clock(db) };
+      const live = liveTx(tx, id, by.now);
+      if (live === null) throw gone();
+      const { run, ticket: t } = live;
+      const device = deviceTx(tx, by.actor, sessionId, by.now);
+      if (run.fence !== fence || run.agent_id !== by.actor || device !== run.device_id)
+        throw gone();
+      const as: By = { ...by, role: runRole(run) };
+      // The agent may not work on this Ticket any more: the Run ends here, not at its next claim.
+      try {
+        senderTx(tx, db.projectId, t.chat_id, as, t.request_seq);
+      } catch (e) {
+        if (!isKind(e, "forbidden") && !isKind(e, "work_rule")) throw e;
+        const how = {
+          state: "retired",
+          event: "run_retired",
+          why: "its agent may not work on this Ticket any more",
+          count: false,
+          actor: as.actor,
+        };
+        retireRunTx(db, tx, run, how, null, as.now);
+        ended = true;
+        return 0;
+      }
+      const at = as.now + leaseMs;
+      tx.query("UPDATE work_runs SET lease_until=?2, session_id=?3 WHERE id=?1").run(
+        id,
+        at,
+        sessionId,
+      );
+      return at;
+    }),
+  );
+  if (ended) throw gone();
+  return until;
+}
+
+/** The base, head and ref an end names. */
+const shas = (end: End) =>
+  end.kind === "result"
+    ? { base: end.base_sha, head: end.head_sha, ref: end.ref_name }
+    : { base: null, head: null, ref: null };
+
+/**
+ * End Run `id` (fence `fence`) as `end` says. A repeat with the same key
+ * answers with the Run as it ended then. A Run that is not live keeps what
+ * its own device sent (for a person to look at) and is `run_gone`.
+ */
+export function workEndRun(
+  db: ProjectDb,
+  id: string,
+  fence: number,
+  said: Said,
+  end: End,
+  asked: By,
+  lines: EndLines,
+): Once<Run> {
+  let late = false;
+  const out = write(db, (c) =>
+    immediate(c, (tx): Once<Run> | null => {
+      const by: By = { ...asked, now: clock(db) };
+      const run = runTx(tx, id);
+      if (run === null || run.agent_id !== by.actor) throw new StoreError({ kind: "not_found" });
+      if (endAgain(tx, run, fence, said, by))
+        return { replayed: { status: 200, response: run.id } };
+      // Only the device that claimed it says how it ended.
+      if (run.fence !== fence || deviceTx(tx, by.actor, said.session_id, by.now) !== run.device_id)
+        throw gone();
+      const review = run.purpose === "review";
+      if ((review && end.kind === "result") || (!review && end.kind === "review")) {
+        throw rule("This payload does not match the Run's purpose.");
+      }
+      if (end.kind !== "failed" && ![end.base_sha, end.head_sha].every((s) => delegation.sha(s))) {
+        throw new StoreError({
+          kind: "invalid",
+          message: "A result needs full base and head commit ids.",
+        });
+      }
+      const green = end.kind === "result" && end.green;
+      const why = end.kind === "failed" ? end.why : null;
+      const facts = end.kind === "result" ? end.facts : null;
+      const { base, head, ref } = shas(end);
+      const live = liveTx(tx, id, by.now);
+      if (live === null || live.run.fence !== fence) {
+        if (end.kind === "review") throw gone();
+        // Late: kept with the Run, and nothing moves.
+        tx.query(
+          `UPDATE work_runs SET base_sha=COALESCE(base_sha, ?2),
+                       head_sha=COALESCE(head_sha, ?3), ref=COALESCE(ref, ?4),
+                       facts=COALESCE(facts, ?5), why=COALESCE(why, ?6),
+                       report=COALESCE(report, ?7)
+                     WHERE id=?1 AND end_key IS NULL`,
+        ).run(id, base, head, ref, facts, why, said.report);
+        routeTx(tx, id, said.route);
+        late = true;
+        return null;
+      }
+      const t = live.ticket;
+      const as: By = { ...by, role: runRole(run) };
+      senderTx(tx, db.projectId, t.chat_id, as, t.request_seq);
+      if (base !== null && head !== null) verifyHead(tx, run, t, base, head);
+      let [state, waits, explain, verdict] = finishReview(
+        tx,
+        db.projectId,
+        t,
+        run,
+        end,
+        green,
+        as.now,
+      );
+      if (end.kind === "result" && said.answers.some((a) => a.disposition === "not_done")) {
+        waits = true;
+        explain = "An open comment was not done. A person decides.";
+        state = "review";
+        tx.query(
+          "UPDATE work_dispatch SET state='retired',ended_at=?2 WHERE ticket_id=?1 AND state IN ('open','claimed')",
+        ).run(t.id, as.now);
+        tx.query("UPDATE work_tickets SET state='review',waits='person' WHERE id=?1").run(t.id);
+      }
+      const body =
+        explain !== null && lines.post !== null ? `${lines.post.msg.body} ${explain}` : null;
+      const stuck = body ?? (state === "ready" && waits ? lines.stuck_body : null);
+      const line = lines.post === null ? null : lineTx(db, tx, lines.post, stuck, lines.body_chars);
+      const runState = end.kind === "failed" ? "failed" : "done";
+      // What it did, as JSON (both values are words of this code).
+      const outcome = `{"ticket_state":"${state}","waits":${waits ? '"person"' : "null"}}`;
+      tx.query(
+        `UPDATE work_runs SET state=?2, base_sha=?3, head_sha=?4, ref=?5, facts=?6, why=?7,
+                   end_key=?8, ended_at=?9, report=?10, outcome=?11, end_digest=?12, verdict=?13
+                 WHERE id=?1`,
+      ).run(
+        id,
+        runState,
+        base,
+        head,
+        ref,
+        facts,
+        why,
+        said.key,
+        as.now,
+        said.report,
+        outcome,
+        said.digest,
+        verdict,
+      );
+      routeTx(tx, id, said.route);
+      if (end.kind === "result") finishComments(tx, "ticket", t.id, id, as, said.answers);
+      else if (said.answers.length > 0) {
+        throw new StoreError({
+          kind: "invalid",
+          message: "Only a completed build answers the comments.",
+        });
+      }
+      logTx(
+        tx,
+        "ticket",
+        t.id,
+        t.rev + 1,
+        "run_ended",
+        as.actor,
+        [runTicketState(run), state],
+        `run ${id}`,
+        line,
+        as.now,
+      );
+      changedTx(tx, "ticket", t.id, t.chat_id, state, t.rev + 1, as.now);
+      journal(tx, t.id, t.rev + 1, id);
+      const done = runTx(tx, id);
+      if (done === null) throw new StoreError({ kind: "not_found" });
+      finishRun(db, tx, t, done, green, waits, as, lines.post);
+      return { done };
+    }),
+  );
+  if (late || out === null) throw gone();
+  return out;
+}

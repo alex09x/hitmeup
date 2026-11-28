@@ -19,11 +19,11 @@ import type { Database } from "bun:sqlite";
 import { read, write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import type { Hash } from "../index.ts";
-import { notPorted } from "../not-ported.ts";
 import { immediate } from "../tx.ts";
 import { currentOwner, endSessions } from "./agents.ts";
 import type { ProjectDb } from "./index.ts";
 import { audit } from "./principals.ts";
+import { retireDeviceTx } from "./work-run-retire.ts";
 
 /** Wrong or reused tries a code survives. */
 export const CODE_ATTEMPTS = 5;
@@ -214,20 +214,9 @@ export function revokeAgentDevice(
         `UPDATE work_runners SET revoked_at=?3
                  WHERE agent_id=?1 AND device_id=?2 AND revoked_at IS NULL`,
       ).run(agentId, deviceId, now);
-      retireDeviceRunsTx(tx, agentId, deviceId);
+      // Every Run it holds ends, with no line (as in Rust: none is given here).
+      retireDeviceTx(db, tx, agentId, deviceId, actor, [], 0, now);
       audit(tx, actor, "revoke_agent_device", deviceId, agentId, now);
     }),
   );
-}
-
-/**
- * Inside a device's revoke: end every Run it holds (work_run_retire.rs
- * retire_device_tx). With no Run held there is nothing to do, as in Rust;
- * retiring one comes with the board.
- */
-function retireDeviceRunsTx(tx: Database, agentId: string, deviceId: string): void {
-  const held = tx
-    .query("SELECT 1 FROM work_runs WHERE state='claimed' AND agent_id=?1 AND device_id=?2")
-    .get(agentId, deviceId);
-  if (held !== null) notPorted("work_run_retire.retire_device_tx with a claimed Run");
 }

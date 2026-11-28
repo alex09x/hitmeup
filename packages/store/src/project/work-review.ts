@@ -1,0 +1,339 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// Review candidates, review retries and fix rounds (hitmeup-store
+// project/work_review.rs and work_review/end.rs): how a build's end settles
+// its Ticket, which result a review checks, who may review it, and how a
+// review's verdict moves the Ticket.
+
+import type { Database } from "bun:sqlite";
+import { refusal } from "@hitmeup/proto";
+import { read } from "../conn.ts";
+import { isKind, StoreError } from "../error.ts";
+import type { ProjectDb } from "./index.ts";
+import { type By, changedTx, logTx, type Post, type Ticket } from "./work.ts";
+import { carriesProof, inbound, outbound, part, retryPurpose } from "./work-delegate.ts";
+import { openTx } from "./work-dispatch.ts";
+import { limitTx } from "./work-fix-rounds.ts";
+import { ROLE_REVIEWER } from "./work-run-assignment.ts";
+import { conflictUnavailable, lineTx, MAX_FAILED } from "./work-run-end.ts";
+import type { End, VerdictOutcome } from "./work-run-route.ts";
+import { type Run, runTx } from "./work-runs.ts";
+import { rule, senderTx } from "./work-sender.ts";
+import { type Runner, runnerTx } from "./work-setup.ts";
+
+const NEEDS_CONFLICT_REVIEW =
+  "The full base diff is unavailable. A person must check the resolution.";
+
+const gone = () => new StoreError({ kind: "run_gone" });
+
+/** End the Ticket's open or claimed intent. */
+function retireIntent(c: Database, t: Ticket, now: number): void {
+  c.query(
+    "UPDATE work_dispatch SET state='retired', ended_at=?2 WHERE ticket_id=?1 AND state IN ('open','claimed')",
+  ).run(t.id, now);
+}
+
+/** Settle a build's end: Review when green, else Ready again (counted when `count`); whether it waits for a person. */
+export function settleBuild(
+  c: Database,
+  t: Ticket,
+  green: boolean,
+  count: boolean,
+  now: number,
+): [string, boolean] {
+  retireIntent(c, t, now);
+  const failed = green ? 0 : t.failed_runs + Number(count);
+  const state = green ? "review" : "ready";
+  const waits = green || failed >= MAX_FAILED;
+  c.query(
+    `UPDATE work_tickets SET state=?2, waits=?3, holder=NULL, failed_runs=?4,
+           rev=rev+1, updated_at=?5 WHERE id=?1`,
+  ).run(t.id, state, waits ? "person" : null, failed, now);
+  if (!waits) openTx(c, t.id, t.rev + 1, retryPurpose(c, t, t.purpose), now);
+  return [state, waits];
+}
+
+/** A review no Runner may take with the policy offered: the Ticket waits for one, with a note. */
+export function noteReviewPolicy(
+  db: ProjectDb,
+  tx: Database,
+  ticket: Ticket,
+  post: Post,
+  by: By,
+  max: number,
+): void {
+  if (ticket.waits === "no_runner") return;
+  const rev = ticket.rev + 1;
+  const note =
+    "No Runner may take this review with the policy offered. Allow the candidate's repository and check profile revision, or review it by hand.";
+  const line = lineTx(db, tx, post, note, max);
+  retireIntent(tx, ticket, by.now);
+  tx.query("UPDATE work_tickets SET waits='no_runner', rev=?2, updated_at=?3 WHERE id=?1").run(
+    ticket.id,
+    rev,
+    by.now,
+  );
+  openTx(tx, ticket.id, rev, "review", by.now);
+  logTx(
+    tx,
+    "ticket",
+    ticket.id,
+    rev,
+    "review_waits",
+    by.actor,
+    ["review", "review"],
+    note,
+    line,
+    by.now,
+  );
+  changedTx(tx, "ticket", ticket.id, ticket.chat_id, "review", rev, by.now);
+}
+
+/** Whether a person may accept the current artifact (or a wholly manual Ticket). */
+export function workAcceptsCandidate(db: ProjectDb, ticket: Ticket): boolean {
+  return read(db, (c) => ticket.fence === 0 || candidateTx(c, ticket) !== null);
+}
+
+/** The newest verdict on `candidate` of Ticket `ticket`. */
+export function workReviewFeedback(
+  db: ProjectDb,
+  ticket: string,
+  candidate: string | null,
+): string | null {
+  return read(
+    db,
+    (c) =>
+      c
+        .query<{ v: string }, [string, string | null]>(
+          `SELECT verdict AS v FROM work_runs WHERE ticket_id=?1 AND candidate_id=?2
+                   AND state='done' AND verdict IS NOT NULL ORDER BY fence DESC LIMIT 1`,
+        )
+        .get(ticket, candidate)?.v ?? null,
+  );
+}
+
+/** The Ticket's candidate build, while it still matches the Ticket's inputs. */
+export function candidateTx(c: Database, t: Ticket): Run | null {
+  if (t.candidate_id === null) return null;
+  const r = runTx(c, t.candidate_id);
+  const fits =
+    r !== null &&
+    r.ticket_id === t.id &&
+    r.state === "done" &&
+    r.purpose !== "review" &&
+    r.criteria_rev === t.criteria_rev &&
+    t.profile === r.profile &&
+    r.head_sha !== null &&
+    r.base_sha !== null &&
+    r.ref_name !== null;
+  return fits ? r : null;
+}
+
+/** The candidate a person accepts by hand (none for a Ticket moved only by hand). */
+export function manualCandidate(c: Database, t: Ticket): string | null {
+  const run = candidateTx(c, t);
+  if (run !== null) return run.id;
+  // A Ticket that was moved by hand can still be accepted by hand.
+  if (t.fence === 0) return null;
+  throw rule("A build with the current inputs is needed before you can accept this Ticket.");
+}
+
+/** Whether `reviewer` may review `build`: another agent, of another model family (or a build that verifies). */
+export function independent(build: Run, reviewer: Runner): boolean {
+  if (build.agent_id === reviewer.agent_id) return false;
+  if (build.purpose === "verify") return true;
+  return build.family !== null && reviewer.family !== null && build.family !== reviewer.family;
+}
+
+/** Whether some enrolled reviewer may review `build` of `t` now. */
+export function hasReviewer(
+  c: Database,
+  project: string,
+  t: Ticket,
+  build: Run,
+  now: number,
+): boolean {
+  if (build.family === null && build.purpose !== "verify") return false;
+  const rows = c
+    .query<{ agent_id: string; device_id: string }, [string | null, string, number]>(
+      `SELECT r.agent_id AS agent_id, r.device_id AS device_id FROM work_runners r
+         JOIN functional_roles f ON f.principal_id=r.agent_id AND f.role='reviewer'
+         WHERE r.revoked_at IS NULL AND (r.family<>?1 OR ?3) AND r.agent_id<>?2`,
+    )
+    .all(build.family, build.agent_id, build.purpose === "verify" ? 1 : 0);
+  for (const { agent_id: agent, device_id: device } of rows) {
+    if (runnerTx(c, agent, device) === null) continue;
+    try {
+      senderTx(c, project, t.chat_id, { actor: agent, role: ROLE_REVIEWER, now }, t.request_seq);
+      return true;
+    } catch (e) {
+      if (!isKind(e, "forbidden")) throw e;
+    }
+  }
+  return false;
+}
+
+/** A green build is the Ticket's candidate; a review opens when one may happen. Whether the Ticket waits for a person. */
+export function buildReady(
+  c: Database,
+  project: string,
+  t: Ticket,
+  build: Run,
+  facts: string | null,
+  now: number,
+): boolean {
+  const unavailable = conflictUnavailable(c, facts);
+  const ready =
+    !unavailable && inbound(c, t.request_id) === null && hasReviewer(c, project, t, build, now);
+  const waits = !ready && part(c, t.id) === null;
+  c.query(
+    `UPDATE work_tickets SET candidate_id=?2, fix_source_id=NULL, accepted_candidate_id=NULL, failed_reviews=0,
+           waits=?3, note=coalesce(?4,note) WHERE id=?1`,
+  ).run(t.id, build.id, waits ? "person" : null, unavailable ? NEEDS_CONFLICT_REVIEW : null);
+  if (ready) openTx(c, t.id, t.rev + 1, "review", now);
+  return waits;
+}
+
+/** What a review's end does to its Ticket: its state, whether it waits for a person, and the note. */
+function decide(
+  c: Database,
+  project: string,
+  t: Ticket,
+  build: Run,
+  verdict: VerdictOutcome | null,
+  failed: number,
+  now: number,
+): [string, boolean, string | null, number, string] {
+  const out = outbound(c, t.id);
+  if ((verdict === "met" || verdict === "not_met") && out !== null && carriesProof(out)) {
+    return [
+      "review",
+      true,
+      null,
+      t.fix_round,
+      "A person at the origin decides on this delegated candidate.",
+    ];
+  }
+  if (conflictUnavailable(c, build.facts))
+    return ["review", true, null, t.fix_round, NEEDS_CONFLICT_REVIEW];
+  if (verdict === "met")
+    return ["accepted", false, null, t.fix_round, "Accepted this checked candidate."];
+  if (verdict === "not_met") {
+    if (t.fix_round < limitTx(c))
+      return ["ready", false, "fix", t.fix_round + 1, "Ready for another fix."];
+    const why =
+      "The fix rounds are used and criteria are not met. A person accepts it, returns it once more, or cancels it.";
+    return ["review", true, null, t.fix_round, why];
+  }
+  if (verdict === "cannot_check")
+    return ["review", true, null, t.fix_round, "A person checks the remaining criteria."];
+  if (failed >= MAX_FAILED)
+    return ["review", true, null, t.fix_round, "Three review Runs failed. A person decides."];
+  if (!hasReviewer(c, project, t, build, now)) {
+    return [
+      "review",
+      true,
+      null,
+      t.fix_round,
+      "No independent reviewer is enrolled. A person reviews.",
+    ];
+  }
+  return ["review", false, "review", t.fix_round, "Ready for another review."];
+}
+
+/** Settle a review's end on its Ticket: the state, whether it waits for a person, and the note. */
+export function settle(
+  c: Database,
+  project: string,
+  t: Ticket,
+  review: Run,
+  verdict: VerdictOutcome | null,
+  count: boolean,
+  now: number,
+): [string, boolean, string] {
+  const build = candidateTx(c, t);
+  if (build === null) throw gone();
+  if (review.candidate_id !== build.id) throw gone();
+  const failed = verdict !== null ? 0 : t.failed_reviews + Number(count);
+  const [state, waits, next, rounds, note] = decide(c, project, t, build, verdict, failed, now);
+  retireIntent(c, t, now);
+  c.query(
+    `UPDATE work_tickets SET state=?2, waits=?3, holder=NULL, failed_reviews=?4,
+           fix_round=?5, purpose=CASE WHEN ?2='ready' THEN 'fix' ELSE purpose END,
+           fix_source_id=CASE WHEN ?2='ready' THEN candidate_id ELSE fix_source_id END,
+           candidate_id=CASE WHEN ?2='ready' THEN NULL ELSE candidate_id END,
+           accepted_candidate_id=?6, rev=rev+1, updated_at=?7, note=?8,
+           queue_hold=CASE WHEN ?2='accepted' THEN 0 ELSE queue_hold END,
+           failed_runs=CASE WHEN ?2='ready' THEN 0 ELSE failed_runs END WHERE id=?1`,
+  ).run(
+    t.id,
+    state,
+    waits ? "person" : null,
+    failed,
+    rounds,
+    state === "accepted" ? build.id : null,
+    now,
+    note,
+  );
+  if (next !== null) openTx(c, t.id, t.rev + 1, next, now);
+  return [
+    state,
+    waits,
+    waits ? `${note} Review failures: ${failed}. Fix rounds used: ${rounds}.` : note,
+  ];
+}
+
+/** What a Run's end did: the Ticket's state, whether it waits for a person, the note to add, and the verdict kept. */
+export type Finished = [state: string, waits: boolean, note: string | null, verdict: string | null];
+
+/** A Run's end on its Ticket (work_review/end.rs). */
+export function finishReview(
+  tx: Database,
+  project: string,
+  t: Ticket,
+  run: Run,
+  end: End,
+  green: boolean,
+  now: number,
+): Finished {
+  // A Run no agent could take is not a failure of the Ticket.
+  const count = !(end.kind === "failed" && refusal(end.why) !== undefined);
+  if (run.purpose !== "review") {
+    if (end.kind === "review") throw rule("A build cannot give a review verdict.");
+    const facts = end.kind === "result" ? end.facts : null;
+    const unavailable =
+      run.purpose !== "verify" &&
+      inbound(tx, t.request_id) === null &&
+      conflictUnavailable(tx, facts);
+    const [state, settled] = settleBuild(tx, t, green || unavailable, count, now);
+    const waits = green || unavailable ? buildReady(tx, project, t, run, facts, now) : settled;
+    return [state, waits, unavailable ? NEEDS_CONFLICT_REVIEW : null, null];
+  }
+  if (end.kind === "result") throw rule("A review cannot publish a build.");
+  let outcome: VerdictOutcome | null = null;
+  let verdict: string | null = null;
+  if (end.kind === "review") {
+    const build = candidateTx(tx, t);
+    if (build === null) throw gone();
+    if (
+      t.rev !== run.ticket_rev ||
+      build.id !== end.candidate ||
+      build.base_sha !== end.base_sha ||
+      build.head_sha !== end.head_sha
+    ) {
+      throw gone();
+    }
+    outcome = end.outcome;
+    verdict = end.verdict;
+  }
+  const [state, waits, note] = settle(tx, project, t, run, outcome, count, now);
+  return [state, waits, note, verdict];
+}
