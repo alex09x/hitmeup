@@ -259,14 +259,9 @@
   text-align: left;
 }
 
-/* A narrow window (the shell keeps it at least 900px wide): the agent panel
-   narrows but stays, as in the Rust desktop, so its trace and devices are
-   always reachable; Settings puts its sections above the one shown. */
+/* A narrow window (the shell keeps it at least 900px wide): Settings puts
+   its sections above the one shown; the agent panel is a strip (below). */
 @media (max-width: 1000px) {
-  .agent-panel {
-    width: 240px;
-    padding: 14px;
-  }
   .settings {
     flex-direction: column;
   }
