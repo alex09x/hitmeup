@@ -18,6 +18,13 @@ const reqCols = ["inbox","shaping","building","done"];
 const ticketCols = ["backlog","ready","running","review","done"];
 const endStates = ["done","cancelled","superseded"];
 const chosenGroups=new WeakSet();
+// «Показать отменённые»: a view choice of the open page, per project; every
+// draw reads it, so the board's live repaints keep it.
+const showCancelled=new Map();
+// The latest data a drawn board stands for: the toggle's handler reads it, so
+// a toggle mounted before a stream update redraws with the current snapshot.
+const snapshots=new WeakMap();
+export function setShowCancelled(project,on){showCancelled.set(project,on===true);}
 const NEED_GROUP="A local group is needed for the Request thread.";
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -198,8 +205,24 @@ export function drawBoard(ctx, data, groups) {
   // leave at the reset time and are kept in place by updateBoard.
   const held=el("div","stack held");held.dataset.key="held";
   showHeld(held,data.held,"note held-note");
-  const section = el("section","board-view",el("div","spread",el("div","stack",el("div","h3",ctx.project),el("h1","h1","Work board")),waits),held,composer(ctx,groups,data.planner_places,data.work_group_hints));
-  const requests = data.requests, tickets = requests.flatMap(r => r.tickets.map(t => [t,r]));
+  const shownCancelled=showCancelled.get(ctx.project)===true;
+  const toggle=el("label","check cancelled-toggle");
+  const box=el("input","");
+  box.type="checkbox";box.checked=shownCancelled;
+  box.setAttribute("aria-label","Показать отменённые");
+  toggle.append(box," Показать отменённые");
+  const section = el("section","board-view",el("div","spread",el("div","stack",el("div","h3",ctx.project),el("h1","h1","Work board")),waits),held,composer(ctx,groups,data.planner_places,data.work_group_hints),toggle);
+  box.addEventListener("change",()=>{
+    setShowCancelled(ctx.project,box.checked);
+    const now=snapshots.get(section);
+    updateBoard(section,drawBoard(now.ctx,now.data,now.groups),now.data,now.data,now.ctx);
+  });
+  snapshots.set(section,{ctx,data,groups});
+  // Cancelled Requests and Tickets are off the lanes unless the toggle is on.
+  // The Tickets are taken from every Request: a cancelled Request keeps its
+  // done and superseded Tickets on the Ticket board.
+  const requests = shownCancelled?data.requests:data.requests.filter(r=>r.state!=="cancelled");
+  const tickets = data.requests.flatMap(r => r.tickets.filter(t=>shownCancelled||t.state!=="cancelled").map(t => [t,r]));
   const reqGrid = lanes(reqCols,requests.map(r => card(r,null,ctx)),"No Requests");
   const tGrid = lanes(ticketCols,tickets.map(([t,r]) => card(t,r,ctx)),"No Tickets");
   function highlight(code) {
@@ -223,6 +246,7 @@ export function drawBoard(ctx, data, groups) {
 
 // Keep the editable composer, both lane grids and cards mounted across reads.
 export function updateBoard(root,fresh,oldData,data,ctx){
+  if(snapshots.has(fresh))snapshots.set(root,snapshots.get(fresh));
   const oldBoxes=new Map([...root.querySelectorAll(".card")].map(c=>[c,c.getBoundingClientRect()]));
   const ticketBoxes=new Map([...root.querySelectorAll("[data-ticket]")].map(c=>[c,c.getBoundingClientRect()]));
   const draft=root.querySelector(".compose textarea");
