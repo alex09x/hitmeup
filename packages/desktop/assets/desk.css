@@ -1,0 +1,254 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+/* The transcript, its menus and cards, the files, the empty states and "jump anywhere" (style.css has the rest). */
+
+.message-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.message-row > .line {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.message {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 12px;
+}
+.message.for-you {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--hmu-for-you-row);
+  border-left: 2px solid var(--hmu-pink);
+}
+.avatar {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--hmu-chip);
+  color: var(--hmu-accent);
+  font-weight: 800;
+}
+.avatar.round {
+  border-radius: 16px;
+}
+.message .content {
+  min-width: 0;
+}
+.message .head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.badge {
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  background: var(--hmu-selected);
+  color: var(--hmu-accent);
+}
+.badge.service {
+  background: var(--hmu-service-bg);
+  color: var(--hmu-service);
+}
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.body p {
+  margin: 0;
+}
+.md-heading {
+  font-weight: 800;
+}
+.md-item {
+  display: flex;
+  gap: 6px;
+}
+.body code {
+  background: var(--hmu-chip);
+  color: var(--hmu-soft);
+  border-radius: 4px;
+  padding: 0 3px;
+  font-family: var(--hmu-mono);
+}
+.md-code {
+  margin: 0;
+  font: 12px var(--hmu-mono);
+  background: var(--hmu-field);
+  border: 1px solid var(--hmu-border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  white-space: pre-wrap;
+}
+.file {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--hmu-field-border);
+  border-radius: 10px;
+}
+.dots {
+  padding: 0 6px;
+  color: var(--hmu-dim);
+}
+.msg-menu {
+  margin-left: 44px;
+  width: 260px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--hmu-field-border);
+  border-radius: 12px;
+  background: var(--hmu-sidebar);
+}
+.menu-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  text-align: left;
+}
+.menu-item:hover {
+  background: var(--hmu-selected);
+}
+.trace th,
+.trace td {
+  width: 160px;
+  text-align: left;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--hmu-border);
+  font-weight: 400;
+}
+.for-you-row,
+.outbox-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+}
+.for-you-row {
+  background: var(--hmu-for-you-row);
+}
+.outbox-row {
+  border: 1px solid var(--hmu-field-border);
+}
+.files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 8px;
+}
+.file-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.file-line .name {
+  max-width: 220px;
+}
+.bar {
+  width: 90px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--hmu-chip);
+}
+.bar .fill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--hmu-tint);
+}
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 60px 0;
+}
+.empty .title {
+  font-size: 18px;
+  font-weight: 800;
+}
+.empty .says {
+  max-width: 420px;
+}
+.group-adds {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.code-line {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--hmu-field);
+  font-family: var(--hmu-mono);
+}
+
+.scrim {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  padding-top: 96px;
+  background: var(--hmu-scrim);
+}
+.jump {
+  width: 640px;
+  max-height: 520px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--hmu-field-border);
+  border-radius: 14px;
+  background: var(--hmu-sidebar);
+}
+.jump-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 2px solid var(--hmu-tint);
+}
+.jump-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.pick {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 8px 16px;
+  cursor: pointer;
+}
+.pick.chosen {
+  background: var(--hmu-selected);
+  border-left: 2px solid var(--hmu-tint);
+}
+.pick strong {
+  font-weight: 800;
+  color: var(--hmu-text);
+}
+.jump .keys {
+  padding: 10px 16px;
+  border-top: 1px solid var(--hmu-border);
+}

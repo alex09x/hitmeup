@@ -1,0 +1,105 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// `hitmeup`, the desktop app's shell (crates/hitmeup-desktop src/main.rs):
+// one 1280×800 window titled hitmeup, its page sandboxed with no Node in it,
+// and the network process beside it. The shell only carries messages between
+// the two (one JSON line each), opens checked links in the browser, copies
+// text and lets the person pick a file to attach. The window closed, the
+// network process ends with it.
+
+import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync, statSync } from "node:fs";
+import { basename, join } from "node:path";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from "electron";
+
+/** The network process: `HITMEUP_NET` (a program, or a script run by Bun), else the one beside the app. */
+function netCommand(): [string, string[]] {
+  const given = process.env.HITMEUP_NET;
+  if (given?.endsWith(".ts")) return [process.env.BUN ?? "bun", [given]];
+  if (given) return [given, []];
+  const exe = process.platform === "win32" ? "hitmeup-net.exe" : "hitmeup-net";
+  // Beside the app's code (a build run as is), else in the packaged app's resources.
+  const beside = join(__dirname, exe);
+  return [existsSync(beside) ? beside : join(process.resourcesPath, exe), []];
+}
+
+function startNet(win: BrowserWindow): ChildProcess {
+  const [program, args] = netCommand();
+  const net = spawn(program, args, { stdio: ["pipe", "pipe", "inherit"] });
+  let buf = "";
+  net.stdout?.setEncoding("utf8");
+  net.stdout?.on("data", (chunk: string) => {
+    buf += chunk;
+    for (let nl = buf.indexOf("\n"); nl >= 0; nl = buf.indexOf("\n")) {
+      const line = buf.slice(0, nl);
+      buf = buf.slice(nl + 1);
+      if (line.trim() !== "" && !win.isDestroyed()) win.webContents.send("hitmeup:from-net", line);
+    }
+  });
+  const stopped = (why: string) => {
+    if (!win.isDestroyed())
+      win.webContents.send("hitmeup:from-net", JSON.stringify({ k: "stopped", why }));
+  };
+  const life = net as unknown as { on(event: string, f: (x: unknown) => void): void };
+  life.on("error", (e) => stopped(`The network side did not start: ${(e as Error).message}`));
+  life.on("exit", (code) =>
+    stopped(`The network side stopped (${String(code ?? "signal")}): restart the app.`),
+  );
+  return net;
+}
+
+/** Only web pages leave the app, in the browser; the page checked them already. */
+const webPage = (url: string) => /^https?:\/\//.test(url);
+
+function open(): void {
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    title: "hitmeup",
+    backgroundColor: "#0E1014",
+    webPreferences: {
+      preload: join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  const net = startNet(win);
+  const fromPage = (e: Electron.IpcMainEvent, line: unknown) => {
+    if (e.sender === win.webContents && typeof line === "string") net.stdin?.write(`${line}\n`);
+  };
+  ipcMain.on("hitmeup:to-net", fromPage);
+  ipcMain.handle("hitmeup:open-url", (_e: unknown, url: unknown) => {
+    if (typeof url === "string" && webPage(url)) void shell.openExternal(url);
+  });
+  ipcMain.handle("hitmeup:copy", (_e: unknown, text: unknown) => {
+    if (typeof text === "string") clipboard.writeText(text);
+  });
+  ipcMain.handle("hitmeup:pick-file", async () => {
+    const r = await dialog.showOpenDialog(win, { properties: ["openFile"] });
+    const path = r.filePaths[0];
+    if (r.canceled || path === undefined) return undefined;
+    return { path, name: basename(path), size: statSync(path).size };
+  });
+  // Nothing navigates away from the app's own page, and no other window opens.
+  win.webContents.on("will-navigate", (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.on("closed", () => {
+    ipcMain.off("hitmeup:to-net", fromPage);
+    for (const ch of ["hitmeup:open-url", "hitmeup:copy", "hitmeup:pick-file"])
+      ipcMain.removeHandler(ch);
+    net.stdin?.end();
+  });
+  void win.loadFile(join(__dirname, "index.html"));
+}
+
+void app.whenReady().then(open);
+app.on("window-all-closed", () => app.quit());

@@ -1,0 +1,21 @@
+{
+  "name": "@hitmeup/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "build": "bun run build.ts",
+    "start": "bun run build.ts && bunx electron@45.3.2 dist/app"
+  },
+  "dependencies": {
+    "@hitmeup/client": "workspace:*",
+    "@hitmeup/proto": "workspace:*",
+    "@hitmeup/desktop-core": "workspace:*"
+  },
+  "devDependencies": {
+    "happy-dom": "21.0.4",
+    "@hitmeup/server": "workspace:*",
+    "@hitmeup/store": "workspace:*"
+  }
+}

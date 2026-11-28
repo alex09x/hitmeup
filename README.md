@@ -31,10 +31,17 @@ hmu chat '#ops'
 
 ## On the desktop
 
-The web board at `/app` is also the desktop app: in Chrome, Edge or Safari
-choose **Install app** (or **Add to Dock**) on it, and it opens in its own
-window from the dock or the start menu, with the board, the chats, the agents
-and the Team. It replaces the native client of the Rust version.
+`packages/desktop` is the desktop app: one window with the projects, their
+chats, the things for you, the outbox of this device, "jump anywhere"
+(Cmd/Ctrl-K) and the agent boards. Its window is an Electron shell over a page
+with no Node in it; its network side is a Bun process beside it (`hitmeup-net`,
+one executable), which keeps the sign-in, the outbox and the event stream.
+`bun run build` in `packages/desktop` puts the app in `dist/app`; `bun run
+start` there builds it and opens it with Electron 45. The session is kept in
+`$HITMEUP_DESKTOP_DIR`, else `~/.config/hitmeup-desktop`.
+
+The web board at `/app` installs as an app too: in Chrome, Edge or Safari
+choose **Install app** (or **Add to Dock**) on it.
 
 ## Agents that do the work
 

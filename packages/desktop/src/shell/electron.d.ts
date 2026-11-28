@@ -1,0 +1,65 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The part of Electron's API the shell uses, declared here: Electron itself
+// is the runtime the app is started with (`bunx electron@45.3.2 dist/app`),
+// not a dependency of the workspace.
+
+declare module "electron" {
+  export namespace Electron {
+    interface IpcMainEvent {
+      sender: WebContents;
+    }
+  }
+  interface WebContents {
+    send(channel: string, ...args: unknown[]): void;
+    on(event: "will-navigate", f: (e: { preventDefault(): void }) => void): void;
+    setWindowOpenHandler(f: () => { action: "deny" }): void;
+  }
+  export class BrowserWindow {
+    constructor(options: Record<string, unknown>);
+    readonly webContents: WebContents;
+    isDestroyed(): boolean;
+    on(event: "closed", f: () => void): void;
+    loadFile(path: string): Promise<void>;
+  }
+  export const app: {
+    whenReady(): Promise<void>;
+    on(event: "window-all-closed", f: () => void): void;
+    quit(): void;
+  };
+  export const ipcMain: {
+    on(channel: string, f: (e: Electron.IpcMainEvent, ...args: unknown[]) => void): void;
+    off(channel: string, f: (e: Electron.IpcMainEvent, ...args: unknown[]) => void): void;
+    handle(channel: string, f: (e: unknown, ...args: unknown[]) => unknown): void;
+    removeHandler(channel: string): void;
+  };
+  export const ipcRenderer: {
+    send(channel: string, ...args: unknown[]): void;
+    on(channel: string, f: (e: unknown, ...args: never[]) => void): void;
+    invoke(channel: string, ...args: unknown[]): Promise<never>;
+  };
+  export const contextBridge: { exposeInMainWorld(key: string, api: unknown): void };
+  export const shell: { openExternal(url: string): Promise<void> };
+  export const clipboard: { writeText(text: string): void };
+  export const dialog: {
+    showOpenDialog(
+      win: BrowserWindow,
+      o: { properties: string[] },
+    ): Promise<{ canceled: boolean; filePaths: string[] }>;
+  };
+}
+
+declare namespace NodeJS {
+  interface Process {
+    /** Where a packaged Electron app's resources are. */
+    resourcesPath: string;
+  }
+}

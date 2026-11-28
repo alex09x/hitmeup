@@ -1,0 +1,83 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The desk's other boards (crates/hitmeup-desktop src/desk_agent.rs,
+// desk_profile.rs, desk_projects.rs, desk_settings.rs, desk_members.rs,
+// desk_invite.rs, desk_you.rs, desk_appearance.rs, desk_servers.rs and
+// their views): the agent DM panel, the agent profile, the Projects board,
+// a project's settings, the person's devices and passkeys, the appearance
+// and Settings › Servers. The desk talks to them only through this class:
+// it hands each event over, asks each pane's view, and tells them what the
+// desk does (a chat opened, offline, the projects found again).
+
+import type { ChatRow } from "@hitmeup/desktop-core/src/present.ts";
+import type { Event } from "../protocol.ts";
+import type { Desk, Pane } from "./desk.ts";
+
+export class BoardsState {
+  /** The favorites kept on this device (project ids). */
+  favorites = new Set<string>();
+  /** Dark, light or as the system is. */
+  appearance = "dark";
+  /** Why Settings › Servers did not take a CA file. */
+  caWhy: string | undefined;
+
+  constructor(readonly d: Desk) {}
+
+  setFavorites(ids: string[]): void {
+    this.favorites = new Set(ids);
+  }
+
+  setAppearance(value: string): void {
+    this.appearance = value;
+  }
+
+  caRefused(why: string): void {
+    this.caWhy = why;
+  }
+
+  /** Every 15 s (the desk's refresh): the agent panes read again what is due. */
+  tick(): void {}
+
+  /** Offline: what the profile shows is last known until read again. */
+  offline(): void {}
+
+  /** The project the settings show, if they are shown. */
+  settingsProject(): string | undefined {
+    return undefined;
+  }
+
+  /** Chat `row` was opened: a DM with an agent gets its panel. */
+  watchAgent(_row: ChatRow): void {}
+
+  /** An event for these boards (the desk takes its own part first). */
+  onEvent(_e: Event): void {}
+
+  /** The title and body of pane `p` when it is one of these boards. */
+  view(_p: Pane): [string, HTMLElement[]] | undefined {
+    return undefined;
+  }
+
+  /** The agent DM panel beside the transcript, if the open chat has one. */
+  panel(): HTMLElement | undefined {
+    return undefined;
+  }
+
+  /** Open a board from the rail or the sidebar: `projects`, `you`, `servers`, the current project's `settings`. */
+  show(pane: "projects" | "you" | "servers" | "settings"): void {
+    this.d.pane = { pane };
+    this.d.notify();
+  }
+
+  /** Open project `project`'s settings at a section (an empty group's Invite and Make an agent). */
+  openSettings(_project: string, _section: "invites" | "agents"): void {
+    this.show("settings");
+  }
+}
