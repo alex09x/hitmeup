@@ -103,10 +103,11 @@ export function openBoard(url: string): void {
   win
     .loadURL(url, { extraHeaders: "hmu-board-link: 1\n" })
     .catch((e: { errno?: number; code?: string }) => {
-      if (win.isDestroyed()) return;
-      // Given up for a newer link, or for a redirect held back on purpose: nothing to say.
-      // Any other abort (an empty answer, say) is a failure like the rest.
-      if (e.errno === ERR_ABORTED && (b.load !== mine || b.held)) return;
+      // A newer link took the window: whatever became of this one, nothing to say over it.
+      if (win.isDestroyed() || b.load !== mine) return;
+      // Its redirect held back on purpose: nothing to say. Any other abort (an empty answer,
+      // say) is a failure like the rest.
+      if (e.errno === ERR_ABORTED && b.held) return;
       win
         .loadURL(failedPage(`Could not reach the server (${e.code ?? "error"}).`))
         .catch(() => console.error("hitmeup board: the failure page did not open"));
