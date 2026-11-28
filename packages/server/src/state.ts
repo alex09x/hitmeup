@@ -31,6 +31,8 @@ export interface AppState {
   limits: AuthLimits;
   /** Message limits (body, fan-out, inbox, hops, attachments). */
   msgLimits: Limits;
+  /** Tests only: a pause before every stream frame (a slow client); 0 for none. */
+  streamFrameDelayMs: number;
   /** Open project databases. */
   projects: Projects;
   /** Wakes streams when something they depend on changes. */
@@ -53,6 +55,7 @@ export function newState(config: Config, db: ServerDb, clock: Clock, tickMs = TI
     clock,
     limits: authLimits(),
     msgLimits: { ...DEFAULT_LIMITS },
+    streamFrameDelayMs: 0,
     projects: newProjects(config.data_dir, () => clock.nowMs()),
     hub: newHub(),
     egress: newEgress(config.egress_allow),

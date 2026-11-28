@@ -23,7 +23,7 @@ import type { ServerWebSocket } from "bun";
 import { type Actor, actorLive } from "./actor.ts";
 import { toApi } from "./errors.ts";
 import { notify, subscribe } from "./hub.ts";
-import { type Cursor, encode, pinStarts, poll, render } from "./messaging/stream.ts";
+import { type Cursor, encode, type Planned, pinStarts, poll, render } from "./messaging/stream.ts";
 import { copySubs, newSubs, type Subs } from "./messaging/stream-frames.ts";
 import { getProjectDb } from "./projects.ts";
 import { type AppState, now as stNow } from "./state.ts";
@@ -115,18 +115,31 @@ export function openLoop(ws: ServerWebSocket<StreamData>): StreamLoop {
       return false;
     }
   };
-  const handOff = () => {
+  /** Check the credential, then render `p` as of now: the frame, null to skip it, or false when the stream stopped. */
+  const checked = (p: Planned) => {
+    const g = gate();
+    if (g !== null) {
+      fail(g);
+      return false;
+    }
+    return render(st, who, subs, p, stNow(st));
+  };
+  const handOff = async () => {
     const page = poll(st, who, subs, cursor);
     for (const p of page.planned) {
       if (closed) return;
-      const g = gate();
-      if (g !== null) return fail(g);
-      const f = render(st, who, subs, p, stNow(st));
+      let f = checked(p);
+      // Tests: a slow client before a frame that goes out; then every check again, right before the send.
+      if (f !== null && f !== false && st.streamFrameDelayMs > 0) {
+        await Bun.sleep(st.streamFrameDelayMs);
+        f = closed ? false : checked(p);
+      }
+      if (f === false) return;
       if (f !== null) send(f);
     }
     if (page.more) repoll = true;
   };
-  const step = () => {
+  const step = async () => {
     while (!closed && (inbox.length > 0 || recheck || repoll)) {
       const text = inbox.shift();
       if (text !== undefined) {
@@ -142,20 +155,22 @@ export function openLoop(ws: ServerWebSocket<StreamData>): StreamLoop {
       }
       repoll = false;
       try {
-        handOff();
+        await handOff();
       } catch (e) {
         return fail(errorFrame(e));
       }
       // Drain a backlog page by page, still taking control frames and signals in between.
-      if (repoll) return schedule();
+      if (repoll) await Bun.sleep(0);
     }
   };
   const schedule = () => {
     if (busy || closed) return;
     busy = true;
     setTimeout(() => {
-      busy = false;
-      step();
+      step().finally(() => {
+        busy = false;
+        if (!closed && (inbox.length > 0 || recheck || repoll)) schedule();
+      });
     }, 0);
   };
   // An empty signal is a credential change (it may also have given leases back: look again).
