@@ -72,6 +72,10 @@ function requestPart(d: Desk, name: string): HTMLElement[] {
   // The first read failed: why, never "nothing traced".
   if (r === undefined && stale !== undefined)
     return [note(doc, `Could not read the trace; trying again. ${stale}`, "request-stale")];
+  // The newest request's trace is on its way: neither "nothing traced" nor an earlier one's.
+  const a = d.boards.agent;
+  if (r === undefined && a?.subject !== undefined && a.inFlight)
+    return [note(doc, "Loading…", "request-loading")];
   if (r === undefined)
     return [note(doc, `Nothing you sent to ${name} is traced here yet.`, "no-request")];
   return [

@@ -63,8 +63,12 @@ test("an agent DM shows the newest request and the devices", () => {
   const asked = r.asked();
   expect(deviceGens(asked).length).toBe(1);
   const g = one(asked, "M1");
+  // Its trace on its way: loading, never "nothing traced".
+  expect(r.find("request-loading")?.textContent).toBe("Loading…");
+  expect(r.find("no-request")).toBeNull();
   tracedAs(r, "M1", g, { ok: true, value: trace("M1", "acked") });
   devicesAs(r, deviceGens(asked)[0] ?? 0, { ok: false, why: OWNER });
+  expect(r.find("request-loading")).toBeNull();
   const panel = requestPanel(r.desk);
   expect(panel?.lines[1]).toEqual(["State", "acknowledged 10:21"]);
   expect(panel?.lines[2]).toEqual(["Lease", "released"]);
