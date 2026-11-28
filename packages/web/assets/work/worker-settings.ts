@@ -122,9 +122,9 @@ export async function projectTeamSettings(ctx: WorkerContext): Promise<HTMLEleme
     if(author){fields.authorName=author.name.input;fields.authorEmail=author.email.input;}
     for(const a of adopt)fields["adopt:"+a.role]=a.input;
     // A draft with the Git author belongs to the owner's form only.
-    const kept=trackFields({key:JSON.stringify(["worker-team",ctx.scope,author?"author":""]),label:"Настройки команды",fields,signal:ctx.signal,
+    const kept=trackFields({key:JSON.stringify(["worker-team",ctx.scope,author?"author":""]),label:"Team settings",fields,signal:ctx.signal,
       project:(ctx as any).project,roles:author?["owner"]:["owner","admin"],
-      blocker:()=>save.disabled&&saving?"Идёт сохранение настроек команды. Дождитесь его конца.":null,
+      blocker:()=>save.disabled&&saving?"The team settings are being saved. Wait until it ends.":null,
       onRestore:()=>{(form as any).open=true;}});
     if(kept)showKept(kept);
   }catch(e){root.append(el("p","error",message(e)));}

@@ -112,7 +112,7 @@ test("an unanswered project POST holds the page's reload until an answer settles
   input(root, "Approved machine").value = worker.id; input(root, "Approved machine").handlers.change();
   input(root, "Template").value = "basic";
   await button(root, "Create project").click();
-  expect(pending().blockers.join(" ")).toContain("Результат создания проекта demo неизвестен");
+  expect(pending().blockers.join(" ")).toContain("Whether project demo was created is unknown");
   answer = true; await button(root, "Create project").click();
   expect(pending().blockers).toEqual([]);
 });
@@ -132,7 +132,7 @@ test("a project created without its team holds every reload after its form is go
   await button(root, "Create project").click();
   // The person goes to the board: the form is gone, the hold is not.
   visit.abort();
-  expect(pending().blockers.join(" ")).toContain("Проект demo создан");
+  expect(pending().blockers.join(" ")).toContain("Project demo was created");
   const again = await newProject({api, signal: new AbortController().signal} as any);
   expect(input(again, "Project name").value).toBe("demo");
   expect(input(again, "Project name").disabled).toBe(true);

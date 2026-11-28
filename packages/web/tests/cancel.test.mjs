@@ -53,35 +53,35 @@ async function page(obj,calls=[]){
 test("the button shows where the view allows a cancel and nowhere else",async t=>{
   dom(t);
   for(const state of ["inbox","shaping","building"])
-    assert.equal(buttons(await page(request({state})),"Отменить").length,1,state);
+    assert.equal(buttons(await page(request({state})),"Cancel").length,1,state);
   for(const over of [{state:"done"},{state:"cancelled"},{cancel_pending:true},{may_cancel:false},{may_cancel:undefined}])
-    assert.equal(buttons(await page(request(over)),"Отменить").length,0,JSON.stringify(over));
+    assert.equal(buttons(await page(request(over)),"Cancel").length,0,JSON.stringify(over));
 });
 
 test("the confirmation states what is cancelled and going back sends nothing",async t=>{
   dom(t);const calls=[],root=await page(request(),calls);
-  assert.ok(!root.textContent.includes("нельзя отменить"));
-  click(buttons(root,"Отменить")[0]);
+  assert.ok(!root.textContent.includes("cannot be undone"));
+  click(buttons(root,"Cancel")[0]);
   const text=all(root,n=>n.dataset.key==="cancel")[0].textContent;
-  assert.ok(text.includes("Request и все его Tickets"));
-  assert.ok(text.includes("Runs будут остановлены"));
-  assert.ok(text.includes("Это нельзя отменить"));
-  click(buttons(root,"Назад")[0]);
-  assert.equal(buttons(root,"Отменить").length,1);assert.equal(buttons(root,"Подтвердить отмену").length,0);
+  assert.ok(text.includes("Request and all its Tickets"));
+  assert.ok(text.includes("Runs in progress will be stopped"));
+  assert.ok(text.includes("This cannot be undone"));
+  click(buttons(root,"Back")[0]);
+  assert.equal(buttons(root,"Cancel").length,1);assert.equal(buttons(root,"Confirm cancel").length,0);
   assert.equal(calls.length,0);
 });
 
 test("confirming sends one move to cancelled with the reason, or without one",async t=>{
   dom(t);
   const calls=[],root=await page(request({rev:7}),calls);
-  click(buttons(root,"Отменить")[0]);
-  const reason=all(root,n=>n.tagName==="textarea"&&n.attributes["aria-label"]==="Причина отмены")[0];
+  click(buttons(root,"Cancel")[0]);
+  const reason=all(root,n=>n.tagName==="textarea"&&n.attributes["aria-label"]==="Reason for cancelling")[0];
   reason.value="  Не нужно  ";
-  click(buttons(root,"Подтвердить отмену")[0]);await tick();
+  click(buttons(root,"Confirm cancel")[0]);await tick();
   assert.equal(calls.length,1);assert.equal(calls[0].path,"/projects/p/requests/r/move");
   assert.deepEqual(calls[0].body,{to:"cancelled",note:"Не нужно",if_rev:7});
   const bare=[],second=await page(request(),bare);
-  click(buttons(second,"Отменить")[0]);click(buttons(second,"Подтвердить отмену")[0]);await tick();
+  click(buttons(second,"Cancel")[0]);click(buttons(second,"Confirm cancel")[0]);await tick();
   assert.deepEqual(bare[0].body,{to:"cancelled",if_rev:1});
   assert.deepEqual(cancelBody("   "),{to:"cancelled"});
 });

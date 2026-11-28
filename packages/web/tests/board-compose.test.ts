@@ -143,16 +143,16 @@ test("a send left on its way or with an unknown result holds the reload after th
   // Leaving the board neither cuts the send off nor forgets it.
   first.life.abort();body.children=body.children.filter((n:any)=>n!==first.root);first.root.parent=null;
   expect(calls[0].signal).toBeUndefined();
-  expect(pending().blockers.join(" ")).toContain("Идёт отправка нового запроса в проекте site");
+  expect(pending().blockers.join(" ")).toContain("A new Request is being sent in project site");
   fail(new TypeError("offline"));await tick();
-  expect(pending().blockers.join(" ")).toContain("Результат отправки нового запроса в проекте site неизвестен");
+  expect(pending().blockers.join(" ")).toContain("Whether the new Request in project site was sent is unknown");
   // Back on the board the same text goes again with the same key.
   const again=board((path:string,opts:any)=>{calls.push(opts);return new Promise(r=>answer=r);});
-  expect(again.root.textContent).toContain("неизвестен");
+  expect(again.root.textContent).toContain("unknown");
   again.field.value="Ship it";key(again.field);
   expect(calls[1].key).toBe(calls[0].key);
   answer({code:"ship"});await tick();
-  expect(pending().blockers.join(" ")).not.toContain("нового запроса");
+  expect(pending().blockers.join(" ")).not.toContain("in project site");
   expect(again.gone).toEqual([{project:"site",request:"ship"}]);
 });
 

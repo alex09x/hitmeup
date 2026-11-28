@@ -18,12 +18,12 @@ import {onNewVersion} from "./web-version.mjs";
 import {addSource, pending, persist, type Pending} from "./draft-store.mjs";
 import {mayReloadFor, markReloadFor, reloadPage} from "./reload-guard.mjs";
 
-export const BAR_TEXT = "Вышла новая версия — обновить";
-export const BUTTON_TEXT = "Обновить";
+export const BAR_TEXT = "A new version is out — update";
+export const BUTTON_TEXT = "Update";
 /// The pause without input before a reload once nothing holds it.
 export const IDLE_MS = 5000;
 const CHECK_MS = 1000;
-const NOT_SAVED = "Браузер не дал сохранить черновики, поэтому страница не обновлена. Отправьте или скопируйте набранный текст и нажмите «Обновить» ещё раз.";
+const NOT_SAVED = "The browser did not let the drafts be saved, so the page was not updated. Send or copy what you typed and press «Update» again.";
 
 /// Whether the page may reload by itself now for `version`.
 export function decide(state: Pending, version: string): "reload" | "bar" {

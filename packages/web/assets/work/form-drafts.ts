@@ -172,8 +172,8 @@ export function settle(control: Control): void {
 }
 
 const reasons: Record<string, string> = {
-  changed: "Это место изменилось после сохранения черновика. Текст не подставлен вместо новых данных — скопируйте его, если он нужен.",
-  missing: "Место этого черновика не найдено. Скопируйте текст, если он нужен.",
+  changed: "This place changed after the draft was saved. The text was not put over the new data; copy it if you need it.",
+  missing: "This draft's place was not found. Copy the text if you need it.",
 };
 
 /// A kept text the person can read and copy. It stays until hidden, and it is
@@ -183,10 +183,10 @@ export function keptNote(draft: SavedDraft, reason: "changed" | "missing"): HTML
   const node = el("section", "draft-kept", el("strong", "", draft.label), el("p", "note", reasons[reason]), text);
   node.setAttribute("role", "note");
   const entry = {node, draft};
-  const copy = button("Скопировать", "btn btn--line", () => {
+  const copy = button("Copy", "btn btn--line", () => {
     void (globalThis as any).navigator?.clipboard?.writeText?.(draft.text)?.catch?.(() => {});
   });
-  const hide = button("Скрыть", "btn btn--line", () => { notes.delete(entry); node.remove(); });
+  const hide = button("Hide", "btn btn--line", () => { notes.delete(entry); node.remove(); });
   node.append(el("div", "row", copy, hide));
   notes.add(entry);
   return node;

@@ -77,7 +77,7 @@ function addAgent(ctx){
   name.oninput=method.onchange=update;
   details.append(el("div","row",name,method),note,el("div","team-facts",...fields),commands);
   // The new agent and its bindings are a draft until the person leaves.
-  const kept=trackFields({key:JSON.stringify(["add-agent",ctx.project]),label:"Новый агент",
+  const kept=trackFields({key:JSON.stringify(["add-agent",ctx.project]),label:"New agent",
     fields:{name,method,device,repo,profile,family},signal:ctx.signal,onRestore:()=>{details.open=true;update();}});
   if(kept)showKept(kept);
   return details;

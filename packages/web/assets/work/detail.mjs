@@ -35,7 +35,7 @@ const uncertain=err=>!err?.status||err.status>=500||err.status===408;
 function holdUnknown(path,rev,label){
   unknownWrites.get(path)?.drop();
   const drop=addSource({dirty:()=>true,save:()=>[],
-    blockers:()=>["Результат сохранения изменений "+label+" неизвестен. Откройте "+label+", проверьте и при необходимости повторите сохранение."]});
+    blockers:()=>["Whether the changes to "+label+" were saved is unknown. Open "+label+", check it and save again if needed."]});
   unknownWrites.set(path,{rev,drop});
 }
 function settleUnknown(path,rev){
@@ -111,7 +111,7 @@ function actions(ctx,obj,path){
     // reload, also the button's, until its answer and the new read are in.
     const label=obj.name||obj.code||"";
     const settled=addSource({dirty:()=>true,save:()=>[],
-      blockers:()=>["Идёт сохранение изменений "+label+". Дождитесь его конца."]});
+      blockers:()=>["Changes to "+label+" are being saved. Wait until it ends."]});
     const controls=[...box.querySelectorAll("button,input,textarea,select,fieldset")].filter(e=>!e.disabled);
     controls.forEach(e=>e.disabled=true);
     let answered=false;
@@ -136,7 +136,7 @@ function actions(ctx,obj,path){
     const form=el("form","stack");const submit=el("button","btn btn--line",label);
     form.append(el("label","stack","What should change?",msg),submit);
     form.addEventListener("submit",e=>{e.preventDefault();if(msg.value.trim())void send(target+suffix,{...body,note:msg.value.trim()},"POST");});
-    keep(ctx,obj,path,"note:"+label,"Заметка «"+label+"»",{note:msg});
+    keep(ctx,obj,path,"note:"+label,"Note «"+label+"»",{note:msg});
     box.append(form);
   }
   return {box,note,add,send,withNote};
@@ -164,7 +164,7 @@ function questions(s,act,path,mayPost,ctx,obj){
     const save=el("button","btn btn--primary","Send answers");save.type="submit";form.append(save);
     form.onsubmit=e=>{e.preventDefault();void act.send(path+"/answer",answerBody(s.round,choices),"POST");};
     act.add("Use all recommended answers","/answer",{round:s.round,recommended:true},"btn btn--line");
-    keep(ctx,obj,path,"answers:"+s.round,"Ответы на вопросы",picks);
+    keep(ctx,obj,path,"answers:"+s.round,"Answers to questions",picks);
   }
   act.box.prepend(form);
   return panel(pending?"Questions · round "+s.round:"Answered questions",act.box,act.note);
@@ -215,7 +215,7 @@ function request(ctx,r,path) {
     if(!r.delegated&&!r.comment_pending&&(!s.status||s.status==="manual")){
       const spec=el("textarea","field");spec.value=r.spec||"";spec.setAttribute("aria-label","Specification");
       act.box.append(spec,button("Save specification","btn btn--line",()=>{if(spec.value.trim())void act.send(path+"/spec",{spec:spec.value},"PUT");}));
-      keep(ctx,r,path,"spec","Правка спецификации",{spec});
+      keep(ctx,r,path,"spec","Spec edit",{spec});
     }
   }
   if(may&&r.state==="building"&&(r.tickets||[]).every(t=>["done","cancelled","superseded"].includes(t.state))&&!r.delegated)

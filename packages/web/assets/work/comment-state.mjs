@@ -14,12 +14,12 @@ const visits=new WeakMap();
 const live=new Set();
 addSource({
   dirty:()=>[...live].some(s=>s.active&&(hasDrafts(s)||s.busy||ambiguous(s))),
-  blockers:()=>[...live].filter(s=>s.active).flatMap(s=>s.busy?["Идёт отправка комментариев. Дождитесь её конца."]:
-    ambiguous(s)?["Результат отправки комментариев неизвестен. Повторите отправку на этом экране."]:[]),
+  blockers:()=>[...live].filter(s=>s.active).flatMap(s=>s.busy?["Comments are being sent. Wait until it ends."]:
+    ambiguous(s)?["Whether the comments were sent is unknown. Send them again on this screen."]:[]),
   save:()=>[...live].filter(s=>s.active&&hasDrafts(s)).map(saved),
 });
 function saved(s){
-  return {kind:"comments",key:s.path,path:s.page,label:"Комментарии",
+  return {kind:"comments",key:s.path,path:s.page,label:"Comments",
     text:[s.note,...s.drafts.map(d=>d.body),s.editor?.body].filter(Boolean).join("\n\n"),rev:s.rev,
     data:{rev:s.rev,rights:s.rights,drafts:s.drafts,editor:s.editor,note:s.note}};
 }

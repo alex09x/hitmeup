@@ -155,14 +155,14 @@ test("a new Request keeps the group it was written in, also a default one", () =
     const s = new Element("select"); s.options = options.map(v => ({value: v})); s.value = value; return s;
   };
   const title = new Element("textarea"), group = select("#dev", ["#dev"]);
-  trackFields({key: "request", label: "Новый запрос", fields: {title, group}, always: ["group"], signal: life().signal});
+  trackFields({key: "request", label: "New Request", fields: {title, group}, always: ["group"], signal: life().signal});
   title.value = "Fix the login";
   noteVersion("v2"); press(); expect(reloads).toBe(1);
   page("v2");
   // Another group is the default now: the kept text goes back with its own.
   const title2 = new Element("textarea"), group2 = select("#ops", ["#ops", "#dev"]);
   let restored: any = null;
-  trackFields({key: "request", label: "Новый запрос", fields: {title: title2, group: group2}, always: ["group"],
+  trackFields({key: "request", label: "New Request", fields: {title: title2, group: group2}, always: ["group"],
     signal: life().signal, onRestore: values => {restored = values;}});
   expect(title2.value).toBe("Fix the login");
   expect(group2.value).toBe("#dev");
@@ -172,7 +172,7 @@ test("a new Request keeps the group it was written in, also a default one", () =
   noteVersion("v3"); press(); expect(reloads).toBe(2);
   page("v3");
   const title3 = new Element("textarea"), group3 = select("#ops", ["#ops"]);
-  const note = trackFields({key: "request", label: "Новый запрос", fields: {title: title3, group: group3}, always: ["group"], signal: life().signal});
+  const note = trackFields({key: "request", label: "New Request", fields: {title: title3, group: group3}, always: ["group"], signal: life().signal});
   expect(title3.value).toBe("");
   expect(group3.value).toBe("#ops");
   expect(note!.textContent).toContain("Fix the login");
@@ -200,10 +200,10 @@ test("a specification save without an answer holds every reload until a newer re
   noteVersion("v2");
   press();
   expect(reloads).toBe(0);
-  expect(watch.bar().textContent).toContain("неизвестен");
+  expect(watch.bar().textContent).toContain("unknown");
   // A read at the same revision says nothing; a newer one shows the result.
   await drawDetail(detailCtx(life().signal, api));
-  expect(pending().blockers.join(" ")).toContain("неизвестен");
+  expect(pending().blockers.join(" ")).toContain("unknown");
   obj = request(5);
   await drawDetail(detailCtx(life().signal, api));
   expect(pending().blockers).toEqual([]);

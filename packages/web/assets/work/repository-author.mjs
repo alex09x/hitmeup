@@ -47,7 +47,7 @@ export function authorForm(ctx,project,repo) {
     fields:{name:fields.name.input,email:fields.email.input},signal:ctx.signal,
     rev:JSON.stringify([repo.url??null,repo.base??null,repo.author?.name??null,repo.author?.email??null]),
     project,roles:["owner"],
-    blocker:()=>saving?"Идёт сохранение автора репозитория "+repo.name+". Дождитесь его конца.":null});
+    blocker:()=>saving?"The repository author of "+repo.name+" is being saved. Wait until it ends.":null});
   if(kept)showKept(kept);
   return form;
 }

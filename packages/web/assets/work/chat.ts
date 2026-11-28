@@ -72,8 +72,8 @@ export function openChat(ctx: any) {
     // Creating a group outlives this screen: while it runs or its result is
     // unknown it holds the reload, and the same name goes again with its key.
     const sendId=JSON.stringify(["new-group",ctx.scope,ctx.project,ctx.user]);
-    const reasons={busy:"Идёт создание группы в проекте "+ctx.project+". Дождитесь его конца.",
-      unknown:"Результат создания группы в проекте "+ctx.project+" неизвестен. Откройте чаты проекта и нажмите «Create group» ещё раз."};
+    const reasons={busy:"A group is being created in project "+ctx.project+". Wait until it ends.",
+      unknown:"Whether the group in project "+ctx.project+" was created is unknown. Open the project's chats and press «Create group» again."};
     const paint=()=>{if(!ctx.signal?.aborted)start.disabled=group&&pendingSend(sendId)?.busy===true;};
     const start=button(group?"Create group":"Continue","btn btn--line",async()=>{
       if(!alive() || !writers.has(ctx.role) || start.disabled)return;
@@ -101,7 +101,7 @@ export function openChat(ctx: any) {
       input.addEventListener("input",()=>forgetSend(sendId,(data:any)=>data?.name===input.value.trim()));
     }
     // A typed group name or address is a draft; it comes back after a reload.
-    const kept=trackFields({key:JSON.stringify([group?"new-group":"new-dm",ctx.project,ctx.user]),label:group?"Новая группа":"Новый личный разговор",
+    const kept=trackFields({key:JSON.stringify([group?"new-group":"new-dm",ctx.project,ctx.user]),label:group?"New group":"New direct message",
       fields:{name:input},signal:ctx.signal,onRestore:()=>{box.open=true;},project:ctx.project,roles:[...writers]});
     box.append(input,start,feedback);if(kept)showKept(kept);return box;
   }

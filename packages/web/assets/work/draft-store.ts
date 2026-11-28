@@ -152,7 +152,7 @@ export function pending(): Pending {
     } catch (error) {
       console.error(error);
       out.dirty = true;
-      out.blockers.push("Не удалось проверить черновики на странице.");
+      out.blockers.push("The drafts on the page could not be checked.");
     }
   }
   const left = savedDrafts();

@@ -20,9 +20,9 @@ function account(signal){
     state={codes:[],busy:false,pending:false,listeners:new Set()};sessions.set(signal,state);
     // Shown codes and a change under way hold a reload; codes are never kept.
     addSource({dirty:()=>state.busy||state.pending||state.codes.length>0,save:()=>[],
-      blockers:()=>state.pending?["Идёт выпуск новых кодов восстановления. Дождитесь его конца."]:
-        state.codes.length?["На экране показаны коды восстановления. Сохраните их и нажмите «Hide codes»."]:
-        state.busy?["Идёт изменение настроек безопасности. Дождитесь его конца."]:[]},signal);
+      blockers:()=>state.pending?["New recovery codes are being made. Wait until it ends."]:
+        state.codes.length?["Recovery codes are shown on the screen. Save them and press «Hide codes»."]:
+        state.busy?["The security settings are being changed. Wait until it ends."]:[]},signal);
     signal.addEventListener("abort",()=>{state.codes=[];state.listeners.clear();sessions.delete(signal);},{once:true});
   }
   return state;
@@ -56,7 +56,7 @@ export async function security(ctx){
   }))));
   // A typed passkey name is a form draft: it holds the automatic reload and
   // comes back after the button reloads the page.
-  const kept=trackFields({key:"passkey-name",label:"Имя ключа доступа",fields:{name:label},signal:ctx.signal});
+  const kept=trackFields({key:"passkey-name",label:"Passkey name",fields:{name:label},signal:ctx.signal});
   if(kept)showKept(kept);
   const codes=el("div","stack"),count=el("p","note",String(keys.unused_recovery_codes)+" unused recovery codes");
   function render(){

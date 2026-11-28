@@ -227,18 +227,18 @@ test("creating a group holds the reload while it runs and while its result is un
   all(screen.root).find(n=>n.attributes["aria-label"]==="Group name").value="design";
   const clicked=find(screen.root,"Create group").handlers.click();
   expect(posts[0].signal).toBeUndefined();
-  expect(pending().blockers.join(" ")).toContain("Идёт создание группы в проекте p");
+  expect(pending().blockers.join(" ")).toContain("A group is being created in project p");
   // The screen is left; the answer never comes.
   f.abort.abort();fail(new TypeError("offline"));await clicked;
-  expect(pending().blockers.join(" ")).toContain("Результат создания группы в проекте p неизвестен");
+  expect(pending().blockers.join(" ")).toContain("Whether the group in project p was created is unknown");
   // Back in the chats the same name goes again with the same key.
   const back=new AbortController(),again=openChat({...f.ctx,signal:back.signal});await again.refresh();
   const field=all(again.root).find(n=>n.attributes["aria-label"]==="Group name");
-  expect(field.value).toBe("design");expect(again.root.textContent).toContain("неизвестен");
+  expect(field.value).toBe("design");expect(again.root.textContent).toContain("unknown");
   const retry=find(again.root,"Create group").handlers.click();
   expect(posts[1].key).toBe(posts[0].key);
   answer({name:"design"});await retry;
-  expect(pending().blockers.join(" ")).not.toContain("создания группы");
+  expect(pending().blockers.join(" ")).not.toContain("in project p");
   expect(f.navigations.at(-1).chat).toBe("#design");
 });
 test("a kept edit of a message on an older page reads back to that page",async()=>{

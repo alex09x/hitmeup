@@ -51,17 +51,17 @@ addSource({
     [...editors].some(e => e.live() && e.holds()),
   blockers: () => [
     ...[...drafts.values()].flatMap(s => {
-      const where = s.address + " (проект " + s.project + ")";
-      if (s.busy) return ["Идёт отправка сообщения в чат " + where + ". Дождитесь её конца."];
-      if (s.pending) return ["Результат отправки сообщения в чат " + where + " неизвестен. Нажмите «Retry send» в этом чате."];
-      if (s.files.length) return ["В чате " + where + " есть прикреплённые неотправленные файлы. Отправьте их или уберите."];
+      const where = s.address + " (project " + s.project + ")";
+      if (s.busy) return ["A message is being sent to " + where + ". Wait until it ends."];
+      if (s.pending) return ["Whether the message to " + where + " was sent is unknown. Press «Retry send» in that chat."];
+      if (s.files.length) return ["The chat " + where + " has attached files not sent yet. Send them or remove them."];
       return [];
     }),
     ...[...editors].filter(e => e.live()).flatMap(e => e.blocker() || []),
   ],
   save: () => [
     ...[...drafts].filter(([, s]) => s.text.trim()).map(([slot, s]) => ({kind: "chat", key: slot, path: s.path || "",
-      label: "Сообщение в чат " + s.address, text: s.text,
+      label: "Message to " + s.address, text: s.text,
       data: {project: s.project, user: s.user, address: s.address, text: s.text}})),
     ...[...editors].filter(e => e.live() && e.editing()).map(e => e.save()),
   ],
@@ -177,9 +177,9 @@ export function messageActions(ctx, msg, {onReply, onChanged, canPost, canPin = 
     live: () => !ctx.signal.aborted && box.isConnected !== false,
     editing: () => editing,
     holds: () => editing || busy || !!pending,
-    blocker: () => busy ? "Идёт сохранение действия с сообщением. Дождитесь его конца."
-      : pending ? "Результат действия с сообщением неизвестен. Нажмите «Retry action» у этого сообщения." : null,
-    save: () => ({kind: "edit", key: editKey, path: screen, label: "Правка сообщения", text: editor?.value || "",
+    blocker: () => busy ? "An action on a message is being saved. Wait until it ends."
+      : pending ? "Whether the action on the message was saved is unknown. Press «Retry action» on that message." : null,
+    save: () => ({kind: "edit", key: editKey, path: screen, label: "Message edit", text: editor?.value || "",
       data: {body: editor?.value || "", original, revision}}),
   };
   editors.add(entry);

@@ -28,9 +28,9 @@ let progress: Progress = {unknown: false, creating: false};
 
 export function creationBlocker(): string | null {
   const {created, attempt, unknown, creating} = progress;
-  if (creating) return "Идёт создание проекта. Дождитесь его конца.";
-  if (created) return "Проект " + created.name + " создан, но его рабочая команда не настроена. Откройте «New project» и нажмите «Retry worker setup».";
-  if (unknown) return "Результат создания проекта " + (attempt?.name || "") + " неизвестен. Откройте «New project» и нажмите «Create project» ещё раз.";
+  if (creating) return "A project is being created. Wait until it ends.";
+  if (created) return "Project " + created.name + " was created, but its worker team is not set up. Open «New project» and press «Retry worker setup».";
+  if (unknown) return "Whether project " + (attempt?.name || "") + " was created is unknown. Open «New project» and press «Create project» again.";
   return null;
 }
 addSource({dirty: () => !!creationBlocker(), blockers: () => [creationBlocker()].filter((t): t is string => !!t), save: () => []});
@@ -108,7 +108,7 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
   // also after leaving it for another screen.
   const fields: Record<string, any> = {name: name.input, repo: repo.input, authorName: author.name.input, authorEmail: author.email.input,
     machine: machine.input, template: template.input, base: base.input, group: group.input};
-  const kept = trackFields({key: "new-project", label: "Новый проект", fields, signal: ctx.signal,
+  const kept = trackFields({key: "new-project", label: "New project", fields, signal: ctx.signal,
     onRestore: values => { if (Object.keys(values).some(k => ["base", "group"].includes(k))) (advanced as any).open = true; }});
   if (kept) showKept(kept);
   // A creation left unfinished on an earlier visit goes on here.

@@ -18,7 +18,7 @@ const reqCols = ["inbox","shaping","building","done"];
 const ticketCols = ["backlog","ready","running","review","done"];
 const endStates = ["done","cancelled","superseded"];
 const chosenGroups=new WeakSet();
-// «Показать отменённые»: a view choice of the open page, per project; every
+// «Show cancelled»: a view choice of the open page, per project; every
 // draw reads it, so the board's live repaints keep it.
 const showCancelled=new Map();
 // The latest data a drawn board stands for: the toggle's handler reads it, so
@@ -146,8 +146,8 @@ function composer(ctx, groups, planners, hints) {
   // off, and while it runs or its result is unknown it holds the reload
   // until it is settled (see pending-sends).
   const sendId=JSON.stringify(["request",ctx.project,ctx.user]);
-  const reasons={busy:"Идёт отправка нового запроса в проекте "+ctx.project+". Дождитесь её конца.",
-    unknown:"Результат отправки нового запроса в проекте "+ctx.project+" неизвестен. Откройте доску проекта и нажмите «Add a Request» ещё раз."};
+  const reasons={busy:"A new Request is being sent in project "+ctx.project+". Wait until it ends.",
+    unknown:"Whether the new Request in project "+ctx.project+" was sent is unknown. Open the project's board and press «Add a Request» again."};
   function paintSend(){
     if(ctx.signal.aborted)return;
     const busy=pendingSend(sendId)?.busy===true;
@@ -181,7 +181,7 @@ function composer(ctx, groups, planners, hints) {
   input.addEventListener("input",()=>forgetSend(sendId,data=>data.title===input.value.trim()));
   // The new Request and its chosen group are a draft: the group goes with the
   // text even when it was the default, so a newer default never takes it.
-  const kept=trackFields({key:sendId,label:"Новый запрос в "+ctx.project,
+  const kept=trackFields({key:sendId,label:"New Request in "+ctx.project,
     fields:{title:input,group:select},always:["group"],signal:ctx.signal,
     onRestore:values=>{
       if("group" in values)chosenGroups.add(select);
@@ -209,8 +209,8 @@ export function drawBoard(ctx, data, groups) {
   const toggle=el("label","check cancelled-toggle");
   const box=el("input","");
   box.type="checkbox";box.checked=shownCancelled;
-  box.setAttribute("aria-label","Показать отменённые");
-  toggle.append(box," Показать отменённые");
+  box.setAttribute("aria-label","Show cancelled");
+  toggle.append(box," Show cancelled");
   const section = el("section","board-view",el("div","spread",el("div","stack",el("div","h3",ctx.project),el("h1","h1","Work board")),waits),held,composer(ctx,groups,data.planner_places,data.work_group_hints),toggle);
   box.addEventListener("change",()=>{
     setShowCancelled(ctx.project,box.checked);

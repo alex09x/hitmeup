@@ -164,13 +164,13 @@ test("attached files, an unknown send and recovery codes hold the button with a 
   named(watch.bar(), BUTTON_TEXT).handlers.click();
   expect(reloads).toBe(0);
   expect(watch.bar().textContent).toContain("#dev");
-  expect(watch.bar().textContent).toContain("Отправьте их или уберите");
+  expect(watch.bar().textContent).toContain("Send them or remove them");
   named(box, "Remove plan.pdf").handlers.click();
 
-  const codes = addSource({dirty: () => true, blockers: () => ["На экране показаны коды восстановления."], save: () => []});
+  const codes = addSource({dirty: () => true, blockers: () => ["Recovery codes are shown on the screen."], save: () => []});
   named(watch.bar(), BUTTON_TEXT).handlers.click();
   expect(reloads).toBe(0);
-  expect(watch.bar().textContent).toContain("коды восстановления");
+  expect(watch.bar().textContent).toContain("Recovery codes");
   codes();
 
   const life = new AbortController(); lives.push(life);
@@ -181,7 +181,7 @@ test("attached files, an unknown send and recovery codes hold the button with a 
   fail(new Error("offline")); await tick();
   named(watch.bar(), BUTTON_TEXT).handlers.click();
   expect(reloads).toBe(0);
-  expect(watch.bar().textContent).toContain("неизвестен");
+  expect(watch.bar().textContent).toContain("unknown");
 });
 
 test("a refused browser storage keeps the page", () => {
@@ -190,7 +190,7 @@ test("a refused browser storage keeps the page", () => {
   store.refuse = true;
   named(watch.bar(), BUTTON_TEXT).handlers.click();
   expect(reloads).toBe(0);
-  expect(watch.bar().textContent).toContain("не дал сохранить");
+  expect(watch.bar().textContent).toContain("did not let the drafts be saved");
 });
 
 test("once nothing holds it, the page reloads after a pause without input", () => {
@@ -233,7 +233,7 @@ test("an edit and form values come back only at the same revision", () => {
   const shown = trackFields({key: "spec", label: "Specification", fields: {spec: newer}, rev: 4, signal: life2.signal});
   expect(newer.value).toBe("spec r4");
   expect(shown!.textContent).toContain("spec edited");
-  expect(named(shown, "Скопировать")).toBeTruthy();
+  expect(named(shown, "Copy")).toBeTruthy();
 });
 
 test("a changed message keeps the kept edit readable instead of replacing it", () => {
@@ -278,7 +278,7 @@ test("each version reloads the tab by itself at most once, also when it comes ba
 
 test("a value the form set by itself holds nothing; a typed passkey name holds and comes back", async () => {
   const group = new Element("select"); group.value = "#dev";
-  trackFields({key: "request", label: "Новый запрос", fields: {group}, signal: life()});
+  trackFields({key: "request", label: "New Request", fields: {group}, signal: life()});
   group.value = "#ops"; expect(pending().dirty).toBe(true);
   settle(group); expect(pending().dirty).toBe(false);
   const ctx = (signal: AbortSignal) => ({api: async () => ({items: [], unused_recovery_codes: 0}), signal, refresh: async () => {}});
