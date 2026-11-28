@@ -292,7 +292,7 @@ export async function runWorker(
   const stop = given ?? new Stop();
   using _ = given === undefined ? stop : undefined;
   const m = machine(env);
-  const locks = new Managed();
+  using locks = new Managed();
   const lanes = new Lanes();
   let saved = false;
   const off = onSaved(() => {

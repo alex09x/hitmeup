@@ -90,10 +90,16 @@ function lease(config: string, addr: string, kind: string, exclusive: boolean): 
 export const nativeLease = (config: string, addr: string, kind: string) =>
   lease(config, addr, kind, kind !== "host");
 
-/** The leases of the roles the worker runs. */
-export class Managed {
+/** The leases of the roles the worker runs; all released when the worker ends (dispose). */
+export class Managed implements Disposable {
   readonly #held = new Map<string, FileLock>();
   readonly #reported = new Map<string, string>();
+
+  /** Release every lease: the worker ends (a process that goes on, as a test's, must not keep them). */
+  [Symbol.dispose](): void {
+    for (const l of this.#held.values()) l.close();
+    this.#held.clear();
+  }
 
   acquire(config: string, s: InstallSlot): void {
     const k = `${address(s)}\0${driverOf(s.role.role)}`;

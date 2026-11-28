@@ -31,7 +31,9 @@ type Json = Record<string, unknown>;
 /** `hmu args…` that must succeed: its output. */
 export async function ok(h: Harness, args: string[]): Promise<string> {
   const code = await h.run(args);
-  if (code !== EXIT_OK) throw new Error(`hmu ${args.join(" ")}: exit ${code}: ${h.err.take()}`);
+  // The end of what it said: the error, after any sign-in lines.
+  if (code !== EXIT_OK)
+    throw new Error(`hmu ${args.join(" ")}: exit ${code}: ${h.err.take().slice(-2000)}`);
   return h.out.take();
 }
 
