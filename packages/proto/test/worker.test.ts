@@ -26,7 +26,17 @@ const ok = (v: unknown) => WorkerReport.safeParse(v).success;
 describe("provider labels", () => {
   test("bounded display text on one line", () => {
     expect(Provider.safeParse({ tool: "pi", model: "team/model-1" }).success).toBe(true);
-    for (const bad of ["", " multiline", "two\nlines", "a‮b", "͏", "́", "️", "ㅤ", "x".repeat(81)]) {
+    for (const bad of [
+      "",
+      " multiline",
+      "two\nlines",
+      "a\u{202e}b",
+      "\u{34f}",
+      "\u{301}",
+      "\u{fe0f}",
+      "\u{3164}",
+      "x".repeat(81),
+    ]) {
       expect(Provider.safeParse({ tool: "pi", model: bad }).success).toBe(false);
     }
     expect(Provider.safeParse({ tool: "pi", model: "m", extra: 1 }).success).toBe(false);

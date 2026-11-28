@@ -8,19 +8,25 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+export * from "./address.ts";
 export * from "./agent.ts";
 export * from "./agent-catalog.ts";
 export * from "./agent-check.ts";
 export * from "./agent-model.ts";
 export * from "./agent-secret.ts";
 export * from "./agent-text.ts";
+export * from "./canonical.ts";
 export * from "./duration.ts";
 export * from "./error.ts";
 export * from "./error-code.ts";
+export * from "./git-author.ts";
 export * from "./id.ts";
 export * from "./json-map.ts";
 export * from "./limits.ts";
+export * from "./mention.ts";
 export * from "./name.ts";
+export * from "./origin.ts";
+export * from "./preview.ts";
 export * from "./provider.ts";
 export * from "./shape-limits.ts";
 export * from "./ulid.ts";

@@ -86,7 +86,7 @@ describe("names", () => {
 
 describe("lifetimes", () => {
   test("non-ASCII input is refused", () => {
-    for (const s of ["1日", "é", "30м", "1d́", "日", "１d"]) {
+    for (const s of ["1日", "é", "30м", "1d\u{301}", "日", "１d"]) {
       expect(parseLifetime(s)).toBeUndefined();
     }
   });
@@ -124,8 +124,8 @@ describe("body limits", () => {
     expect(BODY_CHARS).toBe(TEXT_MAX);
     expect(tooLong("a".repeat(BODY_CHARS))).toBeUndefined();
     expect(tooLong("a".repeat(BODY_CHARS + 1))).toBe("limits.body_too_long");
-    expect(tooLong("é".repeat(BODY_CHARS))).toBeUndefined();
-    expect(tooLong("é".repeat(BODY_CHARS + 1))).toBe("limits.body_too_long");
+    expect(tooLong("e\u{301}".repeat(BODY_CHARS))).toBeUndefined();
+    expect(tooLong("e\u{301}".repeat(BODY_CHARS + 1))).toBe("limits.body_too_long");
     expect(tooLong("😀".repeat(BODY_CHARS))).toBeUndefined();
   });
 
