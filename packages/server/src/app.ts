@@ -8,17 +8,56 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// Router assembly (hitmeup-server app.rs): the routes of API v1, the
+// Router assembly (hitmeup-server app.rs): API v1 behind its gate, the
 // federation and A2A endpoints and the pages, on Hono. Every error leaves as
 // the API's JSON error body.
 
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
+import { speaksVersion, versionRefused } from "./auth.ts";
 import { errorResponse, toApi } from "./errors.ts";
+import * as device from "./routes/device.ts";
+import * as me from "./routes/me.ts";
 import type { AppState } from "./state.ts";
+import { WEB_VERSION_HEADER, webVersion } from "./web-version.ts";
 
 /** The variables a handler finds on its context. */
 export interface Env {
   Variables: { state: AppState };
+}
+
+type Handler = (c: Context, st: AppState) => Response | Promise<Response>;
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+/** The routes of API v1, under `/v1`. */
+function v1Routes(on: (method: Method, path: string, h: Handler) => void): void {
+  on("POST", "/auth/device", device.start);
+  on("POST", "/auth/device/token", device.token);
+  on("POST", "/auth/device/decision", device.decision);
+  on("GET", "/me", me.me);
+  on("GET", "/me/devices", me.devices);
+  on("DELETE", "/me/devices/:id", me.revoke);
+}
+
+/**
+ * API v1 behind its gate (routes/work_web.rs api): a known route needs
+ * `Hmu-Version: 1`; every answer, a refusal or an unknown path's plain 404
+ * too, names the version of the web files.
+ */
+function api(state: AppState): Hono<Env> {
+  const v1 = new Hono<Env>();
+  v1.use(async (c, next) => {
+    const web = webVersion(state.config.web_assets);
+    await next();
+    c.res.headers.set(WEB_VERSION_HEADER, web);
+  });
+  v1Routes((method, path, h) =>
+    v1.on(method, path, (c) => {
+      if (!speaksVersion(c.req.raw.headers)) throw versionRefused();
+      return h(c, state);
+    }),
+  );
+  v1.notFound(() => new Response(null, { status: 404 }));
+  return v1;
 }
 
 /** The full HTTP router over `state`. */
@@ -28,6 +67,7 @@ export function router(state: AppState): Hono<Env> {
     c.set("state", state);
     await next();
   });
+  app.route("/v1", api(state));
   app.get("/healthz", (c) => c.text("ok"));
   app.onError((e) => errorResponse(toApi(e)));
   // As axum answers a route it does not have: 404 with no body.
