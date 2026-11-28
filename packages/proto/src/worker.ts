@@ -13,6 +13,7 @@
 // only: never an argv to run, an environment or a secret.
 
 import { z } from "zod";
+import { jsonMap } from "./json-map.ts";
 import { providerLabel } from "./provider.ts";
 
 /** The exact UTF-8 text an enrolled machine signs (no trailing newline). */
@@ -89,10 +90,10 @@ export const Template = z.strictObject({
 /** How many agent Runs a machine runs at once: in all, and per tool. */
 export const Parallel = z.strictObject({
   max: upTo(1, 64),
-  tools: z
-    .record(labelSchema, upTo(1, 64))
-    .default({})
-    .refine((t) => Object.keys(t).length <= 16),
+  // Keyed by tool labels; a map without a prototype (see json-map.ts).
+  tools: jsonMap(upTo(1, 64))
+    .refine((t) => Object.keys(t).length <= 16 && Object.keys(t).every(label))
+    .default(() => Object.create(null)),
 });
 
 /** Bounded metadata a machine publishes. */
