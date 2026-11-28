@@ -88,6 +88,36 @@ export function activityLines(a: Activity | null | undefined): {heading: string;
   return {heading, lines: entries.map(e => time(e.at) + " · " + entryText(e))};
 }
 
+export interface Usage { used?: number; size?: number; cost?: {amount?: number; currency?: string} | null }
+
+/// "Context 12,345 of 200,000 tokens · cost 0.45 USD": what an ACP agent said
+/// its session uses. Without a cost only the tokens; when the agent said
+/// nothing (no tokens), an empty text, never zeros.
+export function usageText(u: Usage | null | undefined): string {
+  if (!u || typeof u.used !== "number" || typeof u.size !== "number") return "";
+  const n = (v: number) => v.toLocaleString("en-US");
+  const parts = ["Context " + n(u.used) + " of " + n(u.size) + " tokens"];
+  const c = u.cost;
+  if (c && typeof c.amount === "number" && Number.isFinite(c.amount) && c.currency)
+    parts.push("cost " + amountText(c.amount) + " " + c.currency);
+  return parts.join(" · ");
+}
+
+const trimmed = (s: string) => s.includes(".") ? s.replace(/\.?0+$/, "") : s;
+
+/// An amount with four decimals, or four significant digits when it is
+/// smaller ("0.00004"), so a cost that is not zero never reads as zero:
+/// "0.45", "2", "0.1235", "0.0000008"; below a trillionth, "1.5e-13".
+export function amountText(x: number): string {
+  if (x === 0 || !Number.isFinite(x)) return "0";
+  if (Math.abs(x) < 1e-12) {
+    const [mantissa, exp] = x.toExponential(3).split("e");
+    return trimmed(mantissa ?? "") + "e" + exp;
+  }
+  const places = Math.min(15, Math.max(4, 3 - Math.floor(Math.log10(Math.abs(x)))));
+  return trimmed(x.toFixed(places));
+}
+
 const usd = (micros: number) => "$" + Number((micros / 1e6).toFixed(4));
 
 export function offerText(o: Offer): string {

@@ -204,6 +204,25 @@ for (let next = await input.next(); !next.done; next = await input.next()) {
         },
       });
     }
+    // FIXTURE_ACP_USAGE: the session's usage as `usage_update` says it (the
+    // context taken, its window, and the cost so far if known).
+    const usage = process.env.FIXTURE_ACP_USAGE;
+    if (usage === "cost") {
+      update("s1", {
+        sessionUpdate: "usage_update",
+        used: 100,
+        size: 1000,
+        cost: { amount: 0.25, currency: "USD" },
+      });
+      update("s1", {
+        sessionUpdate: "usage_update",
+        used: 300,
+        size: 1000,
+        cost: { amount: 0.5, currency: "USD" },
+      });
+    } else if (usage === "tokens") {
+      update("s1", { sessionUpdate: "usage_update", used: 300, size: 1000 });
+    }
     send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
   }
 }

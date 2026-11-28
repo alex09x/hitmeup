@@ -12,7 +12,7 @@ import {plugin} from "bun";
 plugin({name: "route-public-modules", setup(build) {
   build.onResolve({filter: /route-text\.mjs$/}, () => ({path: import.meta.dir + "/../assets/work/route-text.ts"}));
 }});
-const {routeText, routeShort, offersText, entryText, activityLines, machineText, lastLine, since} = await import("../assets/work/route-text.ts");
+const {routeText, routeShort, offersText, entryText, activityLines, usageText, amountText, machineText, lastLine, since} = await import("../assets/work/route-text.ts");
 const {team} = await import("../assets/work/team.mjs");
 
 class Element {
@@ -73,6 +73,31 @@ test("a Run's activity reads as its entries, or says that there is none", () => 
   expect(activityLines({source: "none", entries: [], total: 0})!.heading)
     .toBe("Activity · none: its program gives no event stream");
   expect(activityLines(null)).toBeNull();
+});
+
+test("a Run's usage reads as tokens and, when the agent gave one, a cost", () => {
+  expect(usageText({used: 12345, size: 200000, cost: {amount: 0.45, currency: "USD"}}))
+    .toBe("Context 12,345 of 200,000 tokens · cost 0.45 USD");
+  expect(usageText({used: 100, size: 1000, cost: {amount: 0.123456, currency: "EUR"}}))
+    .toBe("Context 100 of 1,000 tokens · cost 0.1235 EUR");
+  expect(usageText({used: 100, size: 1000})).toBe("Context 100 of 1,000 tokens");
+  expect(usageText({used: 100, size: 1000, cost: null})).toBe("Context 100 of 1,000 tokens");
+  expect(usageText({used: 0, size: 1000})).toBe("Context 0 of 1,000 tokens");
+  expect(usageText(null)).toBe("");
+  expect(usageText(undefined)).toBe("");
+  expect(usageText({})).toBe("");
+});
+
+test("a small cost is not shown as zero", () => {
+  expect(usageText({used: 1, size: 10, cost: {amount: 0.00004, currency: "USD"}}))
+    .toBe("Context 1 of 10 tokens · cost 0.00004 USD");
+  expect(amountText(0.0000008)).toBe("0.0000008");
+  expect(amountText(0.0000123456)).toBe("0.00001235");
+  expect(amountText(0.1 + 0.2)).toBe("0.3");
+  expect(amountText(1.5e-13)).toBe("1.5e-13");
+  expect(amountText(0)).toBe("0");
+  expect(amountText(2)).toBe("2");
+  expect(amountText(1000000)).toBe("1000000");
 });
 
 test("a machine line says how many agents work, the limits and a guard", () => {

@@ -16,6 +16,7 @@ import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
 import { principal } from "@hitmeup/store/src/project/principals.ts";
 import { workRunActivity } from "@hitmeup/store/src/project/work-run-activity.ts";
 import { workRunRoute } from "@hitmeup/store/src/project/work-run-route.ts";
+import { workRunUsage } from "@hitmeup/store/src/project/work-run-usage.ts";
 import type { Run } from "@hitmeup/store/src/project/work-runs.ts";
 import type { Project } from "@hitmeup/store/src/server/projects.ts";
 import { internal } from "../errors.ts";
@@ -109,6 +110,8 @@ export function runWithProvider(ip: InProject, r: Run, provider: Provider | null
       a.source !== null || a.total > 0
         ? { source: a.source, entries: a.entries, total: a.total }
         : null,
+    // What the ACP agent reported its session uses; null when it did not.
+    usage: workRunUsage(ip.db, r.id),
     id: r.id,
     fence: r.fence,
     state: r.state,

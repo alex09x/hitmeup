@@ -15,7 +15,7 @@
 // the shaping device reports.
 
 import type { Database } from "bun:sqlite";
-import { type Answer, type activity, delegation } from "@hitmeup/proto";
+import { type Answer, type activity, delegation, type usage } from "@hitmeup/proto";
 import { write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { sameBytes } from "../ops.ts";
@@ -28,6 +28,7 @@ import { inbound, openingCommit } from "./work-delegate.ts";
 import { activityEvent, keepTx, SHAPES } from "./work-run-activity.ts";
 import { lineTx } from "./work-run-end.ts";
 import { routeTx } from "./work-run-route.ts";
+import { keepUsageTx, SHAPES as USAGE_SHAPES } from "./work-run-usage.ts";
 import { rule } from "./work-sender.ts";
 import { getShape, human, lineOf, MAX_FAILURES, MAX_RETURNS, record } from "./work-shape.ts";
 import { findShapeRun, liveShape, sameDevice } from "./work-shape-attempts.ts";
@@ -331,6 +332,7 @@ export function workShapeReportActivity(
   source: string | null,
   route: string | null,
   entries: readonly activity.Entry[],
+  used: usage.Usage | null = null,
 ): void {
   write(db, (c) =>
     immediate(c, (tx) => {
@@ -340,7 +342,8 @@ export function workShapeReportActivity(
       const r = liveShape(tx, db, run, fence, by, sessionId);
       keepTx(tx, SHAPES, id, source, entries);
       routeTx(tx, id, route);
-      if (entries.length > 0 || source !== null || route !== null) {
+      if (used !== null) keepUsageTx(tx, USAGE_SHAPES, id, used);
+      if (entries.length > 0 || source !== null || route !== null || used !== null) {
         activityEvent(tx, "request", r.id, r.chat_id, r.state, r.rev, by.now);
       }
     }),

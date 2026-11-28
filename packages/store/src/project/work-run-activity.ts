@@ -15,6 +15,7 @@
 // output.
 
 import type { Database } from "bun:sqlite";
+import type * as proto from "@hitmeup/proto";
 import { activity } from "@hitmeup/proto";
 import { read, write } from "../conn.ts";
 import { StoreError } from "../error.ts";
@@ -24,6 +25,7 @@ import { now as clock, type ProjectDb } from "./index.ts";
 import type { By } from "./work.ts";
 import { liveTx } from "./work-run-end.ts";
 import { routeTx } from "./work-run-route.ts";
+import { keepUsageTx, RUNS as USAGE_RUNS } from "./work-run-usage.ts";
 import { deviceTx } from "./work-runs.ts";
 
 /** A Run's list as it is now: where it comes from, and its newest entries (oldest first). */
@@ -153,7 +155,7 @@ export function readList(c: Database, t: Tables, id: string, last: number): Acti
 
 /**
  * Keep what the device of live Run `id` (fence `fence`) reports: the agent's
- * source and entries, and the route the device chose.
+ * source and entries, the route the device chose, and the session's usage.
  */
 export function workRunReportActivity(
   db: ProjectDb,
@@ -164,6 +166,7 @@ export function workRunReportActivity(
   source: string | null,
   route: string | null,
   entries: readonly activity.Entry[],
+  usage: proto.usage.Usage | null = null,
 ): void {
   write(db, (c) =>
     immediate(c, (tx) => {
@@ -177,7 +180,8 @@ export function workRunReportActivity(
       }
       keepTx(tx, RUNS, id, source, entries);
       routeTx(tx, id, route);
-      if (entries.length > 0 || source !== null || route !== null) {
+      if (usage !== null) keepUsageTx(tx, USAGE_RUNS, id, usage);
+      if (entries.length > 0 || source !== null || route !== null || usage !== null) {
         activityEvent(tx, "ticket", t.id, t.chat_id, t.state, t.rev, now);
       }
     }),

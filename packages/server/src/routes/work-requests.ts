@@ -33,6 +33,7 @@ import {
   workSetSpec,
 } from "@hitmeup/store/src/project/work-requests.ts";
 import { workShapeRunActivity } from "@hitmeup/store/src/project/work-run-activity.ts";
+import { workShapeRunUsage } from "@hitmeup/store/src/project/work-run-usage.ts";
 import { workHasCoordinator, workShape } from "@hitmeup/store/src/project/work-shape.ts";
 import { workItemSources } from "@hitmeup/store/src/project/work-sources.ts";
 import type { Context } from "hono";
@@ -93,6 +94,7 @@ export function whole(ip: InProject, key: string): Json {
     const a = workShapeRunActivity(ip.db, s.id, 200);
     if (a.total > 0 || a.source !== null)
       run.activity = { source: a.source, entries: a.entries, total: a.total };
+    run.usage = workShapeRunUsage(ip.db, s.id);
     return run;
   });
   v.coordinator = (r.state === "inbox" || r.state === "shaping") && workHasCoordinator(ip.db, r);

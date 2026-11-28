@@ -14,8 +14,9 @@
 //   the Runner's facts end the Run; `report` is its agent's words, kept as
 //   words;
 // - `POST …/runs/{id}/activity` and `…/shape-runs/{id}/activity`
-//   `{fence, source?, route?, entries}`: what the agent of a live Run is
-//   doing, from the device that holds it. The first route sent is kept.
+//   `{fence, source?, route?, entries, usage?}`: what the agent of a live Run
+//   is doing, from the device that holds it. The first route sent is kept;
+//   the last usage (tokens and cost of the session) replaces the one before.
 
 import {
   ApiError,
@@ -24,6 +25,7 @@ import {
   review,
   routeError,
   routeSummary,
+  usage,
   work,
 } from "@hitmeup/proto";
 import { StoreError } from "@hitmeup/store";
@@ -199,6 +201,11 @@ const ActivityReq = z.strictObject({
   source: activity.Source.nullish(),
   route: RouteShape.nullish(),
   entries: z.array(activity.EntryShape).default(() => []),
+  /**
+   * What the agent's session uses (ACP `usage_update`), the last one kept.
+   * Optional: a report of an older machine is taken as it is.
+   */
+  usage: usage.UsageShape.nullish(),
 });
 type ActivityReq = z.infer<typeof ActivityReq>;
 
@@ -208,6 +215,10 @@ function checked(req: ActivityReq): string | null {
     throw invalid("Report at most 100 activity entries at once.");
   for (const x of req.entries) {
     const bad = activity.entryError(x);
+    if (bad !== undefined) throw invalid(bad);
+  }
+  if (req.usage !== undefined && req.usage !== null) {
+    const bad = usage.usageError(req.usage);
     if (bad !== undefined) throw invalid(bad);
   }
   if (req.route === undefined || req.route === null) return null;
@@ -223,7 +234,8 @@ async function report(c: Context, st: AppState, plan: boolean): Promise<Response
   const [session, by] = runner(ip, stNow(st));
   const id = (c.req.param("id") ?? "").toUpperCase();
   const keep = plan ? workShapeReportActivity : workRunReportActivity;
-  keep(ip.db, id, req.fence, session, by, req.source ?? null, route, req.entries);
+  const used = req.usage ?? null;
+  keep(ip.db, id, req.fence, session, by, req.source ?? null, route, req.entries, used);
   notify(st.hub, ip.project.id);
   return c.body(null, 204);
 }

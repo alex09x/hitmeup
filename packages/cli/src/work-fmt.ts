@@ -22,6 +22,7 @@ import {
   route,
   shapeText,
 } from "./work-fmt-parts.ts";
+import { usageLine } from "./work-fmt-usage.ts";
 
 const s = (v: Json, k: string) => line(str(v, k), 200);
 
@@ -134,6 +135,7 @@ function runs(v: Json, zone?: string): string {
     out += checks(at(at(r, "facts"), "checks"));
     const why = maybeStr(r, "why");
     if (why !== undefined) out += `  why: ${line(why, 300)}\n`;
+    out += usageLine(r);
     out += activity(r);
     const report = maybeStr(r, "report");
     if (report !== undefined) out += `  its agent says: ${line(report, 600)}\n`;

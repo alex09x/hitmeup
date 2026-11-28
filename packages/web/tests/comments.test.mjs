@@ -248,6 +248,23 @@ test("detail renderer uses Ticket text, criterion, report and finding keys",asyn
   assert.deepEqual(all(root,n=>n.dataset.key?.startsWith("comment-field:")).map(n=>n.dataset.key).sort(),Object.keys(obj.comment_fields).map(k=>"comment-field:"+k).sort());
 });
 
+test("a Run shows its tokens and cost on a Ticket and on a plan Run, and nothing when its agent said none",async t=>{
+  dom(t);const spent={used:12345,size:200000,cost:{amount:0.45,currency:"USD"}},tokens={used:100,size:1000};
+  const ticket={...detail(),id:"t",name:"r#1",title:"Ticket",state:"building",text:"Ticket text",criteria:[],comment_fields:{},
+    runs:[{id:"a",purpose:"build",usage:spent},{id:"b",purpose:"build",usage:tokens},{id:"c",purpose:"build",usage:null},{id:"d",purpose:"build"}]};
+  const page=await drawDetail({...context(async()=>ticket),scope:"/projects/p",request:"r",ticket:"1",project:"p",link:()=>"/"});
+  const shown=(root,id)=>all(root,n=>n.dataset.key===id)[0].textContent;
+  assert.ok(shown(page,"a").includes("Context 12,345 of 200,000 tokens · cost 0.45 USD"));
+  assert.ok(shown(page,"b").includes("Context 100 of 1,000 tokens")&&!shown(page,"b").includes("cost"));
+  for(const id of ["c","d"])assert.ok(!shown(page,id).includes("Context")&&!shown(page,id).includes("Usage"),id);
+  const request={...detail(),id:"r",code:"r",title:"Request",state:"shaping",spec:"Spec",shape:{status:"running"},comment_fields:{spec:"Spec"},
+    shape_runs:[{id:"s1",agent:"planner",state:"running",usage:spent},{id:"s2",agent:"planner",state:"done",usage:tokens},{id:"s3",agent:"planner",state:"done"}]};
+  const plan=await drawDetail({...context(async()=>request),scope:"/projects/p",request:"r",project:"p",link:()=>"/"});
+  assert.ok(shown(plan,"s1").includes("Usage · Context 12,345 of 200,000 tokens · cost 0.45 USD"));
+  assert.ok(shown(plan,"s2").includes("Context 100 of 1,000 tokens")&&!shown(plan,"s2").includes("cost"));
+  assert.ok(!shown(plan,"s3").includes("Context"));
+});
+
 test("rights loss clears drafts and disables handlers from the former writable view",async t=>{
   dom(t);const calls=[],ctx=context(async(path,opts)=>calls.push(opts));
   const old=detailComments(ctx,detail(),"/detail");addDraft(old);const oldControls=old.returnControls();

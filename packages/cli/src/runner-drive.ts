@@ -13,6 +13,7 @@
 // end kept and settled.
 
 import type { Client } from "@hitmeup/client";
+import type { usage } from "@hitmeup/proto";
 import { signedIn } from "./host-lease.ts";
 import { at } from "./json.ts";
 import { choose, RefusedError } from "./route.ts";
@@ -60,6 +61,11 @@ function poster(r: Runner, k: kept.Kept, route: unknown) {
   return {
     send: (source: unknown, entries: unknown[]) => {
       queue.push(source !== undefined ? { fence, source, entries } : { fence, entries });
+      wake();
+    },
+    /** The usage an ACP session reports (the Run's total so far). */
+    usage: (u: usage.Usage) => {
+      queue.push({ fence, usage: u });
       wake();
     },
     close: () => {
@@ -121,6 +127,7 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
       limits: r.env.configDir,
       managed,
       activity: post.send,
+      usage: post.usage,
       ...(chosen.want ? { want: chosen.want } : {}),
       cancel: ended,
       ...(chosen.still ? { still: chosen.still } : {}),

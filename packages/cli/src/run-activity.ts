@@ -17,6 +17,7 @@
 import { realpathSync } from "node:fs";
 import { basename } from "node:path";
 import { activity } from "@hitmeup/proto";
+import { SessionUsage } from "./run-usage.ts";
 
 type Kind = activity.Kind;
 
@@ -115,6 +116,8 @@ export class Feed {
   lastMessage: string | undefined;
   /** ACP sends a message in chunks: the one being written. */
   #message = "";
+  /** The session's `usage_update`s (ACP). */
+  readonly usage = new SessionUsage();
 
   constructor(
     readonly source: Src,
@@ -352,6 +355,8 @@ export class Feed {
       if (out !== undefined) this.output(n, out);
       const st = acpState(o(u).status);
       if (st !== undefined) this.#set(n, st);
+    } else if (what === "usage_update") {
+      this.usage.update(o(u));
     }
   }
 

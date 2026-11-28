@@ -16,7 +16,7 @@
 
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { activity, delegation } from "@hitmeup/proto";
+import { activity, delegation, type usage } from "@hitmeup/proto";
 import { at } from "./json.ts";
 import {
   claudeLine,
@@ -26,6 +26,7 @@ import {
   tool as toolOf,
 } from "./route-quota.ts";
 import { Feed, sourceOf } from "./run-activity.ts";
+import { report, Spent } from "./run-usage.ts";
 import { runAcp, type Want } from "./runner-acp.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { Done, local } from "./runner-exec.ts";
@@ -142,6 +143,8 @@ export interface JobInit {
   /** Whether the Run is the managed executor's (`hmu worker`). */
   managed: boolean;
   activity?: Activity;
+  /** Where an ACP session's usage goes (the Run's total so far). */
+  usage?: (u: usage.Usage) => void;
   want?: Want;
   /** A check that the catalog agent the command starts is still the catalog's and allowed. */
   still?: (argv: string[]) => void;
@@ -169,6 +172,8 @@ export function sessionOptions(
 export class Job {
   /** The Run's next activity entry number: the agent's first, then the checks'. */
   nextEntry = 0;
+  /** The cost the Run's finished ACP sessions reported, added up per currency. */
+  readonly spent = new Spent();
   constructor(readonly j: JobInit) {}
 
   get cfg() {
@@ -204,6 +209,12 @@ export class Job {
   send(source: activity.Source | undefined, entries: activity.Entry[]): void {
     if (this.j.activity === undefined) return;
     for (const [s, e] of parts(source, entries)) this.j.activity(s, e);
+  }
+
+  /** An ACP session's usage, with the Run's earlier sessions' cost added, if it said it anew. */
+  sendUsage(feed: Feed): void {
+    const now = feed.usage.take();
+    if (now !== undefined && this.j.usage !== undefined) this.j.usage(report(this.spent, now));
   }
 
   /** Run `argv` in `cwd` with the signed-in user's environment, this invocation's files and `more`. */
@@ -350,6 +361,7 @@ export class Job {
     const tick = setInterval(() => {
       keep();
       this.send(undefined, feed.take());
+      this.sendUsage(feed);
     }, EVERY_MS);
     let done: Done;
     try {
@@ -360,6 +372,11 @@ export class Job {
     feed.flush(Date.now());
     this.nextEntry = feed.next();
     this.send(undefined, feed.take());
+    // A session cut off between two ticks still holds usage: it goes now,
+    // before the Run's end. The next session goes on from this one's cost,
+    // the last it reported, whether or not its final update had one.
+    this.sendUsage(feed);
+    if (feed.usage.cost !== undefined) this.spent.add(feed.usage.cost);
     keep();
     return new Done(done.exit, feed.lastMessage ?? "", done.err, done.stopped, done.secs);
   }

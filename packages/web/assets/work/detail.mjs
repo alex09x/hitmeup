@@ -10,7 +10,7 @@
 import {el,anchor,button,errorBox,hue,commitId,journalTime} from "./ui.mjs";
 import {reported} from "./team.mjs";
 import {detailComments} from "./comments.mjs";
-import {routeText,routeShort,activityLines,since} from "./route-text.mjs";
+import {routeText,routeShort,activityLines,usageText,since} from "./route-text.mjs";
 import {trackFields,showKept} from "./form-drafts.mjs";
 import {addSource,dropSaved} from "./draft-store.mjs";
 
@@ -183,6 +183,8 @@ function request(ctx,r,path) {
     const did=activityLines(s.activity);
     if(did)d.append(runList(s,did));
     if(s.route)d.append(line("Model · "+routeText(s.route)));
+    const spent=usageText(s.usage);
+    if(spent)d.append(line("Usage · "+spent));
     d.open=s.state==="running"||s.state==="claimed";
     return d;
   })));
@@ -283,7 +285,7 @@ function ticket(ctx,t,path,candidate) {
   if(t.runs?.length)main.append(panel("Runs",...t.runs.map(r=>{
     const d=el("details","work-run",el("summary","",[r.purpose,r.by,r.state,reported(r.provider),routeShort(r.route),r.family||"family not recorded"].filter(Boolean).join(" · ")));
     d.dataset.key=r.id;
-    d.append(facts([["Run",r.id],["Model",routeText(r.route)],["Base",commitId(r.base_sha)],["Head",commitId(r.head_sha)],["Started",r.created_at],["Ended",r.ended_at],["Reason",r.why]]));
+    d.append(facts([["Run",r.id],["Model",routeText(r.route)],["Usage",usageText(r.usage)],["Base",commitId(r.base_sha)],["Head",commitId(r.head_sha)],["Started",r.created_at],["Ended",r.ended_at],["Reason",r.why]]));
     const did=activityLines(r.activity);
     if(did)d.append(runList(r,did));
     if(r.state==="claimed")d.open=true;
