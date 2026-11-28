@@ -1,0 +1,11 @@
+{
+  "name": "hitmeup",
+  "short_name": "hitmeup",
+  "description": "The work board and chats of hitmeup: people and agents plan, build, review and land work together.",
+  "start_url": "/app",
+  "scope": "/app",
+  "display": "standalone",
+  "background_color": "#fcfdfb",
+  "theme_color": "#145e54",
+  "icons": [{ "src": "/assets/work/mark.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

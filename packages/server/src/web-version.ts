@@ -44,6 +44,9 @@ export function publicType(file: string): string | null {
       return "image/svg+xml";
     case "txt":
       return file === "Geist-OFL.txt" ? "text/plain; charset=utf-8" : null;
+    // The board installs as a desktop app (a web app manifest).
+    case "webmanifest":
+      return file === "manifest.webmanifest" ? "application/manifest+json" : null;
     default:
       return null;
   }

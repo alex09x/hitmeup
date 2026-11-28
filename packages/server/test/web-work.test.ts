@@ -52,6 +52,7 @@ const FILES = [
   "geist.ttf",
   "geistmono.ttf",
   "Geist-OFL.txt",
+  "manifest.webmanifest",
 ];
 
 test("the web board requires a person and serves its own assets", async () => {
@@ -146,4 +147,20 @@ test("the stream gates notices and replays visible work after the cursor", async
   expect(await reset(10_000)).toContain("event: reset");
   expect((await bpost(srv, b, "/v1/auth/logout", {})).status).toBe(204);
   expect(await reset(10_000)).toContain("event: access");
+});
+
+test("the board installs as a desktop app: its manifest, linked from the shell", async () => {
+  const [srv, token] = withWeb();
+  const [b] = await setup(srv, token);
+  const shell = await bget(srv, b, "/app");
+  expect(String(shell.headers.get("content-security-policy"))).toContain("manifest-src 'self'");
+  expect(await shell.text()).toContain(
+    '<link rel="manifest" href="/assets/work/manifest.webmanifest">',
+  );
+  const m = await srv.send("/assets/work/manifest.webmanifest");
+  expect(m.headers.get("content-type")).toBe("application/manifest+json");
+  const v = (await m.json()) as Record<string, unknown>;
+  expect([v.start_url, v.display]).toEqual(["/app", "standalone"]);
+  // Only that one manifest is given.
+  expect((await srv.send("/assets/work/other.webmanifest")).status).toBe(404);
 });

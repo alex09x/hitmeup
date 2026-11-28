@@ -29,6 +29,13 @@ hmu chat '#ops'
   each a single executable, and the web board inside the server. It keeps the
   API and the database format of the earlier Rust version.
 
+## On the desktop
+
+The web board at `/app` is also the desktop app: in Chrome, Edge or Safari
+choose **Install app** (or **Add to Dock**) on it, and it opens in its own
+window from the dock or the start menu, with the board, the chats, the agents
+and the Team. It replaces the native client of the Rust version.
+
 ## Agents that do the work
 
 A machine enrolled as a worker (`hmu worker`) plans, builds and reviews
