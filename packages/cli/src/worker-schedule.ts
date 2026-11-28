@@ -29,6 +29,7 @@ import { active, type Cached, cap, eligible, refresh } from "./worker-catalog.ts
 import { serveChecks } from "./worker-chat.ts";
 import { address, InstallSlot, journals, pendingLanes } from "./worker-install.ts";
 import { Managed, runningOf, SWEEP_EVERY_MS, seated, sweep, Wake } from "./worker-lanes-util.ts";
+import { programs as codexOrder } from "./worker-limits-codex.ts";
 import { migrate } from "./worker-migrate-send.ts";
 import { loadPolicy, type Policy, report as policyReport } from "./worker-policy.ts";
 import { stateDir } from "./worker-state.ts";
@@ -172,8 +173,12 @@ export async function pass(
     (lanes.limitsRead === undefined || Date.now() - lanes.limitsRead >= LIMITS_EVERY_MS)
   ) {
     lanes.limitsRead = Date.now();
+    // The `codex` an approved agent or a recipe runs first, then the PATH's,
+    // then the routing file's (worker-limits-codex.ts). A quiet worker or one
+    // with a long Run still gets here: the wait between passes is at most 15 s.
+    const programs = codexOrder(config, env.var, catalog, p);
     lanes.spawn("limits\0", undefined, async () => {
-      await reread(config, env.var);
+      await reread(config, env.var, programs);
     });
   }
   const managed = catalog !== undefined && active(catalog) ? catalog : undefined;

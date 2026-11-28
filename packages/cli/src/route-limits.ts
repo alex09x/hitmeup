@@ -14,8 +14,9 @@
 // provider is held when its week is known and less is left than the lowest
 // threshold of its agents that may take work. No agent is started to read anything.
 
-import type { Agent, Limit, LimitRecipe } from "@hitmeup/proto";
+import type { Limit, LimitRecipe } from "@hitmeup/proto";
 import { codexPrograms, FLOOR } from "./route-config.ts";
+import { overall, verdict } from "./route-limits-roles.ts";
 import {
   CODEX_READ_MS,
   codex,
@@ -25,8 +26,7 @@ import {
   stored,
   tool as toolOf,
 } from "./route-quota.ts";
-import { active, agentTool, type Cached, cap, eligible, total } from "./worker-catalog.ts";
-import { seatFree } from "./worker-lanes-util.ts";
+import { active, type Cached } from "./worker-catalog.ts";
 import { allRecipes, type Policy, type Trust } from "./worker-policy.ts";
 
 const LIMIT_TOOLS = ["claude", "codex"] as const;
@@ -46,25 +46,11 @@ export function providers(c: Cached | undefined, p: Policy): string[] {
   return LIMIT_TOOLS.filter((t) => all.includes(t));
 }
 
-/** The threshold the choice applies to `tool` now, and whether it holds the provider. */
-function rule(
-  config: string,
-  c: Cached,
-  agents: Agent[],
-  tool: string,
-  left: number | undefined,
-): [number, boolean] {
-  const of = agents.filter((a) => agentTool(a) === tool);
-  const floor = (a: Agent) => a.weekly_threshold ?? FLOOR;
-  const seated = of.filter((a) => seatFree(config, a.name, cap(c, a.name), total(c))).map(floor);
-  if (seated.length > 0) {
-    const t = Math.min(...seated);
-    return [t, held(left, t)];
-  }
-  return [of.length > 0 ? Math.min(...of.map(floor)) : FLOOR, false];
-}
-
-/** One limit per provider in `tools`; times are unix seconds. */
+/**
+ * One limit per provider in `tools`; `recipes` are the machine's, any of
+ * which may be routed there. Times are unix seconds. The threshold and the
+ * flag are the choice's own, by role (route-limits-roles.ts).
+ */
 export function limits(
   config: string,
   c: Cached | undefined,
@@ -73,20 +59,28 @@ export function limits(
   recipes: LimitRecipe[],
   now: number,
 ): Limit[] {
-  let agents: Agent[] = [];
-  if (c !== undefined) {
-    try {
-      agents = eligible(c, trust);
-    } catch {
-      agents = [];
-    }
-  }
   return tools.map((tool) => {
     const week = stored(config, tool, now);
     const left = week?.weekly_left;
-    const [threshold, paused] =
-      c === undefined ? [FLOOR, false] : rule(config, c, agents, tool, left);
-    const l: Limit = { tool: tool as Limit["tool"], threshold, paused, recipes };
+    // Without a catalog the choice refuses nothing on a week.
+    const all =
+      c === undefined ? { threshold: FLOOR, paused: false } : overall(config, c, trust, tool, left);
+    const byRole = recipes.map((r): LimitRecipe => {
+      const v = c === undefined ? undefined : verdict(config, c, trust, r.role, tool, left);
+      if (v === undefined) return { role: r.role, recipe: r.recipe };
+      return {
+        role: r.role,
+        recipe: r.recipe,
+        threshold: v.threshold,
+        ...(v.paused ? { paused: true } : {}),
+      };
+    });
+    const l: Limit = {
+      tool: tool as Limit["tool"],
+      threshold: all.threshold,
+      paused: all.paused,
+      recipes: byRole,
+    };
     if (left !== undefined) l.left = left;
     if (week?.resets_at !== undefined && week.resets_at !== null) l.resets_at = week.resets_at;
     const read = readAt(config, tool);
@@ -159,12 +153,17 @@ export async function after(
   if (tool === "codex") await reread(config, v);
 }
 
-/** Read the Codex week now: the first program that answers is the one. */
+/**
+ * Read the Codex week now: the first program that answers is the one; by
+ * default the routing file's, then the PATH's (the worker passes its own
+ * order: worker-limits-codex.ts).
+ */
 export async function reread(
   config: string,
   v: (k: string) => string | undefined,
+  programs: string[] = codexPrograms(config, v),
 ): Promise<boolean> {
-  for (const program of codexPrograms(config, v)) {
+  for (const program of programs) {
     const seen = await codex(program, Date.now(), CODEX_READ_MS);
     if (seen !== undefined) {
       save(config, "codex", seen);

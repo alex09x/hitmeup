@@ -109,6 +109,14 @@ const unix = z.number().int().min(0).max(4_102_444_800);
 export const LimitRecipe = z.strictObject({
   role: z.string().refine(label),
   recipe: z.string().refine(label),
+  /**
+   * The share under which the machine takes no new Runs of this role on the
+   * provider, by the rule of the choice for that role; absent when no agent
+   * that may take the role goes to the provider.
+   */
+  threshold: share.optional(),
+  /** The machine takes no new Runs of this role on the provider now (absent: false). */
+  paused: z.boolean().optional(),
 });
 
 /** The weekly limit of one provider, as one machine last read it: numbers and short labels only. */

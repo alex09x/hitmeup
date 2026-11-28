@@ -22,17 +22,10 @@ import { type Chosen, RefusedError, type Route } from "./route.ts";
 import { FLOOR, type Jev, loadRouting } from "./route-config.ts";
 import { JevError, type Judged, jevBody, judge } from "./route-jev.ts";
 import { held, localText, utcText } from "./route-limits.ts";
+import { pool } from "./route-pool.ts";
 import { type Quota, stored } from "./route-quota.ts";
-import {
-  agentTool,
-  type Cached,
-  cap,
-  eligible,
-  launch,
-  modelNames,
-  total,
-} from "./worker-catalog.ts";
-import { seatFree, takeSeat } from "./worker-lanes-util.ts";
+import { agentTool, type Cached, cap, launch, modelNames, total } from "./worker-catalog.ts";
+import { takeSeat } from "./worker-lanes-util.ts";
 import { loadPolicy, type Role } from "./worker-policy.ts";
 
 const EFFORTS: Effort[] = ["low", "medium", "high"];
@@ -73,33 +66,17 @@ interface Candidate {
 /** Every agent that may take a Run now, none of the family `avoid`; else why none may. */
 function candidates(config: string, c: Cached, now: number, avoid?: string): Candidate[] {
   const trust = loadPolicy(config).trust;
-  if (avoid === "") {
-    throw refused(
-      "the family of the build is missing or blank in the hand-off: a review goes to another family than the build, so no agent is chosen",
-    );
-  }
-  let all: Agent[];
+  // The pool the report of the limits reads too (route-pool.ts).
+  let p: ReturnType<typeof pool>;
   try {
-    all = eligible(c, trust);
+    p = pool(config, c, trust, avoid);
   } catch (e) {
     throw refused((e as Error).message);
   }
-  const kept = all.filter(
-    (a) => avoid === undefined || a.family.toLowerCase() !== avoid.toLowerCase(),
-  );
-  if (kept.length === 0 && avoid !== undefined && all.length > 0) {
-    throw refused(
-      `no enabled agent of a family other than ${avoid} may review this work: a review goes to another family than the build`,
-    );
-  }
   const out: Candidate[] = [];
   let low: RefusedError | undefined;
-  let full: string | undefined;
-  for (const a of kept) {
-    if (!seatFree(config, a.name, cap(c, a.name), total(c))) {
-      full ??= a.name;
-      continue;
-    }
+  const full = p.full;
+  for (const a of p.open) {
     const u = under(config, a, now);
     if (u instanceof RefusedError) {
       low ??= u;
