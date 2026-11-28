@@ -15,7 +15,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { read } from "../src/conn.ts";
+import { inbox } from "../src/project/deliveries.ts";
 import { lastEventSeq } from "../src/project/events.ts";
 import { directoryRev } from "../src/project/group-directory.ts";
 import { createGroup, putGroupMember } from "../src/project/groups.ts";
@@ -96,15 +96,8 @@ function pdb(): ProjectDb {
 }
 
 const deliveries = (db: ProjectDb, to: string) =>
-  read(
-    db,
-    (c) =>
-      c
-        .query<{ n: number }, [string]>(
-          "SELECT COUNT(*) AS n FROM deliveries WHERE recipient_id=?1",
-        )
-        .get(to)?.n ?? 0,
-  );
+  inbox(db, to, { unacked: false, attention: null, limit: 10, before: null, active_at: null })
+    .length;
 
 describe("sending", () => {
   test("a failed or empty reply leaves nothing behind", () => {
