@@ -39,4 +39,5 @@ export * as shape from "./shape.ts";
 export * from "./shape-limits.ts";
 export * from "./style.ts";
 export * from "./ulid.ts";
+export * as work from "./work.ts";
 export * from "./worker.ts";

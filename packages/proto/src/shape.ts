@@ -161,7 +161,8 @@ function ticketError(t: PlanTicket, n: number, total: number): string | undefine
     const e = textError(n, `criteria[${j + 1}]`, c, CRITERION_MAX, false);
     if (e) return e;
   }
-  if (t.profile.length < 1 || t.profile.length > 40) {
+  const profileBytes = encoder.encode(t.profile).length;
+  if (profileBytes < 1 || profileBytes > 40) {
     return `Plan Ticket ${n} profile must contain 1 to 40 bytes.`;
   }
   if (!/^[a-z0-9-]+$/.test(t.profile)) {

@@ -13,6 +13,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { shape } from "../src/index.ts";
+import * as shapeLimits from "../src/shape-limits.ts";
 
 const { Answer, ShapeResult, planError, resolveAnswer, specText } = shape;
 
@@ -65,5 +66,110 @@ describe("shape", () => {
     expect(planError(plan(ticket(), ticket([2])))).toContain("Ticket 2 -> Ticket 2");
     expect(planError(plan({ ...ticket(), profile: "Hm" }))).toContain("lowercase ASCII");
     expect(planError([])).toBe("A plan needs one to twelve Tickets.");
+  });
+});
+
+// tests/shape.rs: every plan error names its Ticket, field and bound.
+describe("plan errors", () => {
+  const { CRITERIA_MAX, CRITERION_MAX, PLAN_MAX, TEXT_MAX, TITLE_MAX } = shapeLimits;
+  const base = (): shape.PlanTicket => ({
+    title: "Implement feature",
+    text: "",
+    criteria: ["Feature works"],
+    profile: "rust-dev1",
+    blocked_by: [],
+  });
+  const draft = (tickets: shape.PlanTicket[]) =>
+    shape.shapeResultError({ kind: "draft", spec: "A valid spec", assumptions: [], tickets });
+  const invalid = (change: Partial<shape.PlanTicket>, expected: string) =>
+    expect(draft([base(), { ...base(), ...change }])).toBe(expected);
+  const more = (c: string) => ({ criteria: [...base().criteria, c] });
+
+  test("ticket text errors identify the field and bound", () => {
+    invalid({ title: " \n" }, "Plan Ticket 2 title must not be blank.");
+    invalid(
+      { title: "x".repeat(TITLE_MAX + 1) },
+      "Plan Ticket 2 title must be at most 120 characters.",
+    );
+    invalid({ title: "x\0" }, "Plan Ticket 2 title must not contain NUL characters.");
+    invalid(
+      { text: "x".repeat(TEXT_MAX + 1) },
+      "Plan Ticket 2 text must be at most 16000 characters.",
+    );
+    invalid({ text: "\0" }, "Plan Ticket 2 text must not contain NUL characters.");
+  });
+
+  test("criteria errors identify the entry and bound", () => {
+    for (const n of [0, CRITERIA_MAX + 1]) {
+      invalid(
+        { criteria: Array(n).fill("ok") },
+        "Plan Ticket 2 criteria must contain 1 to 20 entries.",
+      );
+    }
+    invalid(more(" "), "Plan Ticket 2 criteria[2] must not be blank.");
+    invalid(
+      more("é".repeat(CRITERION_MAX + 1)),
+      "Plan Ticket 2 criteria[2] must be at most 16000 characters.",
+    );
+    invalid(more("x\0"), "Plan Ticket 2 criteria[2] must not contain NUL characters.");
+  });
+
+  test("profile errors describe the byte and ASCII rules", () => {
+    for (const profile of ["", "x".repeat(41), "é".repeat(21)]) {
+      invalid({ profile }, "Plan Ticket 2 profile must contain 1 to 40 bytes.");
+    }
+    for (const profile of ["Rust", "rust_dev", "é", " ", "x\0"]) {
+      invalid(
+        { profile },
+        "Plan Ticket 2 profile must contain only lowercase ASCII letters, digits or hyphens.",
+      );
+    }
+  });
+
+  test("dependency errors identify the invalid value", () => {
+    for (const n of [0, 3, Number.MAX_SAFE_INTEGER]) {
+      invalid(
+        { blocked_by: [n] },
+        "Plan Ticket 2 blocked_by[1] must be a plan Ticket number from 1 to 2.",
+      );
+    }
+    invalid(
+      { blocked_by: [1, 1] },
+      "Plan Ticket 2 blocked_by[2] repeats dependency 1; dependencies must be unique.",
+    );
+  });
+
+  test("cycles report their actual members, including self-dependencies", () => {
+    invalid(
+      { blocked_by: [2] },
+      "Plan blocked_by dependency cycle: Ticket 2 -> Ticket 2; remove a dependency in this cycle.",
+    );
+    const t = [base(), base(), base(), base()].map((x, i) => ({
+      ...x,
+      blocked_by: [[2], [3], [2], []][i] ?? [],
+    }));
+    expect(draft(t)).toBe(
+      "Plan blocked_by dependency cycle: Ticket 2 -> Ticket 3 -> Ticket 2; remove a dependency in this cycle.",
+    );
+  });
+
+  test("the bounds themselves and forward dependencies stay valid", () => {
+    const t = Array.from({ length: PLAN_MAX }, (_, i) => ({
+      ...base(),
+      blocked_by: i < PLAN_MAX - 1 ? [i + 2] : [],
+    }));
+    t[0] = {
+      ...(t[0] as shape.PlanTicket),
+      title: "é".repeat(TITLE_MAX),
+      text: "é".repeat(TEXT_MAX),
+      criteria: Array(CRITERIA_MAX).fill("é".repeat(CRITERION_MAX)),
+      profile: "a".repeat(40),
+    };
+    const before = JSON.stringify(t);
+    expect(draft(t)).toBeUndefined();
+    expect(JSON.stringify(t)).toBe(before);
+    expect(draft([base()])).toBeUndefined();
+    expect(draft([])).toBe("A plan needs one to twelve Tickets.");
+    expect(draft(Array(PLAN_MAX + 1).fill(base()))).toBe("A plan needs one to twelve Tickets.");
   });
 });
