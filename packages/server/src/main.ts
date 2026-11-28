@@ -21,6 +21,7 @@ import { Command } from "commander";
 import { router } from "./app.ts";
 import { fileClock, systemClock } from "./clock.ts";
 import { loadConfig, serverDbPath } from "./config.ts";
+import { normalizeAll } from "./fed/alias.ts";
 import { init } from "./init.ts";
 import { splitListen } from "./listen.ts";
 import { closeAll } from "./projects.ts";
@@ -61,6 +62,8 @@ function runServe(config: string | undefined, webAssets: string | undefined): vo
   if (repair.changed > 0) console.warn(`membership index repaired: ${repair.changed}`);
   for (const [p, e] of repair.failed)
     console.error(`membership repair failed for project ${p}: ${e.message}`);
+  // Links that can't be addressed get a free alias; a project that can't be repaired is quarantined.
+  normalizeAll(state);
   const { hostname, port } = splitListen(c.listen);
   const app = router(state);
   const server = Bun.serve({ hostname, port, fetch: app.fetch, websocket, idleTimeout: 0 });

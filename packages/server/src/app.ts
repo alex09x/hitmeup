@@ -25,10 +25,12 @@ import * as chatList from "./routes/chat-list.ts";
 import * as collections from "./routes/collections.ts";
 import * as device from "./routes/device.ts";
 import { devicePage } from "./routes/device-page.ts";
+import * as fed from "./routes/fed.ts";
 import * as groupMembers from "./routes/group-members.ts";
 import * as groups from "./routes/groups.ts";
 import * as inbox from "./routes/inbox.ts";
 import * as inviteSignup from "./routes/invite-signup.ts";
+import * as links from "./routes/links.ts";
 import * as login from "./routes/login.ts";
 import * as me from "./routes/me.ts";
 import * as membership from "./routes/membership.ts";
@@ -96,6 +98,10 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("PUT", "/projects/:p/retention", retention.setProject);
   on("GET", "/projects/:p/chats/:chat/retention", retention.chat);
   on("PUT", "/projects/:p/chats/:chat/retention", retention.setChat);
+  on("POST", "/projects/:p/links/invites", links.invite);
+  on("POST", "/projects/:p/links", links.accept);
+  on("GET", "/projects/:p/links", links.listLinks);
+  on("DELETE", "/projects/:p/links/:peer", links.revoke);
   on("POST", "/projects/:p/webhooks", webhooks.create);
   on("GET", "/projects/:p/webhooks", webhooks.list);
   on("DELETE", "/projects/:p/webhooks/:id", webhooks.remove);
@@ -169,6 +175,9 @@ export function router(state: AppState): Hono<Env> {
     await next();
   });
   app.route("/v1", api(state));
+  // Server to server: signed, no user tokens, no version header.
+  app.post("/fed/v1/:p/links/accept", (c) => fed.acceptLink(c, state));
+  app.post("/fed/v1/:p/links/revoke", (c) => fed.revokeLinkFed(c, state));
   app.get("/", (c) => pages.home(c, state));
   app.get("/setup/:token", (c) => pages.setup(c, state));
   app.get("/invite/:token", (c) => pages.invite(c, state));

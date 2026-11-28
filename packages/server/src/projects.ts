@@ -44,7 +44,8 @@ export const newProjects = (dataDir: string, clock: () => number): Projects => (
 
 /** Directory of a project. */
 export const projectDir = (ps: Projects, id: string) => join(ps.root, id);
-const projectPath = (ps: Projects, id: string) => join(projectDir(ps, id), "project.db");
+/** The project.db file of a project. */
+export const projectPath = (ps: Projects, id: string) => join(projectDir(ps, id), "project.db");
 
 /** Serve nothing of `id` (every request to it fails) because `why`; the other projects are not affected. */
 export function quarantine(ps: Projects, id: string, why: string): void {
