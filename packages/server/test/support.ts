@@ -58,10 +58,16 @@ export function testServer(dir: string = tempDir(), clock: ManualClock = manualC
   const config = { ...DEFAULT_CONFIG, egress_allow: [], data_dir: dir };
   const state: AppState = newState(config, db, clock);
   const app = router(state);
+  const stops: (() => void)[] = [];
   const srv = {
     state,
     clock,
     db,
+    app,
+    /** Run `f` when the server stops. */
+    onStop: (f: () => void) => {
+      stops.push(f);
+    },
     publicUrl: config.public_url,
     /** Send `init` to `path` of the router. */
     send: (path: string, init: RequestInit = {}) => Promise.resolve(app.request(path, init)),
@@ -170,6 +176,7 @@ export function testServer(dir: string = tempDir(), clock: ManualClock = manualC
       return id;
     },
     stop: () => {
+      for (const f of stops.splice(0)) f();
       closeAll(state.projects);
       close(db);
     },

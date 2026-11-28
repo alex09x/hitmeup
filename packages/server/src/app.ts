@@ -35,6 +35,7 @@ import * as pages from "./routes/pages.ts";
 import * as projects from "./routes/projects.ts";
 import * as reading from "./routes/reading.ts";
 import * as retention from "./routes/retention.ts";
+import * as stream from "./routes/stream.ts";
 import * as style from "./routes/style.ts";
 import type { AppState } from "./state.ts";
 import { WEB_VERSION_HEADER, webVersion } from "./web-version.ts";
@@ -93,6 +94,7 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("POST", "/projects/:p/deliveries/:msg/ack", inbox.ack);
   on("POST", "/projects/:p/deliveries/:msg/take", inbox.take);
   on("GET", "/inbox", inbox.inbox);
+  on("GET", "/stream", stream.stream);
   on("POST", "/projects/:p/agents", agents.create);
   on("GET", "/projects/:p/agents/:a", agents.get);
   on("PATCH", "/projects/:p/agents/:a", agents.patch);

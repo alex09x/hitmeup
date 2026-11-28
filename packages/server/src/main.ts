@@ -26,6 +26,7 @@ import { splitListen } from "./listen.ts";
 import { closeAll } from "./projects.ts";
 import { reconcileMemberships } from "./routes/membership.ts";
 import { newState, TICK_MS } from "./state.ts";
+import { websocket } from "./stream-socket.ts";
 
 function runInit(config: string | undefined): void {
   const c = loadConfig(config ?? null);
@@ -61,7 +62,7 @@ function runServe(config: string | undefined, webAssets: string | undefined): vo
     console.error(`membership repair failed for project ${p}: ${e.message}`);
   const { hostname, port } = splitListen(c.listen);
   const app = router(state);
-  const server = Bun.serve({ hostname, port, fetch: app.fetch, idleTimeout: 0 });
+  const server = Bun.serve({ hostname, port, fetch: app.fetch, websocket, idleTimeout: 0 });
   // The first line a test process reads: where this server listens.
   console.log(`hmud ready ${server.hostname}:${server.port} public_url=${c.public_url}`);
   let stopping = false;
