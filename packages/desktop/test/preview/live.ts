@@ -40,12 +40,13 @@ const ui = await build(join(here, "../../src/ui/main.ts"));
 // The preload's API over a WebSocket to this server, which runs the network process.
 const shim = `(() => {
   const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/net");
-  const out = []; const subs = [];
+  // Lines are held until the page listens, as the shell does (src/shell/gate.ts).
+  const out = []; const subs = []; const held = [];
   ws.onopen = () => { for (const l of out.splice(0)) ws.send(l); };
-  ws.onmessage = (m) => { for (const f of subs) f(String(m.data)); };
+  ws.onmessage = (m) => { if (subs.length === 0) held.push(String(m.data)); for (const f of subs) f(String(m.data)); };
   globalThis.hitmeup = {
     send: (l) => (ws.readyState === 1 ? ws.send(l) : out.push(l)),
-    onLine: (f) => subs.push(f),
+    onLine: (f) => { subs.push(f); for (const l of held.splice(0)) f(l); },
     openUrl: async (u) => console.log("open", u),
     copy: async (t) => console.log("copy", t),
     pickFile: async () => undefined,

@@ -13,12 +13,9 @@
 // answer never overwrites a newer one; a deleted request takes its trace
 // with it; an earlier visit's answer never counts; a slow devices read is
 // waited for; a first DM to an agent gets its panel as soon as it becomes
-// the real DM; a long device list scrolls into view. (happy-dom has no
-// layout: that test checks the list is in the panel's scrolling part and
-// that boards.css makes that part scroll.)
+// the real DM. (Its scrolling test is agent-dm-scroll.test.ts.)
 
 import { expect, test } from "bun:test";
-import { join } from "node:path";
 import { agentOfOpen, dmDevices, requestPanel } from "../src/ui/desk-agent.ts";
 import { open } from "../src/ui/desk-newdm.ts";
 import {
@@ -134,29 +131,4 @@ test("a first DM to an agent gets its panel when it becomes real", () => {
   expect(traced(asked)).toEqual(["M1"]);
   expect(agentOfOpen(r.desk)).toEqual(["id-builder", "builder"]);
   expect(r.find("agent-panel")).not.toBeNull();
-});
-
-test("a long device list scrolls into view", async () => {
-  const [r] = boardsRig([builderDm()]);
-  openDm(r);
-  const g = deviceGens(r.asked())[0] ?? 0;
-  const names = Array.from({ length: 60 }, (_, i) => `d${i}`);
-  devicesAs(r, g, { ok: true, value: devicesOf(names) });
-  // Every device, the last too, is in the panel's scrolling part; the profile link stays above it.
-  const last = r.find("device-d59");
-  const scroll = last?.closest(".agent-panel > .scroll");
-  expect(scroll).not.toBeNull();
-  expect(scroll?.parentElement?.querySelector(":scope > .link")?.textContent).toBe(
-    "builder's profile",
-  );
-  // That part takes what height is left and scrolls (boards.css; the panel is a column that may shrink).
-  const css = (await Bun.file(join(import.meta.dir, "../assets/boards.css")).text()).replace(
-    /\s+/g,
-    " ",
-  );
-  const rule = (sel: string) => css.match(new RegExp(`${sel} \\{([^}]*)\\}`))?.[1] ?? "";
-  expect(rule("\\.agent-panel > \\.scroll")).toContain("overflow-y: auto");
-  expect(rule("\\.agent-panel > \\.scroll")).toContain("min-height: 0");
-  expect(rule("\\.agent-panel")).toContain("flex-direction: column");
-  expect(rule("\\.agent-panel")).toContain("min-height: 0");
 });

@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld("hitmeup", {
   send: (line: string) => ipcRenderer.send("hitmeup:to-net", line),
   onLine: (f: (line: string) => void) => {
     ipcRenderer.on("hitmeup:from-net", (_e: unknown, line: string) => f(line));
+    // Listening now: the shell gives the lines it held until this (src/shell/gate.ts).
+    ipcRenderer.send("hitmeup:listening");
   },
   openUrl: (url: string) => ipcRenderer.invoke("hitmeup:open-url", url),
   copy: (text: string) => ipcRenderer.invoke("hitmeup:copy", text),

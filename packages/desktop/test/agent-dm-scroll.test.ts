@@ -15,6 +15,7 @@
 // it; the stylesheet gives that part its overflow.
 
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import { named } from "../src/ui/dom.ts";
 import { builderDm, deviceGens, devicesAs, devicesOf, openDm } from "./agent-support.ts";
 import { boardsRig } from "./boards-support.ts";
@@ -30,4 +31,17 @@ test("a long device list is in the panel's scrolling part", () => {
     throw new Error("no panel");
   for (const n of ["d0", "d59"]) expect(scroll.contains(named(panel, `device-${n}`))).toBe(true);
   expect(scroll.contains(named(panel, "Profile"))).toBe(false);
+});
+
+test("the stylesheet lets that part scroll", async () => {
+  // It takes what height is left and scrolls; the panel is a column that may shrink.
+  const css = (await Bun.file(join(import.meta.dir, "../assets/boards.css")).text()).replace(
+    /\s+/g,
+    " ",
+  );
+  const rule = (sel: string) => css.match(new RegExp(`(?:^|[}/]) ${sel} \\{([^}]*)\\}`))?.[1] ?? "";
+  expect(rule("\\.agent-panel > \\.scroll")).toContain("overflow-y: auto");
+  expect(rule("\\.agent-panel > \\.scroll")).toContain("min-height: 0");
+  expect(rule("\\.agent-panel")).toContain("flex-direction: column");
+  expect(rule("\\.agent-panel")).toContain("min-height: 0");
 });

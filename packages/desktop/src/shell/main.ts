@@ -19,6 +19,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { app, BrowserWindow, clipboard, dialog, type IpcMainEvent, ipcMain, shell } from "electron";
+import { LineGate } from "./gate.ts";
 
 /** The network process: `HITMEUP_NET` (a program, or a script run by Bun), else the one beside the app. */
 function netCommand(): [string, string[]] {
@@ -31,7 +32,7 @@ function netCommand(): [string, string[]] {
   return [existsSync(beside) ? beside : join(process.resourcesPath, exe), []];
 }
 
-function startNet(win: BrowserWindow): ChildProcess {
+function startNet(win: BrowserWindow, gate: LineGate): ChildProcess {
   const [program, args] = netCommand();
   const net = spawn(program, args, { stdio: ["pipe", "pipe", "inherit"] });
   let buf = "";
@@ -41,12 +42,11 @@ function startNet(win: BrowserWindow): ChildProcess {
     for (let nl = buf.indexOf("\n"); nl >= 0; nl = buf.indexOf("\n")) {
       const line = buf.slice(0, nl);
       buf = buf.slice(nl + 1);
-      if (line.trim() !== "" && !win.isDestroyed()) win.webContents.send("hitmeup:from-net", line);
+      if (line.trim() !== "" && !win.isDestroyed()) gate.line(line);
     }
   });
   const stopped = (why: string) => {
-    if (!win.isDestroyed())
-      win.webContents.send("hitmeup:from-net", JSON.stringify({ k: "stopped", why }));
+    if (!win.isDestroyed()) gate.line(JSON.stringify({ k: "stopped", why }));
   };
   const life = net as unknown as { on(event: string, f: (x: unknown) => void): void };
   life.on("error", (e) => stopped(`The network side did not start: ${(e as Error).message}`));
@@ -72,11 +72,18 @@ function open(): void {
       sandbox: true,
     },
   });
-  const net = startNet(win);
+  const gate = new LineGate((line) => {
+    if (!win.isDestroyed()) win.webContents.send("hitmeup:from-net", line);
+  });
+  const net = startNet(win, gate);
   const fromPage = (e: IpcMainEvent, line: unknown) => {
     if (e.sender === win.webContents && typeof line === "string") net.stdin?.write(`${line}\n`);
   };
+  const listening = (e: IpcMainEvent) => {
+    if (e.sender === win.webContents) gate.open();
+  };
   ipcMain.on("hitmeup:to-net", fromPage);
+  ipcMain.on("hitmeup:listening", listening);
   ipcMain.handle("hitmeup:open-url", (_e: unknown, url: unknown) => {
     if (typeof url === "string" && webPage(url)) void shell.openExternal(url);
   });
@@ -94,6 +101,7 @@ function open(): void {
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.on("closed", () => {
     ipcMain.off("hitmeup:to-net", fromPage);
+    ipcMain.off("hitmeup:listening", listening);
     for (const ch of ["hitmeup:open-url", "hitmeup:copy", "hitmeup:pick-file"])
       ipcMain.removeHandler(ch);
     net.stdin?.end();
