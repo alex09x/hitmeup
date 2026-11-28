@@ -21,6 +21,7 @@ import * as requests from "../routes/work-requests.ts";
 import * as runEnd from "../routes/work-run-end.ts";
 import * as runs from "../routes/work-runs.ts";
 import * as setup from "../routes/work-setup.ts";
+import * as shape from "../routes/work-shape.ts";
 import * as tickets from "../routes/work-tickets.ts";
 import type { AppState } from "../state.ts";
 
@@ -60,6 +61,11 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("POST", `${p}/runs/:id/activity`, runEnd.runActivity);
   on("POST", `${p}/runs/:id/end`, runEnd.end);
   on("POST", `${p}/shape-runs/:id/activity`, runEnd.shapeActivity);
+  on("POST", `${p}/shape-runs/claim`, shape.claim);
+  on("POST", `${p}/shape-runs/:id/renew`, shape.renew);
+  on("POST", `${p}/shape-runs/:id/end`, shape.end);
+  on("POST", `${r}/:r/answer`, shape.answer);
+  on("POST", `${r}/:r/return`, shape.returnDraft);
   on("GET", "/projects/:p/board", board.board);
   on("GET", "/projects/:p/waiting", board.waiting);
   on("POST", `${r}/:r/comment-retire`, comments.retire);
