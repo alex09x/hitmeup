@@ -19,6 +19,7 @@ import type { Context } from "./program.ts";
 import type { Scoped } from "./program-messages.ts";
 import { serveQueue } from "./queue.ts";
 import { serveRunner } from "./runner.ts";
+import { runnerTrust } from "./runner-trust.ts";
 import * as setup from "./setup-cmd.ts";
 import * as w from "./work-cmd.ts";
 
@@ -284,6 +285,15 @@ export function workCommands(root: Command, env: Env, run: Scoped, context: () =
     .command("list")
     .description("the devices allowed to run")
     .action(run((s) => setup.runnerList(env, s)));
+  runner
+    .command("trust <what> <name>")
+    .description(
+      "on this machine, with --as: allow a repository (repo) or a check profile (profile) as the project has it now",
+    )
+    .option("--yes", "do not ask: it was read")
+    .action((what: string, name: string, o: { yes?: boolean }) =>
+      runnerTrust(env, context().as, what, name, o.yes === true),
+    );
 
   const queue = root
     .command("queue")

@@ -22,6 +22,7 @@ import { type HookEvent, runHook } from "./hook.ts";
 import { wakePolicy } from "./hook-policy.ts";
 import * as runtime from "./hook-runtime.ts";
 import { serveHost } from "./host.ts";
+import { hostAdmin } from "./host-admin.ts";
 import { serveMcp, stdinLines } from "./mcp.ts";
 import type { Context } from "./program.ts";
 import { watch } from "./watch.ts";
@@ -181,12 +182,36 @@ export function hostCommand(root: Command, env: Env, context: () => Context): vo
       "answer the messages of the agent named with --as with the program of its host policy, no terminal open",
     )
     .option("--once", "handle one message (or none when nothing waits), then stop")
-    .action(async (o: { once?: boolean }) => {
-      const c = context();
-      if (c.as === undefined)
-        throw fail("client.usage", "which agent? `hmu --as project/agent host`.");
-      await serveHost(env, c.as, o.once === true);
-    });
+    .option("--answers", "the answers kept, and what can be done for a parked one")
+    .option("--retry <id>", "send a parked answer's reply again")
+    .option("--discard <id>", "leave a parked answer's message unanswered: ack it, drop the answer")
+    .option("--rerun <id>", "drop a parked answer: the command runs again")
+    .action(
+      async (o: {
+        once?: boolean;
+        answers?: boolean;
+        retry?: string;
+        discard?: string;
+        rerun?: string;
+      }) => {
+        const c = context();
+        if (c.as === undefined)
+          throw fail("client.usage", "which agent? `hmu --as project/agent host`.");
+        const acts = [
+          o.answers ? { kind: "list" as const } : undefined,
+          o.retry !== undefined ? { kind: "retry" as const, id: o.retry } : undefined,
+          o.discard !== undefined ? { kind: "discard" as const, id: o.discard } : undefined,
+          o.rerun !== undefined ? { kind: "rerun" as const, id: o.rerun } : undefined,
+        ].filter((x) => x !== undefined);
+        if (acts.length > 1 || (acts.length === 1 && o.once))
+          throw fail(
+            "client.usage",
+            "--answers, --retry, --discard, --rerun and --once exclude each other",
+          );
+        if (acts[0] !== undefined) return hostAdmin(env, c.as, acts[0], c.json);
+        await serveHost(env, c.as, o.once === true);
+      },
+    );
 }
 
 /** Add `hmu doctor` and `hmu bridge`. */

@@ -28,6 +28,7 @@ import type { Env } from "./env.ts";
 import { Failure, fail } from "./failure.ts";
 import { loadPolicy, mayWake } from "./hook-policy.ts";
 import { pending } from "./hook-scan.ts";
+import { parkedCount } from "./host-admin.ts";
 import * as answers from "./host-answers.ts";
 import { reserve, used } from "./host-budget.ts";
 import { type HostConfig, hostConfigPath, loadHostConfig } from "./host-config.ts";
@@ -387,6 +388,15 @@ export async function serveHost(
     cfg.provider?.tool ??
     (cfg.command.length === 0 ? "the machine's agent catalog" : program(cfg.command));
   h.say(`hosting ${addr} as session ${own.id}: ${what}`);
+  // Parked answers wait for the operator: said at each start.
+  let parked: number | undefined;
+  try {
+    parked = parkedCount(env.configDir, k.agent_id);
+  } catch (e) {
+    throw Host.config(e);
+  }
+  if (parked !== undefined)
+    h.say(`${parked} answer(s) are parked and wait for you: hmu --as ${addr} host --answers`);
   try {
     await h.run();
   } finally {
