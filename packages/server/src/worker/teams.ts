@@ -152,10 +152,15 @@ export async function set(c: Context, st: AppState): Promise<Response> {
     .update(canonicalJson({ checks: tpl.checks, timeout_s: tpl.timeout_s }))
     .digest("hex");
   if (tpl.digest !== digest) throw invalid("Template digest does not match approved checks.");
+  // The team already set up for this repository, if any: a save that names no recipe for a role
+  // keeps the one the role has, never the machine's default.
+  const existing = workerTeams(ip.db, who.account_id, w.id);
+  const current = existing.find((t) => t.team.repo.name === repoName)?.team.grants;
   const recipes: WorkerRecipe[] = WORKER_ROLES.map((role) => {
     const key = WIRE[role];
     const mine = report.recipes.filter((r) => r.role === key);
-    const want = req.overrides[key] ?? key;
+    const kept = current?.find((g) => g.role === role)?.label;
+    const want = req.overrides[key] ?? kept ?? key;
     const r =
       mine.find((x) => x.recipe === want) ??
       (!(key in req.overrides) && mine.length === 1 ? mine[0] : undefined);
@@ -167,7 +172,6 @@ export async function set(c: Context, st: AppState): Promise<Response> {
     return { role, label: r.recipe, family: r.family, adopt, override_role: key in req.overrides };
   });
   // Replays pin the team's revision even if a newer profile was published.
-  const existing = workerTeams(ip.db, who.account_id, w.id);
   const rev =
     existing.find((t) => t.team.repo.name === repoName && t.team.profile.name === template)?.team
       .profile.rev ?? null;

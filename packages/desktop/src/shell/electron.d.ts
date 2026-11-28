@@ -27,7 +27,7 @@ declare module "electron" {
     isDestroyed(): boolean;
     on(event: "closed", f: () => void): void;
     loadFile(path: string): Promise<void>;
-    loadURL(url: string): Promise<void>;
+    loadURL(url: string, options?: { extraHeaders?: string }): Promise<void>;
     show(): void;
     focus(): void;
   }

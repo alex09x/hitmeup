@@ -48,7 +48,9 @@ export function openBoard(url: string): void {
     });
     board = win;
   }
-  void board.loadURL(url);
+  // The header tells the server the link is opened by this app's board window, which signs in at
+  // once; a link opened anywhere else asks first (server routes/web-link.ts).
+  void board.loadURL(url, { extraHeaders: "hmu-board-link: 1\n" });
   board.show();
   board.focus();
 }

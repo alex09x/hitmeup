@@ -1,0 +1,61 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// Saving a project's team settings that name no recipes keeps each role's
+// recipe; it never falls back to the machine's default (the web form no
+// longer has recipe fields).
+
+import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { canonicalJson } from "@hitmeup/proto";
+import { testServer } from "./support.ts";
+import { call, type Json, login, ok } from "./team.ts";
+import { project, setup, teamMachine } from "./worker.ts";
+
+const PATH = "/v1/projects/alpha/worker-team";
+
+test("a save with no recipes keeps the role's recipe, not the machine's default", async () => {
+  const s = testServer();
+  const [owner] = login(s, "owner");
+  await project(s, owner, "alpha");
+  const [id, token] = await teamMachine(s, owner, 41);
+  // The machine also reports a second build recipe besides the default one.
+  const checks = [["mitts", "test"]];
+  const digest = createHash("sha256")
+    .update(canonicalJson({ checks, timeout_s: 600 }))
+    .digest("hex");
+  const recipes = ["shape", "build", "review", "queue", "chat"].map((role) => ({
+    role,
+    recipe: role,
+    family: "gpt",
+    tool: "codex",
+    model: "gpt-6",
+  }));
+  recipes.push({
+    role: "build",
+    recipe: "claude-builds",
+    family: "claude",
+    tool: "claude",
+    model: "sonnet",
+  });
+  const report = { recipes, templates: [{ name: "rust", checks, timeout_s: 600, digest }] };
+  expect(
+    (await call(s, "PUT", "/v1/worker/report", token, { ...report, slot: 1, active: null })).status,
+  ).toBe(204);
+  const build = (x: Json) => ((x.roles as Json[]).find((r) => r.role === "build") ?? {}) as Json;
+  const first = await ok(
+    call(s, "PUT", PATH, owner, { ...setup(id), overrides: { build: "claude-builds" } }),
+  );
+  expect(build(first).recipe).toBe("claude-builds");
+  // Saved again from the form, which sends no recipes: the same recipe and the same device.
+  const again = await ok(call(s, "PUT", PATH, owner, { ...setup(id), group: "dev" }));
+  expect(build(again).recipe).toBe("claude-builds");
+  expect(build(again).device_id).toBe(build(first).device_id);
+});

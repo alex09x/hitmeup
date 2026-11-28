@@ -219,6 +219,7 @@ export function router(state: AppState): Hono<Env> {
   app.get("/invite/:token", (c) => pages.invite(c, state));
   app.get("/login", (c) => pages.login(c, state));
   app.get("/login/link", (c) => webLink.redeem(c, state));
+  app.post("/login/link", (c) => webLink.confirm(c, state));
   app.get("/recover", (c) => pages.recover(c, state));
   app.get("/device", (c) => devicePage(c, state));
   app.get("/assets/auth.js", () => pages.authJs());
