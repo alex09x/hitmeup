@@ -13,12 +13,9 @@
 // at the moment it is sent, and classified (deliver.ts has the rules).
 
 import { createHmac } from "node:crypto";
-import http from "node:http";
-import https from "node:https";
-import type { LookupFunction } from "node:net";
 import type { Webhook } from "@hitmeup/store/src/project/webhooks.ts";
 import { type Denied, type Resolved, resolve } from "../egress.ts";
-import { ipText } from "../ip.ts";
+import { type Answer, postPinned, statusText } from "../egress-client.ts";
 import { type AppState, now } from "../state.ts";
 
 /** The longest pause between retries. */
@@ -68,9 +65,6 @@ export function httpDate(v: string): number | null {
   return Date.UTC(n(0), m, n(2), n(3), n(4), n(5));
 }
 
-/** A status as reqwest shows it: `500 Internal Server Error`. */
-const statusText = (s: number) => `${s} ${http.STATUS_CODES[s] ?? "<unknown status code>"}`;
-
 /** A `Retry-After` value as a delay in ms from `nowMs`, clamped to [0, the longest backoff]; null if it is neither seconds nor a date. */
 export function retryAfter(v: string, nowMs: number): number | null {
   const t = v.trim();
@@ -82,49 +76,6 @@ export function retryAfter(v: string, nowMs: number): number | null {
     ms = at - nowMs;
   }
   return Math.min(Math.max(ms, 0), MAX_BACKOFF_MS);
-}
-
-interface Answer {
-  status: number;
-  retryAfter: string | null;
-}
-
-/** POST `body` to `url`, connecting only to `to`'s checked addresses, following no redirect. */
-function send(
-  url: string,
-  to: Resolved,
-  headers: Record<string, string>,
-  body: string,
-): Promise<Answer> {
-  const u = new URL(url);
-  const lib = u.protocol === "https:" ? https : http;
-  const addrs = to.addrs.map((a) => ({ address: ipText(a), family: a.v }));
-  // The checked addresses only: a second lookup could answer differently.
-  const lookup: LookupFunction = (_host, o, cb) => {
-    const first = addrs[0];
-    if (o.all === true) cb(null, addrs);
-    else if (first !== undefined) cb(null, first.address, first.family);
-    else cb(new Error("no checked address"), "", 0);
-  };
-  return new Promise((done, fail) => {
-    const req = lib.request(
-      url,
-      {
-        method: "POST",
-        headers: { ...headers, "content-length": String(Buffer.byteLength(body)) },
-        timeout: TIMEOUT_MS,
-        lookup,
-      },
-      (res) => {
-        res.resume();
-        const ra = res.headers["retry-after"];
-        done({ status: res.statusCode ?? 0, retryAfter: typeof ra === "string" ? ra : null });
-      },
-    );
-    req.on("timeout", () => req.destroy(new Error("no answer in time")));
-    req.on("error", fail);
-    req.end(body);
-  });
 }
 
 /** One attempt to deliver `body` for `w`. */
@@ -141,7 +92,7 @@ export async function post(st: AppState, w: Webhook, body: string): Promise<Outc
   const ts = Math.floor(now(st) / 1000);
   let a: Answer;
   try {
-    a = await send(
+    a = await postPinned(
       w.url,
       to,
       {
@@ -152,6 +103,8 @@ export async function post(st: AppState, w: Webhook, body: string): Promise<Outc
         "hmu-signature": signature(w.secret, ts, body),
       },
       body,
+      TIMEOUT_MS,
+      0,
     );
   } catch (e) {
     return retry(`cannot reach the webhook: ${e instanceof Error ? e.message : String(e)}`);
@@ -166,7 +119,8 @@ export async function post(st: AppState, w: Webhook, body: string): Promise<Outc
     };
   }
   if (s === 408 || s === 425 || s === 429 || (s >= 500 && s <= 599)) {
-    const after = a.retryAfter === null ? null : retryAfter(a.retryAfter, now(st));
+    const ra = a.headers["retry-after"];
+    const after = typeof ra === "string" ? retryAfter(ra, now(st)) : null;
     return { kind: "retry", afterMs: after, why: `the webhook answered ${shown}` };
   }
   return {
