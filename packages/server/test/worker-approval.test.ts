@@ -230,6 +230,9 @@ test("a check that expires keeps a missing adapter missing", async () => {
   let c = await ok(call(s, "POST", IMPORT, machine, first));
   const digest = named(c, "codex").digest;
   const k = await ok(call(s, "POST", FOUND, machine, { digest, result: MISSING }));
+  // A ms later: checks are listed by created_at, then by id, and two ULIDs
+  // of the same real ms are in random order (Rust's Ulid::new too).
+  s.clock.advance(1);
   // The owner asks for a check; the machine is off and it expires.
   expect((await call(s, "POST", agentsPath(m, "/codex/checks"), owner, { digest })).status).toBe(
     201,
