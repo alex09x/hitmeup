@@ -57,8 +57,6 @@ export class AgentDm {
   viewStale: string | undefined;
   /** Why the trace shown is only the last known (its newest read failed). */
   traceStale: string | undefined;
-  /** A reconnect came while a Resume was on its way: the view is read again after its read. */
-  rereadAfterResume = false;
   /** In a narrow window: the panel is opened over the transcript. */
   panelOpen = false;
 
@@ -155,7 +153,7 @@ export function resyncAgent(d: Desk): void {
     a.traceStale = "Reconnected; reading it again.";
   askDevices(d);
   // (While a Resume is on its way no view is asked; its read is read again after it.)
-  if (resuming(d)) a.rereadAfterResume = true;
+  if (resuming(d)) d.boards.rereadAfterResume.add(resumeKey(a.key[0], a.agent));
   askView(d);
   // A trace asked before the reconnect may never be answered: asked again if shown, else no longer waited for
   // (its late answer never counts), so the refresh asks it once the DM is shown again.
@@ -245,15 +243,15 @@ export function onDmView(
   const k = resumeKey(project, agent);
   const resumed = d.boards.resumes.get(k) === generation;
   if (resumed) d.boards.resumes.delete(k);
+  // A reconnect came while it was on its way (kept on the boards: the DM may have been reopened since).
+  const reconnected = resumed && d.boards.rereadAfterResume.delete(k);
   const a = d.boards.agent;
   if (a === undefined || a.key[0] !== project || a.agent !== agent) return;
   const again = takeView(a, generation, resumed, v);
-  // Read again now: the Resume's own read failed (what it did is unknown), or a reconnect came
-  // while it was on its way (its read may be older than what changed while disconnected).
-  if (resumed && (again || a.rereadAfterResume)) {
-    a.rereadAfterResume = false;
-    askView(d);
-  }
+  // Its read may be older than what changed while disconnected: said last known until read again.
+  if (reconnected && v.ok) a.viewStale = "Reconnected; reading it again.";
+  // Read again now: the Resume's own read failed (what it did is unknown), or a reconnect came.
+  if (again || reconnected) askView(d);
 }
 
 /** Take view read `generation` into `a`; true when it failed as a Resume's own read. */

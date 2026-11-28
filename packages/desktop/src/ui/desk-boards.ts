@@ -91,6 +91,8 @@ export class BoardsState {
   profile: ProfileState | undefined;
   /** The Resumes on their way (project and agent → the action's generation), whatever DM is open. */
   readonly resumes = new Map<string, number>();
+  /** Resumes a reconnect came across: the agent's view is read again after their read. */
+  readonly rereadAfterResume = new Set<string>();
 
   constructor(readonly d: Desk) {}
 
