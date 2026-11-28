@@ -36,7 +36,11 @@ export function listen(srv: TestServer): string {
   listening.set(srv, url);
   // Stopped when the test that started it ends; the hook is registered here,
   // as a module-level hook of a shared helper runs only for the first file.
-  afterAll(() => server.stop(true));
+  // A later test of the same server then listens anew.
+  afterAll(() => {
+    listening.delete(srv);
+    server.stop(true);
+  });
   srv.onStop(() => server.stop(true));
   return url;
 }
