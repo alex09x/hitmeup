@@ -21,7 +21,7 @@ import { basename, join } from "node:path";
 import { app, BrowserWindow, clipboard, dialog, type IpcMainEvent, ipcMain, shell } from "electron";
 import { closeBoard, openBoard } from "./board.ts";
 import { takeBoard } from "./board-url.ts";
-import { DeskIds } from "./desk-ids.ts";
+import { DeskIds, isDeskStop } from "./desk-ids.ts";
 import { LineGate } from "./gate.ts";
 
 /**
@@ -143,8 +143,13 @@ function open(): void {
   const desks = new DeskIds();
   const net = startNet(win, gate, desks);
   const toNet = (lines: string[]) => {
-    // Its input broken (or closed): nothing more is written to it.
-    for (const l of lines) if (net.stdin?.writable === true) net.stdin.write(`${l}\n`);
+    for (const l of lines) {
+      // A desk stops (signed out, signed in again, another CA file, the page reloaded): the board
+      // its sign-in opened goes with it, signed in as it is.
+      if (isDeskStop(l)) closeBoard();
+      // Its input broken (or closed): nothing more is written to it.
+      if (net.stdin?.writable === true) net.stdin.write(`${l}\n`);
+    }
   };
   const fromPage = (e: IpcMainEvent, line: unknown) => {
     if (e.sender !== win.webContents || typeof line !== "string") return;

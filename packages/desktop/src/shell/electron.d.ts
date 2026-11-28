@@ -73,6 +73,10 @@ declare module "electron" {
   }
   export interface Session {
     closeAllConnections(): Promise<void>;
+    setPermissionRequestHandler(
+      f: ((wc: unknown, permission: string, answer: (granted: boolean) => void) => void) | null,
+    ): void;
+    setPermissionCheckHandler(f: ((...args: unknown[]) => boolean) | null): void;
     clearStorageData(): Promise<void>;
     clearCache(): Promise<void>;
     webRequest: {

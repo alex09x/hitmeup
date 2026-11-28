@@ -83,6 +83,10 @@ function sessionFor(origin: string, ca: Ca | undefined, closing: AbortSignal) {
   // another port of the same host. Chromium asks the verify proc by host, whatever the port, so
   // this is what keeps the trust below, checked for the board's port, to that port's requests.
   ses.webRequest.onBeforeRequest((d, done) => done({ cancel: !sameEndpoint(d.url, origin) }));
+  // The board asks nothing of the computer (camera, microphone, place, notifications): a page of
+  // it that asks is refused, never granted by default.
+  ses.setPermissionRequestHandler((_wc, _permission, answer) => answer(false));
+  ses.setPermissionCheckHandler(() => false);
   if (ca === undefined) {
     ses.setCertificateVerifyProc(null);
     return ses;

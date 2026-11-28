@@ -13,7 +13,7 @@
 // no longer runs never reaches the page, and a replaced page's desks stop.
 
 import { expect, test } from "bun:test";
-import { DeskIds } from "../src/shell/desk-ids.ts";
+import { DeskIds, isDeskStop } from "../src/shell/desk-ids.ts";
 
 const j = (x: unknown) => JSON.stringify(x);
 const read = (lines: string[]) => lines.map((l) => JSON.parse(l));
@@ -69,4 +69,13 @@ test("a desk started again stops the earlier one; a replaced page's desks all st
   expect(ids.toPage(answer(2))).toBeUndefined();
   expect(ids.toPage(answer(3))).toBeUndefined();
   expect(ids.reset()).toEqual([]);
+});
+
+test("a desk's stop is told apart (the board its sign-in opened goes with it)", () => {
+  const ids = new DeskIds();
+  ids.toNet(j({ k: "desk_start", desk: 1 }));
+  const [stop] = ids.toNet(j({ k: "desk_stop", desk: 1 }));
+  expect(isDeskStop(stop ?? "")).toBe(true);
+  for (const l of [j({ k: "desk_start", desk: 1 }), j({ k: "hello" }), "not json"])
+    expect(isDeskStop(l)).toBe(false);
 });

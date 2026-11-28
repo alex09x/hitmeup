@@ -27,6 +27,9 @@ const parse = (line: string): DeskLine | undefined => {
   }
 };
 
+/** Whether `line` (to the network process) stops a desk. */
+export const isDeskStop = (line: string) => parse(line)?.k === "desk_stop";
+
 export class DeskIds {
   private last = 0;
   /** The page's desk numbers to the network process's, and back, for the desks it runs. */
