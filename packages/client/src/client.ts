@@ -59,7 +59,7 @@ function transport(e: unknown): ClientError {
 const statusLine = (r: Response) => `${r.status} ${STATUS_CODES[r.status] ?? r.statusText}`.trim();
 
 /** The server's error of a non-2xx reply, or a protocol error without one. */
-function failure(r: Response, bytes: Uint8Array): ClientError {
+export function failure(r: Response, bytes: Uint8Array): ClientError {
   try {
     const env = Envelope.parse(JSON.parse(decoder.decode(bytes)));
     return ClientError.fromServer({ ...env.error, status: r.status });
@@ -143,6 +143,7 @@ export class Client {
     path: string,
     body?: BodyInit,
     headers: Record<string, string> = {},
+    timeoutMs = TIMEOUT_MS,
   ): Promise<Response> {
     const h: Record<string, string> = {
       "Hmu-Version": "1",
@@ -154,7 +155,7 @@ export class Client {
       method,
       headers: h,
       redirect: "manual",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     };
     if (body !== undefined) init.body = body;
     // The extra CA joins the system roots, as reqwest adds it.
@@ -237,11 +238,11 @@ export class Client {
   }
 }
 
-const blobPath = (project: string, sha256: string) =>
+export const blobPath = (project: string, sha256: string) =>
   `/v1/projects/${segment(project)}/blobs/${segment(sha256)}`;
 
 /** The body of `r`, refused once it passes `max` bytes. */
-async function read(r: Response, max = Number.POSITIVE_INFINITY): Promise<Uint8Array> {
+export async function read(r: Response, max = Number.POSITIVE_INFINITY): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   try {
