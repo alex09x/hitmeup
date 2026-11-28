@@ -1,0 +1,68 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// Review verdicts and conflict evidence, as the Rust module tests check
+// them (review.rs).
+
+import { describe, expect, test } from "bun:test";
+import { review } from "../src/index.ts";
+
+const {
+  boundedEvidence,
+  CONFLICT_EVIDENCE_BYTES,
+  conflictVerdictError,
+  evidenceCovers,
+  PRESERVE_BASE_ID,
+  requiresPerson,
+  Verdict,
+  verdictError,
+} = review;
+
+describe("review", () => {
+  test("the wire budget counts paths and labels with the diff", () => {
+    const base = "a".repeat(40);
+    const evidence = (n: number) => [{ base, paths: ["notes/TEAM.md"], diff: "x".repeat(n) }];
+    const overhead = JSON.stringify(evidence(0)).length;
+    const fits = boundedEvidence(evidence(CONFLICT_EVIDENCE_BYTES - overhead));
+    expect(requiresPerson(fits)).toBe(false);
+    const unavailable = boundedEvidence(evidence(CONFLICT_EVIDENCE_BYTES - overhead + 1));
+    expect(unavailable).toBeNull();
+    expect(requiresPerson(unavailable)).toBe(true);
+    expect(evidenceCovers(unavailable, fits)).toBe(true);
+    expect(evidenceCovers(fits, unavailable)).toBe(false);
+    expect(boundedEvidence([{ base, paths: ["../x"], diff: "" }])).toBeNull();
+    expect(boundedEvidence([])).toEqual([]);
+  });
+
+  test("a reviewer cannot decide missing evidence", () => {
+    const verdict = (outcome: review.Outcome) =>
+      Verdict.parse({ criteria: [{ id: PRESERVE_BASE_ID, outcome, reason: "r" }] });
+    expect(conflictVerdictError(verdict("met"), null)).toBeDefined();
+    expect(conflictVerdictError(verdict("not_met"), null)).toBeDefined();
+    expect(conflictVerdictError(verdict("cannot_check"), null)).toBeUndefined();
+    expect(conflictVerdictError(verdict("met"), [])).toBeUndefined();
+  });
+
+  test("a verdict covers the criteria once and points inside the repository", () => {
+    const c1 = { id: "c1", outcome: "not_met" as const, reason: "No heading" };
+    const finding = { path: "src/index.html", line: 1, text: "Add a heading" };
+    const v = (criteria: unknown[], findings: unknown[] = [finding]) =>
+      Verdict.parse({ criteria, findings });
+    expect(verdictError(v([c1]), ["c1"])).toBeUndefined();
+    expect(verdictError(v([c1]), ["c1", "c2"])).toBeDefined();
+    expect(verdictError(v([c1, c1]), ["c1"])).toBeDefined();
+    expect(verdictError(v([c1], [{ ...finding, path: "../index.html" }]), ["c1"])).toBeDefined();
+    expect(verdictError(v([c1], [{ ...finding, path: "C:x" }]), ["c1"])).toBeDefined();
+    expect(verdictError(v([{ ...c1, reason: null }]), ["c1"])).toBeDefined();
+    expect(verdictError(v([c1], [{ ...finding, line: 0 }]), ["c1"])).toBeDefined();
+    expect(Verdict.safeParse({ criteria: [], extra: 1 }).success).toBe(false);
+    expect(review.outcomeLabel("cannot_check")).toBe("cannot check");
+  });
+});

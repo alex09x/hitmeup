@@ -33,6 +33,7 @@ export * from "./name.ts";
 export * from "./origin.ts";
 export * from "./preview.ts";
 export * from "./provider.ts";
+export * as review from "./review.ts";
 export * from "./route.ts";
 export * from "./shape-limits.ts";
 export * from "./style.ts";

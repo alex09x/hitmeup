@@ -1,0 +1,163 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// A reviewer's verdict on the criteria of an exact candidate, and the
+// Runner's conflict evidence (crates/hitmeup-proto/src/review.rs).
+
+import { z } from "zod";
+
+/** Maximum UTF-8 JSON size of a Verdict, on disk and in an end request. */
+export const VERDICT_BYTES = 160 * 1024;
+export const PRESERVE_BASE_ID = "preserve_base";
+export const PRESERVE_BASE_TEXT =
+  "The resolution keeps what the base branch had in the conflicted files, except what this Ticket asks to change.";
+/** Maximum serialized size of all conflict evidence, including paths and bases. */
+export const CONFLICT_EVIDENCE_BYTES = 12 * 1024;
+
+const encoder = new TextEncoder();
+const jsonBytes = (v: unknown) => encoder.encode(JSON.stringify(v)).length;
+
+/** Trusted Runner evidence for one base parent of a conflict resolution. */
+export const ConflictDiff = z.object({
+  base: z.string(),
+  paths: z.array(z.string()),
+  /** Null when the whole change could not be shown as a bounded text diff. */
+  diff: z.string().nullable(),
+});
+export type ConflictDiff = z.infer<typeof ConflictDiff>;
+
+/**
+ * An empty list means an ordinary build; null marks evidence that cannot be
+ * shown as a complete bounded diff.
+ */
+export const ConflictEvidence = z.array(ConflictDiff).nullable();
+export type ConflictEvidence = z.infer<typeof ConflictEvidence>;
+
+const badPath = (p: string) =>
+  encoder.encode(p).length > 1024 ||
+  p.includes("\0") ||
+  p.split("/").some((c) => c === "" || c === "." || c === "..");
+
+/** Why `all` is not valid evidence; undefined if it is. */
+export function conflictDiffsError(all: readonly ConflictDiff[]): string | undefined {
+  const bases = new Set<string>();
+  for (const d of all) {
+    const paths = new Set(d.paths);
+    const bad =
+      all.length > 4 ||
+      !/^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/.test(d.base) ||
+      bases.has(d.base) ||
+      paths.size === 0 ||
+      paths.size > 100 ||
+      paths.size !== d.paths.length ||
+      d.paths.some(badPath);
+    if (bad) return "Invalid conflict diff evidence.";
+    bases.add(d.base);
+  }
+  return undefined;
+}
+
+/** Whether a person must check: unavailable evidence, or a diff that could not be shown. */
+export const requiresPerson = (e: ConflictEvidence) => e === null || e.some((d) => d.diff === null);
+
+/** `e`, or null when it is invalid or larger than CONFLICT_EVIDENCE_BYTES. */
+export function boundedEvidence(e: ConflictEvidence): ConflictEvidence {
+  if (e === null) return null;
+  const wire = e.map(({ base, paths, diff }) => ({ base, paths, diff }));
+  return conflictDiffsError(e) !== undefined || jsonBytes(wire) > CONFLICT_EVIDENCE_BYTES
+    ? null
+    : e;
+}
+
+const diffCovers = (d: ConflictDiff, earlier: ConflictDiff) =>
+  d.base === earlier.base && earlier.paths.every((p) => d.paths.includes(p));
+
+/**
+ * Whether `current` rechecks everything `previous` showed. Unavailable
+ * evidence keeps the obligation for a person, so it covers anything.
+ */
+export const evidenceCovers = (current: ConflictEvidence, previous: ConflictEvidence) =>
+  current === null || previous?.every((old) => current.some((d) => diffCovers(d, old))) === true;
+
+export const Outcome = z.enum(["met", "not_met", "cannot_check"]);
+export type Outcome = z.infer<typeof Outcome>;
+export const outcomeLabel = (o: Outcome) => o.replace("_", " ");
+
+export const Criterion = z.strictObject({
+  id: z.string(),
+  outcome: Outcome,
+  reason: z.string().nullable().default(null),
+});
+export const Finding = z.strictObject({
+  path: z.string(),
+  line: z.number().int().min(0).max(0xffff_ffff),
+  text: z.string(),
+});
+export const Verdict = z.strictObject({
+  criteria: z.array(Criterion),
+  findings: z.array(Finding).default([]),
+});
+/** The Runner binds the file's verdict to the assigned build. */
+export const ReviewEnd = z.strictObject({
+  candidate: z.string(),
+  base_sha: z.string(),
+  head_sha: z.string(),
+  verdict: Verdict,
+});
+
+export type Criterion = z.infer<typeof Criterion>;
+export type Finding = z.infer<typeof Finding>;
+export type Verdict = z.infer<typeof Verdict>;
+export type ReviewEnd = z.infer<typeof ReviewEnd>;
+
+const bounded = (s: string, max: number) =>
+  s.trim() !== "" && [...s].length <= max && !s.includes("\0");
+
+/** A reviewer cannot decide preservation when the full base diff is missing. */
+export function conflictVerdictError(v: Verdict, e: ConflictEvidence): string | undefined {
+  const decided = v.criteria.some((c) => c.id === PRESERVE_BASE_ID && c.outcome !== "cannot_check");
+  return requiresPerson(e) && decided
+    ? "The full base diff is unavailable. A person must check preservation."
+    : undefined;
+}
+
+const repoPath = (p: string) =>
+  bounded(p, 240) &&
+  !/[\p{Cc}\\:]/u.test(p) &&
+  p.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+
+/** Why `v` is not one verdict on each `assigned` criterion; undefined if it is. */
+export function verdictError(v: Verdict, assigned: Iterable<string>): string | undefined {
+  const missing = new Set(assigned);
+  for (const c of v.criteria) {
+    if (!missing.delete(c.id)) return "A criterion is unknown or appears twice in the verdict.";
+    if (
+      (c.reason !== null && !bounded(c.reason, 500)) ||
+      (c.outcome === "not_met" && c.reason === null)
+    ) {
+      return `Criterion ${c.id} needs a reason of at most 500 characters.`;
+    }
+  }
+  if (missing.size > 0) return "Give a verdict on every criterion.";
+  if (v.findings.length > 20) return "A verdict has at most 20 findings.";
+  for (const f of v.findings) {
+    if (!repoPath(f.path) || f.line === 0 || !bounded(f.text, 500)) {
+      return "A finding needs a repository-relative path, positive line and text.";
+    }
+  }
+  // The size of the JSON Rust writes: fields in order, an absent reason as null.
+  const wire = {
+    criteria: v.criteria.map(({ id, outcome, reason }) => ({ id, outcome, reason })),
+    findings: v.findings.map(({ path, line, text }) => ({ path, line, text })),
+  };
+  if (jsonBytes(wire) > VERDICT_BYTES)
+    return `A verdict is at most ${VERDICT_BYTES} bytes of JSON.`;
+  return undefined;
+}
