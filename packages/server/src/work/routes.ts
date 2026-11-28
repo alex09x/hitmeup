@@ -13,8 +13,10 @@
 // ported.
 
 import type { Context } from "hono";
+import * as team from "../routes/team.ts";
 import * as board from "../routes/work-board.ts";
 import * as comments from "../routes/work-comments.ts";
+import * as delegate from "../routes/work-delegate.ts";
 import * as fixRounds from "../routes/work-fix-rounds.ts";
 import * as queue from "../routes/work-queue.ts";
 import * as requests from "../routes/work-requests.ts";
@@ -22,7 +24,6 @@ import * as runEnd from "../routes/work-run-end.ts";
 import * as runs from "../routes/work-runs.ts";
 import * as setup from "../routes/work-setup.ts";
 import * as shape from "../routes/work-shape.ts";
-import * as delegate from "../routes/work-delegate.ts";
 import * as tickets from "../routes/work-tickets.ts";
 import type { AppState } from "../state.ts";
 
@@ -75,6 +76,7 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("POST", `${r}/:r/answer`, shape.answer);
   on("POST", `${r}/:r/return`, shape.returnDraft);
   on("GET", "/projects/:p/board", board.board);
+  on("GET", "/projects/:p/team", team.get);
   on("GET", "/projects/:p/waiting", board.waiting);
   on("POST", `${r}/:r/comment-retire`, comments.retire);
   for (const item of [`${r}/:r`, `${r}/:r/tickets/:n`]) {

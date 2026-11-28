@@ -41,7 +41,7 @@ import { jsonBody } from "../body.ts";
 import { invalid } from "../errors.ts";
 import { notify } from "../hub.ts";
 import { groupChat } from "../messaging/chat.ts";
-import { isAdmin, type InProject } from "../projects.ts";
+import { type InProject, isAdmin } from "../projects.ts";
 import { type AppState, now as stNow } from "../state.ts";
 import { by, line, request, rule, seen, ticket, tickets } from "../work/core.ts";
 import { data } from "../work/delegation.ts";
@@ -67,7 +67,8 @@ function link(ip: InProject, peer: string): Link {
 export async function setMapping(c: Context, st: AppState): Promise<Response> {
   const req = await jsonBody(c, z.strictObject({ repo: z.string(), chat: z.string() }));
   const name = c.req.param("name") ?? "";
-  if (!delegation.mapping(name)) throw invalid("Use a mapping name of lowercase letters, digits and hyphens.");
+  if (!delegation.mapping(name))
+    throw invalid("Use a mapping name of lowercase letters, digits and hyphens.");
   const now = stNow(st);
   const ip = inProjectAs(c, st);
   admin(ip);
@@ -89,7 +90,8 @@ export async function list(c: Context, st: AppState): Promise<Response> {
     if (d !== null) items.push(data(ip.db, d));
     for (const t of tickets(ip, r, chat)) {
       const o = workOutbound(ip.db, t.id);
-      if (o !== null) items.push({ ...data(ip.db, o), ticket: work.ticketName(t.code, t.n), if_rev: t.rev });
+      if (o !== null)
+        items.push({ ...data(ip.db, o), ticket: work.ticketName(t.code, t.n), if_rev: t.rev });
     }
   }
   return c.json({ items });
@@ -123,7 +125,11 @@ export async function offer(c: Context, st: AppState): Promise<Response> {
   const again = workOfferAgain(ip.db, t, l.id, id, req.if_rev, req.mapping, req.base, asked);
   if (again !== null) return c.json(data(ip.db, again));
   const criteria = JSON.parse(t.criteria) as delegation.Criterion[];
-  if (t.title.includes("\0") || t.text.includes("\0") || criteria.some((x) => x.text.includes("\0"))) {
+  if (
+    t.title.includes("\0") ||
+    t.text.includes("\0") ||
+    criteria.some((x) => x.text.includes("\0"))
+  ) {
     throw invalid("The delegation brief cannot contain NUL.");
   }
   const brief = JSON.stringify({
@@ -133,11 +139,26 @@ export async function offer(c: Context, st: AppState): Promise<Response> {
     feedback: null,
     previous: null,
   });
-  const post = line(ip, chat, t.thread_id, `${t.code}#${t.n}: Delegated to ${l.alias}.`, st.msgLimits, now);
+  const post = line(
+    ip,
+    chat,
+    t.thread_id,
+    `${t.code}#${t.n}: Delegated to ${l.alias}.`,
+    st.msgLimits,
+    now,
+  );
   const d = workOffer(
     ip.db,
     t.id,
-    { id, link: l.id, mapping: req.mapping, base: req.base, brief, revision: req.if_rev, max_wire_bytes: MAX_BODY },
+    {
+      id,
+      link: l.id,
+      mapping: req.mapping,
+      base: req.base,
+      brief,
+      revision: req.if_rev,
+      max_wire_bytes: MAX_BODY,
+    },
     asked,
     post,
   );
@@ -192,7 +213,8 @@ export async function admit(c: Context, st: AppState): Promise<Response> {
       post,
     );
   } catch (e) {
-    if (post === null && (isKind(e, "forbidden") || isKind(e, "stale"))) throw ApiError.addressNotFound("delegation");
+    if (post === null && (isKind(e, "forbidden") || isKind(e, "stale")))
+      throw ApiError.addressNotFound("delegation");
     throw e;
   }
   notify(st.hub, ip.project.id);
@@ -200,7 +222,11 @@ export async function admit(c: Context, st: AppState): Promise<Response> {
   return c.json(data(ip.db, d));
 }
 
-const MoveReq = z.strictObject({ ticket: z.string(), if_rev: z.number().int(), note: z.string().nullish() });
+const MoveReq = z.strictObject({
+  ticket: z.string(),
+  if_rev: z.number().int(),
+  note: z.string().nullish(),
+});
 
 async function moveTicket(c: Context, st: AppState, sendBack: boolean): Promise<Response> {
   const req = await jsonBody(c, MoveReq);
@@ -215,11 +241,16 @@ async function moveTicket(c: Context, st: AppState, sendBack: boolean): Promise<
     note = (req.note ?? "").trim();
     if (!delegation.note(note)) throw invalid("Give a note of up to 500 characters without NUL.");
   }
-  const said = sendBack ? "Delegation returned for a fix." : "Delegation cancelled. The Ticket is Ready.";
+  const said = sendBack
+    ? "Delegation returned for a fix."
+    : "Delegation cancelled. The Ticket is Ready.";
   const post = line(ip, chat, t.thread_id, `${t.code}#${t.n}: ${said}`, st.msgLimits, now);
   let result: Record<string, unknown>;
   if (note !== null) {
-    result = data(ip.db, workDelegationReturn(ip.db, t.id, req.if_rev, note, MAX_BODY, by(ip, now), post));
+    result = data(
+      ip.db,
+      workDelegationReturn(ip.db, t.id, req.if_rev, note, MAX_BODY, by(ip, now), post),
+    );
   } else {
     workDelegationCancel(ip.db, t.id, req.if_rev, by(ip, now), post);
     result = { ticket: req.ticket, state: "ready" };
