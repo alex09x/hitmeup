@@ -34,6 +34,7 @@ import { StoreError } from "../error.ts";
 import { onDmEvent } from "./fed-dm.ts";
 import { syncTx } from "./group-directory.ts";
 import type { ProjectDb } from "./index.ts";
+import { holdsWorkTx } from "./work-sender.ts";
 
 /** One entry of a shared group's log. */
 export interface GroupEvent {
@@ -81,22 +82,6 @@ function eventsTx(c: Database, gid: string, after: number, limit: number): Group
       `SELECT ${COLS} FROM group_events WHERE group_id=?1 AND gseq > ?2 ORDER BY gseq LIMIT ?3`,
     )
     .all(gid, after, Math.max(limit, 1));
-}
-
-/**
- * The name of one of the groups in `share` (`[{"id", "name"}]` JSON) that
- * holds board work, if any: such a group is not shared (work_sender.rs).
- */
-function holdsWorkTx(c: Database, share: string): string | null {
-  return (
-    c
-      .query<{ name: string }, [string]>(
-        `SELECT g.name AS name FROM json_each(?1) j JOIN groups g ON g.id = json_extract(j.value, '$.id')
-         WHERE EXISTS(SELECT 1 FROM work_requests w WHERE w.chat_id = g.id)
-            OR EXISTS(SELECT 1 FROM worker_teams wt WHERE wt.group_id = g.id) LIMIT 1`,
-      )
-      .get(share)?.name ?? null
-  );
 }
 
 /**
