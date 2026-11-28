@@ -15,6 +15,7 @@
 import { type Context, Hono } from "hono";
 import { speaksVersion, versionRefused } from "./auth.ts";
 import { errorResponse, toApi } from "./errors.ts";
+import * as changes from "./routes/changes.ts";
 import * as device from "./routes/device.ts";
 import { devicePage } from "./routes/device-page.ts";
 import * as groupMembers from "./routes/group-members.ts";
@@ -60,6 +61,12 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("DELETE", "/projects/:p/groups/:g/members/:id", groupMembers.removeMember);
   on("POST", "/projects/:p/messages", messages.send);
   on("GET", "/projects/:p/messages/:id", reading.get);
+  on("PATCH", "/projects/:p/messages/:id", changes.edit);
+  on("DELETE", "/projects/:p/messages/:id", changes.remove);
+  on("PUT", "/projects/:p/messages/:id/pin", changes.pin);
+  on("DELETE", "/projects/:p/messages/:id/pin", changes.unpin);
+  on("GET", "/projects/:p/messages/:id/trace", changes.trace);
+  on("GET", "/projects/:p/chats/:chat/pins", changes.pins);
   on("GET", "/projects/:p/threads/:id", reading.thread);
   on("GET", "/projects/:p/chats/:chat/messages", reading.chatMessages);
   on("POST", "/projects/:p/deliveries/:msg/read", inbox.read);
