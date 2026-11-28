@@ -1,0 +1,316 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// An ACP v1 agent (claude-agent-acp, codex-acp) as a Run's program
+// (crates/hmu/src/runner_acp.rs and runner_acp_config.rs): one session in
+// the Run's checkout, set to the routed model and effort and the owner's
+// options, one prompt, its updates into the activity list. JSON-RPC 2.0, one
+// message per line, on the program's standard streams. A permission request
+// is refused and shown; nothing is granted silently.
+
+import { spawn } from "node:child_process";
+import { childEnv, killGroup } from "./host-run.ts";
+import { claudeErrorWeek, claudeWeek, type Seen, snapshotWeek } from "./route-quota.ts";
+import type { Feed } from "./run-activity.ts";
+import { Done } from "./runner-exec.ts";
+
+/** The routed model (names in order of preference) and effort. */
+export interface Want {
+  model: string[];
+  effort?: string;
+}
+
+/** What to do with one category of the agent's options. */
+export type Pick =
+  | { kind: "absent" }
+  | { kind: "missing"; offered: string[] }
+  | { kind: "set"; id: string; value: string };
+
+type J = Record<string, unknown>;
+const o = (v: unknown): J =>
+  v !== null && typeof v === "object" && !Array.isArray(v) ? (v as J) : {};
+const arr = (v: unknown) => (Array.isArray(v) ? (v as unknown[]) : []);
+
+/** In `options`, the select option of `category` and the value one of `want` names (id or name, case aside). */
+export function pick(options: unknown[], category: string, want: string[]): Pick {
+  const opt = options.map(o).find((x) => x.category === category && Array.isArray(x.options));
+  if (opt === undefined) return { kind: "absent" };
+  // Grouped values: each group has its own `options`.
+  const values = arr(opt.options)
+    .flatMap((v) => (Array.isArray(o(v).options) ? arr(o(v).options) : [v]))
+    .map(o);
+  const named = (v: J, w: string) =>
+    [v.value, v.name].some((s) => typeof s === "string" && s.toLowerCase() === w.toLowerCase());
+  for (const w of want) {
+    const v = values.find((x) => named(x, w));
+    if (v !== undefined && typeof opt.id === "string" && typeof v.value === "string") {
+      return { kind: "set", id: opt.id, value: v.value };
+    }
+  }
+  return {
+    kind: "missing",
+    offered: values.flatMap((v) => (typeof v.value === "string" ? [v.value] : [])),
+  };
+}
+
+/** One session: where, what to ask, the routed model and effort, and where its updates go. */
+export interface Session {
+  cwd: string;
+  prompt: string;
+  want?: Want;
+  /** The `_meta` of `session/new`, as the machine owner wrote it. */
+  meta?: Record<string, unknown>;
+  /** Session options the owner set, by ACP category. */
+  options: Record<string, string>;
+  feed: Feed;
+  /** The last week the agent reported of its provider account. */
+  week: { seen?: Seen };
+  /** The last week Claude's own payload carried. */
+  claude: { seen?: Seen };
+}
+
+const now = () => Date.now();
+
+/** A JSON-RPC peer on a line stream. */
+class Peer {
+  #next = 1;
+  readonly #waiting = new Map<number, { ok: (v: unknown) => void; fail: (e: J) => void }>();
+  #buf = "";
+  closed: Promise<void>;
+  #close = () => {};
+
+  constructor(
+    private readonly write: (line: string) => void,
+    private readonly onNotify: (method: string, params: unknown) => void,
+    private readonly onRequest: (method: string, params: unknown) => unknown,
+  ) {
+    this.closed = new Promise((r) => {
+      this.#close = r;
+    });
+  }
+
+  feed(chunk: string): void {
+    this.#buf += chunk;
+    let i = this.#buf.indexOf("\n");
+    while (i >= 0) {
+      const line = this.#buf.slice(0, i).trim();
+      this.#buf = this.#buf.slice(i + 1);
+      if (line !== "") this.#message(line);
+      i = this.#buf.indexOf("\n");
+    }
+  }
+
+  end(): void {
+    for (const w of this.#waiting.values())
+      w.fail({ code: -32000, message: "the agent closed its streams" });
+    this.#waiting.clear();
+    this.#close();
+  }
+
+  #message(line: string): void {
+    let m: J;
+    try {
+      m = o(JSON.parse(line));
+    } catch {
+      return;
+    }
+    if (typeof m.method === "string") {
+      if (m.id === undefined) {
+        this.onNotify(m.method, m.params);
+        return;
+      }
+      let result: unknown;
+      let error: J | undefined;
+      try {
+        result = this.onRequest(m.method, m.params);
+      } catch {
+        error = { code: -32601, message: `${m.method} is not supported` };
+      }
+      this.write(
+        JSON.stringify(
+          error ? { jsonrpc: "2.0", id: m.id, error } : { jsonrpc: "2.0", id: m.id, result },
+        ),
+      );
+      return;
+    }
+    const w = typeof m.id === "number" ? this.#waiting.get(m.id) : undefined;
+    if (w === undefined) return;
+    this.#waiting.delete(m.id as number);
+    if (m.error !== undefined) w.fail(o(m.error));
+    else w.ok(m.result);
+  }
+
+  request(method: string, params: unknown): Promise<unknown> {
+    const id = this.#next++;
+    return new Promise((ok, fail) => {
+      this.#waiting.set(id, { ok, fail });
+      this.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+    });
+  }
+}
+
+/** How a session ended: the turn's stop reason, or a value the agent does not offer. */
+type Ended = { turn: string } | { notOffered: string };
+
+async function configure(
+  peer: Peer,
+  sessionId: string,
+  options: unknown[],
+  s: Session,
+): Promise<string | undefined> {
+  const wanted: [string, string, string[], boolean][] = [
+    ["model", "model", s.want?.model ?? [], false],
+    ["thought_level", "effort", s.want?.effort !== undefined ? [s.want.effort] : [], false],
+  ];
+  for (const [category, value] of Object.entries(s.options))
+    wanted.push([category, category, [value], true]);
+  for (const [category, what, names, required] of wanted) {
+    const first = names[0];
+    if (first === undefined) continue;
+    const p = pick(options, category, names);
+    let note: string;
+    if (p.kind === "set") {
+      await peer.request("session/set_config_option", {
+        sessionId,
+        configId: p.id,
+        value: p.value,
+      });
+      note = `${what} set to ${p.value}`;
+    } else if (p.kind === "missing") {
+      return `the agent offers no ${what} ${first} (it offers ${p.offered.join(", ")})`;
+    } else if (required) {
+      return `the agent has no ${what} setting`;
+    } else {
+      note = `the agent has no ${what} setting; its default ran`;
+    }
+    s.feed.note("other", note, undefined, now());
+  }
+  return undefined;
+}
+
+async function session(peer: Peer, s: Session): Promise<Ended> {
+  await peer.request("initialize", {
+    protocolVersion: 1,
+    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+    clientInfo: { name: "hmu" },
+  });
+  const made = o(
+    await peer.request("session/new", {
+      cwd: s.cwd,
+      mcpServers: [],
+      ...(s.meta ? { _meta: s.meta } : {}),
+    }),
+  );
+  const sessionId = String(made.sessionId ?? "");
+  const why = await configure(peer, sessionId, arr(made.configOptions), s);
+  if (why !== undefined) return { notOffered: why };
+  try {
+    const done = o(
+      await peer.request("session/prompt", {
+        sessionId,
+        prompt: [{ type: "text", text: s.prompt }],
+      }),
+    );
+    return { turn: typeof done.stopReason === "string" ? done.stopReason : "unknown" };
+  } catch (e) {
+    // A turn refused for a limit carries the week in its error.
+    const w = claudeErrorWeek(o(e).data, now());
+    if (w !== undefined) s.claude.seen = w;
+    throw e;
+  }
+}
+
+/** Start `argv` (an ACP agent) in the session's folder as the owner's local program, until it ends or `limitMs`. */
+export function runAcp(
+  argv: string[],
+  set: [string, string][],
+  s: Session,
+  limitMs: number,
+  cancel: Promise<string>,
+): Promise<Done> {
+  const started = performance.now();
+  const secs = () => (performance.now() - started) / 1000;
+  const stopped = (why: string) => new Done(undefined, "", "", why, secs());
+  const [program, ...args] = argv;
+  if (program === undefined) return Promise.resolve(stopped("no program to run"));
+  const env = childEnv();
+  for (const [k, v] of set) env[k] = v;
+  return new Promise((resolve) => {
+    let settled = false;
+    let err = "";
+    const finish = (d: Done) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      // The adapter stays up after a turn: the session is over, so is it.
+      killGroup(child.pid);
+      s.feed.flush(now());
+      resolve(d);
+    };
+    const child = spawn(program, args, {
+      cwd: s.cwd,
+      env,
+      detached: true,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const timer = setTimeout(
+      () =>
+        finish(
+          stopped(`${program} ran longer than ${Math.floor(limitMs / 1000)} s and was stopped`),
+        ),
+      limitMs,
+    );
+    child.on("error", (e) => finish(stopped(`cannot start ${program}: ${e.message}`)));
+    child.stdin.on("error", () => {});
+    child.stderr.on("data", (b: Buffer) => {
+      if (err.length < 64 * 1024) err += b.toString("utf8");
+    });
+    cancel.then((why) => finish(stopped(why)));
+    const peer = new Peer(
+      (line) => child.stdin.write(`${line}\n`),
+      (method, params) => {
+        if (method === "session/update") {
+          const u = o(params).update;
+          const w = claudeWeek(o(o(u)._meta)["_claude/rateLimit"], now());
+          if (w !== undefined) s.claude.seen = w;
+          s.feed.update(u, now());
+        } else if (method === "_quota/update") {
+          const w = snapshotWeek(params, now());
+          if (w !== undefined) s.week.seen = w;
+        }
+      },
+      (method, params) => {
+        if (method !== "session/request_permission") throw new Error("unsupported");
+        const title = o(o(params).toolCall).title;
+        s.feed.flush(now());
+        s.feed.note(
+          "other",
+          `permission refused: ${typeof title === "string" ? title : "a tool call"}`,
+          "failed",
+          now(),
+        );
+        return { outcome: { outcome: "cancelled" } };
+      },
+    );
+    child.stdout.on("data", (b: Buffer) => peer.feed(b.toString("utf8")));
+    child.stdout.on("close", () => peer.end());
+    session(peer, s).then(
+      (ended) => {
+        if ("notOffered" in ended) return finish(stopped(ended.notOffered));
+        if (ended.turn === "end_turn") return finish(new Done(0, "", err, undefined, secs()));
+        finish(stopped(`the agent stopped its turn: ${ended.turn}`));
+      },
+      (e) => {
+        const why = `the ACP session failed: ${typeof o(e).message === "string" ? o(e).message : String(e)}`;
+        finish(new Done(1, "", `${why}\n${err}`, undefined, secs()));
+      },
+    );
+  });
+}
