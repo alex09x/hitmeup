@@ -33,11 +33,6 @@ export const knobs = (over: Partial<Knobs> = {}): Knobs => ({
   ...over,
 });
 
-const stops: (() => void)[] = [];
-afterAll(() => {
-  for (const s of stops.splice(0)) s();
-});
-
 /** Start the fake: its URL and every request's [request line, body]. */
 export function fakeOpencode(k: Knobs): [string, [string, string][]] {
   const seen: [string, string][] = [];
@@ -74,7 +69,9 @@ export function fakeOpencode(k: Knobs): [string, [string, string][]] {
       });
     },
   });
-  stops.push(() => server.stop(true));
+  // Registered here, inside the test that made it: a module-level hook of a
+  // shared helper runs only for the first file that imports it.
+  afterAll(() => server.stop(true));
   return [`http://127.0.0.1:${server.port}`, seen];
 }
 

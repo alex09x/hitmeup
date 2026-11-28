@@ -39,11 +39,6 @@ export interface Proxy {
   dropAt: number | null;
 }
 
-const stops: (() => void)[] = [];
-afterAll(() => {
-  for (const s of stops.splice(0)) s();
-});
-
 /** A proxy to the server at `backend` (`http://host:port`); `silentAfterUpgrade` swallows client frames after a WebSocket upgrade. */
 export function proxy(backend: string, silentAfterUpgrade = false): Proxy {
   const to = new URL(backend);
@@ -128,7 +123,9 @@ export function proxy(backend: string, silentAfterUpgrade = false): Proxy {
     },
   });
   p.url = `http://127.0.0.1:${l.port}`;
-  stops.push(() => {
+  // Registered here, inside the test that made it: a module-level hook of a
+  // shared helper runs only for the first file that imports it.
+  afterAll(() => {
     p.kill();
     l.stop(true);
   });

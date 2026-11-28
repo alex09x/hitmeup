@@ -15,7 +15,7 @@
 // counted, optionally held at a gate). Also the outbound tests' common steps
 // against it. The worker runs only when a test runs a round (`until`).
 
-import { afterEach } from "bun:test";
+import { afterAll } from "bun:test";
 import type { Limits } from "@hitmeup/proto";
 import type { OutEntry } from "@hitmeup/store/src/project/a2a-outbox.ts";
 import { a2aOut } from "@hitmeup/store/src/project/a2a-outbox-state.ts";
@@ -75,11 +75,6 @@ export interface Script {
   fileGate: Gate | null;
   push(method: string, r: Reply): void;
 }
-
-const servers: { stop: () => void }[] = [];
-afterEach(() => {
-  for (const s of servers.splice(0)) s.stop();
-});
 
 async function answer(id: unknown, r: Reply): Promise<Response> {
   if ("result" in r) return Response.json({ jsonrpc: "2.0", id, result: r.result });
@@ -157,7 +152,10 @@ export function start(): Script {
       return new Response(null, { status: 404 });
     },
   });
-  servers.push({ stop: () => server.stop(true) });
+  // Registered here, inside the test that made it (it runs when that test
+  // ends): a module-level hook of a shared helper runs only for the first
+  // file that imports it.
+  afterAll(() => server.stop(true));
   s.base = `http://127.0.0.1:${server.port}`;
   return s;
 }

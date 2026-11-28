@@ -26,12 +26,6 @@ export interface Ws {
 }
 
 const listening = new WeakMap<TestServer, string>();
-const servers: { stop(force: boolean): unknown }[] = [];
-
-// A file's real servers stop when its tests end.
-afterAll(() => {
-  for (const s of servers.splice(0)) s.stop(true);
-});
 
 /** The base URL of `srv` on a real port (started the first time). */
 export function listen(srv: TestServer): string {
@@ -40,7 +34,9 @@ export function listen(srv: TestServer): string {
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: srv.app.fetch, websocket });
   const url = `127.0.0.1:${server.port}`;
   listening.set(srv, url);
-  servers.push(server);
+  // Stopped when the test that started it ends; the hook is registered here,
+  // as a module-level hook of a shared helper runs only for the first file.
+  afterAll(() => server.stop(true));
   srv.onStop(() => server.stop(true));
   return url;
 }

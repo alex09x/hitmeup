@@ -34,21 +34,20 @@ import { closeAll, getProjectDb } from "../src/projects.ts";
 import { hash, newSecret } from "../src/secret.ts";
 import { type AppState, newState } from "../src/state.ts";
 
-const made: string[] = [];
-afterAll(() => {
-  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
-});
-
 /** A browser session made without a passkey: its cookie and CSRF token. */
 export interface BrowserLogin {
   cookie: string;
   csrf: string;
 }
 
-/** A fresh folder, removed after the test file. */
+/**
+ * A fresh folder, removed after the test that made it (or after the file,
+ * when made outside a test). The hook is registered here: a module-level
+ * hook of a shared helper runs only for the first file that imports it.
+ */
 export function tempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "hmud-test-"));
-  made.push(dir);
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
 

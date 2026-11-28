@@ -20,27 +20,23 @@ import { fedPass } from "@hitmeup/server/src/fed/pass.ts";
 import { EXIT_OK } from "../src/index.ts";
 import { Harness } from "./harness.ts";
 
-const timers: ReturnType<typeof setInterval>[] = [];
-afterAll(() => {
-  for (const t of timers.splice(0)) clearInterval(t);
-});
-
 /** A harness whose server links to loopback servers and runs its federation pass. */
 async function linked(clock: ReturnType<typeof manualClock>): Promise<Harness> {
   const h = await Harness.start(clock);
   h.srv.state.egress = newEgress(["127.0.0.0/8"]);
   let busy = false;
-  timers.push(
-    setInterval(() => {
-      if (busy || h.srv.state.stopping) return;
-      busy = true;
-      fedPass(h.srv.state)
-        .catch(() => {})
-        .finally(() => {
-          busy = false;
-        });
-    }, 100),
-  );
+  const timer = setInterval(() => {
+    if (busy || h.srv.state.stopping) return;
+    busy = true;
+    fedPass(h.srv.state)
+      .catch(() => {})
+      .finally(() => {
+        busy = false;
+      });
+  }, 100);
+  // Registered here, inside the test that made it: a module-level hook of a
+  // shared helper runs only for the first file that imports it.
+  afterAll(() => clearInterval(timer));
   return h;
 }
 
