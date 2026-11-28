@@ -22,14 +22,16 @@ import type { Event } from "../protocol.ts";
 import { appearanceView } from "./appearance-view.ts";
 import type { Desk, Pane } from "./desk.ts";
 import { AppearanceState, appearanceKept, apply } from "./desk-appearance.ts";
+import { caRefused, ServersState, showServers } from "./desk-servers.ts";
+import { serversView } from "./servers-view.ts";
 
 export class BoardsState {
   /** The favorites kept on this device (project ids). */
   favorites = new Set<string>();
   /** Dark, light or as the system is, and why it was not kept. */
   readonly appearance = new AppearanceState();
-  /** Why Settings › Servers did not take a CA file. */
-  caWhy: string | undefined;
+  /** Settings › Servers: the CA file field and why a file was not used. */
+  readonly servers = new ServersState();
 
   constructor(readonly d: Desk) {}
 
@@ -49,8 +51,9 @@ export class BoardsState {
     appearanceKept(this.d, why);
   }
 
+  /** Settings › Servers: the root could not use the CA file (why). */
   caRefused(why: string): void {
-    this.caWhy = why;
+    caRefused(this.d, why);
   }
 
   /** Every 15 s (the desk's refresh): the agent panes read again what is due. */
@@ -73,6 +76,7 @@ export class BoardsState {
   /** The title and body of pane `p` when it is one of these boards. */
   view(p: Pane): [string, HTMLElement[]] | undefined {
     if (p.pane === "appearance") return ["Appearance", appearanceView(this.d)];
+    if (p.pane === "servers") return ["Servers", serversView(this.d)];
     return undefined;
   }
 
@@ -83,6 +87,10 @@ export class BoardsState {
 
   /** Open a board from the rail or the sidebar: `projects`, `you`, `servers`, the current project's `settings`. */
   show(pane: "projects" | "you" | "servers" | "settings"): void {
+    if (pane === "servers") {
+      showServers(this.d);
+      return;
+    }
     this.d.pane = { pane };
     this.d.notify();
   }

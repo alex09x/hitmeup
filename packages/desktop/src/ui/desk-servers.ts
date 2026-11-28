@@ -1,0 +1,57 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// Settings › Servers (crates/hitmeup-desktop src/desk_servers.rs): the
+// server this desk is signed in to and the CA file it trusts besides the
+// system's. "Use this CA file" asks the root (`d.onUseCa`) to check the
+// file, save it with the sign-in and start the desk again with it (no new
+// sign-in: the same device, its drafts handed over); a file that can't be
+// used is said here.
+
+import type { Desk } from "./desk.ts";
+import { h } from "./dom.ts";
+
+export class ServersState {
+  /**
+   * The CA file field, made when Servers is shown and kept across drawings
+   * (as Rust keeps its input entity): a redraw never loses what is typed.
+   */
+  input: HTMLInputElement | undefined;
+  /** Why the last file could not be used. */
+  note: string | undefined;
+}
+
+/** Open Settings › Servers: the field shows the CA file trusted now. */
+export function showServers(d: Desk): void {
+  const s = d.boards.servers;
+  s.input = h(d.doc, "input", {
+    class: "field",
+    test: "ca-path",
+    placeholder: "/path/to/ca.pem (empty: the system's only)",
+  });
+  s.input.value = d.ca ?? "";
+  s.note = undefined;
+  d.pane = { pane: "servers" };
+  d.notify();
+}
+
+/** The field's file, asked to be used (empty: the system's only). */
+export function useCa(d: Desk): void {
+  const typed = (d.boards.servers.input?.value ?? "").trim();
+  d.boards.servers.note = undefined;
+  d.onUseCa(typed === "" ? undefined : typed);
+  d.notify();
+}
+
+/** The root could not use the file: why. */
+export function caRefused(d: Desk, why: string): void {
+  d.boards.servers.note = `Not used: ${why}`;
+  d.notify();
+}
