@@ -14,8 +14,8 @@
 // transaction (the admin who made the link is seated in it).
 
 import type { Database } from "bun:sqlite";
+import { ulid } from "@hitmeup/proto";
 import { immediate } from "../tx.ts";
-import { ulid } from "../ulid.ts";
 import { activeTx, type Link } from "./links.ts";
 import { LOCAL } from "./principals.ts";
 

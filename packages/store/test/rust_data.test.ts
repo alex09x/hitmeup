@@ -9,21 +9,24 @@
  */
 
 // The first proof of the port: the store opens the databases a Rust server
-// wrote, reads them and writes to them. Run with HMU_STAND_DATA set to a
-// copy of a server's data folder (server.db, projects/<id>/project.db);
+// wrote, reads them and writes to them. Run with HMU_RUST_DATA set to a
+// copy of a Rust server's data folder (server.db, projects/<id>/project.db);
 // the test copies it again and never writes to that folder.
 
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { cpSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { ProjectDb } from "../src/project/index.ts";
+import { close, read, schemaVersion, write } from "../src/conn.ts";
+import { closeProject, openProject, setSetting, setting } from "../src/project/index.ts";
 import { PROJECT, SERVER } from "../src/schema/index.ts";
-import { ServerDb } from "../src/server/index.ts";
+import { openServer, serverId } from "../src/server/index.ts";
 import { tempDir } from "./support.ts";
 
-const source = process.env.HMU_STAND_DATA;
+const source = process.env.HMU_RUST_DATA;
 const latest = (m: readonly (readonly [number, string])[]) => m[m.length - 1]?.[0];
+const count = (c: Database, table: string) =>
+  c.query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM ${table}`).get()?.n ?? 0;
 
 function checked(path: string): void {
   const c = new Database(path, { readonly: true });
@@ -39,47 +42,46 @@ test.skipIf(source === undefined)(
   () => {
     const data = join(tempDir(), "data");
     cpSync(source as string, data, { recursive: true });
-    const server = ServerDb.open(join(data, "server.db"));
-    expect(server.schemaVersion()).toBe(latest(SERVER) as number);
-    const id = server.serverId();
+    const server = openServer(join(data, "server.db"));
+    expect(schemaVersion(server)).toBe(latest(SERVER) as number);
+    const id = serverId(server);
     expect(id).toHaveLength(26);
-    const counts = server.read((c) => ({
-      accounts: c.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM accounts").get()?.n ?? 0,
-      projects: c.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM projects").get()?.n ?? 0,
+    const counts = read(server, (c) => ({
+      accounts: count(c, "accounts"),
+      projects: count(c, "projects"),
     }));
     expect(counts.accounts).toBeGreaterThan(0);
-    server.write((c) =>
+    write(server, (c) =>
       c.query("INSERT INTO meta(key, value) VALUES('ts_proof', ?1)").run(String(Date.now())),
     );
-    server.close();
+    close(server);
     const projects = readdirSync(join(data, "projects")).filter((p) =>
       existsSync(join(data, "projects", p, "project.db")),
     );
     expect(projects.length).toBe(counts.projects);
     for (const p of projects) {
       const path = join(data, "projects", p, "project.db");
-      const db = ProjectDb.openExpecting(path, p);
-      expect(db.schemaVersion()).toBe(latest(PROJECT) as number);
-      const seen = db.read((c) => ({
-        principals:
-          c.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM principals").get()?.n ?? 0,
-        events: c.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM events").get()?.n ?? 0,
+      const db = openProject(path, p);
+      expect(schemaVersion(db)).toBe(latest(PROJECT) as number);
+      const seen = read(db, (c) => ({
+        principals: count(c, "principals"),
+        events: count(c, "events"),
       }));
       expect(seen.principals).toBeGreaterThan(0);
-      db.setSetting("ts_proof", "written by the TypeScript store");
+      setSetting(db, "ts_proof", "written by the TypeScript store");
       console.log(`project ${p}: ${seen.principals} principals, ${seen.events} events`);
-      db.close();
-      const back = ProjectDb.openExpecting(path, p);
-      expect(back.setting("ts_proof")).toBe("written by the TypeScript store");
-      back.close();
+      closeProject(db);
+      const back = openProject(path, p);
+      expect(setting(back, "ts_proof")).toBe("written by the TypeScript store");
+      closeProject(back);
       checked(path);
     }
-    const again = ServerDb.open(join(data, "server.db"));
-    expect(again.serverId()).toBe(id);
+    const again = openServer(join(data, "server.db"));
+    expect(serverId(again)).toBe(id);
     expect(
-      again.read((c) => c.query("SELECT value FROM meta WHERE key='ts_proof'").get()),
+      read(again, (c) => c.query("SELECT value FROM meta WHERE key='ts_proof'").get()),
     ).not.toBeNull();
-    again.close();
+    close(again);
     checked(join(data, "server.db"));
     console.log(`server ${id}: ${counts.accounts} accounts, ${counts.projects} projects`);
   },

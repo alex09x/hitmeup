@@ -14,12 +14,23 @@
 
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { open } from "../src/conn.ts";
+import { open, read } from "../src/conn.ts";
 import { isKind } from "../src/error.ts";
 import { type Migration, run } from "../src/migrate.ts";
-import { ProjectDb } from "../src/project/index.ts";
+import { putChunk, stats } from "../src/project/blob_bytes.ts";
+import {
+  bytes,
+  closeProject,
+  createProject,
+  openProject,
+  type ProjectDb,
+  setSetting,
+  setting,
+  settingOrInit,
+} from "../src/project/index.ts";
 import { intent } from "../src/project/proposals.ts";
 import { PROJECT } from "../src/schema/index.ts";
+import { schemaVersion } from "../src/server/index.ts";
 import { tempDir } from "./support.ts";
 
 const sqlOf = (v: number) => PROJECT.find((m) => m[0] === v)?.[1] ?? "";
@@ -54,7 +65,8 @@ function v1File(dir: string, schema: string, data: string): string {
 }
 
 const joinedSeq = (db: ProjectDb) =>
-  db.read(
+  read(
+    db,
     (c) =>
       c
         .query<{ s: number }, []>("SELECT joined_seq AS s FROM group_members WHERE group_id='G'")
@@ -71,10 +83,10 @@ describe("older layouts", () => {
       V1,
       `${TWO_EVENTS} INSERT INTO group_members(group_id, principal_id, role, joined_at) VALUES('G', 'A', 'member', 200);`,
     );
-    const db = ProjectDb.openExpecting(path, "P1");
-    expect(db.setting("schema_version")).toBe(latest);
+    const db = openProject(path, "P1");
+    expect(setting(db, "schema_version")).toBe(latest);
     expect(joinedSeq(db)).toBe(2);
-    db.close();
+    closeProject(db);
   });
 
   test("the interim v1 is adopted with its boundaries and records", () => {
@@ -86,21 +98,21 @@ describe("older layouts", () => {
                VALUES('G', 'A', 'member', 200, 1);
              INSERT INTO operations VALUES('A', 'POST x', 'k1', x'00', 201, '{}', 9999999999999);`,
     );
-    const db = ProjectDb.openExpecting(path, "P1");
-    expect(db.setting("schema_version")).toBe(latest);
+    const db = openProject(path, "P1");
+    expect(setting(db, "schema_version")).toBe(latest);
     expect(joinedSeq(db)).toBe(1);
     expect(
-      db.read((c) => c.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM operations").get()?.n),
+      read(db, (c) => c.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM operations").get()?.n),
     ).toBe(1);
-    expect(db.setting("join_boundaries")).toBe("exact");
-    db.close();
+    expect(setting(db, "join_boundaries")).toBe("exact");
+    closeProject(db);
   });
 
   test("a half interim layout is refused", () => {
     const path = v1File(tempDir(), V1, "CREATE TABLE operations (x INTEGER) STRICT;");
     let err: unknown;
     try {
-      ProjectDb.open(path);
+      openProject(path);
     } catch (e) {
       err = e;
     }
@@ -141,11 +153,11 @@ describe("older layouts", () => {
         1,
       );
       c.close();
-      const db = ProjectDb.openExpecting(path, "P1");
-      expect(db.setting("schema_version")).toBe(latest);
+      const db = openProject(path, "P1");
+      expect(setting(db, "schema_version")).toBe(latest);
       expect(joinedSeq(db)).toBe(2);
-      expect(db.setting("join_boundaries")).toBe("fenced-at-v5");
-      db.close();
+      expect(setting(db, "join_boundaries")).toBe("fenced-at-v5");
+      closeProject(db);
     }
   });
 });
@@ -154,18 +166,18 @@ describe("project id and settings", () => {
   test("a file of another project is refused; a missing one is not found", () => {
     const d = tempDir();
     const path = join(d, "p", "project.db");
-    ProjectDb.create(path, "P1").close();
-    expect(() => ProjectDb.openExpecting(path, "P2")).toThrow(
+    closeProject(createProject(path, "P1"));
+    expect(() => openProject(path, "P2")).toThrow(
       `invalid stored value: ${path} belongs to project P1, not P2`,
     );
     // Creating it again for another project refuses it too.
-    expect(() => ProjectDb.create(path, "P2")).toThrow("belongs to project P1, not P2");
-    const again = ProjectDb.create(path, "P1");
+    expect(() => createProject(path, "P2")).toThrow("belongs to project P1, not P2");
+    const again = createProject(path, "P1");
     expect(again.projectId).toBe("P1");
-    again.close();
+    closeProject(again);
     let err: unknown;
     try {
-      ProjectDb.open(join(d, "none.db"));
+      openProject(join(d, "none.db"));
     } catch (e) {
       err = e;
     }
@@ -174,26 +186,26 @@ describe("project id and settings", () => {
 
   test("settings: set, kept on reopen, first init wins, ids refused", () => {
     const path = join(tempDir(), "project.db");
-    const db = ProjectDb.create(path, "P1");
-    expect(db.schemaVersion()).toBe(Number(latest));
-    db.setSetting("display_name", "Shop");
-    expect(db.settingOrInit("k", () => "first")).toBe("first");
-    expect(db.settingOrInit("k", () => "second")).toBe("first");
-    expect(() => db.setSetting("project_id", "P2")).toThrow("project_id is not a setting");
-    db.close();
-    const back = ProjectDb.open(path);
-    expect(back.setting("display_name")).toBe("Shop");
-    expect(back.setting("none")).toBeNull();
-    back.bytes().putChunk("ab", 1, 0, new Uint8Array([1, 2, 3]));
-    expect(back.bytes().stats("ab", 1)).toEqual([1, 3]);
-    back.close();
+    const db = createProject(path, "P1");
+    expect(schemaVersion(db)).toBe(Number(latest));
+    setSetting(db, "display_name", "Shop");
+    expect(settingOrInit(db, "k", () => "first")).toBe("first");
+    expect(settingOrInit(db, "k", () => "second")).toBe("first");
+    expect(() => setSetting(db, "project_id", "P2")).toThrow("project_id is not a setting");
+    closeProject(db);
+    const back = openProject(path);
+    expect(setting(back, "display_name")).toBe("Shop");
+    expect(setting(back, "none")).toBeNull();
+    putChunk(bytes(back), "ab", 1, 0, new Uint8Array([1, 2, 3]));
+    expect(stats(bytes(back), "ab", 1)).toEqual([1, 3]);
+    closeProject(back);
   });
 });
 
 describe("what an open mends", () => {
   test("link aliases, proposal intents and missing replicas", () => {
     const path = join(tempDir(), "project.db");
-    ProjectDb.create(path, "P1").close();
+    closeProject(createProject(path, "P1"));
     const c = open(path);
     const gid = "01HZZZZZZZZZZZZZZZZZZZZZZZ";
     c.run(`INSERT INTO principals(id, name, kind, created_at) VALUES('A', 'alex', 'human', 1);
@@ -203,15 +215,15 @@ describe("what an open mends", () => {
         '[{"id":"${gid}","name":"Dev Team"}]', 0, 'active', 'A', 5, 'link-l1'),
              ('L2', 'PEER2', 'big shop', 'https://peer2', '[]', '[]', '[]', 0, 'active', 'A', 6, 'Bad Alias');`);
     c.close();
-    const db = ProjectDb.open(path);
-    const aliases = db.read((c) =>
+    const db = openProject(path);
+    const aliases = read(db, (c) =>
       c.query<{ id: string; alias: string }, []>("SELECT id, alias FROM links ORDER BY id").all(),
     );
     expect(aliases).toEqual([
       { id: "L1", alias: "big-shop" },
       { id: "L2", alias: "big-shop-2" },
     ]);
-    const replica = db.read((c) =>
+    const replica = read(db, (c) =>
       c
         .query<{ name: string; role: string }, []>(
           `SELECT g.name AS name, m.role AS role FROM replica_groups r JOIN groups g ON g.id = r.local_group_id
@@ -220,15 +232,16 @@ describe("what an open mends", () => {
         .all(),
     );
     expect(replica).toEqual([{ name: "big-shop-dev-team", role: "admin" }]);
-    db.close();
+    closeProject(db);
     // Idempotent: a second open makes nothing more.
-    const again = ProjectDb.open(path);
+    const again = openProject(path);
     expect(
-      again.read(
+      read(
+        again,
         (c) => c.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM replica_groups").get()?.n,
       ),
     ).toBe(1);
-    again.close();
+    closeProject(again);
   });
 
   test("the intent digest is SHA-256 of kind, priority, parent and body", () => {

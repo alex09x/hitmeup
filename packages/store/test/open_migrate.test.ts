@@ -15,11 +15,11 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { open, Readers } from "../src/conn.ts";
+import { close, closeReaders, open, read, readers, withReader, write } from "../src/conn.ts";
 import { isKind, StoreError } from "../src/error.ts";
 import { backupPath, currentVersion, run } from "../src/migrate.ts";
 import { SERVER } from "../src/schema/index.ts";
-import { ServerDb } from "../src/server/index.ts";
+import { openServer, schemaVersion, serverId } from "../src/server/index.ts";
 import { tempDir } from "./support.ts";
 
 const latest = () => SERVER[SERVER.length - 1]?.[0] ?? 0;
@@ -32,9 +32,8 @@ function account(db: Database, id: string, username: string): void {
 
 describe("open and migrate", () => {
   test("a fresh create sets the pragmas", () => {
-    const d = tempDir();
-    const db = ServerDb.open(join(d, "server.db"));
-    const p = db.withReader((c) => ({
+    const db = openServer(join(tempDir(), "server.db"));
+    const p = read(db, (c) => ({
       fk: c.query<{ foreign_keys: number }, []>("PRAGMA foreign_keys").get()?.foreign_keys,
       jm: c.query<{ journal_mode: string }, []>("PRAGMA journal_mode").get()?.journal_mode,
       sync: c.query<{ synchronous: number }, []>("PRAGMA synchronous").get()?.synchronous,
@@ -42,22 +41,21 @@ describe("open and migrate", () => {
       bt: c.query<{ timeout: number }, []>("PRAGMA busy_timeout").get()?.timeout,
     }));
     expect(p).toEqual({ fk: 1, jm: "wal", sync: 2, av: 2, bt: 5000 });
-    expect(db.schemaVersion()).toBe(latest());
-    expect(db.serverId()).toHaveLength(26);
-    db.close();
+    expect(schemaVersion(db)).toBe(latest());
+    expect(serverId(db)).toHaveLength(26);
+    close(db);
   });
 
   test("a reopen keeps the data and migrates nothing", () => {
-    const d = tempDir();
-    const p = join(d, "server.db");
-    const first = ServerDb.open(p);
-    first.write((c) => account(c, "A1", "alice"));
-    const id = first.serverId();
-    first.close();
-    const db = ServerDb.open(p);
-    expect(db.serverId()).toBe(id);
-    expect(db.schemaVersion()).toBe(latest());
-    const found = db.read((c) =>
+    const p = join(tempDir(), "server.db");
+    const first = openServer(p);
+    write(first, (c) => account(c, "A1", "alice"));
+    const id = serverId(first);
+    close(first);
+    const db = openServer(p);
+    expect(serverId(db)).toBe(id);
+    expect(schemaVersion(db)).toBe(latest());
+    const found = read(db, (c) =>
       c.query<{ id: string }, [string]>("SELECT id FROM accounts WHERE username=?1").get("ALICE"),
     );
     expect(found?.id).toBe("A1");
@@ -66,15 +64,14 @@ describe("open and migrate", () => {
     run(c, p, SERVER);
     expect(currentVersion(c)).toBe(latest());
     c.close();
-    db.close();
+    close(db);
   });
 
   test("a failing migration rolls back, with a backup", () => {
-    const d = tempDir();
-    const p = join(d, "server.db");
-    const db = ServerDb.open(p);
-    db.write((c) => account(c, "A1", "alice"));
-    db.close();
+    const p = join(tempDir(), "server.db");
+    const db = openServer(p);
+    write(db, (c) => account(c, "A1", "alice"));
+    close(db);
     const c = open(p);
     const next = latest() + 1;
     const list = [...SERVER, [next, "CREATE TABLE extra (x INTEGER); THIS IS NOT SQL;"] as const];
@@ -100,21 +97,19 @@ describe("open and migrate", () => {
   });
 
   test("a schema newer than this build is refused", () => {
-    const d = tempDir();
-    const p = join(d, "server.db");
-    ServerDb.open(p).close();
+    const p = join(tempDir(), "server.db");
+    close(openServer(p));
     const c = open(p);
     c.query("UPDATE meta SET value=?1 WHERE key='schema_version'").run(String(latest() + 1));
     c.close();
-    expect(() => ServerDb.open(p)).toThrow(
+    expect(() => openServer(p)).toThrow(
       `database schema v${latest() + 1} is newer than supported v${latest()}`,
     );
   });
 
   test("foreign keys and NOCASE uniqueness are enforced", () => {
-    const d = tempDir();
-    const db = ServerDb.open(join(d, "server.db"));
-    db.write((c) => {
+    const db = openServer(join(tempDir(), "server.db"));
+    write(db, (c) => {
       expect(() =>
         c
           .query(
@@ -125,33 +120,32 @@ describe("open and migrate", () => {
       account(c, "A1", "alice");
       expect(() => account(c, "A2", "Alice")).toThrow();
     });
-    expect(() => db.write(() => db.read((c) => account(c, "A3", "bob")))).toThrow();
-    db.close();
+    expect(() => read(db, (c) => account(c, "A3", "bob"))).toThrow();
+    close(db);
   });
 });
 
 describe("readers", () => {
   test("pooled readers see new commits and never write", () => {
-    const d = tempDir();
-    const p = join(d, "x.db");
+    const p = join(tempDir(), "x.db");
     const w = open(p);
     w.run("CREATE TABLE t(v INTEGER); INSERT INTO t VALUES (1);");
-    const r = new Readers(p);
+    const r = readers(p);
     const count = () =>
-      r.with((c) => c.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM t").get()?.n);
+      withReader(r, (c) => c.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM t").get()?.n);
     expect(count()).toBe(1);
     w.run("INSERT INTO t VALUES (2)");
     expect(count()).toBe(2);
-    expect(r.idleCount).toBe(1);
+    expect(r.idle).toHaveLength(1);
     let refused: unknown;
     try {
-      r.with((c) => c.run("INSERT INTO t VALUES (3)"));
+      withReader(r, (c) => c.run("INSERT INTO t VALUES (3)"));
     } catch (e) {
       refused = e;
     }
     expect(isKind(refused, "sqlite")).toBe(true);
     expect(count()).toBe(2);
-    r.close();
+    closeReaders(r);
     w.close();
   });
 });

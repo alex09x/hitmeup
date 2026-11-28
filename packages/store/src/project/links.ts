@@ -14,7 +14,7 @@
 // `share_in` are group ids, `peer_keys` is `[{"key_id", "public"}]`.
 
 import type { Database } from "bun:sqlite";
-import { isUlid } from "../ulid.ts";
+import { isUlid } from "@hitmeup/proto";
 
 export interface Link {
   id: string;

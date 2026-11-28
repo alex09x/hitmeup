@@ -17,6 +17,7 @@ import type { Database } from "bun:sqlite";
 import { copyFileSync, existsSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isFresh, open } from "./conn.ts";
 import { StoreError } from "./error.ts";
 import type { Migration } from "./migrate.ts";
 
@@ -32,63 +33,57 @@ export function copiesOn(): boolean {
   return on;
 }
 
-/** A migrated empty database, made once per process and schema. */
-export class Template {
-  private readonly name: string;
-  private made: { file: string } | { error: string } | undefined;
+/** The template of each schema name, made once per process. */
+const made = new Map<string, { file: string } | { error: string }>();
 
-  constructor(name: string) {
-    this.name = name;
-  }
-
-  /**
-   * When copies are on and `path` has no database yet, put a copy of the
-   * template at `path`; `build` makes the template the first time.
-   */
-  seed(
-    path: string,
-    migrations: readonly Migration[],
-    fresh: boolean,
-    build: (db: Database, path: string) => void,
-    open: (path: string) => Database,
-  ): void {
-    if (!on || !fresh) return;
-    if (this.made === undefined) {
-      try {
-        this.made = { file: this.make(migrations, build, open) };
-      } catch (e) {
-        this.made = { error: e instanceof Error ? e.message : String(e) };
-      }
-    }
-    if ("error" in this.made) {
-      throw new StoreError({ kind: "invalid", message: `database template: ${this.made.error}` });
-    }
-    copyFileSync(this.made.file, path);
-  }
-
-  /**
-   * The template file: named by the schema, so a changed migration makes a
-   * new one; made under another name and renamed, so two test processes
-   * never see half a file.
-   */
-  private make(
-    migrations: readonly Migration[],
-    build: (db: Database, path: string) => void,
-    open: (path: string) => Database,
-  ): string {
-    const digest = Bun.hash(JSON.stringify(migrations)).toString(16).padStart(16, "0");
-    const file = join(tmpdir(), `hitmeup-ts-${this.name}-${digest}.db`);
-    if (existsSync(file)) return file;
-    const part = join(tmpdir(), `hitmeup-ts-${this.name}-${process.pid}.part.db`);
-    for (const end of ["", "-wal", "-shm"]) rmSync(`${part}${end}`, { force: true });
-    const db = open(part);
+/**
+ * When copies are on and `path` has no database yet, put a copy of the
+ * migrated empty database `name` at `path`; `build` makes it the first time.
+ */
+export function seed(
+  name: string,
+  path: string,
+  migrations: readonly Migration[],
+  build: (db: Database, path: string) => void,
+): void {
+  if (!on || !isFresh(path)) return;
+  let t = made.get(name);
+  if (t === undefined) {
     try {
-      build(db, part);
-      db.run("PRAGMA wal_checkpoint(TRUNCATE)");
-    } finally {
-      db.close();
+      t = { file: make(name, migrations, build) };
+    } catch (e) {
+      t = { error: e instanceof Error ? e.message : String(e) };
     }
-    renameSync(part, file);
-    return file;
+    made.set(name, t);
   }
+  if ("error" in t) {
+    throw new StoreError({ kind: "invalid", message: `database template: ${t.error}` });
+  }
+  copyFileSync(t.file, path);
+}
+
+/**
+ * The template file: named by the schema, so a changed migration makes a new
+ * one; made under another name and renamed, so two test processes never see
+ * half a file.
+ */
+function make(
+  name: string,
+  migrations: readonly Migration[],
+  build: (db: Database, path: string) => void,
+): string {
+  const digest = Bun.hash(JSON.stringify(migrations)).toString(16).padStart(16, "0");
+  const file = join(tmpdir(), `hitmeup-ts-${name}-${digest}.db`);
+  if (existsSync(file)) return file;
+  const part = join(tmpdir(), `hitmeup-ts-${name}-${process.pid}.part.db`);
+  for (const end of ["", "-wal", "-shm"]) rmSync(`${part}${end}`, { force: true });
+  const db = open(part);
+  try {
+    build(db, part);
+    db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+  } finally {
+    db.close();
+  }
+  renameSync(part, file);
+  return file;
 }
