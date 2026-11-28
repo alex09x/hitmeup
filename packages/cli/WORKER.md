@@ -1,0 +1,168 @@
+# One worker on a Mac
+
+A worker belongs to the signed-in account on one server. It schedules one role at a time. Each project has its own principals and device grants. The account can revoke the machine from **Settings → My account → Machines and team**.
+
+## Approve the machine and its team
+
+Sign in as the person who will own the machine. Use the same `HMU_CONFIG_DIR` for the setup commands and the worker process.
+
+```sh
+hmu worker enroll --name studio
+hmu worker import --role shape --from site/planner --tool claude --model MODEL --family anthropic
+hmu worker import --role build --from site/builder --tool claude --model MODEL --family anthropic
+hmu worker import --role review --from site/checker --tool codex --model MODEL --family openai
+hmu worker import --role queue --from site/queue-landing --tool git --model checks --family local
+hmu worker import --role chat --from site/assistant --tool claude --model MODEL --family anthropic
+```
+
+Replace `MODEL` with the label of the configured provider. Use `--file /absolute/role-policy.json` instead of `--from` on a new machine. This imports a local program and execution limits. `--name careful` registers an alternative recipe for that role. Only recipe names, the family label of each role's seat and approved check templates go to the server; the tool and model labels stay on the machine, for the migration. The program inherits the signed-in environment. The worker removes its own `HMU_*` inputs and sets fresh paths for this job. The old recipe `env` list is ignored.
+
+A recipe no longer decides which agent works. Its role keeps its principal, its prompt and its limits; the agent, model and effort of every Run come from the machine's agent catalog (see [Agents](#agents)). The recipe's tool, model and command are read once more, by the [migration](#migrate-the-old-files), and never to start a Run, to count it against a limit or to report it.
+
+## Set the Git author
+
+A project owner sets the Git name and email for each repository. The new-project form asks for both. For an existing binding, open **Waits for you** or **Settings → Team**, or run `hmu -p PROJECT repo set REPO --url URL --base BRANCH --author-name "YOUR NAME" --author-email "YOUR EMAIL"` with your own values. Saving the identity releases eligible builds. Each build keeps the pair it claimed, including when the Queue later creates a merge commit.
+
+## Approve repositories and checks
+
+```sh
+hmu worker trust folder /absolute/path/to/bare-repositories
+hmu -p site --json profile show docs | jq '{checks,timeout_s}' > docs-checks.json
+hmu worker trust template docs --file docs-checks.json
+
+hmu worker report
+```
+
+Use `hmu worker trust namespace HOST ORGANIZATION` for an approved Git namespace. Local repository paths are canonicalized. Each job must match an approved namespace or folder, an exact check template and the project's own bound profile digest. The Queue checks the final candidate with its own authority.
+
+Local agents and checks run as your signed-in account. The installed tools use their usual home directory and sign-in.
+
+An agent speaks ACP v1 on its standard streams and runs through hitmeup's ACP driver: one session in the Run's checkout, the Ticket as its prompt, its tool calls and messages in the Run's activity list. A permission request of the agent is refused and shown in the list. `"session_meta"` in the role policy is an object passed unchanged as the `_meta` of the session; an adapter reads its own options there. For example, `{"claudeCode": {"options": {"settingSources": ["project"]}}}` makes the Claude Code under `claude-agent-acp` load only the project's settings, not your own hooks and MCP servers. `"session_options"` sets session options by their ACP category before the prompt, for example `{"mode": "agent-full-access"}` for `codex-acp`, which otherwise asks before it writes outside its folder (a reviewer writes its verdict there, and the request would be refused); an agent that lacks one of them does not run.
+
+Each approved check receives `HMU_CHECK_CHANGED_PATHS`, the absolute path of a NUL-separated list of relative Git paths from `HMU_CHECK_BASE` to `HMU_CHECK_HEAD`. Renames include both names. The list belongs to that check invocation and sits outside the checked source tree. Reviews receive the actual command, outcome, duration and bounded output for the candidate they inspect.
+
+## Adopt a project
+
+Stop each existing native service in the project after its active work is settled. Preserve its configuration and journals. Explicitly map the existing role principals:
+
+```sh
+hmu worker adopt site --repo landing --template docs --group dev \
+  --adopt shape=planner --adopt build=builder --adopt review=checker \
+  --adopt queue=queue-landing --adopt chat=assistant
+hmu worker teams
+hmu worker
+```
+
+`hmu worker run --once` makes one scheduling pass. A role with an unfinished native answer, Run or Queue intent needs the old device to finish it. The diagnostic gives its exact recovery command. For example, a native builder can reconcile with `HMU_WORKER_RECOVER_ONLY=1 hmu --as site/builder runner --once`. Stop old binaries before starting the supervisor. The new role's sessions, generated policy and working state are separate from the native files. Other server origins keep their own enrollments and processes.
+
+The supervisor reserves each managed role separately. Native services for other roles and projects may keep running in the same configuration directory. A parked chat answer releases the supervisor to take other work. Use `hmu --as PROJECT/AGENT host --answers` to inspect the native and managed journals. Use the listed retry, discard or rerun command on the saved message ID.
+
+Linked jobs wait for the machine owner's consent. `--delegated` alone cannot start work from a peer or check a returned commit on this machine.
+
+## Agents
+
+**Settings → Agents** (the machine-level Settings) lists each machine you enrolled and its agent catalog. The server keeps the catalog per machine; the worker reads it over its signed session at every pass and keeps a copy in `<config>/worker/catalog.json`, so work goes on while the server is briefly out of reach. Every change on the page reaches every open page at once.
+
+An agent is a provider, not a role: a name, the launch command (the absolute path of a program on the machine and its arguments, nothing else), the protocol (ACP only), its family (`anthropic`, `openai`, `google`…), a description for Jev, an on/off switch, a weekly-limit threshold and a fallback model. Its models each have an on/off switch, a description for Jev and a list price in USD per million input and output tokens; add them from a connection check or by hand. Its efforts are only low, medium and high, each of which can be switched off. The order of the list matters only when Jev does not answer. The machine's limits of parallel Runs, in all and per agent, are set on the same page.
+
+No key or login is stored in the catalog, on the server or in the machine's copy: each agent signs in itself, as it does in a terminal (`claude` login for Claude Code, `codex login` for Codex). A command whose arguments look like a secret is refused.
+
+### Install the ACP adapters
+
+Claude Code and Codex run over ACP through their adapters, `claude-agent-acp` and `codex-acp`. Install both before the migration, with their own installers, and sign in to Claude Code and Codex as usual. The migration looks for each adapter in this order: the program a recipe already starts, if it is the adapter; a file of that name beside the recipe's own `claude` or `codex` program; the `PATH` of the worker. It takes the first executable one by its absolute path.
+
+An adapter that is not found leaves its agent **not connected**, with the reason (program missing, not executable). Tickets that need it wait, and the Board says why. Install it where the worker looks, and the next pass of `hmu worker run` finds it, checks it and connects the agent; nothing waits for you. The old `claude -p` and `codex exec` are never started again, not even as a fallback.
+
+### Migrate the old files
+
+At each pass, `hmu worker run` brings the machine's old files into its catalog, when they changed since they were last brought:
+
+- The tool each recipe fixed for its role (Claude Code for build, Codex for review, whatever roles used it) becomes one ordinary agent over ACP: `claude-code` (family `anthropic`) and `codex` (family `openai`), with the adapter's command. No role is bound to either: Jev chooses between them for every Run. A recipe whose tool label names the other provider than its program is ambiguous and is not brought.
+- The models file gives each agent its models (the name it was listed under stays as the model's other name, so the agent is asked for it as before), descriptions, list prices and efforts, and the descriptions of the efforts. The recipe's model is the fallback model.
+- The routing file gives each agent's weekly threshold (its old `floor`) and the limits of parallel Runs (its old `parallel`).
+- The commands brought are already allowed on this machine: they wait for nobody.
+
+The migration is repeatable. The server takes an agent name once; what was set on the web since is kept, and a second run brings nothing twice. The worker prints `agent catalog: the 2 agents of this machine's recipes were brought` when it brought something, and why when it could not.
+
+Until the catalog is set, no plan, build, review or chat takes work, whatever its recipe's command is: the worker prints `nothing taken: this machine has no agent catalog yet…` once, and the next pass brings the recipes' providers into the catalog, or the owner adds agents in **Settings → Agents**. Work already claimed is settled as before. Only a Runner started by hand outside the worker (`hmu runner`) still runs its own command.
+
+### Allow an agent's command on the machine
+
+A command that is new or changed on the web does not run, not even for a connection check, until the machine owner allows it once, on the machine, in the terminal. The web shows **Waiting for approval on the machine** and the command to type:
+
+```sh
+hmu worker trust agent claude-code
+```
+
+It shows the program, each argument, the whole command and its digest, and asks you to type `yes` (`--yes` allows without asking). Only the digest is kept, in `<config>/worker/policy.json`; the web then shows the agent approved. Any change of the command (program or an argument) needs this again; an edit of anything else keeps the approval. Just before a Run starts, the worker checks again that the command is still the catalog's and still allowed; one changed meanwhile is not started.
+
+### Check the connection
+
+**Check connection** on an agent's card asks the machine. The worker (running `hmu worker run`) starts the agent's command, only when it is allowed here, in an empty temporary folder, opens an ACP session, reads the agent's version and the models and efforts it offers, and closes it. The card shows whether it answered, its version, models and efforts, or a plain reason: the program is missing, not executable, gave no ACP answer, timed out, crashed. New models found can be added to the agent, switched off. `hmu worker check NAME` does the same from the terminal.
+
+### How a Run gets its agent
+
+For every Run of every role (plan, build, review, chat) the worker asks Jev (TypeSafe System One) once: which (agent, model) fits this work, and how much effort. Jev chooses among the enabled models of every agent that is on, allowed on this machine, connected, under its weekly threshold and below its limit of parallel Runs, using their descriptions and prices. Switched-off agents, models and efforts are never offered.
+
+- A review always goes to an agent of another family than the build it judges: Claude Code built, Codex reviews, and the reverse. When no enabled agent of another family exists, or all are over their limits, the Ticket waits and the Board shows why (`Waiting for an agent: …`). Such a Run never counts as a failure.
+- When Jev does not answer (no key, an error), the first suitable agent in the catalog's order runs, at its fallback model and effort medium, and the Run says why.
+- The work text (the Ticket's title, text and criteria, the Request, or the chat message) goes to the Jev endpoint; the Run records the host it went to.
+- `hmu ticket show`, the Ticket's thread, the Board's cards and the Team show the agent, the model, the effort, who chose it and the weekly share.
+- Weekly limits: one store (`limits.json`, per provider: share left, reset, time of the reading) is what both the choice and the report read; an older reading never replaces a newer one.
+  - Codex: while the worker is online and some agent of the catalog that is on (connected or not) or some recipe goes to Codex, it asks the Codex CLI (`codex app-server`, `account/rateLimits/read`, no model) at start and then every 5 minutes, with or without a Run. The CLI is the one the routing file names in `codex` if it works, then `codex` on the `PATH` of the worker (a stale routing path never hides it), never a program taken from the catalog; this holds for `codex-acp` agents too. The choice before a Run starts no program and awaits nothing: it reads only the stored share. The read runs beside the lanes, takes at most 10 seconds and never holds up a pass or the taking of work. When it fails (no `codex`, a hang, a bad answer) the stored share stays with its own time; with none, the limit is unknown.
+  - Claude: known only from what its Runs report. No agent is started to read it. A stream-json Run is read while it runs (every `rate_limit_event` is stored within a couple of seconds, and what was written before a failure or a stop is still read, its last line too when it has no newline). A catalog agent whose approved command asks for stream-json (or Codex `--json`) runs that command as it is, read as a stream; every other catalog agent speaks ACP. An ACP Run stores the week as it arrives, so a Run stopped before its end keeps it, and a chat answer that is canceled keeps it too. Over ACP the week comes from `_meta["_claude/rateLimit"]` of `usage_update` and from the data of a turn the provider refused for a limit (claude-agent-acp 0.112.0), also in chat. Understood: `unifiedWindows.seven_day`, or a window of type `seven_day` with its share and reset time. Any other window or an unknown shape is skipped: it never erases the earlier figure and never fails the Run. So is a week whose reset is present but no time (not a number of unix seconds between 1 and the end of year 9999); a missing or null reset is kept as an unknown reset. A Claude payload is stored as Claude's whatever the program is called (an approved wrapper around claude-agent-acp too). A changed stored figure wakes the supervisor, so the machine report carries it at once, during the Run, and not at some later pass. A Run whose output carries no Claude limits (plain text, as in chat over a text recipe) changes nothing, and no recipe command is altered.
+  - After every Run or chat answer of a Codex program (stream or `codex-acp`), also one that failed, was canceled or was cut off by a Runner stop or a lost claim, the week is read again at once, whatever the time since the last read. Only the managed worker does this; a runner started on its own never starts `codex app-server`. The choice before a Run (the threshold, and the figure written into the choice, also after Jev answered or when it did not) reads the store at that moment, so it sees what the last Run, another Run or the poll stored. Jev is offered only the agents free of their threshold when it is asked, as before; after it, every agent is checked again on the store as it is then, so one held at first runs if its week came back over the threshold meanwhile, and one whose week fell under is skipped.
+  - The machine's report, with or without a catalog (models file), carries, for each provider that an agent of the catalog that is on or a recipe goes to (also when its agents are not connected or have no model switched on), the share left, the reset, the time it was read, the threshold and whether the machine takes no new Runs on it. That flag is the choice's own rule: the week is known and less is left than the threshold ((the lowest of the agents of the provider that the choice does not skip, that is, that may take work and have a free place; 0.05 for an agent that has none; an agent that is not skipped is the only one whose threshold counts, so a full 1 % agent does not hide the 5 % one that the week refuses)). A week whose reset has passed is unknown again. Changed figures go to the server at the next pass of the worker; `hmu worker report` publishes the stored ones once.
+  - An agent under its threshold takes no work and says so; an unknown limit never stops it.
+- Chat answers use the same chooser and the same ACP launch, with their own prompt and delivery.
+
+### What stays in the machine's routing file
+
+`<config>/worker/routing.json` keeps what is the machine's own, which the web does not edit:
+
+```json
+{
+  "jev": {"key_file": "~/hitmeup/jev-key.json", "key_field": "/jev/typesafeApiKey"},
+  "worktrees": "/Volumes/disk/hitmeup",
+  "worktrees_keep_days": 7,
+  "free_space_floor_gb": 10,
+  "codex": "/opt/homebrew/bin/codex"
+}
+```
+
+- The Jev key is `$TYPESAFE_API_KEY`, else the field `key_field` (a JSON pointer) of the file `key_file`. It is read in place for each call and never copied. One call takes at most `jev.timeout_ms` (8 s), with up to three tries when Jev answers 429 or 529.
+- The old `models` (the models file), `floor`, `roles` and `parallel` may stay in the file: only the migration reads them, and it never overwrites what was set on the web. Once the catalog is set, its limits of parallel Runs hold instead of `parallel`, and `roles` binds nothing.
+
+## Run several agents at once
+
+The worker runs plan, build and review Runs side by side, in one project and across projects. The catalog's limits in **Settings → Agents** say how many: in all, and per agent; chat answers count too. The routing file's old `{"parallel": {"max": 10, "tools": {"…": 10}}}` is read only by the migration, which brings it into the catalog.
+
+- In all is 1..64; with no setting it is 4.
+- Chat answers and the Queue are outside these numbers: an answer never waits behind a build, and the Queue lands one candidate at a time per branch.
+- Under `free_space_floor_gb` free on the worker's state volume (default 10), no new Run is claimed; the reason is printed once and shown on the Team. Runs already going go on. A Run's folder is removed after each invocation and after the Run is settled, whatever its end.
+- Each Run of a role works in a lane of its own (`<role state>/lanes/<n>`, lane 0 being the role's own folder) with its own claim and session. Unsettled work of any lane is settled before new work is claimed.
+- `"worktrees": "/Volumes/disk/hitmeup"` puts every repository's one clone and every Run's checkouts on that folder's disk: `<folder>/<project>/<repo>/clone` and `<folder>/<project>/<repo>/runs/<run-id>`. The clone is shared by all roles, lanes and the Queue. A Run's checkouts (the agent's, each check's, a review's) are git worktrees of it, made with `git worktree add` and removed with `git worktree remove` when the Run is settled; so all a Run builds is on that disk. A plan's copy stays a plain folder with no repository. When the folder is not there (its disk is not mounted), the worker claims nothing and says why; the free-space floor reads that folder's volume. Without the parameter the clone and the Runs stay under the worker's state, one clone for each role.
+- Once a day the worker sweeps that folder: a Run folder not changed for `worktrees_keep_days` (default 7; a Run that never settled, a worker stopped in the middle) goes with its worktrees, and each clone drops leftover fetch refs, prunes worktree records and runs `git gc` for objects older than those days.
+- The Team shows each machine as "3 of 10 agents working".
+
+## See what the agent of a Run does
+
+A Run whose program gives an event stream gets an activity list: Claude Code with `--output-format stream-json --verbose`, Codex with `exec --json`. The Runner reads the stream while the program runs and sends the new entries every two seconds: each file read or edited, each command, each search, and the agent's messages, with their state (running, done, failed). A title is one line: the file (relative to the Run's checkout), the command or the query. File contents and command output are never sent. The Board's card shows the newest entry of a running Run, the Ticket shows each Run's list, and `hmu ticket show` prints the last ten. A program with no event stream has no list, and the Ticket says so. Planning Runs have no list yet.
+
+## Change the check template of a team
+
+A template is fixed under its name. To change the checks of a team, trust a template with a new name, then move the team to it as the machine's owner. Stop the supervisor first. Give the same `--repo`, `--group` and `--recipe` selections as before:
+
+```sh
+hmu worker trust template checks-2 --file checks-2.json
+hmu worker report
+hmu worker adopt site --repo landing --group dev --template checks-2 --rebind-template
+```
+
+Without `--rebind-template` the command refuses a different template. Tickets that are already planned keep their profile: the builder, reviewer and Queue keep both templates. New plans use only the new one. The command changes nothing while the Coordinator has an unfinished attempt; run `hmu worker run --once` until it finishes. The team belongs to you and the repository, so run the same command on each of your other machines that serve it.
+
+## Use the team in another project
+
+Open **Projects → New project**, enter the name, repository and base, and select the approved machine and template. The server provisions the working group and the five role principals. Approve the Coordinator's plan in the usual way. In **Settings → Team** a project administrator can see the role assignments. Only a machine's owner may grant the machine. A project override selects a locally approved recipe for that role.
+
+The machine signs a fresh challenge to obtain its short-lived machine session. One HTTP stream reports changes in eligible work. The supervisor checks current grants and trust before each native claim, renews the machine session and resumes after disconnects. The native driver handles the lease, fence, idempotent end and Git or outbox journal recovery.
