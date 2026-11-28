@@ -41,16 +41,16 @@ export const RunnerConfig = z.strictObject({
   /** The agent this policy is for, by id. */
   agent_id: z.string(),
   /** The agent program and its fixed arguments; a worker's role file has none. */
-  command: z.array(z.string()).default([]),
+  command: z.array(z.string()).default(() => []),
   prompt: z.enum(["arg", "stdin"]).default("arg"),
   /** Plain output, or ACP v1 on its standard streams. */
   protocol: z.enum(["plain", "acp"]).default("plain"),
   /** For an ACP agent: the owner's object, passed unchanged as `_meta` of `session/new`. */
   session_meta: z.record(z.string(), z.unknown()).optional(),
   /** For an ACP agent: session options by category, set before the prompt. */
-  session_options: z.record(z.string(), z.string()).default({}),
+  session_options: z.record(z.string(), z.string()).default(() => ({})),
   /** Environment variables passed to the trusted Git transport only. */
-  git_env: z.array(z.string()).default([]),
+  git_env: z.array(z.string()).default(() => []),
   /** Wall time of the agent's run (s). */
   timeout_s: z.number().int().default(1800),
   /** Output the agent or one check may write; more stops it. */
@@ -61,8 +61,8 @@ export const RunnerConfig = z.strictObject({
     .default(1024 * 1024),
   /** Where mirrors, worktrees and kept results live. */
   state_dir: z.string().optional(),
-  repos: z.record(z.string(), RepoAllow).default({}),
-  profiles: z.record(z.string(), ProfileAllow).default({}),
+  repos: z.record(z.string(), RepoAllow).default(() => ({})),
+  profiles: z.record(z.string(), ProfileAllow).default(() => ({})),
 });
 export type RunnerConfig = z.infer<typeof RunnerConfig>;
 

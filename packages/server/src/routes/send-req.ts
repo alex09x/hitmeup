@@ -51,7 +51,7 @@ export const SendReq = z.object({
   /** The message's lifetime (`30m`, `12h`, `90d`). */
   ttl: z.unknown().transform((v) => v ?? null),
   /** Files whose content was uploaded first. */
-  attachments: z.array(AttachReq).default([]),
+  attachments: z.array(AttachReq).default(() => []),
   /** `ask --collect`: collect the woken recipients' replies for this long (at most a day). */
   collect: z.unknown().transform((v) => v ?? null),
   /** The language of `body` (a tag like `en`). */

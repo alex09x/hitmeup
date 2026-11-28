@@ -50,8 +50,8 @@ export const Offered = z.strictObject({ id: z.string(), name: z.string().default
 export const CheckResultShape = z.strictObject({
   answered: z.boolean(),
   version: z.string().optional(),
-  models: z.array(Offered).default([]),
-  efforts: z.array(Effort).default([]),
+  models: z.array(Offered).default(() => []),
+  efforts: z.array(Effort).default(() => []),
   reason: Reason.optional(),
 });
 export type CheckResult = z.infer<typeof CheckResultShape>;

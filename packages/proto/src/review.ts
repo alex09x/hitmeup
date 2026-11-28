@@ -102,7 +102,7 @@ export const Finding = z.strictObject({
 });
 export const Verdict = z.strictObject({
   criteria: z.array(Criterion),
-  findings: z.array(Finding).default([]),
+  findings: z.array(Finding).default(() => []),
 });
 /** The Runner binds the file's verdict to the assigned build. */
 export const ReviewEnd = z.strictObject({

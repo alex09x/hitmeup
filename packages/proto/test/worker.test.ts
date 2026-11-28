@@ -118,3 +118,66 @@ describe("worker reports", () => {
     expect(signingString("s", "w", "c", "n")).toBe("hmu-worker-v1\ns\nw\nc\nn");
   });
 });
+
+describe("the weekly limits a machine reports per provider", () => {
+  const report = (limits: unknown) =>
+    WorkerReport.safeParse({
+      recipes: [{ role: "build", recipe: "b1", family: "gpt" }],
+      templates: [],
+      slot: 1,
+      active: null,
+      limits,
+    });
+  const good = (): Record<string, unknown>[] => [
+    {
+      tool: "codex",
+      left: 0.42,
+      resets_at: 1_796_000_000,
+      read_at: 1_795_000_000,
+      threshold: 0.01,
+      paused: true,
+      recipes: [{ role: "build", recipe: "b1" }],
+    },
+    { tool: "claude" },
+  ];
+
+  test("a report with limits is valid and round-trips; an unknown share is absent", () => {
+    const r = report(good());
+    expect(r.success).toBe(true);
+    const wire = reportToWire(r.data as WorkerReport) as { limits: Record<string, unknown>[] };
+    expect(wire.limits[1]).toEqual({ tool: "claude" });
+    expect(WorkerReport.parse(wire)).toEqual(r.data as WorkerReport);
+  });
+
+  test("a report without limits still reads, and writes none", () => {
+    const r = WorkerReport.parse({ recipes: [], templates: [], slot: 1, active: null });
+    expect(r.limits).toBeUndefined();
+    expect((reportToWire(r) as Record<string, unknown>).limits).toBeUndefined();
+  });
+
+  test("bad shares, tools, labels, times and long lists are refused, and no account fits", () => {
+    for (const share of [1.01, -0.01]) {
+      for (const field of ["left", "threshold"]) {
+        const l = good();
+        (l[0] as Record<string, unknown>)[field] = share;
+        expect(report(l).success).toBe(false);
+      }
+    }
+    for (const tool of ["", "Claude", "gemini", "claude code", "/bin/sh"]) {
+      const l = good();
+      (l[0] as Record<string, unknown>).tool = tool;
+      expect(report(l).success).toBe(false);
+    }
+    const bad = (change: (l: Record<string, unknown>) => void) => {
+      const l = good();
+      change(l[0] as Record<string, unknown>);
+      return report(l).success;
+    };
+    expect(bad((l) => Object.assign(l, { recipes: [{ role: "build", recipe: "a b" }] }))).toBe(
+      false,
+    );
+    expect(bad((l) => Object.assign(l, { resets_at: -1 }))).toBe(false);
+    expect(bad((l) => Object.assign(l, { account: "me@example.com" }))).toBe(false);
+    expect(report(Array.from({ length: 9 }, () => ({ tool: "codex" }))).success).toBe(false);
+  });
+});

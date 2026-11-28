@@ -32,7 +32,7 @@ export const HostConfig = z.strictObject({
   /** The agent this policy is for: a renamed or re-created agent never inherits it. */
   agent_id: z.string(),
   /** The program and its fixed arguments; a worker's role file has none. */
-  command: z.array(z.string()).default([]),
+  command: z.array(z.string()).default(() => []),
   /** How the prompt reaches the command: as the last argument, or on stdin. */
   prompt: z.enum(["arg", "stdin"]).default("arg"),
   /** The working directory (must exist). */

@@ -29,7 +29,7 @@ export const CatalogShape = z.strictObject({
   agents: z.array(AgentShape),
   concurrency: Concurrency,
   /** What Jev reads of each effort; a level left out has the machine's own text. */
-  effort_descriptions: z.partialRecord(Effort, z.string()).default({}),
+  effort_descriptions: z.partialRecord(Effort, z.string()).default(() => ({})),
 });
 export type Catalog = z.infer<typeof CatalogShape>;
 

@@ -68,12 +68,12 @@ const CreateReq = z.object({
     .string()
     .nullish()
     .transform((v) => v ?? null),
-  roles: z.array(z.string()).default([]),
+  roles: z.array(z.string()).default(() => []),
   about: z
     .string()
     .nullish()
     .transform((v) => v ?? null),
-  skills: z.array(z.string()).default([]),
+  skills: z.array(z.string()).default(() => []),
 });
 
 /**

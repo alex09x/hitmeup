@@ -95,7 +95,7 @@ const bytes = (s: string) => encoder.encode(s).length;
 /** A program path on the machine and its plain arguments, nothing else. */
 export const Command = z.strictObject({
   program: z.string(),
-  args: z.array(z.string()).default([]),
+  args: z.array(z.string()).default(() => []),
 });
 export type Command = z.infer<typeof Command>;
 
@@ -157,9 +157,9 @@ export const AgentShape = z.strictObject({
   fallback_model: z.string().optional(),
   /** Order in the list; it matters only without Jev. */
   position: z.number().int().min(0),
-  models: z.array(AgentModelShape).default([]),
+  models: z.array(AgentModelShape).default(() => []),
   /** The efforts switched on; written even when none is. */
-  efforts: z.array(Effort).default([]),
+  efforts: z.array(Effort).default(() => []),
 });
 export type Agent = z.infer<typeof AgentShape>;
 

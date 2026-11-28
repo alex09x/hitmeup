@@ -37,14 +37,14 @@ export const PlanTicket = z.strictObject({
   criteria: z.array(z.string()),
   profile: z.string(),
   /** Other entries in this plan, starting at 1. */
-  blocked_by: z.array(count).default([]),
+  blocked_by: z.array(count).default(() => []),
 });
 export const ShapeResultShape = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("questions"), questions: z.array(Question) }),
   z.strictObject({
     kind: z.literal("draft"),
     spec: z.string(),
-    assumptions: z.array(z.string()).default([]),
+    assumptions: z.array(z.string()).default(() => []),
     tickets: z.array(PlanTicket),
   }),
 ]);

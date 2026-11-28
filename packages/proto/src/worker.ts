@@ -65,7 +65,10 @@ export const Recipe = z
     tool: z.string().default(""),
     model: z.string().default(""),
     family: labelSchema,
-    models: z.array(ModelOffer).max(32).default([]),
+    models: z
+      .array(ModelOffer)
+      .max(32)
+      .default(() => []),
   })
   .refine(
     (r) => (r.tool === "" && r.model === "") || (providerLabel(r.tool) && providerLabel(r.model)),
@@ -96,6 +99,37 @@ export const Parallel = z.strictObject({
     .default(() => Object.create(null)),
 });
 
+/** The tools whose weekly limit a machine may report. */
+export const LIMIT_TOOLS = ["claude", "codex"] as const;
+
+const share = z.number().min(0).max(1);
+const unix = z.number().int().min(0).max(4_102_444_800);
+
+/** A recipe of the machine, by role and local label. */
+export const LimitRecipe = z.strictObject({
+  role: z.string().refine(label),
+  recipe: z.string().refine(label),
+});
+
+/** The weekly limit of one provider, as one machine last read it: numbers and short labels only. */
+export const Limit = z.strictObject({
+  tool: z.enum(LIMIT_TOOLS),
+  /** The share of the week left; absent when not known. */
+  left: share.optional(),
+  /** Unix seconds when the week resets. */
+  resets_at: unix.optional(),
+  /** Unix seconds when the machine read it. */
+  read_at: unix.optional(),
+  /** The share under which the machine takes no new Runs on this provider. */
+  threshold: share.optional(),
+  /** The machine takes no new Runs on this provider now. */
+  paused: z.boolean().default(false),
+  recipes: z
+    .array(LimitRecipe)
+    .max(64)
+    .default(() => []),
+});
+
 /** Bounded metadata a machine publishes. */
 export const WorkerReport = z.strictObject({
   recipes: z.array(Recipe).max(64),
@@ -106,6 +140,8 @@ export const WorkerReport = z.strictObject({
   running: upTo(0, 64).optional(),
   parallel: Parallel.optional(),
   blocked: line(200).optional(),
+  /** The weekly limits of the providers its recipes use. */
+  limits: z.array(Limit).max(8).optional(),
 });
 
 export type Price = z.infer<typeof Price>;
@@ -114,11 +150,22 @@ export type Recipe = z.infer<typeof Recipe>;
 export type Template = z.infer<typeof Template>;
 export type Parallel = z.infer<typeof Parallel>;
 export type WorkerReport = z.infer<typeof WorkerReport>;
+export type Limit = z.infer<typeof Limit>;
+export type LimitRecipe = z.infer<typeof LimitRecipe>;
 
 /** A report as the Rust server writes it: empty labels and lists left out. */
 export function reportToWire(r: WorkerReport): unknown {
   return {
     ...r,
+    ...(r.limits === undefined
+      ? {}
+      : {
+          limits: r.limits.map(({ paused, recipes, ...rest }) => ({
+            ...rest,
+            ...(paused ? { paused } : {}),
+            ...(recipes.length === 0 ? {} : { recipes }),
+          })),
+        }),
     recipes: r.recipes.map(({ tool, model, models, ...rest }) => ({
       ...rest,
       ...(tool === "" ? {} : { tool }),

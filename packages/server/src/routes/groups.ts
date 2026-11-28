@@ -185,7 +185,7 @@ const CreateReq = z.object({
   /** Who may pin: `members` (default) or `admins`. */
   pins: z.string().nullable().default(null),
   /** First members (`@name`, name or id); they join as `member`. */
-  members: z.array(z.string()).default([]),
+  members: z.array(z.string()).default(() => []),
 });
 
 /** `POST /v1/projects/{p}/groups`: create a group; the creator is its admin. */
