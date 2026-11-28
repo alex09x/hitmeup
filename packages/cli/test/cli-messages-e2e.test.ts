@@ -12,13 +12,16 @@
 // cli_messages.rs): send, inbox, read, reply, ack, chat, thread, trace,
 // edit, pin, delete; text and `--json`.
 
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeDue } from "@hitmeup/server/src/routes/collections.ts";
 import { EXIT_ERROR, EXIT_OK } from "../src/index.ts";
 import { addMember, type Json, jsonOut, okRun, projectId, shop } from "./messaging-support.ts";
+
+// Process tests run real commands and servers: more than the default 5 s.
+setDefaultTimeout(60_000);
 
 const idOf = (v: Json) => String((v.message as Json).id);
 

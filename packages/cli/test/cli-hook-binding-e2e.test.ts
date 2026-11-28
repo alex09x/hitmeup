@@ -14,7 +14,7 @@
 // out, and a conversation is held by one harness process at a time (clear,
 // resume, a second attacher, no conversation id).
 
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,6 +25,9 @@ import { type HookEvent, runHook } from "../src/hook.ts";
 import { type Deliver, EXIT_WAKE } from "../src/hook-wait.ts";
 import type { Harness } from "./harness.ts";
 import { dm, shop } from "./hosting.ts";
+
+// Process tests run real commands and servers: more than the default 5 s.
+setDefaultTimeout(60_000);
 
 type Json = Record<string, unknown>;
 const ADDR = "shop/builder";

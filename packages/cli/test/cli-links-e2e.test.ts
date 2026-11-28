@@ -12,10 +12,13 @@
 // server, link their projects with a code, see it on both sides, and one
 // revokes it; seats across a link are delegated, approved and post.
 
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { EXIT_OK } from "../src/index.ts";
 import type { Harness } from "./harness.ts";
 import { linkedPair, ok, until } from "./linked-support.ts";
+
+// Process tests run real commands and servers: more than the default 5 s.
+setDefaultTimeout(60_000);
 
 async function ownersOfShop(): Promise<[Harness, Harness]> {
   const pair = await linkedPair();

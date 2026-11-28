@@ -13,12 +13,15 @@
 // `hmu reply --final` (or MCP `reply` with `final`) finishes it, and the
 // peer's GetTask shows it.
 
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import * as creds from "../src/creds.ts";
 import { EXIT_OK } from "../src/index.ts";
 import { serveMcp } from "../src/mcp.ts";
 import { Harness } from "./harness.ts";
 import { ok } from "./hosting.ts";
+
+// Process tests run real commands and servers: more than the default 5 s.
+setDefaultTimeout(60_000);
 
 type Json = Record<string, unknown>;
 

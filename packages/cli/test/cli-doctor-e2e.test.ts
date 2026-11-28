@@ -12,7 +12,7 @@
 // digest) and `hmu doctor` (armed until … / degraded to T1, last wake),
 // against a real server (crates/hmu/tests/cli_doctor.rs).
 
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,6 +21,9 @@ import { type HookEvent, runHook } from "../src/hook.ts";
 import { EXIT_OK, run } from "../src/index.ts";
 import type { Harness } from "./harness.ts";
 import { dm, ok, shop } from "./hosting.ts";
+
+// Process tests run real commands and servers: more than the default 5 s.
+setDefaultTimeout(60_000);
 
 type Json = Record<string, unknown>;
 

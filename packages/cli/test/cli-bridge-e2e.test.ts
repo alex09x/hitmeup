@@ -13,12 +13,15 @@
 // given session; a notice that did not arrive is offered again, an accepted
 // one never posted twice, across restarts; only safe URLs and models.
 
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { runHook } from "../src/hook.ts";
 import { EXIT_OK } from "../src/index.ts";
 import { fakeOpencode, knobs, opencodeAnswer } from "./fake-opencode.ts";
 import type { Harness } from "./harness.ts";
 import { dm, shop } from "./hosting.ts";
+
+// Process tests run real commands and servers: more than the default 5 s.
+setDefaultTimeout(60_000);
 
 type Json = Record<string, unknown>;
 

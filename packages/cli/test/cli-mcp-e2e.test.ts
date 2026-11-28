@@ -13,7 +13,7 @@
 // tool list, the inbox → read → reply → ack round trip, ask and status,
 // refusals as tool errors, and recovery when the session ends under it.
 
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeDue } from "@hitmeup/server/src/routes/collections.ts";
@@ -22,6 +22,9 @@ import { EXIT_AUTH } from "../src/index.ts";
 import { serveMcp } from "../src/mcp.ts";
 import type { Harness } from "./harness.ts";
 import { ok, shop } from "./hosting.ts";
+
+// Process tests run real commands and servers: more than the default 5 s.
+setDefaultTimeout(60_000);
 
 type Json = Record<string, unknown>;
 type Replies = Map<unknown, Json>;

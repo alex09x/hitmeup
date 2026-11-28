@@ -15,7 +15,7 @@
 // and `status` follows it to the message; a hosted agent that can't answer
 // linked senders parks only their deliveries.
 
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as agentkey from "../src/agentkey.ts";
@@ -25,6 +25,9 @@ import { serveMcp } from "../src/mcp.ts";
 import type { Harness } from "./harness.ts";
 import { dm, hostOnce, runs, stub } from "./hosting.ts";
 import { linkedPair, ok, until } from "./linked-support.ts";
+
+// Process tests run real commands and servers: more than the default 5 s.
+setDefaultTimeout(60_000);
 
 type Json = Record<string, unknown>;
 

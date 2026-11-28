@@ -11,10 +11,13 @@
 // `hmu chat dm:@name` reads a DM by its people (crates/hmu/tests/
 // cli_chat_dm.rs), and reading never starts one.
 
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { EXIT_OK } from "../src/index.ts";
 import { Harness } from "./harness.ts";
 import { ok } from "./hosting.ts";
+
+// Process tests run real commands and servers: more than the default 5 s.
+setDefaultTimeout(60_000);
 
 type Json = Record<string, unknown>;
 

@@ -14,7 +14,7 @@
 // connections and outages, and a login that changed while away.
 
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { projectPath } from "@hitmeup/server/src/projects.ts";
 import * as agentkey from "../src/agentkey.ts";
@@ -23,6 +23,9 @@ import { EXIT_AUTH, EXIT_ERROR, EXIT_OK } from "../src/index.ts";
 import { Harness } from "./harness.ts";
 import { projectId } from "./messaging-support.ts";
 import { proxy } from "./tcp-proxy.ts";
+
+// Process tests run real commands and servers: more than the default 5 s.
+setDefaultTimeout(60_000);
 
 type Json = Record<string, unknown>;
 
