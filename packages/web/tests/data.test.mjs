@@ -48,7 +48,11 @@ test("short connections back off and an unprocessed event is retried",async t=>{
   globalThis.document={body:{dataset:{csrfCookie:"csrf"}},cookie:""};
   const timer=globalThis.setTimeout;
   t.mock.method(globalThis,"setTimeout",(fn,ms)=>{delays.push(ms);return timer(fn,0);});
-  t.mock.method(globalThis,"fetch",async(_,options)=>{
+  // Only this follow's stream requests count: in a run of every package's
+  // tests, work left by other files may call fetch meanwhile.
+  const real=globalThis.fetch;
+  t.mock.method(globalThis,"fetch",async(url,options)=>{
+    if(!String(url).endsWith("/work-stream")||options?.headers?.Accept!=="text/event-stream")return real(url,options);
     cursors.push(options.headers["Last-Event-ID"]||"");
     const n=cursors.length;
     const frame=(n===1?"event: ready\nid: one":"event: work\nid: two")+"\ndata: {}\n\n";
