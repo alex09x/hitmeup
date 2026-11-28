@@ -11,6 +11,7 @@
 export * as activity from "./activity.ts";
 export * from "./address.ts";
 export * from "./agent.ts";
+export * from "./agent-auth.ts";
 export * from "./agent-catalog.ts";
 export * from "./agent-check.ts";
 export * from "./agent-model.ts";
