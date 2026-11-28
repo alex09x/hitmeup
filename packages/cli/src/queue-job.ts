@@ -136,7 +136,8 @@ export async function prepare(
   const to = await git_(delta(git, m, old, next, join(w, "candidate.diff")));
   const sameDiff = from.equals(to);
   let conflicts: review.ConflictEvidence = [];
-  if (!sameDiff) {
+  const accepted = at(source, "person_accepted") === true;
+  if (!sameDiff && !accepted) {
     const ev = review.ConflictEvidence.safeParse(at(source, "conflicts") ?? null);
     if (!ev.success) throw config("Invalid conflict evidence.");
     conflicts = await refreshConflictDiffs(git, m, next, ev.data);
@@ -182,7 +183,7 @@ export async function prepare(
     rmSync(indexPath(state, h.run.id, "check"), { force: true });
   }
   const failed = checks.find((v) => v.exit !== 0 || v.skipped === true);
-  if (failed !== undefined && (sameDiff || !review.requiresPerson(conflicts))) {
+  if (failed !== undefined && (sameDiff || accepted || !review.requiresPerson(conflicts))) {
     const text = typeof failed.tail === "string" ? failed.tail : "The command did not pass.";
     return {
       action: "red",
@@ -193,7 +194,8 @@ export async function prepare(
   if (red !== undefined) return red;
   await stage(git, m, url, next, staging(q, next));
   rmSync(w, { recursive: true, force: true });
-  if (sameDiff) return { action: "intent", old, head: next, checks };
+  // A person accepted this resolution: that is its check, so a changed diff lands, not a recheck.
+  if (sameDiff || accepted) return { action: "intent", old, head: next, checks };
   return { action: "recheck", old, head: next, checks, conflicts };
 }
 

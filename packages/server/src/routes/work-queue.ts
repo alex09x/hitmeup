@@ -47,7 +47,7 @@ import { type InProject, isAdmin } from "../projects.ts";
 import { type AppState, now as stNow } from "../state.ts";
 import { ticket } from "../work/core.ts";
 import { admit, maintain, post } from "../work/queue.ts";
-import { evidence } from "../work/runs-core.ts";
+import { acceptedByPerson, evidence } from "../work/runs-core.ts";
 import { findAgent } from "./agent-views.ts";
 import { inProjectAs, intParam } from "./reading.ts";
 import { Action, offer, prepare, wireAction } from "./work-queue-step.ts";
@@ -124,6 +124,7 @@ function handoff(ip: InProject, q: Entry): Record<string, unknown> | null {
       head: cand.head_sha,
       ref: cand.ref_name,
       conflicts: evidence(cand),
+      person_accepted: acceptedByPerson(ip.db, q.ticket, cand),
       delegated: out !== null && carriesProof(out),
       checked: offer(ip, cand, p.checks),
     },

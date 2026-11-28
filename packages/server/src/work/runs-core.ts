@@ -16,6 +16,7 @@ import { ApiError, delegation, type Limits, oneLine, review, work } from "@hitme
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
 import type { Ticket } from "@hitmeup/store/src/project/work.ts";
 import { workTicketById } from "@hitmeup/store/src/project/work.ts";
+import { workPersonAccepted } from "@hitmeup/store/src/project/work-acceptance.ts";
 import { MAX_FAILED } from "@hitmeup/store/src/project/work-run-end.ts";
 import { workExpireRun, workRunsOverdue } from "@hitmeup/store/src/project/work-run-retire.ts";
 import type { Run } from "@hitmeup/store/src/project/work-runs.ts";
@@ -114,6 +115,16 @@ export function evidence(run: Run): review.ConflictEvidence {
   if (!("conflicts" in facts)) return [];
   return review.boundedEvidence(review.ConflictEvidence.parse(facts.conflicts));
 }
+
+/**
+ * Whether a person accepted candidate `run` of Ticket `ticket` (read from the Ticket's journal)
+ * and the agent resolved a conflict in it, whatever its evidence is now (complete evidence can
+ * become unavailable when the CLI refreshes it against a moved base): the Accept of such a
+ * candidate is the check of the resolution. Without a person's Accept the old recheck/Review
+ * path stays, and an ordinary candidate without a conflict is not affected.
+ */
+export const acceptedByPerson = (db: ProjectDb, ticket: string, run: Run) =>
+  conflicted(evidence(run)) && workPersonAccepted(db, ticket, run.id);
 
 /** Whether evidence names any conflict: a diff, or unavailable evidence. */
 export const conflicted = (e: review.ConflictEvidence) => e === null || e.length > 0;

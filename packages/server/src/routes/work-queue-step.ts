@@ -24,7 +24,7 @@ import { z } from "zod";
 import { invalid } from "../errors.ts";
 import type { InProject } from "../projects.ts";
 import { bounded, cut } from "../work/core.ts";
-import { type Check, facts as factsOf, green, sha } from "../work/runs-core.ts";
+import { acceptedByPerson, type Check, facts as factsOf, green, sha } from "../work/runs-core.ts";
 
 export const CheckReq = z.object({
   argv: z.array(z.string()),
@@ -183,8 +183,12 @@ export function prepare(ip: InProject, q: Entry, a: Action): Step {
       const c = workRun(ip.db, q.candidate);
       const p = c === null ? null : workProfile(ip.db, c.profile, c.profile_rev);
       if (c === null || p === null) throw new StoreError({ kind: "not_found" });
-      const conflicts: review.ConflictEvidence = a.action === "recheck" ? a.conflicts : [];
-      const reviewId = a.action === "recheck" ? ulid() : null;
+      // A person's Accept of a conflict resolution is its check: a recheck for it would
+      // reopen review for the same evidence, so it lands as an intent (its checks must pass).
+      const accepted = acceptedByPerson(ip.db, q.ticket, c);
+      const recheck = a.action === "recheck" && !accepted;
+      const conflicts: review.ConflictEvidence = recheck ? a.conflicts : [];
+      const reviewId = recheck ? ulid() : null;
       const by = a.action === "intent" ? (a.checked_by ?? null) : null;
       const [old, head] = [sha(a.old, "old"), sha(a.head, "head")];
       // The Runner's own checks of this very commit: proved here.
