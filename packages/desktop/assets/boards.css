@@ -259,11 +259,13 @@
   text-align: left;
 }
 
-/* A narrow window: the transcript and its composer keep their room (the
-   agent panel gives way), and Settings puts its sections above the one shown. */
+/* A narrow window (the shell keeps it at least 900px wide): the agent panel
+   narrows but stays, as in the Rust desktop, so its trace and devices are
+   always reachable; Settings puts its sections above the one shown. */
 @media (max-width: 1000px) {
   .agent-panel {
-    display: none;
+    width: 240px;
+    padding: 14px;
   }
   .settings {
     flex-direction: column;

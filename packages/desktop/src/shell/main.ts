@@ -63,6 +63,9 @@ function open(): void {
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
+    // Rail, sidebar, the agent panel and still room for the transcript (assets/boards.css).
+    minWidth: 900,
+    minHeight: 560,
     title: "hitmeup",
     backgroundColor: "#0E1014",
     webPreferences: {
