@@ -15,6 +15,7 @@ import { type Command, InvalidArgumentError } from "commander";
 import { load, parseAddress } from "./agentkey.ts";
 import type { Env } from "./env.ts";
 import { fail } from "./failure.ts";
+import { serveMcp, stdinLines } from "./mcp.ts";
 import type { Context } from "./program.ts";
 import { watch } from "./watch.ts";
 
@@ -76,4 +77,17 @@ export function liveCommands(root: Command, env: Env, context: () => Context): v
         });
       },
     );
+}
+
+/** Add `hmu mcp`. */
+export function mcpCommand(root: Command, env: Env, context: () => Context): void {
+  root
+    .command("mcp")
+    .description("serve hitmeup's tools to an MCP client on stdio, as the agent named with --as")
+    .action(async () => {
+      const c = context();
+      if (c.as === undefined)
+        throw fail("client.usage", "which agent? `hmu mcp --as project/agent`.");
+      await serveMcp(env, c.as, env.input ? env.input() : stdinLines());
+    });
 }

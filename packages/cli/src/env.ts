@@ -44,4 +44,6 @@ export interface Env {
   prompt(question: string): string | undefined;
   /** The time, unix ms. */
   now(): number;
+  /** Standard input as lines (the MCP server, hooks); the process's stdin when absent. */
+  input?(): AsyncIterable<string>;
 }
