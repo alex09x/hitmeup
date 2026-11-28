@@ -15,6 +15,12 @@
 
 import type { Database } from "bun:sqlite";
 import { isUlid } from "@hitmeup/proto";
+import { write } from "../conn.ts";
+import { StoreError } from "../error.ts";
+import { immediate } from "../tx.ts";
+import { shareGroupsTx } from "./group-log.ts";
+import type { ProjectDb } from "./index.ts";
+import { createReplicasTx } from "./replica.ts";
 
 export interface Link {
   id: string;
@@ -51,6 +57,58 @@ export function row(r: LinkRow): Link {
 /** The active links, inside the caller's transaction. */
 export function activeTx(c: Database): Link[] {
   return c.query<LinkRow, []>(`SELECT ${COLS} FROM links WHERE state='active'`).all().map(row);
+}
+
+/**
+ * Store link `l` inside the caller's transaction: what it shares out starts
+ * (or keeps) its group log, what it shares in gets its local replica groups.
+ * One active link per peer (`already_linked`); a taken alias is `name_taken`.
+ */
+export function insertLinkTx(c: Database, l: Link): void {
+  if (l.alias === "") throw new StoreError({ kind: "invalid", message: "a link needs its alias" });
+  const linked = c
+    .query("SELECT 1 FROM links WHERE state='active' AND peer_project_id=?1")
+    .get(l.peer_project_id);
+  if (linked !== null && l.state === "active") throw new StoreError({ kind: "already_linked" });
+  try {
+    c.query(
+      `INSERT INTO links(${COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)`,
+    ).run(
+      l.id,
+      l.peer_project_id,
+      l.peer_name,
+      l.peer_url,
+      l.peer_keys,
+      l.share_out,
+      l.share_in,
+      l.allow_dm ? 1 : 0,
+      l.state,
+      l.created_by,
+      l.created_at,
+      l.revoked_at,
+      l.peer_link_id,
+      l.alias,
+    );
+  } catch (e) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === "string" && code.startsWith("SQLITE_CONSTRAINT")) {
+      const message = e instanceof Error ? e.message : "";
+      throw new StoreError({ kind: message.includes("alias") ? "name_taken" : "already_linked" });
+    }
+    throw e;
+  }
+  shareGroupsTx(c, l.share_out, l.created_at);
+  createReplicasTx(c, l);
+}
+
+/** Store an active link we initiated (after the peer accepted) and close its handshake. */
+export function insertLink(db: ProjectDb, l: Link): void {
+  write(db, (c) =>
+    immediate(c, (tx) => {
+      insertLinkTx(tx, l);
+      tx.query("DELETE FROM link_handshakes WHERE link_id=?1").run(l.id);
+    }),
+  );
 }
 
 const isAsciiLower = (ch: string) => ch >= "a" && ch <= "z";
