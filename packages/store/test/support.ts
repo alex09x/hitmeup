@@ -21,16 +21,15 @@ import type { Device } from "../src/server/devices.ts";
 import { openServer, type ServerDb } from "../src/server/index.ts";
 import type { Passkey } from "../src/server/passkeys.ts";
 
-const made: string[] = [];
-
-afterAll(() => {
-  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
-});
-
-/** A new empty folder, removed after the test file. */
+/**
+ * A new empty folder, removed after the test that made it (or after the
+ * file, when made outside a test). The hook is registered here: a
+ * module-level hook of a shared helper runs only for the first file that
+ * imports it.
+ */
 export function tempDir(): string {
   const d = mkdtempSync(join(tmpdir(), "hitmeup-store-"));
-  made.push(d);
+  afterAll(() => rmSync(d, { recursive: true, force: true }));
   return d;
 }
 
