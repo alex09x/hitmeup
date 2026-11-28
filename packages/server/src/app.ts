@@ -13,8 +13,12 @@
 // the API's JSON error body.
 
 import { type Context, Hono } from "hono";
+import { getCard } from "./a2a/card.ts";
+import { getFile } from "./a2a/files.ts";
+import * as a2aRpc from "./a2a/rpc.ts";
 import { speaksVersion, versionRefused } from "./auth.ts";
 import { errorResponse, toApi } from "./errors.ts";
+import * as a2aAdmin from "./routes/a2a-admin.ts";
 import * as agentAuth from "./routes/agent-auth.ts";
 import * as agentRuntime from "./routes/agent-runtime.ts";
 import * as agentSessions from "./routes/agent-sessions.ts";
@@ -111,6 +115,11 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("POST", "/projects/:p/links/:peer/seats", linkSeats.delegate);
   on("GET", "/projects/:p/links/:peer/seats/:g", linkSeats.waiting);
   on("POST", "/projects/:p/links/:peer/seats/:g/approve", linkSeats.approve);
+  on("POST", "/projects/:p/a2a-peers", a2aAdmin.create);
+  on("GET", "/projects/:p/a2a-peers", a2aAdmin.list);
+  on("DELETE", "/projects/:p/a2a-peers/:peer", a2aAdmin.revoke);
+  on("PUT", "/projects/:p/agents/:a/a2a/:peer", a2aAdmin.expose);
+  on("DELETE", "/projects/:p/agents/:a/a2a/:peer", a2aAdmin.unexpose);
   on("POST", "/projects/:p/webhooks", webhooks.create);
   on("GET", "/projects/:p/webhooks", webhooks.list);
   on("DELETE", "/projects/:p/webhooks/:id", webhooks.remove);
@@ -192,6 +201,10 @@ export function router(state: AppState): Hono<Env> {
   app.post("/fed/v1/:p/groups/:g/seats", (c) => fedGroups.seats(c, state));
   app.post("/fed/v1/:p/groups/:g/fence", (c) => fedGroups.fence(c, state));
   app.post("/fed/v1/:p/groups/:g/propose", (c) => fedPropose.propose(c, state));
+  // The A2A gateway: peers' credentials, no version header.
+  app.post("/a2a/:p/:agent", (c) => a2aRpc.rpc(c, state));
+  app.get("/a2a/:p/:agent/.well-known/agent-card.json", (c) => getCard(c, state));
+  app.get("/a2a/:p/:agent/files/:message/:sha", (c) => getFile(c, state));
   app.post("/fed/v1/:p/dms/resolve", (c) => fedDm.resolve(c, state));
   app.post("/fed/v1/:p/dms/:t/deliver", (c) => fedDm.deliver(c, state));
   app.post("/fed/v1/:p/dms/:t/submit", (c) => fedDm.submit(c, state));
