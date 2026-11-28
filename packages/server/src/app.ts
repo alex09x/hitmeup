@@ -17,6 +17,7 @@ import { speaksVersion, versionRefused } from "./auth.ts";
 import { errorResponse, toApi } from "./errors.ts";
 import * as changes from "./routes/changes.ts";
 import * as chatList from "./routes/chat-list.ts";
+import * as collections from "./routes/collections.ts";
 import * as device from "./routes/device.ts";
 import { devicePage } from "./routes/device-page.ts";
 import * as groupMembers from "./routes/group-members.ts";
@@ -70,6 +71,8 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("GET", "/projects/:p/chats/:chat/pins", changes.pins);
   on("GET", "/projects/:p/threads/:id", reading.thread);
   on("GET", "/projects/:p/chats", chatList.list);
+  on("GET", "/projects/:p/collections/:id", collections.get);
+  on("GET", "/projects/:p/proposals/:id", collections.getProposal);
   on("GET", "/projects/:p/chats/:chat/messages", reading.chatMessages);
   on("POST", "/projects/:p/deliveries/:msg/read", inbox.read);
   on("POST", "/projects/:p/deliveries/:msg/ack", inbox.ack);
