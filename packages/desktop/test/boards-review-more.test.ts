@@ -305,3 +305,82 @@ test("connected again, the devices offline hid are read again at once", () => {
   devicesAs(r, g ?? 0, { ok: true, value: devicesOf(["ram7"]) });
   expect(r.find("device-ram7")).not.toBeNull();
 });
+
+test("the starter answers every request on its way, and every later one, when the process stops", async () => {
+  let deliver: (m: FromHost) => void = () => {};
+  const s = new HostStarter({
+    send: () => {},
+    onMessage: (f) => {
+      deliver = f;
+    },
+  });
+  const star = s.star("P", true);
+  const staged = s.stageCa("/etc/ca.pem");
+  deliver({ k: "stopped", why: "gone" });
+  expect(await star).toEqual({ ok: false, why: "gone" });
+  const st = await staged;
+  expect(st.result).toEqual({ ok: false, why: "gone" });
+  expect(await st.commit()).toEqual({ ok: false, why: "gone" });
+  expect(await s.star("Q", true)).toEqual({ ok: false, why: "gone" });
+});
+
+test("settings kept aside come back with Make an invite free, an earlier visit's invite unshown", () => {
+  const [r] = boardsRig();
+  r.event({
+    e: "projects",
+    projects: [
+      ["P", "shop"],
+      ["Q", "lab"],
+    ],
+  });
+  const me = { id: "id-alex", name: "alex", kind: "human", role: "owner", roles: [] };
+  r.event({ e: "members", project: "P", members: page([me]) });
+  r.desk.boards.openSettings("P", "invites");
+  const read = r.asked().find((c) => c.c === "settings");
+  r.event({
+    e: "settings",
+    project: "P",
+    generation: read?.c === "settings" ? read.generation : 0,
+    result: {
+      ok: true,
+      value: [
+        { messages: "forever", attachments: "90d" },
+        { mode: "warn", max_words: 25, locale: "en" },
+      ],
+    },
+  });
+  // A save and an invite on their way, then another project's settings.
+  r.click("invite-make");
+  r.click("section-messages");
+  r.click("files-7d");
+  r.click("settings-save");
+  const inv = r.asked().find((c) => c.c === "invite");
+  r.desk.boards.openSettings("Q", "invites");
+  r.desk.boards.openSettings("P", "invites");
+  expect(r.desk.boards.settings?.saving).toBe(true);
+  expect(r.desk.boards.settings?.inviting).toBe(false);
+  const made = { url: "https://h/invite/x", role: "member", expires_at: "2026-11-24T10:00:00Z" };
+  r.event({
+    e: "invited",
+    project: "P",
+    generation: inv?.c === "invite" ? inv.generation : 0,
+    result: { ok: true, value: made },
+  });
+  expect(r.find("invite-url")).toBeNull();
+  expect(r.find("invite-make")?.textContent).toBe("Make an invite");
+});
+
+test("the agent panel opened over the transcript makes what it covers inert", () => {
+  const [r] = boardsRig([builderDm()]);
+  r.win.matchMedia = ((q: string) => ({
+    matches: q.includes("max-width"),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  })) as unknown as typeof r.win.matchMedia;
+  openDm(r);
+  r.click("agent-panel-toggle");
+  const main = r.desk.el.querySelector(".main") as HTMLElement | null;
+  expect(main?.inert).toBe(true);
+  r.click("agent-panel-toggle");
+  expect((r.desk.el.querySelector(".main") as HTMLElement | null)?.inert).toBe(false);
+});

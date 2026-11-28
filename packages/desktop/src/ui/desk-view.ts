@@ -291,7 +291,11 @@ export function render(d: Desk): void {
   // A control drawn anew (a button, a choice) is a new element: the focus goes to its
   // replacement, found by its data-test, so the keyboard keeps its place.
   const was = active !== null && d.el.contains(active) ? active.dataset.test : undefined;
-  d.el.replaceChildren(rail(d), sidebar(d), main(d), d.boards.panel() ?? "", jumpOverlay(d) ?? "");
+  const pane = main(d);
+  // The agent panel opened over the transcript (a narrow window): what it covers takes no
+  // focus and no click until it is closed.
+  pane.inert = d.boards.panelCovers();
+  d.el.replaceChildren(rail(d), sidebar(d), pane, d.boards.panel() ?? "", jumpOverlay(d) ?? "");
   const next = d.focusNext;
   d.focusNext = undefined;
   if (next?.isConnected) next.focus();

@@ -143,6 +143,9 @@ export function resyncAgent(d: Desk): void {
   a.devices = undefined;
   if (a.view !== undefined && a.viewStale === undefined)
     a.viewStale = "Reconnected; reading it again.";
+  // The trace shown may have moved on while disconnected: last known until read again.
+  if (a.trace !== undefined && a.traceStale === undefined)
+    a.traceStale = "Reconnected; reading it again.";
   askDevices(d);
   askView(d);
   // A trace asked before the reconnect may never be answered: asked again if shown, else no longer waited for
@@ -231,10 +234,20 @@ export function onDmView(
 ): void {
   // The Resume's own read ends its wait, whichever DM is open now and whatever was asked since.
   const k = resumeKey(project, agent);
-  if (d.boards.resumes.get(k) === generation) d.boards.resumes.delete(k);
+  const resumed = d.boards.resumes.get(k) === generation;
+  if (resumed) d.boards.resumes.delete(k);
   const a = d.boards.agent;
-  if (a === undefined || a.key[0] !== project || a.agent !== agent || a.viewAsked !== generation)
+  if (a === undefined || a.key[0] !== project || a.agent !== agent) return;
+  // The Resume's own read is what is true after it, even when a read asked since (it may
+  // have been answered before the action took effect) replaced it: it is taken too.
+  if (resumed && a.viewAsked !== generation) {
+    if (v.ok) {
+      a.view = v.value as Json;
+      a.viewStale = undefined;
+    }
     return;
+  }
+  if (a.viewAsked !== generation) return;
   a.viewPending = false;
   if (v.ok) {
     a.view = v.value as Json;

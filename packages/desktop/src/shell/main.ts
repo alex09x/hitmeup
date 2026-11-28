@@ -39,22 +39,34 @@ function netCommand(): [string, string[]] {
   return [existsSync(beside) ? beside : join(process.resourcesPath, exe), []];
 }
 
+/** Whether the network process's `line` says it stopped (its own why). */
+function saysStopped(line: string): boolean {
+  try {
+    return (JSON.parse(line) as { k?: unknown }).k === "stopped";
+  } catch {
+    return false;
+  }
+}
+
 function startNet(win: BrowserWindow, gate: LineGate): ChildProcess {
   const [program, args] = netCommand();
   const net = spawn(program, args, { stdio: ["pipe", "pipe", "inherit"] });
   let buf = "";
+  // Said once: a process that did not start reports "error" and then "close", and one that stops
+  // says why itself before it exits; the first why is the useful one.
+  let said = false;
   net.stdout?.setEncoding("utf8");
   net.stdout?.on("data", (chunk: string) => {
     buf += chunk;
     for (let nl = buf.indexOf("\n"); nl >= 0; nl = buf.indexOf("\n")) {
       const line = buf.slice(0, nl);
       buf = buf.slice(nl + 1);
-      if (line.trim() !== "" && !win.isDestroyed()) gate.line(line);
+      if (line.trim() === "" || win.isDestroyed()) continue;
+      if (saysStopped(line)) said = true;
+      gate.line(line);
     }
   });
-  // The first why only: a process that did not start reports "error" and then "close", and the
-  // first is the useful one. One that fails before the page listens is held by the gate.
-  let said = false;
+  // (One that fails before the page listens is held by the gate.)
   const stopped = (why: string) => {
     if (said) return;
     said = true;

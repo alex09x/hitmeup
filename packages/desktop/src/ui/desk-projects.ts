@@ -61,6 +61,8 @@ export class ProjectsState {
   readonly unkept = new Map<string, boolean>();
   /** Each project's newest star asked (its number). */
   readonly lastStar = new Map<string, number>();
+  /** The form's field had the focus when it was asked: it takes it back if the answer is a failure. */
+  focusOnFail = false;
 }
 
 const state = (d: Desk) => d.boards.projects;
@@ -197,6 +199,8 @@ export function submitForm(d: Desk, given: string): void {
   // This request is itself the check of any lost answer.
   s.reconcile = undefined;
   const hadFocus = d.doc.activeElement === f.input;
+  // Kept for the answer: the field takes the focus back on a failure only if it had it.
+  s.focusOnFail = hadFocus;
   lock(s, true);
   if (!d.ask(ask)) {
     // Nothing will answer: say so, keep the text; the field gets back the focus it had (only if it had it).
@@ -219,14 +223,18 @@ const sameAs = (a: [number, string] | undefined, b: [number, string] | undefined
 export function onJoined(d: Desk, r: Res<[string, string]>, uncertain: boolean): void {
   const s = state(d);
   lock(s, false);
-  // The locked field lost the focus: it takes it again (Enter asks again), unless the person moved elsewhere.
+  // Not done: the field that had the focus when asked (locked, it lost it) takes it again so Enter
+  // asks again, unless the person moved elsewhere since (a click on the page counts as elsewhere).
   const active = d.doc.activeElement;
   if (
+    !r.ok &&
+    s.focusOnFail &&
     s.form !== undefined &&
     d.pane.pane === "projects" &&
-    (active === null || active === d.doc.body || active === s.form.input)
+    (active === null || active === s.form.input || !active.isConnected)
   )
     d.focusNext = s.form.input;
+  s.focusOnFail = false;
   if (r.ok) {
     s.form = undefined;
     s.attempt = undefined;

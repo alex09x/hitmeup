@@ -22,7 +22,7 @@ import { inviteRoles } from "@hitmeup/desktop-core/src/settings.ts";
 import { mayRemove, rolesToGive } from "@hitmeup/desktop-core/src/settings-you.ts";
 import type { MemberAct, Res } from "../protocol.ts";
 import type { Desk } from "./desk.ts";
-import { settingsMembers, settingsRole } from "./desk-settings.ts";
+import { settingsMembers, settingsOf, settingsRole } from "./desk-settings.ts";
 import { STOPPED } from "./desk-you.ts";
 
 /** The asked removal is not wanted after all. */
@@ -76,8 +76,9 @@ export function removeMember(d: Desk, member: string): void {
 
 /** A member action was done (or why not): said if it is the newest asked in these settings. */
 export function onMemberActed(d: Desk, project: string, generation: number, r: Res<null>): void {
-  const s = d.boards.settings;
-  if (s !== undefined && s.project === project && s.memberAsked === generation)
+  // The settings shown, or kept aside: the answer reaches them either way.
+  const s = settingsOf(d, project);
+  if (s !== undefined && s.memberAsked === generation)
     s.done = r.ok ? "Done." : `Not done: ${r.why}`;
 }
 
@@ -115,8 +116,9 @@ export function makeInvite(d: Desk): void {
 
 /** An invite came (shown once: it is not kept): only the newest asked of these settings. */
 export function onInvited(d: Desk, project: string, generation: number, r: Res<unknown>): void {
-  const s = d.boards.settings;
-  if (s !== undefined && s.project === project && s.inviteAsked === generation) {
+  // The settings shown, or kept aside: the answer reaches them either way (never left "Making…").
+  const s = settingsOf(d, project);
+  if (s !== undefined && s.inviteAsked === generation) {
     s.inviting = false;
     s.invite = r;
   }

@@ -26,6 +26,7 @@ import type { Desk, Pane } from "./desk.ts";
 import {
   type AgentDm,
   agentOffline,
+  agentOfOpen,
   checkTrace,
   onAgentTrace,
   onDmDevices,
@@ -233,6 +234,12 @@ export class BoardsState {
   /** The agent DM panel beside the transcript, if the open chat has one. */
   panel(): HTMLElement | undefined {
     return agentPanel(this.d);
+  }
+
+  /** The agent panel is opened over the transcript (a narrow window, as the stylesheet draws it). */
+  panelCovers(): boolean {
+    const narrow = this.d.doc.defaultView?.matchMedia?.("(max-width: 1000px)").matches === true;
+    return narrow && this.agent?.panelOpen === true && agentOfOpen(this.d) !== undefined;
   }
 
   /** Open a board from the rail or the sidebar: `projects`, `you`, `servers`, the current project's `settings`. */

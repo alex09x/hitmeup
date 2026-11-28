@@ -53,6 +53,8 @@ export class SettingsState {
   note: string | undefined;
   /** A save took effect (or may have) and the server's values are not read since. */
   unverified = false;
+  /** A save's read-back is on its way (after any outcome, a refusal too). */
+  readBack = false;
   /** What was chosen meanwhile: kept through that read. */
   readonly touched = new Set<keyof Messages>();
   /** Save was pressed meanwhile: said until that read comes (beside the save's outcome). */
@@ -86,7 +88,8 @@ export class SettingsState {
   }
 }
 
-const pending = (s: SettingsState) => s.saving || s.unverified;
+/** A save of these settings is on its way, or its read-back. */
+const pending = (s: SettingsState) => s.saving || s.unverified || s.readBack;
 
 /** Show project `project`'s settings at `section`. */
 export function showSettings(d: Desk, project: string, section: Section): void {
@@ -104,6 +107,12 @@ export function showSettings(d: Desk, project: string, section: Section): void {
     kept.section = section;
     kept.confirm = undefined;
     kept.done = undefined;
+    // A new visit for invites and member actions: an earlier visit's answer never shows here
+    // (and none is left waiting for it).
+    kept.inviting = false;
+    kept.invite = undefined;
+    kept.inviteAsked = 0;
+    kept.memberAsked = 0;
     // No save on its way: read the server's values now (none races a save). Until that read
     // comes, the values kept are not the server's now: Save waits for it, edits are kept through it.
     if (!kept.saving) {
@@ -120,7 +129,7 @@ export function showSettings(d: Desk, project: string, section: Section): void {
 }
 
 /** The settings of `project` that answers about it reach: those shown, or those kept aside. */
-const settingsOf = (d: Desk, project: string): SettingsState | undefined =>
+export const settingsOf = (d: Desk, project: string): SettingsState | undefined =>
   d.boards.settings?.project === project ? d.boards.settings : d.boards.settingsAside.get(project);
 
 /** The current project's settings (Messages and files). */
@@ -207,6 +216,8 @@ export function onSettings(
   if (s === undefined) return;
   const draft = draftOf(s);
   s.reading = false;
+  // A save's read-back came (read or not): nothing of that save is on its way any more.
+  s.readBack = false;
   if (!r.ok) {
     s.unread = r.why;
     return;
@@ -308,6 +319,8 @@ export function onSaved(
   if (s === undefined) return;
   lock(s, false);
   s.reading = true;
+  // Its read-back comes next (even after a refusal): the settings stay as they are until it does.
+  s.readBack = true;
   s.note = saveNote(retention, style);
   // Something may be stored now: the next save waits for a fresh read of the server's values.
   s.unverified = [retention, style].some((o) => o !== undefined && o.kind !== "refused");

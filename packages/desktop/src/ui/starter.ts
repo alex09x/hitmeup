@@ -59,6 +59,11 @@ export class HostStarter implements Starter {
         // Nothing will answer any more: each keep on its way, and every later one, is not kept.
         this.stopped = m.why;
         for (const f of this.keeping.splice(0)) f({ ok: false, why: m.why });
+        // Every request on its way (a star, a hand-over, a CA file staged or put in place) is answered: not done.
+        for (const [req, f] of [...this.waiting]) {
+          this.waiting.delete(req);
+          f(this.failed(req, m.why));
+        }
       } else if ("req" in m) {
         const f = this.waiting.get(m.req);
         this.waiting.delete(m.req);
@@ -67,12 +72,24 @@ export class HostStarter implements Starter {
     });
   }
 
+  /** The answer to request `req` that nothing will give any more: each request's answer has a `result`, here why not. */
+  private failed(req: number, why: string): FromHost {
+    return { k: "handed", req, result: { ok: false, why } };
+  }
+
   private ask<T extends FromHost>(m: (req: number) => ToHost): Promise<T> {
     this.reqs += 1;
     const req = this.reqs;
+    // Stopped: answered at once (the caller reads its `result`).
+    if (this.stopped !== undefined) return Promise.resolve(this.failed(req, this.stopped) as T);
     return new Promise((r) => {
       this.waiting.set(req, (a) => r(a as T));
-      this.line.send(m(req));
+      try {
+        this.line.send(m(req));
+      } catch (e) {
+        this.waiting.delete(req);
+        r(this.failed(req, e instanceof Error ? e.message : String(e)) as T);
+      }
     });
   }
 
@@ -113,11 +130,19 @@ export class HostStarter implements Starter {
       path === undefined ? { k: "stage_ca", req } : { k: "stage_ca", req, path },
     );
     // Answered under the staged request's own number.
-    const commit = () =>
-      new Promise<Res<Who>>((r) => {
+    const commit = () => {
+      if (this.stopped !== undefined)
+        return Promise.resolve<Res<Who>>({ ok: false, why: this.stopped });
+      return new Promise<Res<Who>>((r) => {
         this.waiting.set(m.req, (a) => r((a as FromHost & { k: "committed" }).result));
-        this.line.send({ k: "commit", req: m.req });
+        try {
+          this.line.send({ k: "commit", req: m.req });
+        } catch (e) {
+          this.waiting.delete(m.req);
+          r({ ok: false, why: e instanceof Error ? e.message : String(e) });
+        }
       });
+    };
     return { result: m.result, commit };
   }
 
