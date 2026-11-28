@@ -15,7 +15,9 @@
 
 import type { Database } from "bun:sqlite";
 import { ulid } from "@hitmeup/proto";
+import { read } from "../conn.ts";
 import { immediate } from "../tx.ts";
+import type { ProjectDb } from "./index.ts";
 import { activeTx, type Link } from "./links.ts";
 import { LOCAL } from "./principals.ts";
 
@@ -149,4 +151,41 @@ export function repair(c: Database): void {
 /** Whether local group `gid` is a replica (nobody posts into it locally). */
 export function isReplicaTx(c: Database, gid: string): boolean {
   return c.query("SELECT 1 FROM replica_groups WHERE local_group_id=?1").get(gid) !== null;
+}
+
+const R_COLS = COLS.split(", ")
+  .map((c) => `r.${c}`)
+  .join(", ");
+
+/** Replicas over ACTIVE links (what the puller follows); a malformed id from an older row is never followed. */
+export function replicaGroups(db: ProjectDb): ReplicaGroup[] {
+  return read(db, (c) =>
+    c
+      .query<ReplicaGroup, []>(
+        `SELECT ${R_COLS} FROM replica_groups r JOIN links l ON l.id = r.link_id
+                 WHERE l.state='active' ORDER BY r.owner_project_id, r.group_id`,
+      )
+      .all()
+      .filter((r) => canonical(r.group_id) && canonical(r.owner_project_id)),
+  );
+}
+
+/** The files (frozen metadata, JSON) a replica's copy `id` carried at its owner, if any; their content is not here. */
+export function remoteFiles(db: ProjectDb, id: string): string | null {
+  return read(
+    db,
+    (c) =>
+      c
+        .query<{ f: string | null }, [string]>("SELECT remote_files AS f FROM messages WHERE id=?1")
+        .get(id)?.f ?? null,
+  );
+}
+
+/** The replica shown by local group `localGid`, if it is one. */
+export function replicaOf(db: ProjectDb, localGid: string): ReplicaGroup | null {
+  return read(db, (c) =>
+    c
+      .query<ReplicaGroup, [string]>(`SELECT ${COLS} FROM replica_groups WHERE local_group_id=?1`)
+      .get(localGid),
+  );
 }

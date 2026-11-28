@@ -23,6 +23,7 @@ import { event } from "./events.ts";
 import { liveNow, liveSql } from "./expiry.ts";
 import { BY_RETENTION } from "./group-log.ts";
 import type { ProjectDb } from "./index.ts";
+import { redactTx } from "./proposal-proof.ts";
 import { projectRetentionTx } from "./retention.ts";
 
 /** One recipient's state for a trace. */
@@ -303,10 +304,8 @@ function deleteTx(
   chat: Chat,
 ): void {
   // The text of the proposal that made it (a post through a link) goes with
-  // it (proposal_proof.rs redact_tx); its intent stays.
-  tx.query(
-    "UPDATE fed_proposals SET request = json_remove(request, '$.body') WHERE message_id=?1 AND json_valid(request)",
-  ).run(id);
+  // it; its intent stays.
+  redactTx(tx, id);
   // A send reply has the message under `message`; an edit reply is the
   // message itself. The tombstone keeps the wire shape.
   for (const path of ["$.message", "$"]) {
