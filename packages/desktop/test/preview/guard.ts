@@ -38,6 +38,27 @@ const loopbackName = (name: string) => name.toLowerCase() === "localhost" || isL
 /** The header `/say` needs (a page of another site cannot send it without asking first). */
 export const SAY_HEADER = "hmu-preview";
 
+/** What the preview's page may ask of the network process: its desks, and what it keeps of looks. */
+const ALLOWED = new Set(["hello", "desk_start", "desk", "desk_stop", "appearance", "star"]);
+
+/**
+ * `line` from the preview's page as one command for the network process,
+ * if it is one the preview allows (never a path of this machine: a CA file
+ * staged or put in place, a sign-in, a hand-over).
+ */
+export function previewCommand(line: string): string | undefined {
+  if (/[\r\n]/.test(line)) return undefined;
+  try {
+    const m = JSON.parse(line) as { k?: unknown; cmd?: { c?: unknown } };
+    if (typeof m?.k !== "string" || !ALLOWED.has(m.k)) return undefined;
+    // A desk's upload reads a file of this machine by its path: the preview's page has none to give.
+    if (m.k === "desk" && m.cmd?.c === "upload") return undefined;
+    return line;
+  } catch {
+    return undefined;
+  }
+}
+
 export class PreviewGuard {
   /** The token asked for, on an address that is not loopback. */
   readonly token: string | undefined;

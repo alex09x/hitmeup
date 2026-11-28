@@ -22,7 +22,7 @@ import { messages } from "@hitmeup/client";
 import { startTestHmud } from "@hitmeup/server/src/testing.ts";
 import type { Subprocess } from "bun";
 import { cli, desktopOf } from "../server-support.ts";
-import { PreviewGuard } from "./guard.ts";
+import { PreviewGuard, previewCommand } from "./guard.ts";
 
 const here = import.meta.dir;
 const assets = join(here, "../../assets");
@@ -124,8 +124,12 @@ const server = Bun.serve({
       })();
     },
     message(ws, line) {
+      // One command a message, of those the preview uses: never a path of this machine (a CA file
+      // staged, a sign-in's) nor the sign-in itself.
+      const one = previewCommand(String(line));
+      if (one === undefined) return;
       const net = nets.get(ws);
-      net?.stdin.write(`${String(line)}\n`);
+      net?.stdin.write(`${one}\n`);
       void net?.stdin.flush();
     },
     close(ws) {

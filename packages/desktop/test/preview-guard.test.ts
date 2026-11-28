@@ -12,7 +12,28 @@
 // anywhere else, and its WebSocket only from its own page.
 
 import { expect, test } from "bun:test";
-import { isLoopback, PreviewGuard, SAY_HEADER } from "./preview/guard.ts";
+import { isLoopback, PreviewGuard, previewCommand, SAY_HEADER } from "./preview/guard.ts";
+
+test("the page may ask only its desks and its looks, one command at a time", () => {
+  for (const k of ["desk_start", "desk", "desk_stop", "appearance", "star", "hello"]) {
+    const line = JSON.stringify({ k, desk: 1 });
+    expect(previewCommand(line)).toBe(line);
+  }
+  for (const line of [
+    JSON.stringify({ k: "stage_ca", req: 1, path: "/etc/passwd" }),
+    JSON.stringify({ k: "commit", req: 1 }),
+    JSON.stringify({ k: "signin", cmd: { c: "begin", attempt: 1, ca_file: "/x" } }),
+    JSON.stringify({ k: "hand_over", req: 1 }),
+    JSON.stringify({
+      k: "desk",
+      desk: 1,
+      cmd: { c: "upload", project: "P", file: 1, path: "/etc/passwd", size: 1 },
+    }),
+    `${JSON.stringify({ k: "desk", desk: 1 })}\n${JSON.stringify({ k: "stage_ca", req: 1 })}`,
+    "not json",
+  ])
+    expect(previewCommand(line)).toBeUndefined();
+});
 
 const at = (url: string, origin?: string) =>
   new Request(url, origin === undefined ? {} : { headers: { origin } });
