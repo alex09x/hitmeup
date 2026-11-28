@@ -1,0 +1,243 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// A DM with an agent on the desk (crates/hitmeup-desktop src/desk_agent.rs,
+// and the DM's paused state of desk_states.rs). Its panel follows the
+// viewer's newest message there (the subject): traced when the subject
+// changes, and again on each refresh while the panel is shown, since the
+// delivery's state changes with no message in the chat. Each read has a
+// desk-lifetime generation; only the newest asked is taken, so a late older
+// answer never overwrites a newer one. A read on its way is waited for,
+// never superseded by the refresh; the devices and the view are asked again
+// on reopening too (a grant may have changed). A failed view keeps the last
+// one, said only last known. The panel's text is made in desktop-core
+// agent-panel.ts.
+
+import {
+  newestOf,
+  type Request,
+  request,
+  type Seen,
+  devices as seenDevices,
+} from "@hitmeup/desktop-core/src/agent-panel.ts";
+import type { ChatRow } from "@hitmeup/desktop-core/src/present.ts";
+import type { ChatKey } from "@hitmeup/desktop-core/src/view.ts";
+import type { Res } from "../protocol.ts";
+import type { Desk } from "./desk.ts";
+import { STOPPED } from "./desk-you.ts";
+
+type Json = Record<string, unknown>;
+
+/** The open DM with an agent. */
+export class AgentDm {
+  /** The viewer's newest message there (id), if any. */
+  subject: string | undefined;
+  /** The newest trace asked (its generation), and whether it is on its way. */
+  asked = 0;
+  inFlight = false;
+  /** The subject's trace, as last answered: (message, trace). */
+  trace: [string, unknown] | undefined;
+  devicesAsked = 0;
+  devicesPending = false;
+  devices: Res<unknown> | undefined;
+  /** The agent's view (paused or not), its newest read and whether it is on its way. */
+  view: Json | undefined;
+  viewAsked = 0;
+  viewPending = false;
+  /** Why the view shown is only the last known (its newest read failed, or a reconnect is reading it again). */
+  viewStale: string | undefined;
+
+  constructor(
+    readonly key: ChatKey,
+    readonly agent: string,
+    readonly name: string,
+  ) {}
+}
+
+const sameKey = (a: ChatKey, b: ChatKey) => a[0] === b[0] && a[1] === b[1];
+
+/** The open agent DM's agent: (id, name), when its chat is the one shown. */
+export function agentOfOpen(d: Desk): [string, string] | undefined {
+  const a = d.boards.agent;
+  if (a === undefined || d.pane.pane !== "chat" || !sameKey(d.pane.row.key, a.key))
+    return undefined;
+  return [a.agent, a.name];
+}
+
+function askDevices(d: Desk): void {
+  const a = d.boards.agent;
+  if (a === undefined) return;
+  a.devicesAsked = d.generation();
+  a.devicesPending = true;
+  d.ask({ c: "agent_devices", project: a.key[0], agent: a.agent, generation: a.devicesAsked });
+}
+
+function askView(d: Desk): void {
+  const a = d.boards.agent;
+  if (a === undefined) return;
+  a.viewAsked = d.generation();
+  a.viewPending = true;
+  d.ask({ c: "agent", project: a.key[0], agent: a.agent, generation: a.viewAsked });
+}
+
+/** Chat `row` is opened: a DM proven one-to-one with an agent gets its panel; opening it again reads anew. */
+export function watchAgent(d: Desk, row: ChatRow): void {
+  const isAgent = row.kind === "agent" && row.key[1].startsWith("dm:");
+  if (!isAgent || row.peer === null) {
+    d.boards.agent = undefined;
+    return;
+  }
+  const a = d.boards.agent;
+  if (a === undefined || !sameKey(a.key, row.key))
+    d.boards.agent = new AgentDm(row.key, row.peer[0], row.peer[1]);
+  askDevices(d);
+  askView(d);
+  checkTrace(d);
+}
+
+/** The projects were found again: the devices shown, a privileged list, are hidden until read again; the view is last known. */
+export function resyncAgent(d: Desk): void {
+  const a = d.boards.agent;
+  if (a === undefined) return;
+  if (!d.projects.some(([id]) => id === a.key[0])) {
+    d.boards.agent = undefined;
+    return;
+  }
+  a.devices = undefined;
+  if (a.view !== undefined && a.viewStale === undefined)
+    a.viewStale = "Reconnected; reading it again.";
+  askDevices(d);
+  askView(d);
+}
+
+function subjectNow(d: Desk, key: ChatKey): string | undefined {
+  const m = newestOf((d.live.chat(key) ?? []) as Json[], d.me);
+  return typeof m?.id === "string" ? m.id : undefined;
+}
+
+function traceSubject(d: Desk): void {
+  const a = d.boards.agent;
+  if (a === undefined) return;
+  if (a.subject === undefined) {
+    a.inFlight = false;
+    return;
+  }
+  a.asked = d.generation();
+  a.inFlight = true;
+  d.ask({ c: "trace", project: a.key[0], message: a.subject, generation: a.asked });
+}
+
+/** Trace the subject if it changed (a new request; the last one deleted: none). The old subject's trace goes at once. */
+export function checkTrace(d: Desk): void {
+  const a = d.boards.agent;
+  if (a === undefined || agentOfOpen(d) === undefined) return;
+  const now = subjectNow(d, a.key);
+  if (a.subject === now) return;
+  a.subject = now;
+  a.trace = undefined;
+  traceSubject(d);
+}
+
+/** The refresh: a shown panel traces its subject again and reads the devices and the view again, each unless on its way. */
+export function refreshAgent(d: Desk): void {
+  const a = d.boards.agent;
+  if (a === undefined || agentOfOpen(d) === undefined) return;
+  checkTrace(d);
+  if (!a.inFlight) traceSubject(d);
+  if (!a.devicesPending) askDevices(d);
+  if (!a.viewPending) askView(d);
+}
+
+/** A trace came: taken only if it is the newest asked, of the subject. */
+export function onAgentTrace(d: Desk, message: string, generation: number, t: Res<unknown>): void {
+  const a = d.boards.agent;
+  if (a === undefined || a.asked !== generation || a.subject !== message) return;
+  a.inFlight = false;
+  if (t.ok) a.trace = [message, t.value];
+}
+
+/** The agent's devices came (or why not): the panel takes its own newest read. */
+export function onDmDevices(
+  d: Desk,
+  project: string,
+  agent: string,
+  generation: number,
+  r: Res<unknown>,
+): void {
+  const a = d.boards.agent;
+  if (a === undefined || a.key[0] !== project || a.agent !== agent || a.devicesAsked !== generation)
+    return;
+  a.devicesPending = false;
+  a.devices = r;
+}
+
+/** The agent's view came: the panel takes its own newest read; a failed one keeps the last, said last known. */
+export function onDmView(
+  d: Desk,
+  project: string,
+  agent: string,
+  generation: number,
+  v: Res<unknown>,
+): void {
+  const a = d.boards.agent;
+  if (a === undefined || a.key[0] !== project || a.agent !== agent || a.viewAsked !== generation)
+    return;
+  a.viewPending = false;
+  if (v.ok) {
+    a.view = v.value as Json;
+    a.viewStale = undefined;
+  } else a.viewStale = v.why;
+}
+
+/** The request panel of the open agent DM, if its subject's trace is here. */
+export function requestPanel(d: Desk): Request | undefined {
+  const a = d.boards.agent;
+  if (a?.trace === undefined || a.subject !== a.trace[0]) return undefined;
+  const m = ((d.live.chat(a.key) ?? []) as Json[]).find((x) => x.id === a.trace?.[0]);
+  return m === undefined ? undefined : request(m, a.trace[1], a.agent, a.name, d.me, d.offsetMin);
+}
+
+/** The agent's devices as shown, or why they are not. */
+export function dmDevices(d: Desk): Res<Seen[]> | undefined {
+  const r = d.boards.agent?.devices;
+  if (r === undefined) return undefined;
+  return r.ok ? { ok: true, value: seenDevices(r.value, d.shell.now()) } : r;
+}
+
+/** The open DM's agent is paused (as last read): its name, whether the person may resume it (its owner, or anyone shown its devices: an admin), and why that is only last known. */
+export function dmPaused(d: Desk): [string, boolean, string | undefined] | undefined {
+  const a = d.boards.agent;
+  if (a?.view === undefined || agentOfOpen(d) === undefined || a.view.paused !== true)
+    return undefined;
+  const owner = (a.view.owner as Json | undefined)?.name === d.me;
+  return [a.name, owner || a.devices?.ok === true, a.viewStale];
+}
+
+/** Resume the open DM's agent (its view and devices come again after, as this action's generation). */
+export function resumeFromDm(d: Desk): void {
+  const a = d.boards.agent;
+  if (a === undefined || dmPaused(d)?.[1] !== true) return;
+  const g = d.generation();
+  a.viewAsked = g;
+  a.devicesAsked = g;
+  a.viewPending = true;
+  a.devicesPending = true;
+  if (
+    !d.ask({
+      c: "agent_act",
+      project: a.key[0],
+      agent: a.agent,
+      act: { act: "resume" },
+      generation: g,
+    })
+  )
+    d.status = STOPPED;
+  d.notify();
+}

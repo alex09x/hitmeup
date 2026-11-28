@@ -20,10 +20,30 @@
 import type { ChatRow } from "@hitmeup/desktop-core/src/present.ts";
 import type { Outcome } from "@hitmeup/desktop-core/src/settings.ts";
 import type { Event } from "../protocol.ts";
+import { agentPanel } from "./agent-view.ts";
 import { appearanceView } from "./appearance-view.ts";
 import type { Desk, Pane } from "./desk.ts";
+import {
+  type AgentDm,
+  checkTrace,
+  onAgentTrace,
+  onDmDevices,
+  onDmView,
+  refreshAgent,
+  resyncAgent,
+  watchAgent,
+} from "./desk-agent.ts";
 import { AppearanceState, appearanceKept, apply } from "./desk-appearance.ts";
 import { onInvited, onMemberActed } from "./desk-members.ts";
+import {
+  onProfileDevices,
+  onProfileView,
+  type ProfileState,
+  profileOffline,
+  refreshProfile,
+  resyncProfile,
+  showProfile,
+} from "./desk-profile.ts";
 import {
   onJoined,
   openJoined,
@@ -42,6 +62,7 @@ import {
   showSettings,
 } from "./desk-settings.ts";
 import { onYou, onYouActed, refreshYou, resyncYou, showYou, YouState } from "./desk-you.ts";
+import { profileView } from "./profile-view.ts";
 import { projectsView } from "./projects-view.ts";
 import { serversView } from "./servers-view.ts";
 import { settingsView } from "./settings-view.ts";
@@ -60,6 +81,10 @@ export class BoardsState {
   settings: SettingsState | undefined;
   /** All projects: the search, the order, the forms. */
   readonly projects = new ProjectsState();
+  /** The open DM with an agent (its panel). */
+  agent: AgentDm | undefined;
+  /** An agent's profile, once shown. */
+  profile: ProfileState | undefined;
 
   constructor(readonly d: Desk) {}
 
@@ -84,14 +109,19 @@ export class BoardsState {
     caRefused(this.d, why);
   }
 
-  /** Every 15 s (the desk's refresh): what failed to read is read again. */
+  /** Every 15 s (the desk's refresh): what failed to read is read again; a shown profile and agent panel are read again. */
   tick(): void {
-    refreshSettings(this.d);
-    refreshYou(this.d);
+    const d = this.d;
+    refreshSettings(d);
+    refreshYou(d);
+    if (d.pane.pane === "profile") refreshProfile(d);
+    refreshAgent(d);
   }
 
   /** Offline: what the profile shows is last known until read again. */
-  offline(): void {}
+  offline(): void {
+    profileOffline(this.d);
+  }
 
   /** The project the settings show, if they are shown. */
   settingsProject(): string | undefined {
@@ -99,7 +129,9 @@ export class BoardsState {
   }
 
   /** Chat `row` was opened: a DM with an agent gets its panel. */
-  watchAgent(_row: ChatRow): void {}
+  watchAgent(row: ChatRow): void {
+    watchAgent(this.d, row);
+  }
 
   /** An event for these boards (the desk takes its own part first). */
   onEvent(e: Event): void {
@@ -107,10 +139,28 @@ export class BoardsState {
     switch (e.e) {
       // Found again (a reconnect): what was read is read again.
       case "projects":
+        resyncAgent(d);
+        resyncProfile(d);
         retainSettings(d);
         resyncYou(d);
         openJoined(d);
         reconcileBoard(d);
+        break;
+      // A new message of the viewer in the open agent DM is its new subject.
+      case "changed":
+        checkTrace(d);
+        break;
+      case "trace":
+        onAgentTrace(d, e.message, e.generation, e.trace);
+        break;
+      // Each of the profile and the DM panel takes only its own newest read.
+      case "agent_devices":
+        onProfileDevices(d, e.project, e.agent, e.generation, e.devices);
+        onDmDevices(d, e.project, e.agent, e.generation, e.devices);
+        break;
+      case "agent":
+        onProfileView(d, e.project, e.agent, e.generation, e.view);
+        onDmView(d, e.project, e.agent, e.generation, e.view);
         break;
       case "project_joined":
         onJoined(d, e.result, e.uncertain);
@@ -151,6 +201,7 @@ export class BoardsState {
     if (p.pane === "servers") return ["Servers", serversView(d)];
     if (p.pane === "you") return ["You", youView(d)];
     if (p.pane === "projects") return ["All projects", projectsView(d)];
+    if (p.pane === "profile") return ["Profile", profileView(d)];
     if (p.pane === "settings") {
       const name = d.projects.find(([id]) => id === this.settings?.project)?.[1] ?? "";
       return [`Settings · ${name}`, settingsView(d)];
@@ -160,7 +211,7 @@ export class BoardsState {
 
   /** The agent DM panel beside the transcript, if the open chat has one. */
   panel(): HTMLElement | undefined {
-    return undefined;
+    return agentPanel(this.d);
   }
 
   /** Open a board from the rail or the sidebar: `projects`, `you`, `servers`, the current project's `settings`. */
@@ -178,8 +229,7 @@ export class BoardsState {
   }
 
   /** Open agent `agent`'s profile in project `project` (Settings › Agents). */
-  openProfile(_project: string, _agent: string): void {
-    this.d.pane = { pane: "profile" };
-    this.d.notify();
+  openProfile(project: string, agent: string): void {
+    showProfile(this.d, project, agent);
   }
 }
