@@ -18,15 +18,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ulid } from "@hitmeup/proto";
 import { close, type ServerDb } from "@hitmeup/store";
+import { insertPrincipal } from "@hitmeup/store/src/project/principals.ts";
 import { type Account, createAccount } from "@hitmeup/store/src/server/accounts.ts";
 import { insertBrowserSession, type Scope } from "@hitmeup/store/src/server/browser-sessions.ts";
 import { decideDeviceCode } from "@hitmeup/store/src/server/device-codes.ts";
 import { createDevice } from "@hitmeup/store/src/server/devices.ts";
 import { openServer } from "@hitmeup/store/src/server/index.ts";
+import { addMembership } from "@hitmeup/store/src/server/projects.ts";
 import { router } from "./app.ts";
 import { type Clock, systemClock } from "./clock.ts";
 import { DEFAULT_CONFIG, sessionCookieName } from "./config.ts";
-import { closeAll } from "./projects.ts";
+import { closeAll, getProjectDb } from "./projects.ts";
 import { hash, newSecret, normalizeUserCode } from "./secret.ts";
 import { type AppState, newState, now } from "./state.ts";
 import { websocket } from "./stream-socket.ts";
@@ -50,6 +52,8 @@ export interface TestHmud {
   createAccount(username: string): Account;
   /** A full or recovery browser session of `accountId`, made without a passkey. */
   browserLogin(accountId: string, scope?: Scope): BrowserLogin;
+  /** Add `account` to project `projectId` as a person with `role`: the new principal's id. */
+  addProjectMember(projectId: string, account: Account, role: string): string;
   /** Approve a pending device code (as typed, dashes optional) as `accountId`, as the browser decision does. */
   approve(userCode: string, accountId: string): void;
   /** Deny a pending device code as `accountId`. */
@@ -127,6 +131,24 @@ export function startTestHmud(opts: TestHmudOptions = {}): TestHmud {
         expires_at: at + 24 * 60 * 60 * 1000,
       });
       return { cookie: `${sessionCookieName(state.config)}=${token}`, csrf };
+    },
+    addProjectMember(projectId, account, role) {
+      const id = ulid();
+      insertPrincipal(getProjectDb(state.projects, projectId), {
+        id,
+        name: account.username,
+        kind: "human",
+        account_id: account.id,
+        role,
+        audit: false,
+        about: null,
+        created_at: now(state),
+        paused_at: null,
+        removed_at: null,
+        roles: [],
+      });
+      addMembership(db, { account_id: account.id, project_id: projectId, principal_id: id });
+      return id;
     },
     createAccount(username) {
       const a = {
