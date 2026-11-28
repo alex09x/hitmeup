@@ -33,6 +33,7 @@ import * as messages from "./routes/messages.ts";
 import * as pages from "./routes/pages.ts";
 import * as projects from "./routes/projects.ts";
 import * as reading from "./routes/reading.ts";
+import * as style from "./routes/style.ts";
 import type { AppState } from "./state.ts";
 import { WEB_VERSION_HEADER, webVersion } from "./web-version.ts";
 
@@ -65,6 +66,8 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("GET", "/projects/:p/groups/:g", groups.get);
   on("PUT", "/projects/:p/groups/:g/members/:id", groupMembers.putMember);
   on("DELETE", "/projects/:p/groups/:g/members/:id", groupMembers.removeMember);
+  on("GET", "/projects/:p/style", style.get);
+  on("PUT", "/projects/:p/style", style.set);
   on("POST", "/projects/:p/messages", messages.send);
   on("GET", "/projects/:p/messages/:id", reading.get);
   on("PATCH", "/projects/:p/messages/:id", changes.edit);
