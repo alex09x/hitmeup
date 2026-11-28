@@ -19,6 +19,7 @@ import * as agentAuth from "./routes/agent-auth.ts";
 import * as agentRuntime from "./routes/agent-runtime.ts";
 import * as agentSessions from "./routes/agent-sessions.ts";
 import * as agents from "./routes/agents.ts";
+import * as blobs from "./routes/blobs.ts";
 import * as changes from "./routes/changes.ts";
 import * as chatList from "./routes/chat-list.ts";
 import * as collections from "./routes/collections.ts";
@@ -67,6 +68,8 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("GET", "/projects/:p/groups/:g", groups.get);
   on("PUT", "/projects/:p/groups/:g/members/:id", groupMembers.putMember);
   on("DELETE", "/projects/:p/groups/:g/members/:id", groupMembers.removeMember);
+  on("PUT", "/projects/:p/blobs/:sha", blobs.upload);
+  on("GET", "/projects/:p/blobs/:sha", blobs.download);
   on("GET", "/projects/:p/retention", retention.project);
   on("PUT", "/projects/:p/retention", retention.setProject);
   on("GET", "/projects/:p/chats/:chat/retention", retention.chat);
