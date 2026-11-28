@@ -70,6 +70,8 @@ export interface TestHmudOptions {
   clock?: Clock;
   /** Internal ranges the server may send to; the loopback by default (links between test servers). */
   egressAllow?: string[];
+  /** Its public URL on `localhost` (WebAuthn needs a domain) instead of 127.0.0.1; `url` stays 127.0.0.1. */
+  localhost?: boolean;
 }
 
 /** Start hmud on 127.0.0.1:0 with a fresh (or the given) data folder. */
@@ -98,7 +100,7 @@ export function startTestHmud(opts: TestHmudOptions = {}): TestHmud {
       // As Rust testing.rs: peers on this machine are test targets.
       egress_allow: opts.egressAllow ?? ["127.0.0.0/8", "::1/128"],
       data_dir: dataDir,
-      public_url: url,
+      public_url: opts.localhost ? `http://localhost:${server.port}` : url,
     };
     state = newState(config, db, clock);
     app = router(state);

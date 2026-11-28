@@ -383,11 +383,12 @@ async function seenWhileRunning(h: Harness, first: string, then: string): Promis
 }
 
 test("a check shows its output while it runs", async () => {
+  // The check sleeps 8 s (5 in Rust): a wider window to see it running on a busy machine.
   const h = await Harness.start();
   const slow = [
     "/bin/sh",
     "-c",
-    "echo first line; sleep 5; echo second line; echo 'api_key=sk-live-abc123def' >&2",
+    "echo first line; sleep 8; echo second line; echo 'api_key=sk-live-abc123def' >&2",
   ];
   await shop(h, agent(h.dir, "plain", "echo '<h1>web</h1>' > index.html"), [slow]);
   const [ran, seen] = await Promise.all([pass(h), seenWhileRunning(h, "first line", "second")]);
