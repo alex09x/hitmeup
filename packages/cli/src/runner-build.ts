@@ -44,7 +44,7 @@ import {
 import { Git, mirror } from "./runner-git.ts";
 import {
   checkCandidate,
-  forCandidate,
+  forBuild,
   singleCandidate,
   ticketMessage,
   transport,
@@ -209,14 +209,15 @@ async function work(
     str(h, "repo", "name"),
   ];
   const state = job.j.state;
-  const git = forCandidate(job.cfg.git_env, at(h, "author"));
   const m = mirror(state, repo);
   let fetched: string;
   try {
-    fetched = await git.base(m, url, branch);
+    fetched = await transport(job.cfg.git_env).base(m, url, branch);
   } catch (e) {
     throw new Error(`the repository could not be fetched: ${(e as Error).message}`);
   }
+  // The project's author, else the machine's own identity in this repository.
+  const [git, own] = await forBuild(job.cfg.git_env, at(h, "author"), m);
   const pinned = await pinnedBase(git, m, h, fetched);
   const start = await startCommit(git, m, h, pinned);
   const part = isObj(at(at(h, "delegation"), "part"));
@@ -332,6 +333,8 @@ async function work(
         checks,
         conflicts: refreshed,
       };
+      // The machine's own identity made it: the server keeps it as the candidate's author.
+      if (own !== undefined) result.author = own;
       attach(result, answers);
       return [result, head];
     } finally {

@@ -14,7 +14,7 @@
 // machine says it chose the model by.
 
 import type { Database } from "bun:sqlite";
-import type { Answer } from "@hitmeup/proto";
+import type { Answer, GitAuthor } from "@hitmeup/proto";
 import { read, write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { sameBytes } from "../ops.ts";
@@ -35,6 +35,8 @@ export type End =
       ref_name: string;
       facts: string;
       green: boolean;
+      /** The identity the build committed with, when the claim pinned none (the machine's git config). */
+      author?: GitAuthor;
     }
   /** It has none. */
   | { kind: "failed"; why: string }

@@ -11,15 +11,13 @@
 // Parts of the board page and the waiting list (hitmeup-server
 // routes/work_board/cards.rs, held.rs, decisions.rs and identity.rs).
 
-import { NEEDED, work as proto } from "@hitmeup/proto";
+import { work as proto } from "@hitmeup/proto";
 import type { ServerDb } from "@hitmeup/store";
 import type { Request, Ticket } from "@hitmeup/store/src/project/work.ts";
-import { workMissingAuthor } from "@hitmeup/store/src/project/work-git-authors.ts";
 import { workBoardQueueBranch, workWebDirectory } from "@hitmeup/store/src/project/work-places.ts";
 import { workRunActivity } from "@hitmeup/store/src/project/work-run-activity.ts";
 import { workTicketRoute } from "@hitmeup/store/src/project/work-run-route.ts";
 import { workRunsOf } from "@hitmeup/store/src/project/work-runs.ts";
-import type { Repo } from "@hitmeup/store/src/project/work-setup.ts";
 import { workSource } from "@hitmeup/store/src/project/work-sources.ts";
 import { workerTeams } from "@hitmeup/store/src/project/worker-team.ts";
 import { worker } from "@hitmeup/store/src/server/workers.ts";
@@ -74,7 +72,6 @@ export function ticketCard(
 ): Json {
   const card = ticketView(ip.db, t, floor);
   card.route = routeView(workTicketRoute(ip.db, t.id));
-  if (workMissingAuthor(ip.db, t) !== null) card.wait_reason = NEEDED;
   const run =
     t.state === "running" || t.state === "review" ? workRunsOf(ip.db, t.id, 1)[0] : undefined;
   if (run !== undefined && run.state === "claimed" && run.lease_until > now) {
@@ -231,23 +228,4 @@ export function ofTicket(
     [why, run] = [dependency ?? t.note ?? "It waits for a person.", [`ticket show ${n}`]];
   } else return null;
   return waits(hmu, ["ticket", n, t.title], t.updated_at, why, run);
-}
-
-/** A repository's author settings, as a waiting row shows them. */
-export const repoSettings = (repo: Repo) => ({
-  name: repo.name,
-  url: repo.url,
-  base: repo.base,
-  author: repo.author,
-});
-
-/** The waiting row for a Ticket whose repository has no Git author yet (the owner sets it). */
-export function authorWaiting(hmu: string, t: Ticket, repo: Repo): Waits {
-  const quote = (v: string) => `'${v.replaceAll("'", `'"'"'`)}'`;
-  const command = `repo set ${quote(repo.name)} --url ${quote(repo.url)} --base ${quote(repo.base)} --author-name 'YOUR NAME' --author-email 'YOUR EMAIL'`;
-  const w = waits(hmu, ["ticket", proto.ticketName(t.code, t.n), t.title], t.updated_at, NEEDED, [
-    command,
-  ]);
-  w.item.repo_author = repoSettings(repo);
-  return w;
 }

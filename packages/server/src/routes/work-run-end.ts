@@ -148,6 +148,7 @@ export async function end(c: Context, st: AppState): Promise<Response> {
       facts,
       green: isGreen,
     };
+    if (r.author !== undefined && r.author !== null) e.author = r.author;
   } else if (req.review !== undefined && req.review !== null) {
     const r = req.review;
     const build = run.candidate_id === null ? null : workRun(ip.db, run.candidate_id);

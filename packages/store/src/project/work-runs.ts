@@ -27,7 +27,7 @@
 //   (a lost answer never makes two Runs).
 
 import type { Database } from "bun:sqlite";
-import { delegation, NEEDED } from "@hitmeup/proto";
+import { delegation } from "@hitmeup/proto";
 import { read, write } from "../conn.ts";
 import { isKind, StoreError } from "../error.ts";
 import { type Once, sameBytes } from "../ops.ts";
@@ -217,10 +217,9 @@ export function workClaim(
       claimGuard(tx, t, intent.purpose);
       let author = null;
       if (review) author = inputs.candidate_id === null ? null : pinned(tx, inputs.candidate_id);
-      else {
-        author = repoTx(tx, inputs.repo)?.author ?? null;
-        if (author === null) throw rule(NEEDED);
-      }
+      // A repository without an author: the build commits as its machine's git config says, and
+      // its end pins that identity.
+      else author = repoTx(tx, inputs.repo)?.author ?? null;
       writeTx(db, tx, post.msg, [], post.recipients, post.limits);
       const fence =
         tx

@@ -81,6 +81,8 @@ function fakeServer(handoff: () => Record<string, unknown>) {
 describe("a Runner", () => {
   let url = "";
   const checks = [["sh", "-c", "test -f index.html"]];
+  const owner = { name: "Test Owner", email: "owner@example.org" };
+  let author: unknown = owner;
   const handoff = () => ({
     run: {
       id: "R1",
@@ -92,7 +94,7 @@ describe("a Runner", () => {
     },
     repo: { name: "web", url, base: "main" },
     profile: { name: "web", rev: 1, repo: "web", checks, timeout_s: 60 },
-    author: { name: "Test Owner", email: "owner@example.org" },
+    author,
     ticket: { name: "web#1", title: "The page" },
     request: { code: "web", title: "Site" },
   });
@@ -175,6 +177,63 @@ describe("a Runner", () => {
     expect(await run(["--as", "shop/builder", "runner", "--once"], again)).toBe(0);
     expect(srv.state.ended.length).toBe(1);
     expect(first.out.join("").match(/: started/g)?.length).toBe(1);
+  }, 30_000);
+
+  /** Run with the machine's git config as `config` says (its own global file, no system one). */
+  async function withMachineGit<T>(config: string, f: () => Promise<T>): Promise<T> {
+    const kept = [process.env.GIT_CONFIG_GLOBAL, process.env.GIT_CONFIG_NOSYSTEM];
+    const file = join(tmp(), "gitconfig");
+    writeFileSync(file, config);
+    process.env.GIT_CONFIG_GLOBAL = file;
+    process.env.GIT_CONFIG_NOSYSTEM = "1";
+    author = null;
+    try {
+      return await f();
+    } finally {
+      author = owner;
+      if (kept[0] === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = kept[0];
+      if (kept[1] === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;
+      else process.env.GIT_CONFIG_NOSYSTEM = kept[1];
+    }
+  }
+
+  test("a repository without an author: the build commits as the machine's git config says", async () => {
+    await withMachineGit(
+      "[user]\n\tname = Studio Owner\n\temail = studio@example.org\n",
+      async () => {
+        const { env, out } = await setup();
+        expect(await run(["--as", "shop/builder", "runner", "--once"], env)).toBe(0);
+        expect(out.join("")).toContain("run R1 of web#1: ended");
+        const result = srv.state.ended[0]?.result as Record<string, unknown>;
+        // Its end names the identity, for the server to keep as the candidate's author.
+        expect(result.author).toEqual({ name: "Studio Owner", email: "studio@example.org" });
+        const who = Bun.spawnSync(
+          [
+            "git",
+            `--git-dir=${url}`,
+            "show",
+            "-s",
+            "--format=%an <%ae>|%cn <%ce>",
+            String(result.head_sha),
+          ],
+          { stdout: "pipe" },
+        );
+        expect(who.stdout.toString().trim()).toBe(
+          "Studio Owner <studio@example.org>|Studio Owner <studio@example.org>",
+        );
+      },
+    );
+  }, 30_000);
+
+  test("a repository without an author on a machine whose git has no identity: the Run fails and says how to set it", async () => {
+    await withMachineGit("", async () => {
+      const { env } = await setup();
+      await run(["--as", "shop/builder", "runner", "--once"], env);
+      const [end] = srv.state.ended;
+      expect(end?.result ?? null).toBeNull();
+      expect(String(end?.failed)).toContain("set git config --global user.name and user.email on ");
+    });
   }, 30_000);
 
   test("a device that is not allowed to run is told how to be", async () => {

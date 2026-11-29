@@ -74,7 +74,8 @@ async function publish(r: Runner, k: kept.Kept, end: End, head: string): Promise
   const failure = (why: string): End => ({ key: k.end_key, fence: kept.keptFence(k), failed: why });
   let git: ReturnType<typeof forCandidate>;
   try {
-    git = forCandidate(r.cfg.git_env, at(h, "author"));
+    // A repository without an author: the identity the build committed with, kept in its end.
+    git = forCandidate(r.cfg.git_env, at(h, "author") ?? at(at(end, "result"), "author"));
   } catch (e) {
     return failure((e as Error).message);
   }

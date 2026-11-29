@@ -15,6 +15,7 @@
 
 import { expect, test } from "bun:test";
 import { write } from "@hitmeup/store/src/conn.ts";
+import { workGitAuthor } from "@hitmeup/store/src/project/work-git-authors.ts";
 import { workRepo } from "@hitmeup/store/src/project/work-setup.ts";
 import { getProjectDb } from "../src/projects.ts";
 import { BASE, get, go, post, send, thread } from "./board.ts";
@@ -186,27 +187,43 @@ test("a runner takes only what the project set and its machine allowed", async (
   await expectError(await renew(t, plain, h.run as Json), ...GONE);
 });
 
-test("an upgraded project waits for its owner and each claim keeps its author", async () => {
+test("a repository without an author: the claim runs, its build's end pins the machine's identity", async () => {
   const t = await team();
   const list = allowed(await ready(t));
   const [builder] = await runner(t, "builder", 1);
   const db = getProjectDb(t.srv.state.projects, t.pid);
-  // Projects upgraded from v74 have the binding and no author.
+  write(db, (c) => {
+    c.run("UPDATE work_repos SET author_name=NULL,author_email=NULL WHERE name='web'");
+  });
+  // Nothing waits for the owner, and the claim is a Run with no author handed.
+  const waiting = (await get(t, t.alex, "/waiting")).items ?? [];
+  expect(waiting.some((i) => i.repo_author !== undefined)).toBe(false);
+  const h = await ok(claim(t, builder, "no-author", list));
+  const run = h.run as Json;
+  expect(run).not.toBeNull();
+  expect(h.author ?? null).toBeNull();
+  // The build committed as the machine's git config says: that identity is the candidate's.
+  const machine = { name: "Studio Owner", email: "owner@studio.example" };
+  // A result that names no identity (an older machine) is refused: its review would have none.
+  const bare = await post(t, builder, `/runs/${String(run.id)}/end`, endBody(run, "e0", 0));
+  expect(bare.ok).toBe(false);
+  expect(JSON.stringify(await bare.json())).toContain("names the identity it committed with");
+  expect(workGitAuthor(db, String(run.id))).toBeNull();
+  const body = endBody(run, "e1", 0);
+  (body.result as Json).author = machine;
+  await ok(post(t, builder, `/runs/${String(run.id)}/end`, body));
+  expect(workGitAuthor(db, String(run.id))).toEqual(machine);
+});
+
+test("an owner who wants an author saves it, and each claim keeps its author", async () => {
+  const t = await team();
+  const list = allowed(await ready(t));
+  const [builder] = await runner(t, "builder", 1);
+  const db = getProjectDb(t.srv.state.projects, t.pid);
   write(db, (c) => {
     c.run("UPDATE work_repos SET author_name=NULL,author_email=NULL WHERE name='web'");
     c.run("UPDATE principals SET role='admin' WHERE account_id=?1", [t.accounts[0] ?? ""]);
   });
-  const held = await ok(claim(t, builder, "no-author", list));
-  expect(held.run).toBeNull();
-  expect(String(held.why)).toContain("Git author");
-  const task = (await get(t, t.alex, "/waiting")).items?.find(
-    (i) => (i.repo_author as Json | undefined)?.name === "web",
-  );
-  expect(String((task?.do as string[])[0])).toContain(
-    "--author-name 'YOUR NAME' --author-email 'YOUR EMAIL'",
-  );
-  const bobs = (await get(t, t.bob, "/waiting")).items ?? [];
-  expect(bobs.every((v) => v.repo_author === undefined || v.repo_author === null)).toBe(true);
   const path = "/repos/web/author";
   const body = (name: string) => ({
     url: "/srv/git/web.git",
@@ -224,7 +241,13 @@ test("an upgraded project waits for its owner and each claim keeps its author", 
   const replay = await ok(claim(t, builder, "pinned", list));
   expect((replay.run as Json).id).toBe((first.run as Json).id);
   expect(replay.author).toEqual(first.author);
-  const resp = await send(t, "PUT", t.alex, "/repos/new", { url: "/other.git", base: "main" });
-  expect(resp.ok).toBe(false);
-  expect(workRepo(db, "new")).toBeNull();
+  // An end that names another identity never replaces the one the claim pinned.
+  const fr = first.run as Json;
+  const body2 = endBody(fr, "e-pinned", 0);
+  (body2.result as Json).author = { name: "Machine", email: "machine@example.org" };
+  await ok(post(t, builder, `/runs/${String(fr.id)}/end`, body2));
+  expect(workGitAuthor(db, String(fr.id))).toEqual(body("Owner One").author);
+  // A new binding needs no author: its builds commit as the machine's git config says.
+  await ok(send(t, "PUT", t.alex, "/repos/new", { url: "/other.git", base: "main" }));
+  expect(workRepo(db, "new")?.author).toBeNull();
 });

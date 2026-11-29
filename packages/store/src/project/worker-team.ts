@@ -250,8 +250,7 @@ function dispatch(): string {
                 JOIN work_tickets t ON d.ticket_id=t.id JOIN work_requests r ON r.id=t.request_id
                 WHERE r.chat_id=?1 AND d.state='open' AND (d.purpose='review')=(?2='reviewer')
                 AND (d.purpose='review' OR EXISTS(SELECT 1 FROM work_profiles p JOIN work_repos repo ON repo.name=p.repo
-                    WHERE p.name=t.profile AND p.rev=(SELECT max(rev) FROM work_profiles WHERE name=p.name)
-                    AND repo.author_name IS NOT NULL AND repo.author_email IS NOT NULL))`;
+                    WHERE p.name=t.profile AND p.rev=(SELECT max(rev) FROM work_profiles WHERE name=p.name)))`;
 }
 
 /**

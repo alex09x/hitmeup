@@ -37,6 +37,7 @@ import { writeTx } from "./messages.ts";
 import { type By, changedTx, logTx, type Post, type Ticket, ticketTx } from "./work.ts";
 import { finish as finishComments } from "./work-comment-outcomes.ts";
 import { finishRun, liveGuard, verifyHead } from "./work-delegate.ts";
+import { pinBuilt } from "./work-git-authors.ts";
 import { finishReview } from "./work-review.ts";
 import { retireRunTx } from "./work-run-retire.ts";
 import { type End, type EndLines, endAgain, routeTx, type Said } from "./work-run-route.ts";
@@ -225,6 +226,8 @@ export function workEndRun(
       const as: By = { ...by, role: runRole(run) };
       senderTx(tx, db.projectId, t.chat_id, as, t.request_seq);
       if (base !== null && head !== null) verifyHead(tx, run, t, base, head);
+      // A build of a repository without an author: the identity it committed with is the candidate's.
+      if (end.kind === "result") pinBuilt(tx, id, end.author);
       let [state, waits, explain, verdict] = finishReview(
         tx,
         db.projectId,

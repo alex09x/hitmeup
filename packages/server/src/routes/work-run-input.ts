@@ -49,6 +49,8 @@ const ResultReq = z.object({
   ref: z.string(),
   checks: z.array(Check),
   conflicts: review.ConflictEvidence.default(() => []),
+  /** The identity the build committed with, when its repository has no author (the machine's git config). */
+  author: z.strictObject({ name: z.string(), email: z.string() }).nullish(),
 });
 
 export const EndReq = z.object({
@@ -109,6 +111,7 @@ export function endReceipt(r: EndReq): Uint8Array {
     };
     if (r.result.conflicts === null || r.result.conflicts.length > 0)
       res.conflicts = r.result.conflicts;
+    if (r.result.author !== undefined && r.result.author !== null) res.author = r.result.author;
     w.result = res;
   }
   if (r.review !== undefined && r.review !== null) w.review = r.review;

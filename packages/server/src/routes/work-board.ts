@@ -23,7 +23,6 @@ import { workCommentsBlocked } from "@hitmeup/store/src/project/work-comments.ts
 import { workInbound, workOutbound } from "@hitmeup/store/src/project/work-delegate.ts";
 import { workPeerPart } from "@hitmeup/store/src/project/work-delegate-parts.ts";
 import { workDelegationCheck } from "@hitmeup/store/src/project/work-delegate-runner.ts";
-import { workMissingAuthor } from "@hitmeup/store/src/project/work-git-authors.ts";
 import {
   existingPlanners,
   workBoardLandings,
@@ -41,7 +40,6 @@ import { routeView } from "../work/runs-view.ts";
 import { dependencyWait, name, openCriteria, peer, requestView, shapeView } from "../work/view.ts";
 import { inProjectAs } from "./reading.ts";
 import {
-  authorWaiting,
   boardView,
   held,
   ofRequest,
@@ -124,23 +122,8 @@ function delegationWait(ip: InProject, chat: Chat, hmu: string, t: Ticket): Wait
   return waits(hmu, ["ticket", n, t.title], t.updated_at, why, run);
 }
 
-/** What one Ticket waits for a person with, if anything (a repository without its Git author is named once). */
-function ticketWait(
-  ip: InProject,
-  r: Request,
-  chat: Chat,
-  hmu: string,
-  t: Ticket,
-  authors: Set<string>,
-): Waits | null {
-  if (ip.me.role === "owner") {
-    const repo = workMissingAuthor(ip.db, t);
-    if (repo !== null) {
-      if (authors.has(repo.name)) return null;
-      authors.add(repo.name);
-      return authorWaiting(hmu, t, repo);
-    }
-  }
+/** What one Ticket waits for a person with, if anything. */
+function ticketWait(ip: InProject, r: Request, chat: Chat, hmu: string, t: Ticket): Waits | null {
   const n = proto.ticketName(t.code, t.n);
   const ready = t.state === "ready" || t.state === "review";
   if (ready && workCommentsBlocked(ip.db, t.id)) {
@@ -179,7 +162,6 @@ function requestWaits(
   chat: Chat,
   tickets: Ticket[],
   hmu: string,
-  authors: Set<string>,
 ): Waits[] {
   const out: Waits[] = [];
   const incoming = workInbound(ip.db, r.id);
@@ -210,7 +192,7 @@ function requestWaits(
     if (w !== null) out.push(w);
   }
   for (const t of tickets) {
-    const w = ticketWait(ip, r, chat, hmu, t, authors);
+    const w = ticketWait(ip, r, chat, hmu, t);
     if (w !== null) out.push(w);
   }
   return out;
@@ -223,9 +205,8 @@ export function waiting(c: Context, st: AppState): Response {
   if (ip.me.kind === "human") {
     // The project by name in each command: a project's name has no character a shell reads.
     const hmu = `hmu -p ${ip.project.name}`;
-    const authors = new Set<string>();
     for (const [r, chat, tickets] of visible(ip))
-      all.push(...requestWaits(ip, r, chat, tickets, hmu, authors));
+      all.push(...requestWaits(ip, r, chat, tickets, hmu));
   }
   // What began to wait first is on top, Requests and Tickets together.
   all.sort((a, b) => a.since - b.since);

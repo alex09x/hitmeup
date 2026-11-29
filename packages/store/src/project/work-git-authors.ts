@@ -12,20 +12,18 @@
 // (hitmeup-store project/work_git_authors.rs).
 
 import type { Database } from "bun:sqlite";
-import { type GitAuthor, gitAuthorError, NEEDED } from "@hitmeup/proto";
+import { type GitAuthor, gitAuthorError } from "@hitmeup/proto";
 import { read, write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { immediate } from "../tx.ts";
 import type { ProjectDb } from "./index.ts";
-import type { Ticket } from "./work.ts";
-import { needsConsent } from "./work-delegate.ts";
 import { rule } from "./work-sender.ts";
-import { profileTx, type Repo, repoTx, repoWaitsTx } from "./work-setup.ts";
+import { type Repo, repoTx, repoWaitsTx } from "./work-setup.ts";
 
 /**
  * The author a repository binding keeps: the one asked for (valid; a change
- * of it needs the project's owner), else the one saved; a new binding needs
- * one.
+ * of it needs the project's owner), else the one saved, else none (its
+ * builds commit as the machine's own git config says).
  */
 export function setting(
   c: Database,
@@ -34,10 +32,7 @@ export function setting(
   requested: GitAuthor | null,
 ): GitAuthor | null {
   const saved = old?.author ?? null;
-  if (requested === null) {
-    if (old === null) throw rule(NEEDED);
-    return saved;
-  }
+  if (requested === null) return saved;
   const why = gitAuthorError(requested);
   if (why !== undefined) throw rule(why);
   if (saved === null || saved.name !== requested.name || saved.email !== requested.email)
@@ -103,20 +98,17 @@ export function workSetGitAuthor(
   );
 }
 
-/** A Ready Ticket whose current profile selects a repository without an author. */
-export function workMissingAuthor(db: ProjectDb, t: Ticket): Repo | null {
-  if (t.state !== "ready" || t.waits !== null || t.profile === null) return null;
-  const profile = t.profile;
-  return read(db, (c) => {
-    const open = c
-      .query(
-        "SELECT 1 FROM work_dispatch WHERE ticket_id=?1 AND ticket_rev=?2 AND state='open' AND purpose IN ('build','fix')",
-      )
-      .get(t.id, t.rev);
-    if (needsConsent(c, t) || open === null) return null;
-    const p = profileTx(c, profile);
-    if (p === null) return null;
-    const r = repoTx(c, p.repo);
-    return r !== null && r.author === null ? r : null;
-  });
+/**
+ * A build's result has its author: the one its claim pinned, else `author`, the identity it
+ * committed with (a repository without an author), pinned now. Without either it is refused.
+ */
+export function pinBuilt(c: Database, run: string, author: GitAuthor | undefined): void {
+  if (pinned(c, run) !== null) return;
+  if (author === undefined)
+    throw rule(
+      "A build of a repository without a Git author names the identity it committed with. Update hmu on this machine.",
+    );
+  const why = gitAuthorError(author);
+  if (why !== undefined) throw rule(why);
+  pin(c, run, { name: author.name, email: author.email });
 }

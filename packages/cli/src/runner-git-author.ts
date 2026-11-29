@@ -9,11 +9,14 @@
  */
 
 // Whose commits a Run makes (crates/hmu/src/runner_git_author.rs): the
-// project's Git author for the candidate, one commit on its checked base,
+// project's Git author for the candidate (or, for a repository without one,
+// the building machine's own git identity), one commit on its checked base,
 // and no commit by anyone else or with a co-author or generated line.
 
-import { delegation, GitAuthor, NEEDED } from "@hitmeup/proto";
-import { Git } from "./runner-git.ts";
+import { hostname } from "node:os";
+import { dirname } from "node:path";
+import { delegation, GitAuthor, gitAuthorError, NEEDED } from "@hitmeup/proto";
+import { Git, type GitIdentity } from "./runner-git.ts";
 
 /** git for transport only: no identity, so no commit can be made. */
 export const transport = (pass: string[]) => new Git(pass);
@@ -27,6 +30,54 @@ export function forCandidate(pass: string[], author: unknown): Git {
     throw new Error(shapeOk ? (parsed.error.issues[0]?.message ?? NEEDED) : NEEDED);
   }
   return new Git(pass, parsed.data);
+}
+
+/**
+ * The machine's own git identity for the repository `mirror`, as a person's commit in it would
+ * get it: its config (local, an `includeIf`, global, system), `author.*` before `user.*`.
+ */
+export async function machineIdentity(mirror: string): Promise<GitIdentity> {
+  const env = { ...process.env };
+  // Only this repository and the machine's config, never one that a variable points at.
+  for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_CONFIG"])
+    delete env[k];
+  const get = async (key: string) => {
+    const argv = [Bun.which("git") ?? "git", `--git-dir=${mirror}`, "config", "--get", key];
+    const p = Bun.spawn(argv, {
+      cwd: dirname(mirror),
+      env,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    const out = (await new Response(p.stdout).text()).trim();
+    // Not set: undefined; set, even to nothing, is what git commits with.
+    return (await p.exited) === 0 ? out : undefined;
+  };
+  const either = async (a: string, b: string) => (await get(a)) ?? (await get(b)) ?? "";
+  const name = await either("author.name", "user.name");
+  const email = await either("author.email", "user.email");
+  if (name === "" || email === "")
+    throw new Error(
+      `this repository has no Git author and this machine's git has no identity: set git config --global user.name and user.email on ${hostname()}`,
+    );
+  const why = gitAuthorError({ name, email });
+  if (why !== undefined) throw new Error(`the git identity of ${hostname()}: ${why}`);
+  return { name, email };
+}
+
+/**
+ * git for a build: the project's author of the hand-off, else (a repository without one) the
+ * machine's own identity, which the build's end then reports for the candidate.
+ */
+export async function forBuild(
+  pass: string[],
+  author: unknown,
+  mirror: string,
+): Promise<[Git, GitIdentity | undefined]> {
+  if (author !== undefined && author !== null) return [forCandidate(pass, author), undefined];
+  const own = await machineIdentity(mirror);
+  return [new Git(pass, own), own];
 }
 
 /** The commit message of a Ticket's result. */
