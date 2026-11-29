@@ -15,11 +15,12 @@ import {stateText} from "../assets/work/board.mjs";
 const candidate={head_sha:"a".repeat(40),base_sha:"b".repeat(40),facts:{checks:[{exit:0},{exit:1}]}};
 
 test("a Review card for a conflict resolution says what happened and what to check",()=>{
-  const t={state:"review",waits:"person",conflict_unchecked:true,failed_reviews:0};
+  const t={state:"review",waits:"person",conflict_unchecked:true,failed_reviews:0,rev:7};
   const happened=whatHappened(t,candidate).join(" ");
   assert.match(happened,/resolved a conflict itself/);
   assert.match(happened,/No one has checked/);
   const check=whatToCheck(t,candidate).join(" ");
+  assert.match(check,/Ticket revision 7\./);
   assert.match(check,/1 of 2 checks passed/);
   assert.match(check,/Conflict note/);
 });

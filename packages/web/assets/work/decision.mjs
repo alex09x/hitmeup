@@ -30,6 +30,8 @@ export function whatHappened(t,candidate){
 // for a conflict the note to read the diff against the base.
 export function whatToCheck(t,candidate){
   const out=[];
+  // The revision a decision is taken at, as the panel showed it before.
+  if(t.rev!==undefined&&t.rev!==null)out.push("Ticket revision "+t.rev+".");
   if(candidate){
     out.push("Candidate "+commitId(candidate.head_sha)+" on base "+commitId(candidate.base_sha)+".");
     const checks=candidate.facts?.checks||[];
