@@ -10,6 +10,7 @@ import {test, expect, beforeEach, afterEach} from "bun:test";
 import {plugin} from "bun";
 plugin({name: "worker-public-modules", setup(build) {
   build.onResolve({filter: /worker-ui\.mjs$/}, () => ({path: import.meta.dir + "/../assets/work/worker-ui.ts"}));
+  build.onResolve({filter: /worker-intake\.mjs$/}, () => ({path: import.meta.dir + "/../assets/work/worker-intake.ts"}));
 }});
 const {machineSettings, projectTeamSettings} = await import("../assets/work/worker-settings.ts");
 const {newProject, resetCreation, slugOf} = await import("../assets/work/worker-project.ts");
@@ -104,6 +105,77 @@ test("new project retries team setup without creating a second project", async (
   expect(calls[2]).toMatchObject(["/projects/demo/worker-team", {method: "PUT", body: {worker_id: "w/1", group: "dev", repo: {name: "work", url: "/work/repo", base: "main"}}}]);
   expect(calls[2][1].body.template).toBeUndefined(); expect(calls[2][1].body.repo.author).toBeUndefined();
   expect(calls[3][1].body).toEqual(calls[2][1].body);
+});
+test("Prepare: the machine reads the repository and fills every field, all still editable", async () => {
+  resetCreation();
+  const calls: any[] = []; let polls = 0;
+  const answer = {name: "Web Shop", description: "A small web shop.", base: "trunk",
+    author: {name: "Alex Owner", email: "alex@example.org"}, note: null};
+  const root = await newProject({prepareOptions: {pollMs: 1}, api: async (p, o = {}) => {
+    calls.push([p, o]);
+    if (p === "/me/workers") return {items: [worker]};
+    if (p === "/me/workers/w%2F1/intakes") return {id: "k1", state: "waiting", result: null};
+    if (p === "/me/workers/w%2F1/intakes/k1") return ++polls < 3 ? {id: "k1", state: "running", result: null} : {id: "k1", state: "done", result: {ok: true, answer}};
+    if (p === "/projects") return {id: "pid", name: "web-shop"};
+    return {};
+  }} as any);
+  // No Git author field until the machine found one.
+  expect(input(root, "Git author name")).toBeUndefined();
+  input(root, "Repository (GitHub URL or local path, optional)").value = "https://github.com/a/web-shop";
+  await button(root, "Prepare").click();
+  expect(calls[1]).toMatchObject(["/me/workers/w%2F1/intakes", {method: "POST", body: {source: "https://github.com/a/web-shop"}}]);
+  expect(input(root, "Project name").value).toBe("Web Shop");
+  expect(input(root, "Description").value).toBe("A small web shop.");
+  expect(input(root, "Base branch").value).toBe("trunk");
+  expect(input(root, "Git author email").value).toBe("alex@example.org");
+  // Nothing is created until Create; the owner's edits are what is sent.
+  expect(calls.some(([p]) => p === "/projects")).toBe(false);
+  input(root, "Description").value = "My shop.";
+  await button(root, "Create project").click();
+  expect(calls.find(([p]) => p === "/projects")?.[1].body).toEqual({name: "web-shop", display_name: "Web Shop", description: "My shop."});
+  expect(calls.at(-1)).toMatchObject(["/projects/web-shop/worker-team", {method: "PUT", body: {
+    repo: {name: "work", url: "https://github.com/a/web-shop", base: "trunk", author: {name: "Alex Owner", email: "alex@example.org"}}}}]);
+});
+test("Prepare says what the machine could not read or make, and needs a repository and a machine", async () => {
+  resetCreation();
+  let result: any = {ok: false, why: "/srv/x is not a Git repository."};
+  const root = await newProject({prepareOptions: {pollMs: 1}, api: async (p) => {
+    if (p === "/me/workers") return {items: [worker]};
+    if (p.endsWith("/intakes")) return {id: "k", state: "waiting", result: null};
+    return {id: "k", state: "done", result};
+  }} as any);
+  await button(root, "Prepare").click();
+  expect(root.textContent).toContain("Enter the repository");
+  input(root, "Repository (GitHub URL or local path, optional)").value = "/srv/x";
+  await button(root, "Prepare").click();
+  expect(root.textContent).toContain("/srv/x is not a Git repository.");
+  result = {ok: true, answer: {name: "x", description: "", base: null, author: null, note: "The description was not made: the agent answered no JSON object."}};
+  await button(root, "Prepare").click();
+  expect(input(root, "Project name").value).toBe("x");
+  expect(root.textContent).toContain("The description was not made");
+  expect(input(root, "Git author name")).toBeUndefined();
+  // Prepared for one repository, created with another: the first one's author is not sent.
+  resetCreation();
+  const sent: any[] = [];
+  const other = await newProject({prepareOptions: {pollMs: 1}, api: async (p, o = {}) => {
+    sent.push([p, o]);
+    if (p === "/me/workers") return {items: [worker]};
+    if (p.endsWith("/intakes")) return {id: "k", state: "waiting", result: null};
+    if (p.includes("/intakes/")) return {id: "k", state: "done", result: {ok: true, answer: {name: "a", description: "A.", base: "main", author: {name: "A", email: "a@example.org"}, note: null}}};
+    if (p === "/projects") return {id: "b", name: "b"};
+    return {};
+  }} as any);
+  input(other, "Repository (GitHub URL or local path, optional)").value = "/srv/a";
+  await button(other, "Prepare").click();
+  expect(input(other, "Git author name").value).toBe("A");
+  input(other, "Repository (GitHub URL or local path, optional)").value = "/srv/b";
+  input(other, "Project name").value = "b";
+  await button(other, "Create project").click();
+  expect(sent.at(-1)[1].body.repo.author).toBeUndefined();
+  const none = await newProject({api: async () => ({items: []})});
+  input(none, "Repository (GitHub URL or local path, optional)").value = "/srv/x";
+  await button(none, "Prepare").click();
+  expect(none.textContent).toContain("No machine of yours is approved");
 });
 test("the waiting action saves the selected project's Git identity in place",async()=>{
   const calls:any[]=[];

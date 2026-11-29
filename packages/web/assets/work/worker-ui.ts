@@ -13,6 +13,8 @@ export interface WorkerContext {
   scope?: string; role?: string; signal?: AbortSignal; readSignal?: AbortSignal;
   go?: (route: any) => void | Promise<void>;
   refresh?: () => Promise<unknown>;
+  /** New project › Prepare: how often and how long its answer is looked for (tests shorten them). */
+  prepareOptions?: {pollMs?: number; limitMs?: number};
 }
 export const roles = ["shape", "build", "review", "queue", "chat"];
 export function message(e: any) { return e?.status === 403 ? "Insufficient rights. Ask an administrator." : e?.message || "Request failed. Try again."; }

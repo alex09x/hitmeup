@@ -8,6 +8,7 @@
  */
 import {el, button, message, status, field, select, workers, approved} from "./worker-ui.mjs";
 import type {WorkerContext} from "./worker-ui.ts";
+import {prepare} from "./worker-intake.mjs";
 
 import {trackFields,showKept} from "./form-drafts.mjs";
 import {addSource} from "./draft-store.mjs";
@@ -62,15 +63,61 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
   try { list = workers(await ctx.api("/me/workers", {signal: ctx.readSignal || ctx.signal})).filter(approved); }
   catch { list = []; }
   const machine = select("Machine", list.map(w => [w.id, w.name]));
-  if (list.length >= 1) machine.input.value = list[0].id;
-  // One machine is picked without asking; the choice is shown only when there are several.
+  // One machine is picked without asking; with several, the owner chooses (the choice is shown only then).
+  if (list.length === 1) machine.input.value = list[0].id;
   machine.node.hidden = list.length < 2;
+  const advanced = el("details", "worker-advanced", el("summary", "h3", "Project options"), base.node, group.node, machine.node);
+  // Prepare: the machine reads the repository and fills the fields (all still editable).
+  // The Git author found, and the repository and machine it was found for (it goes only with them).
+  let author: {name: ReturnType<typeof field>; email: ReturnType<typeof field>; source: string; machine: string} | undefined;
+  const dropAuthor = () => {
+    if (!author) return;
+    const gone = [author.name.node, author.email.node] as any[];
+    const parent = advanced as any;
+    for (const n of gone) if (typeof n.remove === "function") n.remove();
+    if (Array.isArray(parent.children)) parent.children = parent.children.filter((n: any) => !gone.includes(n));
+    author = undefined;
+  };
+  const prep = button("Prepare", "btn btn--line", async () => {
+    const source = repo.input.value.trim(), on = machine.input.value;
+    if (!source) { note.textContent = "Enter the repository: a GitHub URL or a path on your machine."; return; }
+    if (!on && list.length > 1) { (advanced as any).open = true; note.textContent = "Choose the machine to read it on (Project options)."; return; }
+    if (!on) { note.textContent = "No machine of yours is approved to read a repository. Enroll one, or fill the fields yourself."; return; }
+    // Prepare and Create never run at once: what is sent is what is shown.
+    const wasDisabled = submit.disabled;
+    prep.disabled = true; submit.disabled = true; note.textContent = "Reading the repository on your machine…";
+    // What the owner types while it reads stays: only a field left as it was is filled.
+    const before = {name: name.input.value, description: description.value, base: base.input.value};
+    try {
+      const r = await prepare(ctx, on, source, ctx.prepareOptions);
+      // Another repository or machine chosen meanwhile: this answer is not theirs.
+      if (repo.input.value.trim() !== source || machine.input.value !== on) { note.textContent = "The repository or the machine changed: prepare again."; return; }
+      if (!r.ok) { note.textContent = r.why; return; }
+      const a = r.answer;
+      if (!state.created && name.input.value === before.name) name.input.value = a.name;
+      // An empty description (none made) leaves the one there as it is.
+      if (a.description && description.value === before.description) description.value = a.description;
+      if (a.base && !base.input.disabled && base.input.value === before.base) base.input.value = a.base;
+      // An author only for this repository: one found for an earlier one goes.
+      if (a.author) {
+        if (!author) {
+          const f = {name: field("Git author name"), email: field("Git author email")};
+          advanced.append(f.name.node, f.email.node);
+          author = {...f, source, machine: on};
+        }
+        author.source = source; author.machine = on;
+        author.name.input.value = a.author.name; author.email.input.value = a.author.email;
+      } else dropAuthor();
+      note.textContent = a.note ?? "Prepared. Check the fields, then create the project.";
+    } catch (e) { note.textContent = message(e); }
+    finally { prep.disabled = false; submit.disabled = wasDisabled; }
+  });
   let pending: any;
   const state = progress;
   const submit = button("Create project", "btn btn--primary", async () => {
     if (submit.disabled) return;
-    state.creating = true;
-    try { await create(); } finally { state.creating = false; }
+    state.creating = true; prep.disabled = true;
+    try { await create(); } finally { state.creating = false; prep.disabled = false; }
   });
   function lock(created: {id: string; name: string}) {
     root.dataset.projectId = created.id;
@@ -81,11 +128,18 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
   async function create() {
     const typed = name.input.value.trim(), slug = slugOf(typed), url = repo.input.value.trim();
     if (!state.created && !/^[a-z0-9][a-z0-9_-]*$/.test(slug)) { note.textContent = "Enter the project's name."; return; }
+    if (url && !machine.input.value && list.length > 1) { (advanced as any).open = true; note.textContent = "Choose the machine to work on the repository (Project options)."; return; }
     if (url && !machine.input.value) { note.textContent = "No machine of yours is approved to work on a repository. Enroll one, or create the project without a repository."; return; }
     if (url && (!base.input.value.trim() || !group.input.value.trim())) { note.textContent = "Enter the base branch and the working group (Project options)."; return; }
     submit.disabled = true;
     try {
-      pending = url ? {worker_id: machine.input.value, group: group.input.value.trim(), repo: {name: "work", url, base: base.input.value.trim()}} : null;
+      // The Git author only when Prepare found one for this very repository and machine, and both
+      // its fields are kept.
+      const mine = author && author.source === url && author.machine === machine.input.value;
+      const who = mine && author && author.name.input.value.trim() && author.email.input.value.trim()
+        ? {name: author.name.input.value.trim(), email: author.email.input.value.trim()} : undefined;
+      pending = url ? {worker_id: machine.input.value, group: group.input.value.trim(),
+        repo: {name: "work", url, base: base.input.value.trim(), ...(who ? {author: who} : {})}} : null;
       if (!state.created) {
         if (state.attempt?.name !== slug) state.attempt = {name: slug, key: crypto.randomUUID()};
         let result: any;
@@ -108,8 +162,7 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
     }
   }
   form.addEventListener("submit", (event: Event) => {event.preventDefault(); submit.click();});
-  const advanced = el("details", "worker-advanced", el("summary", "h3", "Project options"), base.node, group.node, machine.node);
-  form.append(name.node, descriptionNode, repo.node, advanced,
+  form.append(repo.node, el("div", "row", prep), name.node, descriptionNode, advanced,
     el("p", "note", "With a repository, your machine's agents plan, build and review in it; nothing lands in the base branch until you accept it."), submit, note);
   root.append(form);
   // Typed fields are a draft. They come back when the form is opened again,

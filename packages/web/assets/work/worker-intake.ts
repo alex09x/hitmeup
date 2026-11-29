@@ -1,0 +1,48 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+import type {WorkerContext} from "./worker-ui.ts";
+
+/// New project › Prepare: the owner's machine reads the repository (a URL or a
+/// path on it) and answers the project's name, a short description, its base
+/// branch and Git author (server routes worker/intakes.ts, the machine's
+/// worker-intake.ts). Nothing is created by it: the form is filled, every
+/// field still the owner's to change, until Create.
+
+export interface IntakeAnswer {
+  name: string; description: string; base: string | null;
+  author: {name: string; email: string} | null; note: string | null;
+}
+export type IntakeResult = {ok: true; answer: IntakeAnswer} | {ok: false; why: string};
+
+/// How often the answer is looked for (ms), and for how long at most.
+export const POLL_MS = 1500;
+export const PREPARE_MS = 5 * 60_000;
+
+const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((done, fail) => {
+  const stop = () => { clearTimeout(t); fail(new DOMException("aborted", "AbortError")); };
+  if (signal?.aborted) { fail(new DOMException("aborted", "AbortError")); return; }
+  // Its listener goes with it, whichever ends first.
+  const t = setTimeout(() => { signal?.removeEventListener("abort", stop); done(); }, ms);
+  signal?.addEventListener("abort", stop, {once: true});
+});
+
+/// Ask machine `machine` to read `source`; its result, or why there is none (said as an Error).
+export async function prepare(ctx: WorkerContext, machine: string, source: string,
+  opts: {pollMs?: number; limitMs?: number} = {}): Promise<IntakeResult> {
+  const at = "/me/workers/" + encodeURIComponent(machine) + "/intakes";
+  // The limit counts from the asking itself.
+  const until = Date.now() + (opts.limitMs ?? PREPARE_MS);
+  const made = await ctx.api(at, {method: "POST", body: {source}, signal: ctx.signal});
+  for (;;) {
+    const k = await ctx.api(at + "/" + encodeURIComponent(made.id), {signal: ctx.signal});
+    if (k?.state === "done" && k.result) return k.result as IntakeResult;
+    if (Date.now() >= until) throw new Error("The machine did not answer in time. Is `hmu worker run` running on it? Prepare again, or fill the fields yourself.");
+    await sleep(opts.pollMs ?? POLL_MS, ctx.signal);
+  }
+}
