@@ -69,16 +69,22 @@ export async function machineIdentity(mirror: string): Promise<GitIdentity> {
   // The last value of a key is the one git uses; set, even to nothing, is what it commits with.
   const seen = new Map<string, string>();
   for (const entry of out.split("\0")) {
+    if (entry === "") continue;
+    // A key with no value (no newline) is set too: to nothing, which git does not commit with.
     const nl = entry.indexOf("\n");
-    if (nl > 0) seen.set(entry.slice(0, nl).toLowerCase(), entry.slice(nl + 1).trim());
+    const [key, value] = nl < 0 ? [entry, ""] : [entry.slice(0, nl), entry.slice(nl + 1).trim()];
+    seen.set(key.toLowerCase(), value);
   }
   const either = (a: string, b: string) => seen.get(a) ?? seen.get(b) ?? "";
   const name = either("author.name", "user.name");
   const email = either("author.email", "user.email");
-  if (name === "" || email === "")
+  if (name === "" || email === "") {
+    // What git warned of while it read (a config file it could not open) is said too.
+    const warned = err.trim() === "" ? "" : ` (git said: ${err.trim().slice(0, 300)})`;
     throw new Error(
-      `this repository has no Git author and this machine's git has no identity: set git config --global user.name and user.email on ${hostname()}`,
+      `this repository has no Git author and this machine's git has no identity: set git config --global user.name and user.email on ${hostname()}${warned}`,
     );
+  }
   const why = gitAuthorError({ name, email });
   if (why !== undefined) throw new Error(`the git identity of ${hostname()}: ${why}`);
   return { name, email };
