@@ -157,12 +157,9 @@ export function one(c: Context, st: AppState): Response {
  */
 export async function take(c: Context, st: AppState): Promise<Response> {
   const who = workerCaller(c.req.raw.headers, st);
-  // A take with no body (none said: no length, type or chunks; or a length of 0) is a take without
-  // a key, as before. Any other is read, bounded, as the take's JSON.
-  const length = c.req.header("content-length");
-  const empty =
-    length === "0" ||
-    (length === undefined && !c.req.header("content-type") && !c.req.header("transfer-encoding"));
+  // A take with no body at all (the request has none, or says a length of 0) is a take without a
+  // key, as before. Any other is read, bounded, as the take's JSON.
+  const empty = c.req.raw.body === null || c.req.header("content-length") === "0";
   const req: { key?: string | undefined } = empty
     ? {}
     : await jsonBody(c, z.strictObject({ key: z.string().max(100).optional() }), 4096);
