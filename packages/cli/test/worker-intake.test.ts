@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { type Client, ClientError } from "@hitmeup/client";
+import { startedWith } from "../src/route.ts";
 import { intake, parseAnswer, type Run, serveIntakes } from "../src/worker-intake.ts";
 import { nameOfSource, scrub } from "../src/worker-intake-git.ts";
 
@@ -167,6 +168,15 @@ test("a take whose replies were both lost is asked again under its key on the ne
   expect(keys[2]).toBe(keys[0] as string);
   // Answered: the next take has a key of its own.
   expect(keys.at(-1)).not.toBe(keys[0]);
+});
+
+test("the log says the agent, model and effort chosen, as the Runs do", () => {
+  expect(
+    startedWith({ tool: "codex", model: "gpt-5", effort: "high", source: "jev", confidence: 0.8 }),
+  ).toBe("started with codex gpt-5 effort high (chosen by Jev, confidence 0.80)");
+  expect(startedWith({ tool: "claude", model: "sonnet", source: "default" })).toBe(
+    "started with claude sonnet (the first suitable agent's fallback model)",
+  );
 });
 
 test("the agent's answer and the address's name", () => {

@@ -207,7 +207,7 @@ export async function pass(
   // A new project's intakes the owner asked for, beside them.
   if (!lanes.busy.has("intakes\0")) {
     lanes.spawn("intakes\0", undefined, async () => {
-      const n = await serveIntakes(c, config, env.var, stop);
+      const n = await serveIntakes(c, config, env.var, stop, (l) => env.out(`${l}\n`));
       if (n > 0) env.out(`answered ${n} new project intakes\n`);
     });
   }

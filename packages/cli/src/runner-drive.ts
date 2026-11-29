@@ -16,7 +16,7 @@ import type { Client } from "@hitmeup/client";
 import type { usage } from "@hitmeup/proto";
 import { signedIn } from "./host-lease.ts";
 import { at } from "./json.ts";
-import { choose, RefusedError } from "./route.ts";
+import { choose, RefusedError, startedWith } from "./route.ts";
 import { streams } from "./run-activity.ts";
 import type { Pass, Runner } from "./runner.ts";
 import { build, handoffDenied } from "./runner-build.ts";
@@ -101,15 +101,7 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
   }
   try {
     const rt = chosen.route;
-    if (rt !== undefined) {
-      const how =
-        rt.source === "jev" && rt.confidence !== undefined
-          ? `chosen by Jev, confidence ${rt.confidence.toFixed(2)}`
-          : "the first suitable agent's fallback model";
-      r.say(
-        `run ${id} of ${name}: started with ${rt.tool} ${rt.model}${rt.effort !== undefined ? ` effort ${rt.effort}` : ""} (${how})`,
-      );
-    } else r.say(`run ${id} of ${name}: started`);
+    r.say(`run ${id} of ${name}: ${rt !== undefined ? startedWith(rt) : "started"}`);
     const cfg = { ...r.cfg };
     if (chosen.acp && !streams(chosen.argv)) cfg.protocol = "acp";
     const post = poster(r, k, chosen.route);

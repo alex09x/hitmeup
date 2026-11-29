@@ -159,6 +159,8 @@ export async function serveIntakes(
   config: string,
   v: (k: string) => string | undefined,
   stop?: Stop,
+  /** One line of the worker's log (the agent and model chosen for an intake), without a newline. */
+  log: (line: string) => void = () => {},
 ): Promise<number> {
   let done = 0;
   for (;;) {
@@ -212,7 +214,15 @@ export async function serveIntakes(
       say("the worker stopped");
     });
     const run: Run = (prompt, cwd) =>
-      chatRun(config, { timeout_s: AGENT_S, max_output_bytes: 64 * 1024 }, prompt, cancel, v, cwd);
+      chatRun(
+        config,
+        { timeout_s: AGENT_S, max_output_bytes: 64 * 1024 },
+        prompt,
+        cancel,
+        v,
+        cwd,
+        (started) => log(`intake ${taken.id as string}: ${started}`),
+      );
     let result: IntakeResult;
     try {
       result = await intake(taken.source, run, ended.signal);

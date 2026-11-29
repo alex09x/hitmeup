@@ -34,7 +34,7 @@ import {
 import type { HostConfig } from "./host-config.ts";
 import type { RunOut } from "./host-reply.ts";
 import { childEnv, killGroup } from "./host-run.ts";
-import { RefusedError } from "./route.ts";
+import { RefusedError, startedWith } from "./route.ts";
 import { chooseChat } from "./route-catalog.ts";
 import { after } from "./route-limits.ts";
 import { type Seen, save as saveWeek } from "./route-quota.ts";
@@ -74,6 +74,8 @@ export async function chatRun(
   cancel: Promise<string>,
   v: (k: string) => string | undefined,
   cwd?: string,
+  /** Told the agent, model and effort chosen, as the Runs log them ("codex gpt-… effort …"). */
+  onChosen?: (started: string) => void,
 ): Promise<RunOut> {
   const c = activeCatalog(config);
   if (c === undefined) return { text: "", failed: UNCATALOGUED };
@@ -98,6 +100,10 @@ export async function chatRun(
     } catch (e) {
       return { text: "", failed: (e as Error).message };
     }
+    // Said only once it really starts; a log that fails never changes the answer.
+    try {
+      if (chosen.route !== undefined) onChosen?.(startedWith(chosen.route));
+    } catch {}
     const at = cwd ?? work.dir;
     const feed = new Feed("acp", at);
     const week: { seen?: Seen } = {};

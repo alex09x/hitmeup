@@ -23,6 +23,16 @@ export const EFFORT = "{effort}";
 /** How a Run's agent was chosen, as the Run's record and pages show it. */
 export type Route = ProtoRoute;
 
+/** How the worker's log says an agent was started: "started with codex gpt-5 effort high (chosen by Jev, …)". */
+export function startedWith(rt: Route): string {
+  const how =
+    rt.source === "jev" && rt.confidence !== undefined
+      ? `chosen by Jev, confidence ${rt.confidence.toFixed(2)}`
+      : "the first suitable agent's fallback model";
+  const effort = rt.effort !== undefined ? ` effort ${rt.effort}` : "";
+  return `started with ${rt.tool} ${rt.model}${effort} (${how})`;
+}
+
 /** The command of one Run and how it was chosen. */
 export interface Chosen {
   argv: string[];
