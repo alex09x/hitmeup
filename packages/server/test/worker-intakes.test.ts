@@ -96,6 +96,30 @@ test("a take that ran out of time is taken again; only the newest take answers",
   await ok(call(s, "PUT", put(made.id), again, { claim: second.claim, result: answer }));
 });
 
+test("a take handed back (its worker stopped) is taken again at once", async () => {
+  const s = testServer();
+  const [owner] = login(s, "owner");
+  const m = await machineOf(s, owner, 66);
+  const machine = await sessionOf(s, m);
+  const made = await ok(call(s, "POST", intakes(m.id), owner, { source: "/srv/shop" }));
+  const first = await ok(call(s, "POST", TAKE, machine, {}));
+  // Another claim hands nothing back.
+  await ok(call(s, "POST", `${put(made.id)}/release`, machine, { claim: "other" }));
+  expect((await call(s, "POST", TAKE, machine, {})).status).toBe(204);
+  const back = await ok(
+    call(s, "POST", `${put(made.id)}/release`, machine, { claim: first.claim }),
+  );
+  expect(back.state).toBe("waiting");
+  const second = await ok(call(s, "POST", TAKE, machine, {}));
+  expect(second.id).toBe(made.id);
+  // The handed-back claim answers nothing.
+  await expectError(
+    await call(s, "PUT", put(made.id), machine, { claim: first.claim, result: answer }),
+    409,
+    "work.stale",
+  );
+});
+
 test("a failure is an answer too; a malformed answer or source is refused", async () => {
   const s = testServer();
   const [owner] = login(s, "owner");

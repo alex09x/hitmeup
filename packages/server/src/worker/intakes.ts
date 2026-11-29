@@ -11,7 +11,8 @@
 // A new project's intake, read on the owner's machine (proto intake.ts).
 // The owner: `POST /v1/me/workers/{id}/intakes` `{source}`, `GET …/intakes/{intake}`.
 // The machine: `POST /v1/worker/intakes/take` (the oldest waiting, or 204),
-// `PUT /v1/worker/intakes/{id}` `{claim, result}` (the take's claim and its result).
+// `PUT /v1/worker/intakes/{id}` `{claim, result}` (the take's claim and its result),
+// `POST /v1/worker/intakes/{id}/release` `{claim}` (handed back: its worker stopped).
 // Only the machine's owner asks and reads; nothing is created from it here
 // (the New project form creates the project with what the owner keeps). The
 // intakes are kept in memory, for a while: a restart forgets them, which only
@@ -138,6 +139,21 @@ export function take(c: Context, st: AppState): Response {
   next.taken = stNow(st);
   next.claim = randomBytes(16).toString("hex");
   return c.json({ id: next.id, claim: next.claim, source: next.source });
+}
+
+/** `POST /v1/worker/intakes/{id}/release` `{claim}`: the take handed back (its worker stopped). */
+export async function release(c: Context, st: AppState): Promise<Response> {
+  const who = workerCaller(c.req.raw.headers, st);
+  const req = await jsonBody(c, z.strictObject({ claim: z.string() }), 4096);
+  live(st, who);
+  const k = kept(st).get(c.req.param("id") ?? "");
+  if (k === undefined || k.worker !== who.worker_id) throw unknown();
+  // Only the newest take, still running, is handed back: it waits for the next pass.
+  if (k.state === "running" && k.claim !== "" && req.claim === k.claim) {
+    k.state = "waiting";
+    k.claim = "";
+  }
+  return c.json(view(k));
 }
 
 /** `PUT /v1/worker/intakes/{id}`. */

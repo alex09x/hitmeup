@@ -54,6 +54,7 @@ export function workerRoutes(on: (method: Method, path: string, h: Handler) => v
   on("GET", "/me/workers/:id/intakes/:intake", intakes.one);
   on("POST", "/worker/intakes/take", intakes.take);
   on("PUT", "/worker/intakes/:id", intakes.finish);
+  on("POST", "/worker/intakes/:id/release", intakes.release);
   on("GET", "/me/agent-machines", machine.machines);
   on("GET", "/me/agent-machines/:key/agents", machine.agents);
 }

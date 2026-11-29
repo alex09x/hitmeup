@@ -38,7 +38,9 @@ export const scrub = (text: string) => text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/
  * why not. Its whole process group (a transport, a credential helper) ends with it, and it is
  * said to end only once its output has closed.
  */
-export function git(args: string[], limitMs = GIT_MS): Promise<Git> {
+export function git(args: string[], limitMs = GIT_MS, signal?: AbortSignal): Promise<Git> {
+  // Stopped already: not started at all.
+  if (signal?.aborted) return Promise.resolve({ why: "the worker stopped" });
   return new Promise((done) => {
     let out = "";
     let err = "";
@@ -69,6 +71,14 @@ export function git(args: string[], limitMs = GIT_MS): Promise<Git> {
       late = `git took longer than ${Math.round(limitMs / 1000)} s`;
       killGroup(child.pid);
     }, limitMs);
+    // The worker stopping ends it too.
+    const abort = () => {
+      late = "the worker stopped";
+      killGroup(child.pid);
+    };
+    if (signal?.aborted) abort();
+    else signal?.addEventListener("abort", abort, { once: true });
+    child.on("close", () => signal?.removeEventListener("abort", abort));
     let settled = false;
     const end = (r: Git) => {
       if (settled) return;
@@ -130,7 +140,10 @@ const pair = (name: string | undefined, email: string | undefined) =>
 export type Read = { clone: string; base: string | null; author: IntakeAnswer["author"] };
 
 /** Where to clone a path from: its work tree's top, or a bare repository itself; or why not. */
-async function local(source: string): Promise<{ own: string; from: string } | string> {
+async function local(
+  source: string,
+  git: (args: string[]) => Promise<Git>,
+): Promise<{ own: string; from: string } | string> {
   if (!isAbsolute(source)) return "Enter the repository's full path on the machine, or its URL.";
   const path = resolve(source);
   try {
@@ -148,16 +161,23 @@ async function local(source: string): Promise<{ own: string; from: string } | st
 }
 
 /** `source` cloned into `into`, and what its own folder (a path) or its clone (a URL) says; or why not. */
-export async function readRepo(source: string, into: string): Promise<Read | string> {
+export async function readRepo(
+  source: string,
+  into: string,
+  signal?: AbortSignal,
+): Promise<Read | string> {
+  // Every git of it ends when the worker stops (`signal`), not only the clone.
+  const g = (args: string[], ms = GIT_MS) => git(args, ms, signal);
+  const gone = () => (signal?.aborted ? "The intake ended: the worker stopped." : undefined);
   let from = source;
   let own: string | undefined;
   if (!isUrl(source)) {
-    const l = await local(source);
-    if (typeof l === "string") return l;
+    const l = await local(source, g);
+    if (typeof l === "string") return gone() ?? l;
     ({ own, from } = l);
   }
   const clone = join(into, "repo");
-  const cloned = await git(["clone", "--depth", "1", "--quiet", "--", from, clone], CLONE_MS);
+  const cloned = await g(["clone", "--depth", "1", "--quiet", "--", from, clone], CLONE_MS);
   if ("why" in cloned) return `The repository could not be cloned: ${cloned.why}`;
   // The owner's folder (read only) knows its own config and branches; a URL's clone, this machine's.
   const at = own ?? clone;
@@ -165,19 +185,21 @@ export async function readRepo(source: string, into: string): Promise<Read | str
   // each. (Each scope with what it includes, as git itself reads it.)
   const of = async (scope: string) =>
     pair(
-      value(await git(["-C", at, "config", scope, "--includes", "user.name"])),
-      value(await git(["-C", at, "config", scope, "--includes", "user.email"])),
+      value(await g(["-C", at, "config", scope, "--includes", "user.name"])),
+      value(await g(["-C", at, "config", scope, "--includes", "user.email"])),
     );
   const author =
     (own !== undefined ? await of("--local") : null) ??
     (await of("--global")) ??
     (await of("--system"));
-  const head = value(await git(["-C", at, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"]));
+  const head = value(await g(["-C", at, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"]));
   const base =
-    head?.replace(/^origin\//, "") ?? value(await git(["-C", at, "branch", "--show-current"]));
+    head?.replace(/^origin\//, "") ?? value(await g(["-C", at, "branch", "--show-current"]));
   // The agent reads the clone: its address (which may say more than the repository) is not kept in
   // it, or the clone is not given at all.
-  const removed = await git(["-C", clone, "remote", "remove", "origin"]);
+  const removed = await g(["-C", clone, "remote", "remove", "origin"]);
   if ("why" in removed) return `The clone could not be made ready to read: ${removed.why}`;
+  const ended = gone();
+  if (ended !== undefined) return ended;
   return { clone, base: base !== undefined && base.length <= 100 ? base : null, author };
 }

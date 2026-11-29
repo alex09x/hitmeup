@@ -28,9 +28,18 @@ export class Stop implements Disposable {
 
   /** Stop now, as a signal would. */
   trigger(): void {
+    if (this.#set) return;
     this.#set = true;
-    for (const w of this.#waiters) w();
+    // Every waiter is woken once, whatever one of them does (throws, or stops again).
+    const all = [...this.#waiters];
     this.#waiters.clear();
+    for (const w of all) {
+      try {
+        w();
+      } catch {
+        // A waiter's own failure is its own.
+      }
+    }
   }
 
   /** Whether a stop arrived. */
@@ -42,6 +51,16 @@ export class Stop implements Disposable {
   stopped(): Promise<void> {
     if (this.#set) return Promise.resolve();
     return new Promise((resolve) => this.#waiters.add(resolve));
+  }
+
+  /** Call `f` when a stop arrives (at once if it did); how to stop waiting for it. */
+  onStop(f: () => void): () => void {
+    if (this.#set) {
+      f();
+      return () => {};
+    }
+    this.#waiters.add(f);
+    return () => this.#waiters.delete(f);
   }
 
   /** Wait for `sleep`, or until a stop; whether it stopped. */

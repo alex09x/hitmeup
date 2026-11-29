@@ -124,6 +124,22 @@ test("what cannot be read is said", async () => {
   expect(missing.ok).toBe(false);
 });
 
+test("lengths are characters, as the projects count them", () => {
+  const emoji = "🙂".repeat(64);
+  expect(parseAnswer(`{"name":"${emoji}","description":"x"}`)).toEqual({
+    name: emoji,
+    description: "x",
+  });
+  expect(typeof parseAnswer(`{"name":"${emoji}🙂","description":"x"}`)).toBe("string");
+});
+
+test("the worker stopping ends a clone at once", async () => {
+  const stop = new AbortController();
+  stop.abort();
+  const r = await intake(pathToFileURL(repo).href, answering("{}"), stop.signal);
+  expect(r).toEqual({ ok: false, why: "The repository could not be cloned: the worker stopped" });
+});
+
 test("the agent's answer and the address's name", () => {
   expect(parseAnswer('{"name":"  A  b ","description":" One.\\n Two. "}')).toEqual({
     name: "A b",

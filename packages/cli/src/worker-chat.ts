@@ -77,6 +77,11 @@ export async function chatRun(
 ): Promise<RunOut> {
   const c = activeCatalog(config);
   if (c === undefined) return { text: "", failed: UNCATALOGUED };
+  // Cancelled while the chooser answered: no agent is started after it.
+  let cancelled: string | undefined;
+  void cancel.then((why) => {
+    cancelled = why;
+  });
   let chosen: Awaited<ReturnType<typeof chooseChat>>;
   try {
     chosen = await chooseChat(config, c, prompt, v, Date.now());
@@ -85,6 +90,7 @@ export async function chatRun(
   }
   const work = workFolder();
   try {
+    if (cancelled !== undefined) return { text: "", failed: cancelled };
     if (chosen.agent === undefined || chosen.want === undefined)
       return { text: "", failed: "the chooser named no agent for chat" };
     try {

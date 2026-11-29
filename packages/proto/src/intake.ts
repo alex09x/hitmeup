@@ -37,10 +37,12 @@ export const IntakeSource = z
 
 /** What the machine answers: the form's fields, and what of it could not be made. */
 export const IntakeAnswer = z.strictObject({
-  /** The project's name as the list shows it. */
-  name: z.string().max(INTAKE_NAME_MAX),
+  /** The project's name as the list shows it (in characters, as POST /v1/projects counts). */
+  name: z.string().refine((s) => [...s].length <= INTAKE_NAME_MAX, "The name is too long."),
   /** One or two sentences in English; empty when the agent made none. */
-  description: z.string().max(INTAKE_DESCRIPTION_MAX),
+  description: z
+    .string()
+    .refine((s) => [...s].length <= INTAKE_DESCRIPTION_MAX, "The description is too long."),
   /** The repository's default branch, if found. */
   base: z.string().max(100).nullable(),
   /** The repository's (else the machine's) git user.name and user.email, if both are set. */

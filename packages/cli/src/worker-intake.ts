@@ -17,6 +17,7 @@
 // made. No checks: the agents decide what to check. Every answer is checked
 // against the shared shape before it goes.
 
+import { rm } from "node:fs/promises";
 import { type Client, ClientError, segment } from "@hitmeup/client";
 import {
   INTAKE_DESCRIPTION_MAX,
@@ -26,6 +27,7 @@ import {
 } from "@hitmeup/proto";
 import { z } from "zod";
 import type { RunOut } from "./host-reply.ts";
+import type { Stop } from "./host-stop.ts";
 import { chatRun, workFolder } from "./worker-chat.ts";
 import { nameOfSource, readRepo, scrub } from "./worker-intake-git.ts";
 
@@ -44,9 +46,12 @@ Answer with exactly one JSON object and nothing else:
 const AgentAnswer = z.object({ name: z.string(), description: z.string() });
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
-/** At most `max` UTF-16 units (as the shared shape counts), never a broken pair. */
-const cut = (s: string, max: number) =>
-  s.length <= max ? s : s.slice(0, max).replace(/[\ud800-\udbff]$/, "");
+/** At most `max` characters (code points, as the shared shape and the projects count them). */
+const cut = (s: string, max: number) => {
+  const cs = [...s];
+  return cs.length <= max ? s : cs.slice(0, max).join("");
+};
+const chars = (s: string) => [...s].length;
 
 /** The agent's answer, checked: its name and description, or why not. */
 export function parseAnswer(text: string): { name: string; description: string } | string {
@@ -63,8 +68,8 @@ export function parseAnswer(text: string): { name: string; description: string }
   if (!a.success) return "the agent's JSON has no name and description";
   const name = oneLine(a.data.name);
   const description = oneLine(a.data.description);
-  if (name === "" || name.length > INTAKE_NAME_MAX) return "the agent's name is empty or too long";
-  if (description === "" || description.length > INTAKE_DESCRIPTION_MAX)
+  if (name === "" || chars(name) > INTAKE_NAME_MAX) return "the agent's name is empty or too long";
+  if (description === "" || chars(description) > INTAKE_DESCRIPTION_MAX)
     return "the agent's description is empty or too long";
   return { name, description };
 }
@@ -82,12 +87,16 @@ function checked(r: IntakeResult): IntakeResult {
 }
 
 /** The intake of `source`: read here, described by the agent `run` gives. */
-export async function intake(source: string, run: Run): Promise<IntakeResult> {
+export async function intake(
+  source: string,
+  run: Run,
+  signal?: AbortSignal,
+): Promise<IntakeResult> {
   // Its folder made inside: a machine that cannot make one still answers why.
   let work: ReturnType<typeof workFolder> | undefined;
   try {
     work = workFolder();
-    const read = await readRepo(source, work.dir);
+    const read = await readRepo(source, work.dir, signal);
     if (typeof read === "string") return checked({ ok: false, why: read });
     const answer: IntakeAnswer = {
       name: cut(nameOfSource(source), INTAKE_NAME_MAX),
@@ -113,7 +122,8 @@ export async function intake(source: string, run: Run): Promise<IntakeResult> {
     const why = scrub((e as Error).message);
     return checked({ ok: false, why: `The repository could not be read: ${why}` });
   } finally {
-    work?.drop();
+    // A whole checkout goes without holding the worker's loop.
+    if (work !== undefined) await rm(work.dir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
@@ -143,12 +153,11 @@ export async function serveIntakes(
   c: Client,
   config: string,
   v: (k: string) => string | undefined,
+  stop?: Stop,
 ): Promise<number> {
-  const never = new Promise<string>(() => {});
-  const run: Run = (prompt, cwd) =>
-    chatRun(config, { timeout_s: AGENT_S, max_output_bytes: 64 * 1024 }, prompt, never, v, cwd);
   let done = 0;
   for (;;) {
+    if (stop?.isSet) return done;
     const taken = (await c.call("POST", "/v1/worker/intakes/take", { body: {} })) as {
       id?: unknown;
       claim?: unknown;
@@ -160,7 +169,34 @@ export async function serveIntakes(
       typeof taken.source !== "string"
     )
       return done;
-    const result = await intake(taken.source, run);
+    // The worker stopping ends this intake's git and agent at once (and is waited for only while
+    // it runs: nothing of it is kept on the stop after).
+    const ended = new AbortController();
+    let say: (why: string) => void = () => {};
+    const cancel = new Promise<string>((r) => {
+      say = r;
+    });
+    const off = stop?.onStop(() => {
+      ended.abort();
+      say("the worker stopped");
+    });
+    const run: Run = (prompt, cwd) =>
+      chatRun(config, { timeout_s: AGENT_S, max_output_bytes: 64 * 1024 }, prompt, cancel, v, cwd);
+    let result: IntakeResult;
+    try {
+      result = await intake(taken.source, run, ended.signal);
+    } finally {
+      off?.();
+    }
+    // Stopped meanwhile: its answer is not sent; it is handed back to wait for the next start.
+    if (stop?.isSet) {
+      await c
+        .call("POST", `/v1/worker/intakes/${segment(taken.id)}/release`, {
+          body: { claim: taken.claim },
+        })
+        .catch(() => {});
+      return done;
+    }
     try {
       await send(c, taken.id, taken.claim, result);
       done += 1;
