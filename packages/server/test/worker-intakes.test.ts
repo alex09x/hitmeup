@@ -96,6 +96,25 @@ test("a take that ran out of time is taken again; only the newest take answers",
   await ok(call(s, "PUT", put(made.id), again, { claim: second.claim, result: answer }));
 });
 
+test("a take sent again under its key (its reply lost) gets the same claim", async () => {
+  const s = testServer();
+  const [owner] = login(s, "owner");
+  const m = await machineOf(s, owner, 67);
+  const machine = await sessionOf(s, m);
+  const made = await ok(call(s, "POST", intakes(m.id), owner, { source: "/srv/shop" }));
+  const first = await ok(call(s, "POST", TAKE, machine, { key: "k1" }));
+  const again = await ok(call(s, "POST", TAKE, machine, { key: "k1" }));
+  expect([again.id, again.claim]).toEqual([made.id, first.claim]);
+  // Another key: nothing more to take.
+  expect((await call(s, "POST", TAKE, machine, { key: "k2" })).status).toBe(204);
+  // Answered: the same key sent late takes nothing, even with another intake waiting.
+  await ok(call(s, "PUT", put(made.id), machine, { claim: first.claim, result: answer }));
+  await ok(call(s, "POST", intakes(m.id), owner, { source: "/srv/other" }));
+  expect((await call(s, "POST", TAKE, machine, { key: "k1" })).status).toBe(204);
+  // A take with no body at all still works.
+  expect((await call(s, "POST", TAKE, machine)).status).toBe(200);
+});
+
 test("a take handed back (its worker stopped) is taken again at once", async () => {
   const s = testServer();
   const [owner] = login(s, "owner");

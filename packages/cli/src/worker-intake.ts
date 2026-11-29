@@ -17,6 +17,7 @@
 // made. No checks: the agents decide what to check. Every answer is checked
 // against the shared shape before it goes.
 
+import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { type Client, ClientError, segment } from "@hitmeup/client";
 import {
@@ -161,11 +162,19 @@ export async function serveIntakes(
   let done = 0;
   for (;;) {
     if (stop?.isSet) return done;
-    // A shutdown waits for a take or a hand-back only a little.
-    const taken = (await c.call("POST", "/v1/worker/intakes/take", {
-      body: {},
-      timeoutMs: TAKE_MS,
-    })) as { id?: unknown; claim?: unknown; source?: unknown } | null;
+    // A shutdown waits for a take or a hand-back only a little. A take whose reply was lost is
+    // asked again under its key: the same intake and claim come back, never left to its lease.
+    const key = randomUUID();
+    const takeOnce = () =>
+      c.call("POST", "/v1/worker/intakes/take", { body: { key }, timeoutMs: TAKE_MS });
+    let reply: unknown;
+    try {
+      reply = await takeOnce();
+    } catch (e) {
+      if (!unreached(e) || stop?.isSet) throw e;
+      reply = await takeOnce();
+    }
+    const taken = reply as { id?: unknown; claim?: unknown; source?: unknown } | null;
     if (
       typeof taken?.id !== "string" ||
       typeof taken.claim !== "string" ||

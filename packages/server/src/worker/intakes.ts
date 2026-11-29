@@ -51,9 +51,21 @@ type Intake = IntakeView & {
   asked: number;
   taken: number;
   claim: string;
+  /** The machine's key of its newest take (a take sent again with it gets the same claim). */
+  key?: string | undefined;
 };
 
 const all = new WeakMap<AppState, Map<string, Intake>>();
+
+/** The take keys seen (a key names one take, never a second); the newest few thousand kept. */
+const keys = new WeakMap<AppState, Set<string>>();
+function usedKeys(st: AppState): Set<string> {
+  const s = keys.get(st) ?? new Set<string>();
+  keys.set(st, s);
+  // Oldest first in a Set: the oldest go when it grows past its bound.
+  while (s.size > 4096) s.delete(s.values().next().value as string);
+  return s;
+}
 
 function kept(st: AppState): Map<string, Intake> {
   const m = all.get(st) ?? new Map<string, Intake>();
@@ -127,17 +139,36 @@ export function one(c: Context, st: AppState): Response {
   return c.json(view(k));
 }
 
-/** `POST /v1/worker/intakes/take`. */
-export function take(c: Context, st: AppState): Response {
+/**
+ * `POST /v1/worker/intakes/take` `{key?}`. The machine's key for this take: sent again (its reply
+ * was lost), the same intake and claim come back, never another take of it.
+ */
+export async function take(c: Context, st: AppState): Promise<Response> {
   const who = workerCaller(c.req.raw.headers, st);
+  // No body at all is a take without a key, as before.
+  const empty = (c.req.header("content-length") ?? "") === "0" || !c.req.header("content-type");
+  const req = empty
+    ? {}
+    : await jsonBody(c, z.strictObject({ key: z.string().max(100).optional() }), 4096);
   live(st, who);
-  const next = [...kept(st).values()]
-    .filter((k) => k.worker === who.worker_id && k.account === who.account_id)
-    .find((k) => k.state === "waiting");
+  const mine = [...kept(st).values()].filter(
+    (k) => k.worker === who.worker_id && k.account === who.account_id,
+  );
+  if (req.key !== undefined) {
+    const again = mine.find((k) => k.key === req.key);
+    if (again?.state === "running")
+      return c.json({ id: again.id, claim: again.claim, source: again.source });
+    // A key this machine used already (its take ended since): never a new take under it.
+    const used = `${who.worker_id}\n${req.key}`;
+    if (again !== undefined || usedKeys(st).has(used)) return c.body(null, 204);
+    usedKeys(st).add(used);
+  }
+  const next = mine.find((k) => k.state === "waiting");
   if (next === undefined) return c.body(null, 204);
   next.state = "running";
   next.taken = stNow(st);
   next.claim = randomBytes(16).toString("hex");
+  next.key = req.key;
   return c.json({ id: next.id, claim: next.claim, source: next.source });
 }
 

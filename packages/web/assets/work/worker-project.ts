@@ -33,7 +33,19 @@ interface Progress {
 let progress: Progress = {unknown: false, creating: false};
 /// The Git author Prepare found (and as the owner edited it), for the repository and machine it was
 /// found for: the form opened again shows it back with them.
-let keptAuthor: {name: string; email: string; source: string; machine: string} | undefined;
+/// Kept for the tab's session too, so a reload keeps it as the rest of the draft is kept (any
+/// storage failing loses only this, never the form).
+type KeptAuthor = {name: string; email: string; source: string; machine: string};
+const AUTHOR_KEY = "hmu-new-project-author";
+const store = (): Storage | undefined => { try { return globalThis.sessionStorage; } catch { return undefined; } };
+let keptAuthor: KeptAuthor | undefined = (() => {
+  try { const v = JSON.parse(store()?.getItem(AUTHOR_KEY) ?? "null"); return v && typeof v.name === "string" && typeof v.email === "string" && typeof v.source === "string" && typeof v.machine === "string" ? v : undefined; }
+  catch { return undefined; }
+})();
+function keepAuthor(a: KeptAuthor | undefined): void {
+  keptAuthor = a;
+  try { if (a) store()?.setItem(AUTHOR_KEY, JSON.stringify(a)); else store()?.removeItem(AUTHOR_KEY); } catch { /* not kept past this page */ }
+}
 
 export function creationBlocker(): string | null {
   const {created, attempt, unknown, creating} = progress;
@@ -45,7 +57,7 @@ export function creationBlocker(): string | null {
 addSource({dirty: () => !!creationBlocker(), blockers: () => [creationBlocker()].filter((t): t is string => !!t), save: () => []});
 
 /// Tests start each page afresh.
-export function resetCreation(): void { progress = {unknown: false, creating: false}; keptAuthor = undefined; }
+export function resetCreation(): void { progress = {unknown: false, creating: false}; keepAuthor(undefined); }
 
 /// The project's address part from the name typed: lower case, spaces and other signs as dashes.
 export function slugOf(typed: string): string {
@@ -74,12 +86,14 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
   // The Git author found, and the repository and machine it was found for (it goes only with them).
   let author: {name: ReturnType<typeof field>; email: ReturnType<typeof field>; source: string; machine: string} | undefined;
   const dropAuthor = () => {
+    // What is kept goes too, whether its fields are shown now or not.
+    keepAuthor(undefined);
     if (!author) return;
     const gone = [author.name.node, author.email.node] as any[];
     const parent = advanced as any;
     for (const n of gone) if (typeof n.remove === "function") n.remove();
     if (Array.isArray(parent.children)) parent.children = parent.children.filter((n: any) => !gone.includes(n));
-    author = undefined; keptAuthor = undefined;
+    author = undefined; keepAuthor(undefined);
   };
   /// The author fields with `a` in them, for repository `source` on machine `on` (kept as edited).
   const showAuthor = (a: {name: string; email: string}, source: string, on: string) => {
@@ -87,12 +101,12 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
       const f = {name: field("Git author name"), email: field("Git author email")};
       advanced.append(f.name.node, f.email.node);
       author = {...f, source, machine: on};
-      const keep = () => { if (author) keptAuthor = {name: author.name.input.value, email: author.email.input.value, source: author.source, machine: author.machine}; };
+      const keep = () => { if (author) keepAuthor({name: author.name.input.value, email: author.email.input.value, source: author.source, machine: author.machine}); };
       f.name.input.addEventListener("input", keep); f.email.input.addEventListener("input", keep);
     }
     author.source = source; author.machine = on;
     author.name.input.value = a.name; author.email.input.value = a.email;
-    keptAuthor = {name: a.name, email: a.email, source, machine: on};
+    keepAuthor({name: a.name, email: a.email, source, machine: on});
   };
   const prep = button("Prepare", "btn btn--line", async () => {
     const source = repo.input.value.trim(), on = machine.input.value;
