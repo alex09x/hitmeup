@@ -23,7 +23,7 @@ import {
   SAY_HEADER,
 } from "./preview/guard.ts";
 
-test("off loopback the preview serves over TLS only", () => {
+test("off loopback the preview serves over TLS only", async () => {
   expect(previewTls(new PreviewGuard("127.0.0.1"), undefined, undefined)).toBeUndefined();
   const off = new PreviewGuard("0.0.0.0");
   expect(previewTls(off, undefined, undefined)).toBeInstanceOf(Error);
@@ -52,7 +52,28 @@ test("off loopback the preview serves over TLS only", () => {
     // A key of another certificate.
     expect(previewTls(off, join(dir, "c.pem"), join(dir, "other-k.pem"))).toBeInstanceOf(Error);
     const tls = previewTls(off, join(dir, "c.pem"), join(dir, "k.pem"));
-    expect(tls instanceof Error || tls === undefined).toBe(false);
+    if (tls instanceof Error || tls === undefined) throw new Error("no TLS");
+    // What it gives serves HTTPS as the preview does; plain HTTP gets no page.
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      tls,
+      fetch: (req) =>
+        new Response(off.allows(req) ? "page" : "no", { status: off.allows(req) ? 200 : 403 }),
+    });
+    try {
+      const base = `127.0.0.1:${server.port}/?t=${off.token}`;
+      const https = await fetch(`https://${base}`, { tls: { rejectUnauthorized: false } });
+      expect(https.status).toBe(200);
+      expect(await https.text()).toBe("page");
+      const plain = await fetch(`http://${base}`).then(
+        (r) => r.status,
+        () => 0,
+      );
+      expect(plain).not.toBe(200);
+    } finally {
+      server.stop(true);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
