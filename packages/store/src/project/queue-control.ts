@@ -41,6 +41,12 @@ export function queueHumanMove(
     queueResume(db, tx, t, by, post, m.note);
     return true;
   }
+  // A landing paused after three refusals has not landed: a person may end it.
+  const q = liveTicket(tx, t.id);
+  if ((m.to === "cancelled" || m.to === "superseded") && q !== null && q.refusals >= 3) {
+    tx.query("UPDATE work_queue SET phase='retired' WHERE id=?1").run(q.id);
+    return false;
+  }
   if (m.to === "cancelled" && queueCancelIntent(db, tx, t, by, post)) return true;
   retireBeforeIntent(tx, t);
   return false;
@@ -75,7 +81,9 @@ export function queueResume(
   note: string | null,
 ): void {
   const q = liveTicket(tx, t.id);
-  if (q === null || !intent(q) || q.refusals < 3) {
+  // Any entry past the landing intent: paused after refusals, or its result unknown. The
+  // server offers the move only in those two waiting states.
+  if (q === null || !intent(q)) {
     throw new StoreError({
       kind: "work_rule",
       message: "This landing is not waiting for a retry.",

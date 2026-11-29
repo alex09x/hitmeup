@@ -34,6 +34,7 @@ import type { RunSource } from "@hitmeup/store/src/project/work-sources.ts";
 import type { Chat } from "../messaging/chat.ts";
 import { rfc3339 } from "../secret.ts";
 import { named } from "./core.ts";
+import { conflictUnchecked, nextStep } from "./next-step.ts";
 
 type Json = Record<string, unknown>;
 
@@ -162,9 +163,13 @@ export function ticketView(db: ProjectDb, t: Ticket, floor: number): Json {
   try {
     criteria = JSON.parse(t.criteria);
   } catch {}
+  const queue = queueAttention(db, t);
+  const max = workMaxFixRounds(db);
   return {
     id: t.id,
     name: proto.ticketName(t.code, t.n),
+    next_step: nextStep(db, t, queue, max, delegated !== null),
+    conflict_unchecked: conflictUnchecked(db, t),
     request: t.code,
     n: t.n,
     title: t.title,
@@ -173,7 +178,7 @@ export function ticketView(db: ProjectDb, t: Ticket, floor: number): Json {
     criteria_rev: t.criteria_rev,
     profile: t.profile,
     state: t.state,
-    queue: queueAttention(db, t),
+    queue,
     queue_problem: queueProblem(db, t.id),
     purpose: t.purpose,
     waits: t.waits,
@@ -182,7 +187,7 @@ export function ticketView(db: ProjectDb, t: Ticket, floor: number): Json {
     current_refusal: currentRefusal,
     note: t.note,
     fix_round: t.fix_round,
-    max_fix_rounds: workMaxFixRounds(db),
+    max_fix_rounds: max,
     open_criteria: openCriteria(db, t),
     failed_reviews: t.failed_reviews,
     candidate: t.candidate_id,

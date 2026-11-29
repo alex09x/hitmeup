@@ -50,6 +50,7 @@ export function drawWaiting(ctx, store) {
         facts.append(el("p","note","State: "+obj.state+" · Revision "+obj.rev));
         sync(aside.children[1],facts);return;
       }
+      if(obj.next_step)facts.append(el("p","note decision-line",obj.next_step));
       const builds=obj.runs||[], id=obj.candidate||obj.accepted_candidate;
       const run=builds.find(r=>r.id===id);
       if(run){

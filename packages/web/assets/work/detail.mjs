@@ -11,6 +11,7 @@ import {el,anchor,button,errorBox,hue,commitId,journalTime} from "./ui.mjs";
 import {reported} from "./team.mjs";
 import {detailComments} from "./comments.mjs";
 import {cancelControl} from "./cancel.mjs";
+import {decisionPanel} from "./decision.mjs";
 import {routeText,routeShort,activityLines,usageText,since} from "./route-text.mjs";
 import {trackFields,showKept} from "./form-drafts.mjs";
 import {addSource,dropSaved} from "./draft-store.mjs";
@@ -231,7 +232,7 @@ function request(ctx,r,path) {
 }
 function evidence(run,comments) {
   const checks=run.facts?.checks||[];
-  return panel("Candidate",facts([["Commit",commitId(run.head_sha)],["Base",commitId(run.base_sha)],["Ref",run.ref],
+  return panel("Candidate",facts([["Commit",commitId(run.head_sha)],["Base",commitId(run.base_sha)],["Changes",run.head_sha&&run.base_sha?"git diff "+commitId(run.base_sha)+" "+commitId(run.head_sha):null],["Ref",run.ref],
     ["Profile",run.profile?run.profile+" · rev "+run.profile_rev:null],["Builder",run.by],["Family",run.family],["Tool and model · reported by the machine",reported(run.provider)]]),
     el("h3","h3","Checks"),checks.length?list(checks.map(c=>(c.argv||[]).join(" ")+" · "+
        checkStatus(c))):line("No check results were reported."),
@@ -268,22 +269,8 @@ function ticket(ctx,t,path,candidate) {
   if(findings.length)main.append(panel("Findings",el("ul","list",...findings.map((f,i)=>el("li","",
     [f.path,f.line].filter(Boolean).join(":")+" · ",comments.field("finding."+(i+1),f.text))))));
   if(t.delegation?.report)main.append(panel("Report from "+t.delegation.peer,line(t.delegation.report)));
-  const act=actions(ctx,t,path),a=t.actions||{};
-  if(a.accept)act.add(candidate?"Accept candidate":"Accept manual Ticket","/move",{to:"accepted"});
-  if(a.return_local&&!t.comments_local)act.withNote("Return for a fix","/move",{to:"ready"});
-  if(a.return_peer)act.withNote("Return to "+t.delegation.peer,"/delegations/return",{ticket:t.name},ctx.scope);
-  if(a.resume)act.add("Resume at this revision","/move",{to:"ready"});
-  if(comments.controlsAvailable)act.box.append(comments.returnControls());
-  if(act.box.children.length){
-    const checks=candidate?.facts?.checks;
-    const checked=checks?.length?checks.filter(c=>!c.skipped&&c.exit===0).length+" of "+checks.length+" passed":null;
-    side.classList.add("panel--you");
-    const rounds=t.max_fix_rounds?"Fix round "+(t.fix_round||0)+" of "+t.max_fix_rounds:null;
-    side.append(el("h2","h3","Your decision"),facts([["Revision",t.rev],["Candidate",commitId(candidate?.head_sha)],["Checks",checked],["Fixes",rounds]]));
-    // At the limit of fix rounds: what the reviewer still found not met.
-    if(t.open_criteria?.length)side.append(el("h3","h3","Not met"),...t.open_criteria.map(c=>el("p","note open-criterion",c.id+": "+(c.reason||"no reason given"))));
-    side.append(act.box,act.note);
-  }
+  const act=actions(ctx,t,path);
+  decisionPanel({...ctx,comments},t,candidate,act,side);
   if(t.runs?.length)main.append(panel("Runs",...t.runs.map(r=>{
     const d=el("details","work-run",el("summary","",[r.purpose,r.by,r.state,reported(r.provider),routeShort(r.route),r.family||"family not recorded"].filter(Boolean).join(" · ")));
     d.dataset.key=r.id;

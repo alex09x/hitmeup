@@ -170,6 +170,9 @@ test("three confirmed refusals wait for a revision-bound retry", async () => {
   }
   const tk = await ticket1(t);
   expect(tk.queue).toBe("refused_person");
+  // A paused landing offers the moves that advance or end it, and says what to do.
+  expect(tk.actions).toMatchObject({ resume_landing: true, cancel: true, supersede: true });
+  expect(String(tk.next_step)).toContain("Resume landing");
   expect(tk.queue_problem).toBe("Protected branch refused the update ＠everyone ％builder");
   expect(tk.rev).toBe(Number(pending.rev) + 1);
   expect(await entry(take(t, a, "idle"))).toBeNull();
@@ -188,6 +191,24 @@ test("three confirmed refusals wait for a revision-bound retry", async () => {
   const again = await entry(take(t, a, "again"));
   expect(again.head).toBe((q.source as Json).head);
   expect(again.phase).toBe("unknown");
+});
+
+test("a person supersedes a landing paused after three refusals", async () => {
+  const t = await team(testServer());
+  const list = allowed(await ready(t));
+  const [b] = await runner(t, "builder", 1);
+  await accepted(t, 1, b, list);
+  const a = await queueDevice(t, "lander", 2);
+  const q = await entry(take(t, a, "take"));
+  await ok(step(t, a, q, "intent", intent("a", "b", 0)));
+  for (const n of [1, 2, 3]) {
+    const body = { action: "refused", base: "a".repeat(40), why: "Protected branch" };
+    await ok(step(t, a, q, `refused${n}`, body));
+  }
+  const tk = await ticket1(t);
+  const path = "/requests/site/tickets/1/move";
+  const ended = await ok(post(t, t.alex, path, { to: "superseded", if_rev: tk.rev }));
+  expect(ended.state).toBe("superseded");
 });
 
 async function bareBuilt(t: Team): Promise<[Json, unknown, string]> {

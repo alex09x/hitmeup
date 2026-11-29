@@ -112,6 +112,23 @@ function whole(ip: InProject, key: string, n: number): Json {
       post && isAdmin(ip.me) && returned && (t.state === "review" || t.state === "ready"),
     resume: post && t.state === "ready" && t.waits === "person",
   };
+  // The moves out of a waiting state: a stuck Ticket can always be ended.
+  const paused = t.state === "queue" && v.queue === "refused_person";
+  const unknownLanding = t.state === "queue" && v.queue === "unknown_person";
+  const stuck =
+    (t.state === "review" && t.waits === "person") ||
+    (t.state === "ready" && (t.waits === "person" || t.waits === "no_runner")) ||
+    (t.state === "backlog" && t.waits === "person") ||
+    (t.state === "queue" && (paused || unknownLanding));
+  Object.assign(v.actions as Json, {
+    // An unknown landing is retried by the same move: the Queue reads the base again.
+    resume_landing: post && (paused || unknownLanding),
+    // A Backlog Ticket whose blocker was cancelled or superseded: a person lets it go on.
+    release: post && t.state === "backlog" && t.waits === "person",
+    cancel: post && stuck && !peerPart,
+    // In the queue only a paused landing (nothing landed) is superseded.
+    supersede: post && !peerPart && stuck && (t.state !== "queue" || paused),
+  });
   const sources = workItemSources(ip.db, t.id);
   // The newest Runs; each one is read whole by its id.
   v.runs = workRunsOf(ip.db, t.id, RUNS_SHOWN).map((r) =>

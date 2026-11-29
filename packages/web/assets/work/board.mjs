@@ -48,7 +48,7 @@ export function stateText(t) {
     return "Linked work needs the machine owner’s consent";
   if (t.queue_problem) return t.queue_problem;
   if (t.wait_reason) return t.wait_reason;
-  if (t.waits === "person") return "Waits for a person";
+  if (t.waits === "person") return t.next_step || "Waits for a person";
   if (t.delegation && !["refused","cancelled"].includes(t.delegation.state))
     return [t.delegation.state,t.delegation.peer].filter(Boolean).join(" · ");
   // Only a Ticket that has not ended holds it back, and a Run in progress
