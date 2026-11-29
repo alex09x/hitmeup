@@ -33,6 +33,9 @@ import { nameOfSource, readRepo, scrub } from "./worker-intake-git.ts";
 
 /** How long the agent may take (s). */
 const AGENT_S = 180;
+/** How long a take and a hand-back may take (ms): a shutdown waits for them only so long. */
+const TAKE_MS = 10_000;
+const RELEASE_MS = 3_000;
 /** How many times an answer is sent again when the server could not be reached. */
 const SENDS = 3;
 
@@ -158,17 +161,29 @@ export async function serveIntakes(
   let done = 0;
   for (;;) {
     if (stop?.isSet) return done;
-    const taken = (await c.call("POST", "/v1/worker/intakes/take", { body: {} })) as {
-      id?: unknown;
-      claim?: unknown;
-      source?: unknown;
-    } | null;
+    // A shutdown waits for a take or a hand-back only a little.
+    const taken = (await c.call("POST", "/v1/worker/intakes/take", {
+      body: {},
+      timeoutMs: TAKE_MS,
+    })) as { id?: unknown; claim?: unknown; source?: unknown } | null;
     if (
       typeof taken?.id !== "string" ||
       typeof taken.claim !== "string" ||
       typeof taken.source !== "string"
     )
       return done;
+    const handBack = () =>
+      c
+        .call("POST", `/v1/worker/intakes/${segment(taken.id as string)}/release`, {
+          body: { claim: taken.claim },
+          timeoutMs: RELEASE_MS,
+        })
+        .catch(() => {});
+    // Stopped while it was taken: handed back at once, never started.
+    if (stop?.isSet) {
+      await handBack();
+      return done;
+    }
     // The worker stopping ends this intake's git and agent at once (and is waited for only while
     // it runs: nothing of it is kept on the stop after).
     const ended = new AbortController();
@@ -190,11 +205,7 @@ export async function serveIntakes(
     }
     // Stopped meanwhile: its answer is not sent; it is handed back to wait for the next start.
     if (stop?.isSet) {
-      await c
-        .call("POST", `/v1/worker/intakes/${segment(taken.id)}/release`, {
-          body: { claim: taken.claim },
-        })
-        .catch(() => {});
+      await handBack();
       return done;
     }
     try {

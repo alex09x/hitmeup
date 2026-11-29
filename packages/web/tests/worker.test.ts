@@ -136,6 +136,25 @@ test("Prepare: the machine reads the repository and fills every field, all still
   expect(calls.at(-1)).toMatchObject(["/projects/web-shop/worker-team", {method: "PUT", body: {
     repo: {name: "work", url: "https://github.com/a/web-shop", base: "trunk", author: {name: "Alex Owner", email: "alex@example.org"}}}}]);
 });
+test("the author Prepare found comes back with its repository when the form is opened again", async () => {
+  resetCreation(); resetForms();
+  const api = async (p: string) => {
+    if (p === "/me/workers") return {items: [worker]};
+    if (p.endsWith("/intakes")) return {id: "k", state: "waiting", result: null};
+    return {id: "k", state: "done", result: {ok: true, answer: {name: "Shop", description: "A shop.", base: "main", author: {name: "Alex", email: "alex@example.org"}, note: null}}};
+  };
+  const visit = new AbortController();
+  const root = await newProject({prepareOptions: {pollMs: 1}, api, signal: visit.signal} as any);
+  input(root, "Repository (GitHub URL or local path, optional)").value = "/srv/shop";
+  await button(root, "Prepare").click();
+  input(root, "Git author name").value = "Alex O.";
+  input(root, "Git author name").handlers.input?.();
+  // Left for another screen, then opened again: the repository's draft and its author, as edited.
+  visit.abort();
+  const again = await newProject({api, signal: new AbortController().signal} as any);
+  expect(input(again, "Repository (GitHub URL or local path, optional)").value).toBe("/srv/shop");
+  expect(input(again, "Git author name").value).toBe("Alex O.");
+});
 test("Prepare says what the machine could not read or make, and needs a repository and a machine", async () => {
   resetCreation();
   let result: any = {ok: false, why: "/srv/x is not a Git repository."};

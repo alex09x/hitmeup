@@ -35,6 +35,8 @@ export interface CallOptions<T> {
   idempotencyKey?: string;
   /** Checks and types the reply; without it the reply is `unknown`. */
   schema?: z.ZodType<T>;
+  /** How long it may take (ms); the client's own limit when not given. */
+  timeoutMs?: number;
 }
 
 /** The extra root CA: its path and the bytes checked when the client was made. */
@@ -180,7 +182,7 @@ export class Client {
     if (o.body !== undefined) headers["Content-Type"] = "application/json";
     if (o.idempotencyKey !== undefined) headers["Idempotency-Key"] = o.idempotencyKey;
     const payload = o.body === undefined ? undefined : JSON.stringify(o.body);
-    const r = await this.request(method, path, payload, headers);
+    const r = await this.request(method, path, payload, headers, o.timeoutMs);
     const bytes = await read(r);
     if (!r.ok) throw failure(r, bytes);
     if (r.status === 204 || bytes.length === 0) return undefined;

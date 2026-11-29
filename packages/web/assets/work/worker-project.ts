@@ -31,6 +31,9 @@ interface Progress {
   creating: boolean;
 }
 let progress: Progress = {unknown: false, creating: false};
+/// The Git author Prepare found (and as the owner edited it), for the repository and machine it was
+/// found for: the form opened again shows it back with them.
+let keptAuthor: {name: string; email: string; source: string; machine: string} | undefined;
 
 export function creationBlocker(): string | null {
   const {created, attempt, unknown, creating} = progress;
@@ -42,7 +45,7 @@ export function creationBlocker(): string | null {
 addSource({dirty: () => !!creationBlocker(), blockers: () => [creationBlocker()].filter((t): t is string => !!t), save: () => []});
 
 /// Tests start each page afresh.
-export function resetCreation(): void { progress = {unknown: false, creating: false}; }
+export function resetCreation(): void { progress = {unknown: false, creating: false}; keptAuthor = undefined; }
 
 /// The project's address part from the name typed: lower case, spaces and other signs as dashes.
 export function slugOf(typed: string): string {
@@ -76,7 +79,20 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
     const parent = advanced as any;
     for (const n of gone) if (typeof n.remove === "function") n.remove();
     if (Array.isArray(parent.children)) parent.children = parent.children.filter((n: any) => !gone.includes(n));
-    author = undefined;
+    author = undefined; keptAuthor = undefined;
+  };
+  /// The author fields with `a` in them, for repository `source` on machine `on` (kept as edited).
+  const showAuthor = (a: {name: string; email: string}, source: string, on: string) => {
+    if (!author) {
+      const f = {name: field("Git author name"), email: field("Git author email")};
+      advanced.append(f.name.node, f.email.node);
+      author = {...f, source, machine: on};
+      const keep = () => { if (author) keptAuthor = {name: author.name.input.value, email: author.email.input.value, source: author.source, machine: author.machine}; };
+      f.name.input.addEventListener("input", keep); f.email.input.addEventListener("input", keep);
+    }
+    author.source = source; author.machine = on;
+    author.name.input.value = a.name; author.email.input.value = a.email;
+    keptAuthor = {name: a.name, email: a.email, source, machine: on};
   };
   const prep = button("Prepare", "btn btn--line", async () => {
     const source = repo.input.value.trim(), on = machine.input.value;
@@ -99,15 +115,8 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
       if (a.description && description.value === before.description) description.value = a.description;
       if (a.base && !base.input.disabled && base.input.value === before.base) base.input.value = a.base;
       // An author only for this repository: one found for an earlier one goes.
-      if (a.author) {
-        if (!author) {
-          const f = {name: field("Git author name"), email: field("Git author email")};
-          advanced.append(f.name.node, f.email.node);
-          author = {...f, source, machine: on};
-        }
-        author.source = source; author.machine = on;
-        author.name.input.value = a.author.name; author.email.input.value = a.author.email;
-      } else dropAuthor();
+      if (a.author) showAuthor(a.author, source, on);
+      else dropAuthor();
       note.textContent = a.note ?? "Prepared. Check the fields, then create the project.";
     } catch (e) { note.textContent = message(e); }
     finally { prep.disabled = false; submit.disabled = wasDisabled; }
@@ -172,6 +181,10 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
   const kept = trackFields({key: "new-project", label: "New project", fields, signal: ctx.signal,
     onRestore: values => { if (Object.keys(values).some(k => ["base", "group", "machine"].includes(k))) (advanced as any).open = true; }});
   if (kept) showKept(kept);
+  // The author Prepare found comes back with the same repository and machine, as the owner left it.
+  if (keptAuthor && keptAuthor.source === repo.input.value.trim() && keptAuthor.machine === machine.input.value)
+    showAuthor(keptAuthor, keptAuthor.source, keptAuthor.machine);
+  // (Otherwise it is kept, not shown: a machine list that failed to load this time loses nothing.)
   // A creation left unfinished on an earlier visit goes on here.
   if (state.created) {
     lock(state.created);
