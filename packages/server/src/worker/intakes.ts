@@ -146,7 +146,9 @@ export function one(c: Context, st: AppState): Response {
 export async function take(c: Context, st: AppState): Promise<Response> {
   const who = workerCaller(c.req.raw.headers, st);
   // No body at all is a take without a key, as before.
-  const empty = (c.req.header("content-length") ?? "") === "0" || !c.req.header("content-type");
+  // (A body without its type is refused by jsonBody, never read as no key.)
+  const length = c.req.header("content-length");
+  const empty = !c.req.header("content-type") && (length === undefined || length === "0");
   const req = empty
     ? {}
     : await jsonBody(c, z.strictObject({ key: z.string().max(100).optional() }), 4096);
@@ -158,13 +160,14 @@ export async function take(c: Context, st: AppState): Promise<Response> {
     const again = mine.find((k) => k.key === req.key);
     if (again?.state === "running")
       return c.json({ id: again.id, claim: again.claim, source: again.source });
-    // A key this machine used already (its take ended since): never a new take under it.
-    const used = `${who.worker_id}\n${req.key}`;
-    if (again !== undefined || usedKeys(st).has(used)) return c.body(null, 204);
-    usedKeys(st).add(used);
+    // A key this machine took with already (its take ended since): never a new take under it.
+    if (again !== undefined || usedKeys(st).has(`${who.worker_id}\n${req.key}`))
+      return c.body(null, 204);
   }
   const next = mine.find((k) => k.state === "waiting");
   if (next === undefined) return c.body(null, 204);
+  // Kept only for a take made (an empty poll keeps nothing).
+  if (req.key !== undefined) usedKeys(st).add(`${who.worker_id}\n${req.key}`);
   next.state = "running";
   next.taken = stNow(st);
   next.claim = randomBytes(16).toString("hex");

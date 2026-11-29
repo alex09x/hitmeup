@@ -171,7 +171,8 @@ export async function serveIntakes(
     try {
       reply = await takeOnce();
     } catch (e) {
-      if (!unreached(e) || stop?.isSet) throw e;
+      // Asked again even while stopping: a take made with a lost reply is then known, and handed back.
+      if (!unreached(e)) throw e;
       reply = await takeOnce();
     }
     const taken = reply as { id?: unknown; claim?: unknown; source?: unknown } | null;

@@ -105,7 +105,7 @@ test("a take sent again under its key (its reply lost) gets the same claim", asy
   const first = await ok(call(s, "POST", TAKE, machine, { key: "k1" }));
   const again = await ok(call(s, "POST", TAKE, machine, { key: "k1" }));
   expect([again.id, again.claim]).toEqual([made.id, first.claim]);
-  // Another key: nothing more to take.
+  // Another key: nothing more to take (and an empty poll keeps no key).
   expect((await call(s, "POST", TAKE, machine, { key: "k2" })).status).toBe(204);
   // Answered: the same key sent late takes nothing, even with another intake waiting.
   await ok(call(s, "PUT", put(made.id), machine, { claim: first.claim, result: answer }));
