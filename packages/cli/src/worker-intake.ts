@@ -108,7 +108,6 @@ export async function intake(
       name: cut(nameOfSource(source), INTAKE_NAME_MAX),
       description: "",
       base: read.base,
-      author: read.author,
       note: null,
     };
     let said: RunOut;

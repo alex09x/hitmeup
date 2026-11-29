@@ -35,7 +35,6 @@ const answer = {
     name: "Shop",
     description: "A small web shop.",
     base: "main",
-    author: { name: "Alex", email: "alex@example.org" },
     note: null,
   },
 };
@@ -193,12 +192,23 @@ test("a failure is an answer too; a malformed answer or source is refused", asyn
     expect((await call(s, "POST", intakes(m.id), owner, { source })).status).toBe(400);
   const made = await ok(call(s, "POST", intakes(m.id), owner, { source: "/srv/shop" }));
   const { claim } = await ok(call(s, "POST", TAKE, machine, {}));
-  const bad = { ok: true, answer: { ...answer.answer, author: { name: "", email: "x" } } };
+  // A name too long: refused.
+  const bad = { ok: true, answer: { ...answer.answer, name: "n".repeat(65) } };
   expect((await call(s, "PUT", put(made.id), machine, { claim, result: bad })).status).toBe(400);
   const failed = { ok: false, why: "The repository could not be read: no such folder." };
   await ok(call(s, "PUT", put(made.id), machine, { claim, result: failed }));
   const read = await ok(call(s, "GET", intakes(m.id, `/${made.id}`), owner));
   expect(read.result).toEqual(failed);
+  // A machine of an earlier version still sends an author: taken, and dropped (an intake has none).
+  const older = await ok(call(s, "POST", intakes(m.id), owner, { source: "/srv/older" }));
+  const took = await ok(call(s, "POST", TAKE, machine, {}));
+  const authored = {
+    ok: true,
+    answer: { ...answer.answer, author: { name: "A", email: "a@b.c" } },
+  };
+  await ok(call(s, "PUT", put(older.id), machine, { claim: took.claim, result: authored }));
+  const kept = await ok(call(s, "GET", intakes(m.id, `/${older.id}`), owner));
+  expect(kept.result).toEqual(answer);
 });
 
 test("another account neither asks nor reads; another machine neither takes nor answers", async () => {

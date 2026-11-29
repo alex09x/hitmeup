@@ -9,14 +9,14 @@
 import type {WorkerContext} from "./worker-ui.ts";
 
 /// New project › Prepare: the owner's machine reads the repository (a URL or a
-/// path on it) and answers the project's name, a short description, its base
-/// branch and Git author (server routes worker/intakes.ts, the machine's
+/// path on it) and answers the project's name, a short description and its
+/// base branch (server routes worker/intakes.ts, the machine's
 /// worker-intake.ts). Nothing is created by it: the form is filled, every
 /// field still the owner's to change, until Create.
 
 export interface IntakeAnswer {
   name: string; description: string; base: string | null;
-  author: {name: string; email: string} | null; note: string | null;
+  note: string | null;
 }
 export type IntakeResult = {ok: true; answer: IntakeAnswer} | {ok: false; why: string};
 

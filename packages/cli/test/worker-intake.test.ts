@@ -11,8 +11,8 @@
 // A new project's intake on the machine (src/worker-intake.ts), on a
 // temporary Git repository (no network): a path and a file:// URL are
 // cloned into a folder of their own, the owner's folder is never written,
-// the author and base branch come from the repository, and the agent's
-// answer fills the name and description (or the form says it was not made).
+// the base branch comes from the repository, and the agent's answer fills the
+// name and description (or the form says it was not made). No Git author.
 
 import { afterAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -61,7 +61,7 @@ const answering =
     return { text };
   };
 
-test("a path: cloned apart, never written; author and branch its own; the agent names it", async () => {
+test("a path: cloned apart, never written; its branch; the agent names it; no author", async () => {
   const before = snapshot(repo);
   const seen: string[] = [];
   const r = await intake(
@@ -74,7 +74,6 @@ test("a path: cloned apart, never written; author and branch its own; the agent 
       name: "Shop",
       description: "A small web shop for testing.",
       base: "trunk",
-      author: { name: "Alex Owner", email: "alex@example.org" },
       note: null,
     },
   });
@@ -85,14 +84,13 @@ test("a path: cloned apart, never written; author and branch its own; the agent 
   expect(snapshot(repo)).toEqual(before);
 });
 
-test("a file:// URL: the machine's own author (none here), the clone's branch", async () => {
+test("a file:// URL: the clone's branch", async () => {
   const r = await intake(
     pathToFileURL(repo).href,
     answering('{"name":"Shop","description":"A shop."}'),
   );
   if (!r.ok) throw new Error(r.why);
   expect(r.answer.base).toBe("trunk");
-  expect(r.answer.author).toBeNull();
 });
 
 test("the agent fails or answers badly: the name from the address, and the form says why", async () => {
@@ -200,6 +198,6 @@ test("a bare repository, and a folder inside a work tree (cloned from its top)",
   const inner = join(repo, "sub");
   spawnSync("mkdir", [inner]);
   const fromInner = await intake(inner, answering('{"name":"Shop","description":"A shop."}'));
-  expect(fromInner.ok && fromInner.answer.author?.email).toBe("alex@example.org");
+  expect(fromInner.ok && fromInner.answer.base).toBe("trunk");
   rmSync(inner, { recursive: true, force: true });
 });

@@ -11,15 +11,14 @@
 // A new project's intake reads its repository (worker-intake.ts): cloned
 // shallow into a folder of the intake's own, a URL as it is and a path on
 // this machine through file://, so the owner's folder is never written; the
-// owner's folder (read only) or the clone gives the Git author and the base
-// branch. Every git runs apart from the worker's loop, with a time limit and
-// never asking anything.
+// owner's folder (read only) or the clone gives the base branch. Every git
+// runs apart from the worker's loop, with a time limit and never asking
+// anything.
 
 import { spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { gitAuthorError, type IntakeAnswer } from "@hitmeup/proto";
 import { killGroup } from "./host-run.ts";
 
 /** How long a clone may take (ms); any other git, a little. */
@@ -130,14 +129,8 @@ export function nameOfSource(source: string): string {
   return last === "" ? "New project" : basename(last);
 }
 
-/** `name` and `email` as an author, if both are set and fit the shared rules. */
-const pair = (name: string | undefined, email: string | undefined) =>
-  name !== undefined && email !== undefined && gitAuthorError({ name, email }) === undefined
-    ? { name, email }
-    : null;
-
-/** What the repository itself says: its clone, its base branch and Git author. */
-export type Read = { clone: string; base: string | null; author: IntakeAnswer["author"] };
+/** What the repository itself says: its clone and its base branch. */
+export type Read = { clone: string; base: string | null };
 
 /** Where to clone a path from: its work tree's top, or a bare repository itself; or why not. */
 async function local(
@@ -179,19 +172,8 @@ export async function readRepo(
   const clone = join(into, "repo");
   const cloned = await g(["clone", "--depth", "1", "--quiet", "--", from, clone], CLONE_MS);
   if ("why" in cloned) return `The repository could not be cloned: ${cloned.why}`;
-  // The owner's folder (read only) knows its own config and branches; a URL's clone, this machine's.
+  // The owner's folder (read only) knows its own branches; a URL's, its clone.
   const at = own ?? clone;
-  // A whole author: the repository's own pair, else the user's, else the system's; never one of
-  // each. (Each scope with what it includes, as git itself reads it.)
-  const of = async (scope: string) =>
-    pair(
-      value(await g(["-C", at, "config", scope, "--includes", "user.name"])),
-      value(await g(["-C", at, "config", scope, "--includes", "user.email"])),
-    );
-  const author =
-    (own !== undefined ? await of("--local") : null) ??
-    (await of("--global")) ??
-    (await of("--system"));
   const head = value(await g(["-C", at, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"]));
   const base =
     head?.replace(/^origin\//, "") ?? value(await g(["-C", at, "branch", "--show-current"]));
@@ -201,5 +183,5 @@ export async function readRepo(
   if ("why" in removed) return `The clone could not be made ready to read: ${removed.why}`;
   const ended = gone();
   if (ended !== undefined) return ended;
-  return { clone, base: base !== undefined && base.length <= 100 ? base : null, author };
+  return { clone, base: base !== undefined && base.length <= 100 ? base : null };
 }

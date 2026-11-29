@@ -180,10 +180,11 @@ export async function take(c: Context, st: AppState): Promise<Response> {
     // A key this machine took with already (its take ended since): never a new take under it.
     if (again !== undefined || tookWith(st, who.worker_id, req.key)) return c.body(null, 204);
   }
+  // The key is spent whatever comes of it: a delayed request under it (its retry answered first,
+  // empty or not) never takes an intake the machine no longer waits for.
+  if (req.key !== undefined) noteKey(st, who.worker_id, req.key);
   const next = mine.find((k) => k.state === "waiting");
   if (next === undefined) return c.body(null, 204);
-  // Kept only for a take made (an empty poll keeps nothing).
-  if (req.key !== undefined) noteKey(st, who.worker_id, req.key);
   next.state = "running";
   next.taken = stNow(st);
   next.claim = randomBytes(16).toString("hex");
