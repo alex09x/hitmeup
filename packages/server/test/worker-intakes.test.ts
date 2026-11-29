@@ -14,7 +14,13 @@
 // a take that ran out of time answers nothing once it is taken again.
 
 import { expect, test } from "bun:test";
-import { INTAKE_RUN_MS } from "../src/worker/intakes.ts";
+import {
+  INTAKE_RUN_MS,
+  KEYED_MACHINES_MAX,
+  KEYS_PER_MACHINE,
+  noteKey,
+  tookWith,
+} from "../src/worker/intakes.ts";
 import { machineOf, sessionOf } from "./catalog.ts";
 import { expectError, testServer } from "./support.ts";
 import { call, type Json, login, ok } from "./team.ts";
@@ -113,6 +119,35 @@ test("a take sent again under its key (its reply lost) gets the same claim", asy
   expect((await call(s, "POST", TAKE, machine, { key: "k1" })).status).toBe(204);
   // A take with no body at all still works.
   expect((await call(s, "POST", TAKE, machine)).status).toBe(200);
+  // So does an empty JSON body (Content-Length 0): a take without a key.
+  await ok(call(s, "POST", intakes(m.id), owner, { source: "/srv/third" }));
+  const emptyJson = await s.send(TAKE, {
+    method: "POST",
+    headers: {
+      "Hmu-Version": "1",
+      authorization: `Bearer ${machine}`,
+      "content-type": "application/json",
+      "content-length": "0",
+    },
+  });
+  expect(emptyJson.status).toBe(200);
+});
+
+test("the take keys: per machine and bounded, another machine's takes never push one out", () => {
+  const s = testServer();
+  const st = s.state;
+  noteKey(st, "A", "a0");
+  // Many takes of machine B: A's key stays.
+  for (let i = 0; i < KEYS_PER_MACHINE * 2; i++) noteKey(st, "B", `b${i}`);
+  expect(tookWith(st, "A", "a0")).toBe(true);
+  // B keeps only its newest.
+  expect(tookWith(st, "B", "b0")).toBe(false);
+  expect(tookWith(st, `B`, `b${KEYS_PER_MACHINE * 2 - 1}`)).toBe(true);
+  // A look keeps nothing, and the machines kept are bounded (the quietest go first).
+  expect(tookWith(st, "nobody", "k")).toBe(false);
+  for (let i = 0; i < KEYED_MACHINES_MAX; i++) noteKey(st, `m${i}`, "k");
+  expect(tookWith(st, "A", "a0")).toBe(false);
+  expect(tookWith(st, `m${KEYED_MACHINES_MAX - 1}`, "k")).toBe(true);
 });
 
 test("a take handed back (its worker stopped) is taken again at once", async () => {

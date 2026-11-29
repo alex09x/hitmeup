@@ -39,6 +39,12 @@ export const INTAKE_WAIT_MS = 2 * 60 * 60_000;
  * clone and agent limits together (2 + 3 minutes), with room for the rest.
  */
 export const INTAKE_RUN_MS = 10 * 60_000;
+/**
+ * The take keys kept per machine, and the machines kept: a key older than these may be taken
+ * with again (long after its take's lease and answer have gone).
+ */
+export const KEYS_PER_MACHINE = 512;
+export const KEYED_MACHINES_MAX = 4096;
 /** The most intakes kept for one machine. */
 export const INTAKES_PER_WORKER = 20;
 
@@ -63,20 +69,20 @@ const all = new WeakMap<AppState, Map<string, Intake>>();
  */
 const keys = new WeakMap<AppState, Map<string, Set<string>>>();
 /** Whether machine `worker` took with `key` already (a look keeps nothing). */
-const tookWith = (st: AppState, worker: string, key: string) =>
+export const tookWith = (st: AppState, worker: string, key: string) =>
   keys.get(st)?.get(worker)?.has(key) === true;
 /** Note that machine `worker` took with `key`. */
-function noteKey(st: AppState, worker: string, key: string): void {
+export function noteKey(st: AppState, worker: string, key: string): void {
   const all = keys.get(st) ?? new Map<string, Set<string>>();
   keys.set(st, all);
   const s = all.get(worker) ?? new Set<string>();
   // The machine moves to the newest end; the machines kept are bounded too (the longest quiet go).
   all.delete(worker);
   all.set(worker, s);
-  while (all.size > 4096) all.delete(all.keys().next().value as string);
+  while (all.size > KEYED_MACHINES_MAX) all.delete(all.keys().next().value as string);
   s.add(key);
   // Oldest first in a Set: the oldest go when it grows past its bound.
-  while (s.size > 512) s.delete(s.values().next().value as string);
+  while (s.size > KEYS_PER_MACHINE) s.delete(s.values().next().value as string);
 }
 
 function kept(st: AppState): Map<string, Intake> {

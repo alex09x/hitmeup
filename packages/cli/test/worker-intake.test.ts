@@ -20,7 +20,8 @@ import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { intake, parseAnswer, type Run } from "../src/worker-intake.ts";
+import { type Client, ClientError } from "@hitmeup/client";
+import { intake, parseAnswer, type Run, serveIntakes } from "../src/worker-intake.ts";
 import { nameOfSource, scrub } from "../src/worker-intake-git.ts";
 
 const root = mkdtempSync(join(tmpdir(), "hmu-intake-"));
@@ -138,6 +139,36 @@ test("the worker stopping ends a clone at once", async () => {
   stop.abort();
   const r = await intake(pathToFileURL(repo).href, answering("{}"), stop.signal);
   expect(r).toEqual({ ok: false, why: "The repository could not be cloned: the worker stopped" });
+});
+
+test("a take whose replies were both lost is asked again under its key on the next pass", async () => {
+  const keys: string[] = [];
+  let lost = 2;
+  let queued = true;
+  const c = {
+    call: async (method: string, path: string, o: { body?: { key?: string } } = {}) => {
+      if (path === "/v1/worker/intakes/take") {
+        keys.push(o.body?.key ?? "");
+        if (lost > 0) {
+          lost -= 1;
+          throw ClientError.transport("reset");
+        }
+        if (!queued) return undefined;
+        queued = false;
+        // (A relative path fails at once: no agent, no network.)
+        return { id: "i1", claim: "c1", source: "relative" };
+      }
+      return { method };
+    },
+  } as unknown as Client;
+  // Both replies lost: the pass ends with the server not reached.
+  await expect(serveIntakes(c, root, () => undefined)).rejects.toThrow();
+  // The next pass asks under the same key, and gets its take.
+  expect(await serveIntakes(c, root, () => undefined)).toBe(1);
+  expect(keys[1]).toBe(keys[0] as string);
+  expect(keys[2]).toBe(keys[0] as string);
+  // Answered: the next take has a key of its own.
+  expect(keys.at(-1)).not.toBe(keys[0]);
 });
 
 test("the agent's answer and the address's name", () => {
