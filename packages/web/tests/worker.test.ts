@@ -154,6 +154,17 @@ test("Prepare says what the machine could not read or make, and needs a reposito
   expect(input(root, "Project name").value).toBe("x");
   expect(root.textContent).toContain("The description was not made");
   expect(input(root, "Git author name")).toBeUndefined();
+  // A machine that never answers: said in time, the buttons free again.
+  resetCreation();
+  const silent = await newProject({prepareOptions: {pollMs: 1, limitMs: 30}, api: async (p) => {
+    if (p === "/me/workers") return {items: [worker]};
+    if (p.endsWith("/intakes")) return {id: "k", state: "waiting", result: null};
+    return {id: "k", state: "waiting", result: null};
+  }} as any);
+  input(silent, "Repository (GitHub URL or local path, optional)").value = "/srv/x";
+  await button(silent, "Prepare").click();
+  expect(silent.textContent).toContain("The machine did not answer in time.");
+  expect(button(silent, "Prepare").disabled).toBe(false);
   // Prepared for one repository, created with another: the first one's author is not sent.
   resetCreation();
   const sent: any[] = [];

@@ -162,7 +162,8 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
     }
   }
   form.addEventListener("submit", (event: Event) => {event.preventDefault(); submit.click();});
-  form.append(repo.node, el("div", "row", prep), name.node, descriptionNode, advanced,
+  // As the owner shaped it: Name and Description, or a repository that fills them (Prepare).
+  form.append(name.node, descriptionNode, repo.node, el("div", "row", prep), advanced,
     el("p", "note", "With a repository, your machine's agents plan, build and review in it; nothing lands in the base branch until you accept it."), submit, note);
   root.append(form);
   // Typed fields are a draft. They come back when the form is opened again,

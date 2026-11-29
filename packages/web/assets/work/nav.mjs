@@ -59,6 +59,8 @@ function projectSelector(trigger) {
     list.replaceChildren(...names.map((p,i)=>{
       const name=el("div","switchp__copy",el("b","",p.name));
       if(p.display_name && p.display_name!==p.name)name.append(el("small","",p.display_name));
+      // What the project is about, as its owner said it (or Prepare made it).
+      if(p.description){const about=el("small","prow__about",p.description);about.setAttribute("title",p.description);name.append(about);}
       const open=button("","prow__main",()=>{dialog.close();latest.navigate(place.view==="chat"?{view:"chat",project:p.name}:place.view==="settings"||place.view==="agent"?{view:"settings",project:p.name,tab:place.tab}:{project:p.name});});
       open.append(badge(p),name);
       const star=button(pins.includes(p.name)?"★":"☆","prow__star",()=>{

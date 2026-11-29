@@ -36,13 +36,26 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((done, fai
 export async function prepare(ctx: WorkerContext, machine: string, source: string,
   opts: {pollMs?: number; limitMs?: number} = {}): Promise<IntakeResult> {
   const at = "/me/workers/" + encodeURIComponent(machine) + "/intakes";
-  // The limit counts from the asking itself.
-  const until = Date.now() + (opts.limitMs ?? PREPARE_MS);
-  const made = await ctx.api(at, {method: "POST", body: {source}, signal: ctx.signal});
-  for (;;) {
-    const k = await ctx.api(at + "/" + encodeURIComponent(made.id), {signal: ctx.signal});
-    if (k?.state === "done" && k.result) return k.result as IntakeResult;
-    if (Date.now() >= until) throw new Error("The machine did not answer in time. Is `hmu worker run` running on it? Prepare again, or fill the fields yourself.");
-    await sleep(opts.pollMs ?? POLL_MS, ctx.signal);
+  // One limit, from the asking itself, for every request and wait (a stalled one too), and the
+  // page's own end.
+  const limit = new AbortController();
+  let late = false;
+  const timer = setTimeout(() => { late = true; limit.abort(); }, opts.limitMs ?? PREPARE_MS);
+  const leave = () => limit.abort();
+  if (ctx.signal?.aborted) limit.abort(); else ctx.signal?.addEventListener("abort", leave, {once: true});
+  const signal = limit.signal;
+  try {
+    const made = await ctx.api(at, {method: "POST", body: {source}, signal});
+    for (;;) {
+      const k = await ctx.api(at + "/" + encodeURIComponent(made.id), {signal});
+      if (k?.state === "done" && k.result) return k.result as IntakeResult;
+      await sleep(opts.pollMs ?? POLL_MS, signal);
+    }
+  } catch (e) {
+    if (late) throw new Error("The machine did not answer in time. Is `hmu worker run` running on it? Prepare again, or fill the fields yourself.");
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    ctx.signal?.removeEventListener("abort", leave);
   }
 }
