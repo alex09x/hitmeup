@@ -236,6 +236,16 @@ describe("a Runner", () => {
     });
   }, 30_000);
 
+  test("a machine whose git config cannot be read: the Run says so, not that an identity is missing", async () => {
+    await withMachineGit("[user\n", async () => {
+      const { env } = await setup();
+      await run(["--as", "shop/builder", "runner", "--once"], env);
+      const failed = String(srv.state.ended[0]?.failed);
+      expect(failed).toContain("could not be read");
+      expect(failed).not.toContain("set git config --global");
+    });
+  }, 30_000);
+
   test("a device that is not allowed to run is told how to be", async () => {
     const { env, out } = await setup();
     srv.server.stop(true);

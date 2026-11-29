@@ -32,6 +32,9 @@ export function forCandidate(pass: string[], author: unknown): Git {
   return new Git(pass, parsed.data);
 }
 
+/** How long reading the machine's git config may take (ms). */
+const IDENTITY_MS = 30_000;
+
 /**
  * The machine's own git identity for the repository `mirror`, as a person's commit in it would
  * get it: its config (local, an `includeIf`, global, system), `author.*` before `user.*`.
@@ -41,22 +44,37 @@ export async function machineIdentity(mirror: string): Promise<GitIdentity> {
   // Only this repository and the machine's config, never one that a variable points at.
   for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_CONFIG"])
     delete env[k];
-  const get = async (key: string) => {
-    const argv = [Bun.which("git") ?? "git", `--git-dir=${mirror}`, "config", "--get", key];
-    const p = Bun.spawn(argv, {
+  // One read of the whole config, within a time limit: the name and the email of one moment.
+  const p = Bun.spawn(
+    [Bun.which("git") ?? "git", `--git-dir=${mirror}`, "config", "--null", "--list"],
+    {
       cwd: dirname(mirror),
       env,
       stdin: "ignore",
       stdout: "pipe",
-      stderr: "ignore",
-    });
-    const out = (await new Response(p.stdout).text()).trim();
-    // Not set: undefined; set, even to nothing, is what git commits with.
-    return (await p.exited) === 0 ? out : undefined;
-  };
-  const either = async (a: string, b: string) => (await get(a)) ?? (await get(b)) ?? "";
-  const name = await either("author.name", "user.name");
-  const email = await either("author.email", "user.email");
+      stderr: "pipe",
+    },
+  );
+  const timer = setTimeout(() => p.kill("SIGKILL"), IDENTITY_MS);
+  const [out, err, code] = await Promise.all([
+    new Response(p.stdout).text(),
+    new Response(p.stderr).text(),
+    p.exited,
+  ]).finally(() => clearTimeout(timer));
+  // A config git cannot read is said as git says it, never as a missing identity.
+  if (code !== 0)
+    throw new Error(
+      `the git config of ${hostname()} could not be read: ${err.trim() || `exit ${code}`}`,
+    );
+  // The last value of a key is the one git uses; set, even to nothing, is what it commits with.
+  const seen = new Map<string, string>();
+  for (const entry of out.split("\0")) {
+    const nl = entry.indexOf("\n");
+    if (nl > 0) seen.set(entry.slice(0, nl).toLowerCase(), entry.slice(nl + 1).trim());
+  }
+  const either = (a: string, b: string) => seen.get(a) ?? seen.get(b) ?? "";
+  const name = either("author.name", "user.name");
+  const email = either("author.email", "user.email");
   if (name === "" || email === "")
     throw new Error(
       `this repository has no Git author and this machine's git has no identity: set git config --global user.name and user.email on ${hostname()}`,

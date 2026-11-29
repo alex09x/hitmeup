@@ -12,7 +12,15 @@
 // is bound to (hitmeup-server routes/work_run_input.rs). The digest is of
 // the request as Rust serializes it: absent options left out as it does.
 
-import { Answer, canonicalJson, Provider, RouteShape, review, routeError } from "@hitmeup/proto";
+import {
+  Answer,
+  canonicalJson,
+  GitAuthorShape,
+  Provider,
+  RouteShape,
+  review,
+  routeError,
+} from "@hitmeup/proto";
 import { z } from "zod";
 import { invalid } from "../errors.ts";
 import { hash } from "../secret.ts";
@@ -50,7 +58,7 @@ const ResultReq = z.object({
   checks: z.array(Check),
   conflicts: review.ConflictEvidence.default(() => []),
   /** The identity the build committed with, when its repository has no author (the machine's git config). */
-  author: z.strictObject({ name: z.string(), email: z.string() }).nullish(),
+  author: GitAuthorShape.nullish(),
 });
 
 export const EndReq = z.object({
