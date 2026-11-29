@@ -15,6 +15,7 @@
 // threshold of its agents that may take work. No agent is started to read anything.
 
 import type { Limit, LimitRecipe } from "@hitmeup/proto";
+import { limitKey } from "./limit-key.ts";
 import { codexPrograms, FLOOR } from "./route-config.ts";
 import { overall, verdict } from "./route-limits-roles.ts";
 import {
@@ -40,7 +41,7 @@ export function providers(c: Cached | undefined, p: Policy): string[] {
   const all = [
     ...allRecipes(p).map((r) => toolOf([r.tool])),
     ...(c !== undefined && active(c)
-      ? c.catalog.agents.filter((a) => a.enabled).map((a) => toolOf([a.command.program]))
+      ? c.catalog.agents.filter((a) => a.enabled).map((a) => limitKey(a).parser)
       : []),
   ];
   return LIMIT_TOOLS.filter((t) => all.includes(t));

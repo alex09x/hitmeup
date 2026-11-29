@@ -18,13 +18,14 @@
 
 import { type Agent, type Effort, label, routeError } from "@hitmeup/proto";
 import { at } from "./json.ts";
+import { limitKey } from "./limit-key.ts";
 import { type Chosen, RefusedError, type Route } from "./route.ts";
 import { FLOOR, type Jev, loadRouting } from "./route-config.ts";
 import { JevError, type Judged, jevBody, judge } from "./route-jev.ts";
 import { held, localText, utcText } from "./route-limits.ts";
 import { pool } from "./route-pool.ts";
 import { type Quota, stored } from "./route-quota.ts";
-import { agentTool, type Cached, cap, launch, modelNames, total } from "./worker-catalog.ts";
+import { type Cached, cap, launch, modelNames, total } from "./worker-catalog.ts";
 import { takeSeat } from "./worker-lanes-util.ts";
 import { loadPolicy, type Role } from "./worker-policy.ts";
 
@@ -50,7 +51,7 @@ const refused = (why: string) => new RefusedError({ said: why, kept: why });
 
 /** The stored week of `a`'s provider, or why its own threshold refuses it. */
 function under(config: string, a: Agent, now: number): Quota | undefined | RefusedError {
-  const q = stored(config, agentTool(a), now);
+  const q = stored(config, limitKey(a).key, now);
   const floor = a.weekly_threshold ?? FLOOR;
   if (q !== undefined && held(q.weekly_left, floor)) return underRefused(a.name, q, floor);
   return q;
@@ -306,5 +307,13 @@ async function pick(
     e !== undefined
       ? { model: modelNames(cand.agent, model), effort: e }
       : { model: modelNames(cand.agent, model) };
-  return { argv: cand.argv, route, want, acp: true, agent: cand.agent.name, release };
+  return {
+    argv: cand.argv,
+    route,
+    want,
+    acp: true,
+    agent: cand.agent.name,
+    limit: limitKey(cand.agent),
+    release,
+  };
 }

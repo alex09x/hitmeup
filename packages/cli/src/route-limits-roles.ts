@@ -17,9 +17,10 @@
 // of them (the highest threshold, and paused when any builder's review would
 // be refused), never a milder one.
 
+import { limitKey } from "./limit-key.ts";
 import { FLOOR } from "./route-config.ts";
 import { pool } from "./route-pool.ts";
-import { agentTool, type Cached, eligible } from "./worker-catalog.ts";
+import { type Cached, eligible } from "./worker-catalog.ts";
 import type { Trust } from "./worker-policy.ts";
 
 /** What the choice does on a provider for one role. */
@@ -56,7 +57,7 @@ function lowest(
   } catch {
     return undefined;
   }
-  const t = open.filter((a) => agentTool(a) === tool).map((a) => a.weekly_threshold ?? FLOOR);
+  const t = open.filter((a) => limitKey(a).key === tool).map((a) => a.weekly_threshold ?? FLOOR);
   return t.length === 0 ? undefined : Math.min(...t);
 }
 
@@ -112,7 +113,7 @@ export function overall(
     };
   }
   const t = eligibleOr(c, trust)
-    .filter((a) => agentTool(a) === tool)
+    .filter((a) => limitKey(a).key === tool)
     .map((a) => a.weekly_threshold ?? FLOOR);
   return { threshold: t.length === 0 ? FLOOR : Math.min(...t), paused: false };
 }

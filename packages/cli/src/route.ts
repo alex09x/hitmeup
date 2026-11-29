@@ -14,6 +14,7 @@
 // its own command, unrouted.
 
 import type { Route as ProtoRoute } from "@hitmeup/proto";
+import type { LimitKey } from "./limit-key.ts";
 import type { Want } from "./runner-acp.ts";
 import { current } from "./worker-scope.ts";
 
@@ -43,6 +44,8 @@ export interface Chosen {
   acp: boolean;
   /** The catalog agent `argv` starts, checked again just before it starts. */
   agent?: string;
+  /** Where that agent's weekly limits are kept and which parser reads them. */
+  limit?: LimitKey;
   /** Its place among the agents that run now, released when the Run ends. */
   release?: () => void;
   /** Just before the agent starts: its command is still the catalog's and allowed here (throws why not). */

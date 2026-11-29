@@ -27,7 +27,6 @@ import {
   REASONS,
 } from "@hitmeup/proto";
 import { z } from "zod";
-import { toolOf } from "./run-activity.ts";
 import {
   approved,
   forgetAgent,
@@ -289,9 +288,6 @@ export function modelNames(a: Agent, model: string): string[] {
   const known = a.models.find((m) => m.id === model);
   return [model, ...(known?.aliases ?? [])];
 }
-
-/** The provider tool of an agent: its program's (claude, codex), else its name. */
-export const agentTool = (a: Agent) => toolOf([a.command.program]) ?? a.name;
 
 /** The agents that may take work, in the catalog's order: on, allowed, connected, with a model on; else why none. */
 export function eligible(c: Cached, t: Trust): Agent[] {

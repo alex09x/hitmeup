@@ -121,6 +121,7 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
       activity: post.send,
       usage: post.usage,
       ...(chosen.want ? { want: chosen.want } : {}),
+      ...(chosen.limit ? { limit: chosen.limit } : {}),
       cancel: ended,
       ...(chosen.still ? { still: chosen.still } : {}),
       ...(chosen.after ? { after: chosen.after } : {}),

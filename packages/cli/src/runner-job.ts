@@ -18,13 +18,8 @@ import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync } from "
 import { dirname, join, resolve } from "node:path";
 import { activity, delegation, type usage } from "@hitmeup/proto";
 import { at } from "./json.ts";
-import {
-  claudeLine,
-  claudeStream,
-  type Seen,
-  save as saveWeek,
-  tool as toolOf,
-} from "./route-quota.ts";
+import { CLAUDE_LIMIT, type LimitKey, limitOfProgram } from "./limit-key.ts";
+import { claudeLine, claudeStream, type Seen, save as saveWeek } from "./route-quota.ts";
 import { Feed, sourceOf } from "./run-activity.ts";
 import { report, Spent } from "./run-usage.ts";
 import { runAcp, type Want } from "./runner-acp.ts";
@@ -140,6 +135,8 @@ export interface JobInit {
   argv: string[];
   /** Where a provider's weekly limit seen in its output is kept, if anywhere. */
   limits?: string;
+  /** The key and parser of the weekly limits of the catalog agent that runs. */
+  limit?: LimitKey;
   /** Whether the Run is the managed executor's (`hmu worker`). */
   managed: boolean;
   activity?: Activity;
@@ -238,9 +235,15 @@ export class Job {
     return local(x, this.j.cancel);
   }
 
-  #keepWeek(kind: activity.Source, seen: ReturnType<typeof claudeLine>): void {
-    if (kind === "claude_stream" && this.j.limits !== undefined && seen !== undefined)
-      saveWeek(this.j.limits, "claude", seen);
+  /** The limit key of the agent that runs `argv`: the catalog's, else its program's. */
+  #limit(argv: string[]): LimitKey | undefined {
+    return this.j.limit ?? limitOfProgram(argv);
+  }
+
+  #keepWeek(kind: activity.Source, seen: ReturnType<typeof claudeLine>, argv: string[]): void {
+    if (kind !== "claude_stream" || this.j.limits === undefined || seen === undefined) return;
+    const lim = this.#limit(argv);
+    saveWeek(this.j.limits, (lim?.parser === "claude" ? lim : CLAUDE_LIMIT).key, seen);
   }
 
   /** The agent's invocation; after it, however it ended, a Codex program's week is read again. */
@@ -295,7 +298,7 @@ export class Job {
         feed.line(line, Date.now());
         week = claudeLine(line, Date.now()) ?? week;
       }
-      this.#keepWeek(kind, week);
+      this.#keepWeek(kind, week, argv);
     };
     const tick = setInterval(() => {
       readNew(false);
@@ -342,10 +345,12 @@ export class Job {
     // The week the agent reported is kept as it comes, so a stopped Run keeps it too.
     const keep = () => {
       if (this.j.limits === undefined) return;
-      if (claude.seen !== undefined) saveWeek(this.j.limits, "claude", claude.seen);
+      const lim = this.#limit(program);
+      if (claude.seen !== undefined)
+        saveWeek(this.j.limits, (lim?.parser === "claude" ? lim : CLAUDE_LIMIT).key, claude.seen);
       delete claude.seen;
-      const tool = toolOf(program);
-      if (tool !== undefined && week.seen !== undefined) saveWeek(this.j.limits, tool, week.seen);
+      if (lim?.parser !== undefined && week.seen !== undefined)
+        saveWeek(this.j.limits, lim.key, week.seen);
       delete week.seen;
     };
     const s = {
