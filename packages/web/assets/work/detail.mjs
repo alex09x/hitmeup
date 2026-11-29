@@ -320,6 +320,11 @@ export async function drawDetail(ctx){
   if(!obj.may_post)dropSaved(formOf(path));
   ctx.access=[obj.id,ctx.role,...(obj.tickets||[]).map(t=>t.id)];
   if(obj.may_post)ctx.access.push("may-post");
+  // What the page offers is a right too: when a cancel (done elsewhere, or
+  // pending) takes the button or a Ticket's actions away, a kept form with a
+  // typed reason or note is replaced, not left standing on a changed state.
+  if(!ctx.ticket&&obj.may_cancel===true&&!obj.cancel_pending)ctx.access.push("may-cancel");
+  if(ctx.ticket)for(const [name,on] of Object.entries(obj.actions||{}))if(on)ctx.access.push("action:"+name);
   ctx.access.push("comments:"+JSON.stringify([obj.comments_local,ctx.role]));
   const root=el("section","board-view",
     anchor("← Work board",ctx.link({project:ctx.project}),"back"),

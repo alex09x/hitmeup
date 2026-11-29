@@ -114,3 +114,24 @@ test("on: they show in the Done lane dimmed, and the choice survives a redraw",(
     expect(count(lane(root,5,"done"))).toBe("4");
   }
 });
+
+// The same board before and after a cancel arrives on the stream: the next
+// read draws no card of the Request or its Tickets; a cancel that stays
+// pending leaves them where they are.
+test("a cancel read from the stream takes the Request and its Tickets off the board",()=>{
+  setShowCancelled("live",false);
+  const mk=(state:string,ticket:string)=>({requests:[
+    {code:"site",state,title:"Live",tickets:[t("site",1,ticket),t("site",2,ticket==="cancelled"?"cancelled":"backlog")]}],
+    planner_places:["dev"],work_group_hints:[]});
+  const drawn=(d:any)=>{
+    const life=new AbortController();
+    const ctx={project:"live",scope:"/projects/live",waits:[],link:()=>"#",signal:life.signal,api:async()=>({}),go:()=>{}};
+    const root=drawBoard(ctx,d,["dev"]);body.append(root);
+    return root.querySelectorAll(".card").map((c:any)=>c.dataset.key).sort();
+  };
+  expect(drawn(mk("building","ready"))).toEqual(["request:site","ticket:site#1","ticket:site#2"]);
+  expect(drawn(mk("cancelled","cancelled"))).toEqual([]);
+  // Pending: the Request keeps its state and its Tickets.
+  expect(drawn({...mk("building","review"),requests:[{...mk("building","review").requests[0],cancel_pending:true}]}))
+    .toEqual(["request:site","ticket:site#1","ticket:site#2"]);
+});
