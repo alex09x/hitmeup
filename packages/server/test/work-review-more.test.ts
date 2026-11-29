@@ -15,6 +15,7 @@
 import { expect, test } from "bun:test";
 import { refused, review } from "@hitmeup/proto";
 import { BASE, get, go, post, send, thread } from "./board.ts";
+import { queueDevice, step, take } from "./queue.ts";
 import { build, finish, reviewSetup, verdict } from "./review.ts";
 import { claim, endBody } from "./runs.ts";
 import { expectError } from "./support.ts";
@@ -235,3 +236,57 @@ for (const loss of ["seat", "device"]) {
     expect((await ok(claim(t, rev, "lost", list))).run).toBeNull();
   });
 }
+
+const BASE_CONFLICT = "The candidate conflicts with the current base.";
+
+/** site#1 accepted (fixed once first, with `diff` as its conflict evidence, when given): the Queue's claimed entry. */
+async function claimed(t: Team, diff?: string | null): Promise<[string, Json]> {
+  const [list, builder] = await reviewSetup(t);
+  await build(t, builder, list, "build", "end");
+  if (diff !== undefined) {
+    await ok(go(t, t.alex, 1, "ready"));
+    const fix = await ok(claim(t, builder, "fix", list));
+    const result = endBody(fix.run as Json, "fix-end", 0);
+    (result.result as Json).conflicts = [{ base: "a".repeat(40), paths: ["NOTES.md"], diff }];
+    await ok(post(t, builder, finish(fix), result));
+  }
+  await ok(go(t, t.alex, 1, "accepted"));
+  const lander = await queueDevice(t, "lander", 5);
+  return [lander, (await ok(take(t, lander, "one"))).entry as Json];
+}
+
+for (const [name, diff] of [
+  ["an ordinary candidate", undefined],
+  ["a candidate whose conflict evidence is unavailable", null],
+] as const) {
+  test(`a base conflict of ${name} goes back to Ready for a fix with the reason`, async () => {
+    const t = await team();
+    const [lander, q] = await claimed(t, diff);
+    const before = Number((await ticket1(t)).fix_round);
+    const v = await ok(step(t, lander, q, "red", { action: "red", why: BASE_CONFLICT }));
+    expect(v.state).toBe("ready");
+    const tk = await ticket1(t);
+    expect([tk.state, tk.waits, tk.fix_round, tk.purpose]).toEqual([
+      "ready",
+      null,
+      before + 1,
+      "fix",
+    ]);
+    expect(String(tk.note)).toContain("The base moved and the candidate conflicts with it.");
+    expect(String(tk.note)).toContain("Rebase on the current base");
+  });
+}
+
+test("a base conflict at the fix round limit stays in Review with a note", async () => {
+  const t = await team();
+  const set = await ok(send(t, "PUT", t.alex, "/fix-rounds", { max_fix_rounds: 1 }));
+  expect(set.max_fix_rounds).toBe(1);
+  const [lander, q] = await claimed(t, "-hitmeup");
+  expect((await ticket1(t)).fix_round).toBe(1);
+  const v = await ok(step(t, lander, q, "red", { action: "red", why: BASE_CONFLICT }));
+  expect(v.state).toBe("review");
+  const tk = await ticket1(t);
+  expect([tk.state, tk.waits]).toEqual(["review", "person"]);
+  expect(String(tk.note)).toContain("The fix round limit was reached. Cancel or supersede");
+  expect(tk.actions).toMatchObject({ cancel: true, supersede: true });
+});
