@@ -15,6 +15,7 @@ import type { Context } from "hono";
 import type { AppState } from "../state.ts";
 import * as checks from "./agent-checks.ts";
 import * as agents from "./agents.ts";
+import * as intakes from "./intakes.ts";
 import * as machine from "./machine-agents.ts";
 import * as machines from "./machines.ts";
 import * as teams from "./teams.ts";
@@ -49,6 +50,10 @@ export function workerRoutes(on: (method: Method, path: string, h: Handler) => v
   on("POST", "/worker/agents/:name/found", checks.found);
   on("POST", "/worker/agent-checks/take", checks.take);
   on("PUT", "/worker/agent-checks/:id", checks.finish);
+  on("POST", "/me/workers/:id/intakes", intakes.create);
+  on("GET", "/me/workers/:id/intakes/:intake", intakes.one);
+  on("POST", "/worker/intakes/take", intakes.take);
+  on("PUT", "/worker/intakes/:id", intakes.finish);
   on("GET", "/me/agent-machines", machine.machines);
   on("GET", "/me/agent-machines/:key/agents", machine.agents);
 }

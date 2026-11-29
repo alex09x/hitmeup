@@ -1,0 +1,143 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// A new project's intake (src/worker/intakes.ts): the machine's owner asks
+// it, the machine takes it once and answers under the take's claim, the
+// owner reads the answer; no one else asks, reads, takes or answers it, and
+// a take that ran out of time answers nothing once it is taken again.
+
+import { expect, test } from "bun:test";
+import { INTAKE_RUN_MS } from "../src/worker/intakes.ts";
+import { machineOf, sessionOf } from "./catalog.ts";
+import { expectError, testServer } from "./support.ts";
+import { call, type Json, login, ok } from "./team.ts";
+
+const intakes = (id: string, rest = "") => `/v1/me/workers/${id}/intakes${rest}`;
+const TAKE = "/v1/worker/intakes/take";
+const put = (id: unknown) => `/v1/worker/intakes/${String(id)}`;
+
+const answer = {
+  ok: true,
+  answer: {
+    name: "Shop",
+    description: "A small web shop.",
+    base: "main",
+    author: { name: "Alex", email: "alex@example.org" },
+    note: null,
+  },
+};
+
+test("the owner asks, the machine takes it once and answers, the owner reads it", async () => {
+  const s = testServer();
+  const [owner] = login(s, "owner");
+  const m = await machineOf(s, owner, 61);
+  const machine = await sessionOf(s, m);
+  // Nothing asked: nothing to take.
+  expect((await call(s, "POST", TAKE, machine, {})).status).toBe(204);
+  const r = await call(s, "POST", intakes(m.id), owner, { source: " https://github.com/a/shop " });
+  expect(r.status).toBe(201);
+  const made = (await r.json()) as Json;
+  expect([made.state, made.source, made.result]).toEqual([
+    "waiting",
+    "https://github.com/a/shop",
+    null,
+  ]);
+  const taken = await ok(call(s, "POST", TAKE, machine, {}));
+  expect([taken.id, taken.source]).toEqual([made.id, "https://github.com/a/shop"]);
+  expect(typeof taken.claim).toBe("string");
+  // Taken once.
+  expect((await call(s, "POST", TAKE, machine, {})).status).toBe(204);
+  const running = await ok(call(s, "GET", intakes(m.id, `/${made.id}`), owner));
+  expect(running.state).toBe("running");
+  // Not under its claim: refused.
+  await expectError(
+    await call(s, "PUT", put(made.id), machine, { claim: "other", result: answer }),
+    409,
+    "work.stale",
+  );
+  const done = await ok(
+    call(s, "PUT", put(made.id), machine, { claim: taken.claim, result: answer }),
+  );
+  expect(done.state).toBe("done");
+  const read = await ok(call(s, "GET", intakes(m.id, `/${made.id}`), owner));
+  expect(read.result).toEqual(answer);
+  // Sent again under its claim (a reply lost on the way): as it was, never another answer.
+  const failed = { ok: false, why: "late" };
+  const again = await ok(
+    call(s, "PUT", put(made.id), machine, { claim: taken.claim, result: failed }),
+  );
+  expect(again.result).toEqual(answer);
+});
+
+test("a take that ran out of time is taken again; only the newest take answers", async () => {
+  const s = testServer();
+  const [owner] = login(s, "owner");
+  const m = await machineOf(s, owner, 65);
+  const machine = await sessionOf(s, m);
+  const made = await ok(call(s, "POST", intakes(m.id), owner, { source: "/srv/shop" }));
+  const first = await ok(call(s, "POST", TAKE, machine, {}));
+  s.clock.advance(INTAKE_RUN_MS + 1000);
+  const again = await sessionOf(s, m);
+  const second = await ok(call(s, "POST", TAKE, again, {}));
+  expect(second.id).toBe(made.id);
+  expect(second.claim).not.toBe(first.claim);
+  await expectError(
+    await call(s, "PUT", put(made.id), again, { claim: first.claim, result: answer }),
+    409,
+    "work.stale",
+  );
+  await ok(call(s, "PUT", put(made.id), again, { claim: second.claim, result: answer }));
+});
+
+test("a failure is an answer too; a malformed answer or source is refused", async () => {
+  const s = testServer();
+  const [owner] = login(s, "owner");
+  const m = await machineOf(s, owner, 62);
+  const machine = await sessionOf(s, m);
+  for (const source of [
+    "",
+    "   ",
+    "a\nb",
+    "x".repeat(501),
+    // A password or token in the address.
+    "https://bob:s3cret@github.com/a/shop.git",
+    "https://ghp_token@github.com/a/shop.git",
+    "https://github.com/a/shop.git?access_token=x",
+    "https://github.com/a/shop.git#frag",
+  ])
+    expect((await call(s, "POST", intakes(m.id), owner, { source })).status).toBe(400);
+  const made = await ok(call(s, "POST", intakes(m.id), owner, { source: "/srv/shop" }));
+  const { claim } = await ok(call(s, "POST", TAKE, machine, {}));
+  const bad = { ok: true, answer: { ...answer.answer, author: { name: "", email: "x" } } };
+  expect((await call(s, "PUT", put(made.id), machine, { claim, result: bad })).status).toBe(400);
+  const failed = { ok: false, why: "The repository could not be read: no such folder." };
+  await ok(call(s, "PUT", put(made.id), machine, { claim, result: failed }));
+  const read = await ok(call(s, "GET", intakes(m.id, `/${made.id}`), owner));
+  expect(read.result).toEqual(failed);
+});
+
+test("another account neither asks nor reads; another machine neither takes nor answers", async () => {
+  const s = testServer();
+  const [owner] = login(s, "owner");
+  const [other] = login(s, "other");
+  const m = await machineOf(s, owner, 63);
+  const theirs = await machineOf(s, other, 64);
+  const machine = await sessionOf(s, m);
+  const stranger = await sessionOf(s, theirs);
+  expect((await call(s, "POST", intakes(m.id), other, { source: "/srv/x" })).status).toBe(403);
+  const made = await ok(call(s, "POST", intakes(m.id), owner, { source: "/srv/x" }));
+  expect((await call(s, "GET", intakes(m.id, `/${made.id}`), other)).status).toBe(403);
+  // Their machine has nothing to take, and cannot answer this one.
+  expect((await call(s, "POST", TAKE, stranger, {})).status).toBe(204);
+  const { claim } = await ok(call(s, "POST", TAKE, machine, {}));
+  expect((await call(s, "PUT", put(made.id), stranger, { claim, result: answer })).status).toBe(
+    404,
+  );
+});

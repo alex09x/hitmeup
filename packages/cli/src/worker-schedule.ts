@@ -28,6 +28,7 @@ import { local, login, machine } from "./worker-auth.ts";
 import { active, type Cached, cap, eligible, refresh } from "./worker-catalog.ts";
 import { serveChecks } from "./worker-chat.ts";
 import { address, InstallSlot, journals, pendingLanes } from "./worker-install.ts";
+import { serveIntakes } from "./worker-intake.ts";
 import { Managed, runningOf, SWEEP_EVERY_MS, seated, sweep, Wake } from "./worker-lanes-util.ts";
 import { programs as codexOrder } from "./worker-limits-codex.ts";
 import { migrate } from "./worker-migrate-send.ts";
@@ -201,6 +202,13 @@ export async function pass(
     lanes.spawn("checks\0", undefined, async () => {
       const n = await serveChecks(c, config);
       if (n > 0) env.out(`answered ${n} agent connection checks\n`);
+    });
+  }
+  // A new project's intakes the owner asked for, beside them.
+  if (!lanes.busy.has("intakes\0")) {
+    lanes.spawn("intakes\0", undefined, async () => {
+      const n = await serveIntakes(c, config, env.var);
+      if (n > 0) env.out(`answered ${n} new project intakes\n`);
     });
   }
   let jobs = eligibleSlots(config, p, grants);

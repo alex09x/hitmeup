@@ -62,13 +62,18 @@ export function workFolder(): { dir: string; drop: () => void } {
 const UNCATALOGUED =
   "this machine has no agent catalog yet, and its Runs start only agents of it: add one in Settings → Agents, or let the next pass of `hmu worker run` bring the recipes' providers into it";
 
-/** One chat answer of the worker's chat role, through the catalog's chosen agent. */
+/**
+ * One chat answer of the worker's chat role, through the catalog's chosen
+ * agent; in `cwd` when given (a new project's intake reads a clone there),
+ * else in an empty private folder.
+ */
 export async function chatRun(
   config: string,
-  cfg: HostConfig,
+  cfg: Pick<HostConfig, "timeout_s" | "max_output_bytes">,
   prompt: string,
   cancel: Promise<string>,
   v: (k: string) => string | undefined,
+  cwd?: string,
 ): Promise<RunOut> {
   const c = activeCatalog(config);
   if (c === undefined) return { text: "", failed: UNCATALOGUED };
@@ -87,13 +92,14 @@ export async function chatRun(
     } catch (e) {
       return { text: "", failed: (e as Error).message };
     }
-    const feed = new Feed("acp", work.dir);
+    const at = cwd ?? work.dir;
+    const feed = new Feed("acp", at);
     const week: { seen?: Seen } = {};
     const claude: { seen?: Seen } = {};
     const done = await runAcp(
       chosen.argv,
       [["TMPDIR", join(work.dir, "tmp")]],
-      { cwd: work.dir, prompt, want: chosen.want, options: {}, feed, week, claude },
+      { cwd: at, prompt, want: chosen.want, options: {}, feed, week, claude },
       cfg.timeout_s * 1000,
       cancel,
     );

@@ -1,0 +1,172 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// A new project's intake on the owner's machine (proto intake.ts; the server
+// keeps it, src/worker/intakes.ts there). The repository is read as
+// worker-intake-git.ts says, in a private temporary folder deleted after.
+// The catalog's agent, chosen by Jev as for any Run, reads the clone and
+// answers the project's name and a short description; when it cannot, the
+// form still gets the name from the address and says the description was not
+// made. No checks: the agents decide what to check. Every answer is checked
+// against the shared shape before it goes.
+
+import { type Client, ClientError, segment } from "@hitmeup/client";
+import {
+  INTAKE_DESCRIPTION_MAX,
+  INTAKE_NAME_MAX,
+  type IntakeAnswer,
+  IntakeResult,
+} from "@hitmeup/proto";
+import { z } from "zod";
+import type { RunOut } from "./host-reply.ts";
+import { chatRun, workFolder } from "./worker-chat.ts";
+import { nameOfSource, readRepo, scrub } from "./worker-intake-git.ts";
+
+/** How long the agent may take (s). */
+const AGENT_S = 180;
+/** How many times an answer is sent again when the server could not be reached. */
+const SENDS = 3;
+
+/** What the agent is asked: one JSON object, nothing else. */
+export const PROMPT = `You are reading a code repository in the current folder to set up a new project for it.
+Read only what you need (the README, the package or build files); change nothing and run nothing that writes.
+Answer with exactly one JSON object and nothing else:
+{"name": "<the project's name, as a person would call it, at most 64 characters>",
+ "description": "<one or two sentences in English: what the project is and does>"}`;
+
+const AgentAnswer = z.object({ name: z.string(), description: z.string() });
+
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+/** At most `max` UTF-16 units (as the shared shape counts), never a broken pair. */
+const cut = (s: string, max: number) =>
+  s.length <= max ? s : s.slice(0, max).replace(/[\ud800-\udbff]$/, "");
+
+/** The agent's answer, checked: its name and description, or why not. */
+export function parseAnswer(text: string): { name: string; description: string } | string {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return "the agent answered no JSON object";
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text.slice(start, end + 1));
+  } catch {
+    return "the agent's JSON did not parse";
+  }
+  const a = AgentAnswer.safeParse(raw);
+  if (!a.success) return "the agent's JSON has no name and description";
+  const name = oneLine(a.data.name);
+  const description = oneLine(a.data.description);
+  if (name === "" || name.length > INTAKE_NAME_MAX) return "the agent's name is empty or too long";
+  if (description === "" || description.length > INTAKE_DESCRIPTION_MAX)
+    return "the agent's description is empty or too long";
+  return { name, description };
+}
+
+/** How the agent is run: `prompt` in folder `cwd` (chatRun, through the catalog and Jev). */
+export type Run = (prompt: string, cwd: string) => Promise<RunOut>;
+
+/** `r`, as the shared shape takes it; else a failure saying so. */
+function checked(r: IntakeResult): IntakeResult {
+  if (!r.ok) r = { ok: false, why: cut(r.why, 500) };
+  const p = IntakeResult.safeParse(r);
+  return p.success
+    ? p.data
+    : { ok: false, why: "The machine's answer was malformed; prepare again." };
+}
+
+/** The intake of `source`: read here, described by the agent `run` gives. */
+export async function intake(source: string, run: Run): Promise<IntakeResult> {
+  // Its folder made inside: a machine that cannot make one still answers why.
+  let work: ReturnType<typeof workFolder> | undefined;
+  try {
+    work = workFolder();
+    const read = await readRepo(source, work.dir);
+    if (typeof read === "string") return checked({ ok: false, why: read });
+    const answer: IntakeAnswer = {
+      name: cut(nameOfSource(source), INTAKE_NAME_MAX),
+      description: "",
+      base: read.base,
+      author: read.author,
+      note: null,
+    };
+    let said: RunOut;
+    try {
+      said = await run(PROMPT, read.clone);
+    } catch (e) {
+      said = { text: "", failed: (e as Error).message };
+    }
+    const got = said.failed === undefined ? parseAnswer(said.text) : said.failed;
+    if (typeof got === "string")
+      return checked({
+        ok: true,
+        answer: { ...answer, note: cut(`The description was not made: ${got}.`, 500) },
+      });
+    return checked({ ok: true, answer: { ...answer, ...got } });
+  } catch (e) {
+    const why = scrub((e as Error).message);
+    return checked({ ok: false, why: `The repository could not be read: ${why}` });
+  } finally {
+    work?.drop();
+  }
+}
+
+/** Whether the server says the intake is no longer this machine's (gone, or taken again). */
+const over = (e: unknown) =>
+  e instanceof ClientError &&
+  (e.server?.code === "address.not_found" || e.server?.code === "work.stale");
+
+/** Whether `e` is the server not reached (worth sending again). */
+const unreached = (e: unknown) => e instanceof ClientError && e.kind === "transport";
+
+/** Send `result` for intake `id` under `claim`, again a few times when the server cannot be reached. */
+async function send(c: Client, id: string, claim: string, result: IntakeResult): Promise<void> {
+  for (let i = 1; ; i++) {
+    try {
+      await c.call("PUT", `/v1/worker/intakes/${segment(id)}`, { body: { claim, result } });
+      return;
+    } catch (e) {
+      if (!unreached(e) || i >= SENDS) throw e;
+      await Bun.sleep(1000 * i);
+    }
+  }
+}
+
+/** Answer the intakes the server holds for this machine, one at a time; how many. */
+export async function serveIntakes(
+  c: Client,
+  config: string,
+  v: (k: string) => string | undefined,
+): Promise<number> {
+  const never = new Promise<string>(() => {});
+  const run: Run = (prompt, cwd) =>
+    chatRun(config, { timeout_s: AGENT_S, max_output_bytes: 64 * 1024 }, prompt, never, v, cwd);
+  let done = 0;
+  for (;;) {
+    const taken = (await c.call("POST", "/v1/worker/intakes/take", { body: {} })) as {
+      id?: unknown;
+      claim?: unknown;
+      source?: unknown;
+    } | null;
+    if (
+      typeof taken?.id !== "string" ||
+      typeof taken.claim !== "string" ||
+      typeof taken.source !== "string"
+    )
+      return done;
+    const result = await intake(taken.source, run);
+    try {
+      await send(c, taken.id, taken.claim, result);
+      done += 1;
+    } catch (e) {
+      // Gone or taken again meanwhile: nothing to say. Anything else is the pass's to say.
+      if (!over(e)) throw e;
+    }
+  }
+}

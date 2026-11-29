@@ -25,6 +25,7 @@ export * from "./error.ts";
 export * from "./error-code.ts";
 export * from "./git-author.ts";
 export * from "./id.ts";
+export * from "./intake.ts";
 export * from "./json-map.ts";
 export * from "./limits.ts";
 export * from "./mask.ts";
