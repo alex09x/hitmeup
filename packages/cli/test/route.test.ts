@@ -226,6 +226,55 @@ describe("Jev", () => {
     );
   });
 
+  test("none of Jev's choices can run, a fallback does: the route is no choice of Jev", async () => {
+    const now = Date.now();
+    let codexWeek = () => {};
+    const jevHere = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch() {
+        // While Jev answers, another Run takes claude's last seat, and a newer week comes: codex,
+        // held back at first, may run again.
+        codexWeek();
+        return Response.json({
+          answers: {
+            model: {
+              choice: "claude/claude-small",
+              confidence: 0.7,
+              probabilities: { "claude/claude-small": 0.7, "claude/claude-big": 0.3 },
+            },
+            effort: { score: 1 },
+          },
+        });
+      },
+    });
+    try {
+      const { config, c } = machine(
+        [agent("claude", "anthropic", 0), agent("codex", "openai", 1, { weekly_threshold: 0.2 })],
+        { jev: { endpoint: `http://127.0.0.1:${jevHere.port}/v1` } },
+      );
+      c.catalog.concurrency.per_agent.claude = 1;
+      saveCatalog(config, c);
+      saveWeek(config, "codex", { weekly_left: 0.1, resets_at: null, at: now });
+      let seat: (() => void) | undefined;
+      codexWeek = () => {
+        seat = takeSeat(config, "claude", 1, 4);
+        saveWeek(config, "codex", { weekly_left: 0.9, resets_at: null, at: now + 1 });
+      };
+      // Jev's choices are all claude's, and claude has no seat left once Jev answers.
+      const v = (k: string) => (k === "TYPESAFE_API_KEY" ? "test-key" : undefined);
+      const ch = await chooseRun(config, c, "build", ticket, v, now);
+      expect(ch.route).toMatchObject({ tool: "codex", model: "codex-small", source: "default" });
+      expect(ch.route?.confidence).toBeUndefined();
+      expect(ch.route?.second).toBeUndefined();
+      expect(ch.route?.why).toStartWith("none of Jev's choices could run now");
+      ch.release?.();
+      seat?.();
+    } finally {
+      jevHere.stop(true);
+    }
+  });
+
   test("an answer that names no offered model, or has no effort, is no answer", () => {
     expect(() =>
       readAnswers({ model: { choice: "x/y" }, effort: { score: 1 } }, ["a/b"], 3),

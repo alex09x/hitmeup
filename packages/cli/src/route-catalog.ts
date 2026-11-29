@@ -248,12 +248,16 @@ async function pick(
   } else {
     why = `Jev did not answer: ${failure?.why}`;
   }
+  // Jev's own order first; after it, each agent's fallback model (agents Jev was not offered too).
+  const fromJev = order.length;
   order.push(...cands.map((x, i) => [i, fallback(x.agent)] as [number, string]));
   // A newer week may have come meanwhile: the threshold is checked again on the store as it is now.
   const later = now + Math.round(performance.now() - began);
   let low: RefusedError | undefined;
   let taken: [number, string, () => void, Quota | undefined] | undefined;
-  for (const [i, m] of order) {
+  let at = 0;
+  for (; at < order.length; at++) {
+    const [i, m] = order[at] as [number, string];
     const a = (cands[i] as Candidate).agent;
     const q = under(config, a, later);
     if (q instanceof RefusedError) {
@@ -272,6 +276,14 @@ async function pick(
     );
   const [i, model, release, quota] = taken;
   const cand = cands[i] as Candidate;
+  // None of Jev's choices could run (a limit or every seat taken): a fallback model is no choice of Jev.
+  if (source === "jev" && at >= fromJev) {
+    source = "default";
+    confidence = undefined;
+    second = undefined;
+    why =
+      "none of Jev's choices could run now (a limit or every seat taken); the first suitable agent's fallback model runs";
+  }
   const e = effortFor(cand.agent, effort);
   const route: Route = { tool: cand.agent.name, family: cand.agent.family, model, source };
   if (e !== undefined) route.effort = e;
