@@ -37,6 +37,8 @@ const AGENT_S = 180;
 /** How long a take and a hand-back may take (ms): a shutdown waits for them only so long. */
 const TAKE_MS = 10_000;
 const RELEASE_MS = 3_000;
+/** Per worker (its config folder), the take key still without an answer. */
+const pendingKeys = new Map<string, string>();
 /** How many times an answer is sent again when the server could not be reached. */
 const SENDS = 3;
 
@@ -164,7 +166,10 @@ export async function serveIntakes(
     if (stop?.isSet) return done;
     // A shutdown waits for a take or a hand-back only a little. A take whose reply was lost is
     // asked again under its key: the same intake and claim come back, never left to its lease.
-    const key = randomUUID();
+    // A key whose take never reached an answer (the server not reached twice) is used again on the
+    // next pass: the take the server may have made under it is then found, not left to its lease.
+    const key = pendingKeys.get(config) ?? randomUUID();
+    pendingKeys.set(config, key);
     const takeOnce = () =>
       c.call("POST", "/v1/worker/intakes/take", { body: { key }, timeoutMs: TAKE_MS });
     let reply: unknown;
@@ -175,6 +180,8 @@ export async function serveIntakes(
       if (!unreached(e)) throw e;
       reply = await takeOnce();
     }
+    // Answered: this key is done.
+    pendingKeys.delete(config);
     const taken = reply as { id?: unknown; claim?: unknown; source?: unknown } | null;
     if (
       typeof taken?.id !== "string" ||

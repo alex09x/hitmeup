@@ -57,14 +57,26 @@ type Intake = IntakeView & {
 
 const all = new WeakMap<AppState, Map<string, Intake>>();
 
-/** The take keys seen (a key names one take, never a second); the newest few thousand kept. */
-const keys = new WeakMap<AppState, Set<string>>();
-function usedKeys(st: AppState): Set<string> {
-  const s = keys.get(st) ?? new Set<string>();
-  keys.set(st, s);
+/**
+ * The take keys each machine took with (a key names one take, never a second): its newest few
+ * hundred, its own, so no other machine's takes push them out.
+ */
+const keys = new WeakMap<AppState, Map<string, Set<string>>>();
+/** Whether machine `worker` took with `key` already (a look keeps nothing). */
+const tookWith = (st: AppState, worker: string, key: string) =>
+  keys.get(st)?.get(worker)?.has(key) === true;
+/** Note that machine `worker` took with `key`. */
+function noteKey(st: AppState, worker: string, key: string): void {
+  const all = keys.get(st) ?? new Map<string, Set<string>>();
+  keys.set(st, all);
+  const s = all.get(worker) ?? new Set<string>();
+  // The machine moves to the newest end; the machines kept are bounded too (the longest quiet go).
+  all.delete(worker);
+  all.set(worker, s);
+  while (all.size > 4096) all.delete(all.keys().next().value as string);
+  s.add(key);
   // Oldest first in a Set: the oldest go when it grows past its bound.
-  while (s.size > 4096) s.delete(s.values().next().value as string);
-  return s;
+  while (s.size > 512) s.delete(s.values().next().value as string);
 }
 
 function kept(st: AppState): Map<string, Intake> {
@@ -145,11 +157,13 @@ export function one(c: Context, st: AppState): Response {
  */
 export async function take(c: Context, st: AppState): Promise<Response> {
   const who = workerCaller(c.req.raw.headers, st);
-  // No body at all is a take without a key, as before.
-  // (A body without its type is refused by jsonBody, never read as no key.)
+  // A take with no body (none said: no length, type or chunks; or a length of 0) is a take without
+  // a key, as before. Any other is read, bounded, as the take's JSON.
   const length = c.req.header("content-length");
-  const empty = !c.req.header("content-type") && (length === undefined || length === "0");
-  const req = empty
+  const empty =
+    length === "0" ||
+    (length === undefined && !c.req.header("content-type") && !c.req.header("transfer-encoding"));
+  const req: { key?: string | undefined } = empty
     ? {}
     : await jsonBody(c, z.strictObject({ key: z.string().max(100).optional() }), 4096);
   live(st, who);
@@ -161,13 +175,12 @@ export async function take(c: Context, st: AppState): Promise<Response> {
     if (again?.state === "running")
       return c.json({ id: again.id, claim: again.claim, source: again.source });
     // A key this machine took with already (its take ended since): never a new take under it.
-    if (again !== undefined || usedKeys(st).has(`${who.worker_id}\n${req.key}`))
-      return c.body(null, 204);
+    if (again !== undefined || tookWith(st, who.worker_id, req.key)) return c.body(null, 204);
   }
   const next = mine.find((k) => k.state === "waiting");
   if (next === undefined) return c.body(null, 204);
   // Kept only for a take made (an empty poll keeps nothing).
-  if (req.key !== undefined) usedKeys(st).add(`${who.worker_id}\n${req.key}`);
+  if (req.key !== undefined) noteKey(st, who.worker_id, req.key);
   next.state = "running";
   next.taken = stNow(st);
   next.claim = randomBytes(16).toString("hex");
