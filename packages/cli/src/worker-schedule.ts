@@ -290,6 +290,9 @@ export async function pass(
 const retry = (f: Failure) =>
   f.code !== EXIT_AUTH && (f.errorCode === "client.transport" || f.server?.retryable === true);
 
+const RETRY_MS = 5000;
+const UNREACHABLE = `the server is not reachable; the worker is waiting and will try again every ${RETRY_MS / 1000} seconds`;
+
 /** The worker and its Queue run on macOS; `$HMU_WORKER_ANY_OS` lets their tests run elsewhere. */
 export const supported = (env: Env) =>
   process.platform === "darwin" || env.var("HMU_WORKER_ANY_OS") !== undefined;
@@ -308,6 +311,13 @@ export async function runWorker(
   using locks = new Managed();
   const lanes = new Lanes();
   let saved = false;
+  // One line per outage, not one per retry; no error detail, so no address or token is printed.
+  let down = false;
+  const waiting = (f: Failure) => {
+    if (f.errorCode !== "client.transport" || down) return;
+    down = true;
+    env.out(`${UNREACHABLE}\n`);
+  };
   const off = onSaved(() => {
     saved = true;
   });
@@ -318,12 +328,15 @@ export async function runWorker(
         session = await login(m);
       } catch (e) {
         if (!once && retry(e as Failure)) {
-          await stop.sleep(env.sleep(5000));
+          waiting(e as Failure);
+          await stop.sleep(env.sleep(RETRY_MS));
           continue;
         }
         throw e;
       }
       const [c, token] = session;
+      if (down) env.out("the server answers again; the worker goes on\n");
+      down = false;
       const events = new Wake();
       const began = Date.now();
       try {
@@ -334,7 +347,8 @@ export async function runWorker(
             const f = e as Failure;
             if (stop.isSet) break;
             if (f.code === EXIT_AUTH || retry(f)) {
-              await stop.sleep(env.sleep(5000));
+              waiting(f);
+              await stop.sleep(env.sleep(RETRY_MS));
               break;
             }
             await lanes.settleAll();
