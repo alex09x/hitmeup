@@ -14,7 +14,7 @@
 // process, the daily sweep of the `worktrees` folder, and the event stream
 // that wakes the worker for new work.
 
-import { readdirSync, rmSync, statSync } from "node:fs";
+import { chmodSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { files } from "@hitmeup/client";
 import { parseAddress } from "./agentkey.ts";
@@ -151,12 +151,47 @@ const folders = (dir: string) => {
   }
 };
 
-/** Sweep `root`: Run folders older than `days` go, every clone is tidied; the folders removed. */
-export async function sweep(root: string, days: number): Promise<string[]> {
+/** Make every folder under `dir` writable by its owner. Links are not followed. */
+function unlock(dir: string): void {
+  let inside: string[];
+  try {
+    chmodSync(dir, 0o700);
+    inside = folders(dir);
+  } catch {
+    return;
+  }
+  for (const d of inside) unlock(d);
+}
+
+/**
+ * Remove `dir` whole. A build cache keeps some of its folders read-only, and
+ * what is in them cannot be removed: when the removal stops, the folders are
+ * made writable and it is tried once more.
+ */
+export function removeTree(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {
+    unlock(dir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Sweep `root`: Run folders older than `days` go, every clone is tidied; the
+ * folders removed. A folder that cannot go never stops the others: it is
+ * told in the error thrown after the whole sweep.
+ */
+export async function sweep(
+  root: string,
+  days: number,
+  remove: (dir: string) => void = removeTree,
+): Promise<string[]> {
   const git = new Git([]);
   const keep = days * 24 * 60 * 60 * 1000;
   const now = Date.now();
   const gone: string[] = [];
+  const kept: string[] = [];
   for (const project of folders(root)) {
     for (const repo of folders(project)) {
       const clone = join(repo, "clone");
@@ -168,13 +203,21 @@ export async function sweep(root: string, days: number): Promise<string[]> {
           old = false;
         }
         if (!old) continue;
-        await git.unlink(clone, run);
-        rmSync(run, { recursive: true, force: true });
-        gone.push(run);
+        try {
+          await git.unlink(clone, run);
+          remove(run);
+          gone.push(run);
+        } catch (e) {
+          kept.push(`${run}: ${(e as Error).message}`);
+        }
       }
       await git.tidy(clone, days);
     }
   }
+  if (kept.length > 0)
+    throw new Error(
+      `${gone.length} Run folders removed, ${kept.length} could not be removed; the first: ${kept[0]}`,
+    );
   return gone;
 }
 
