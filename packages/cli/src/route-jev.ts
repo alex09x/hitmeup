@@ -102,6 +102,36 @@ export function jevBody(
   };
 }
 
+/** The most of a refusal's own words kept (characters). */
+const SAID_MAX = 120;
+
+/**
+ * What a refusal says for itself (no credits, a bad key): the `message` of a
+ * JSON error body, on one line, kept short, and without the key `k`. Anything
+ * else (a page, an unknown shape) gives nothing.
+ */
+export function refusal(text: string, k: string): string {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(text.slice(0, ANSWER_MAX));
+  } catch {
+    return "";
+  }
+  const o = (v: unknown) =>
+    v !== null && typeof v === "object" ? (v as Record<string, unknown>) : {};
+  const top = o(doc);
+  const said = [o(top.detail).message, o(top.error).message, top.message, top.detail].find(
+    (x) => typeof x === "string" && x.trim() !== "",
+  );
+  if (typeof said !== "string") return "";
+  const line = said.replaceAll(k, "***").replace(/\s+/g, " ").trim();
+  const cut = [...line].slice(0, SAID_MAX).join("");
+  if (cut === line) return line;
+  // Too long: the whole sentences that fit, else the cut text.
+  const end = cut.lastIndexOf(". ");
+  return end > 0 ? cut.slice(0, end + 1) : cut;
+}
+
 /** Ask Jev; throws a JevError. */
 export async function judge(
   j: Jev,
@@ -135,7 +165,10 @@ export async function judge(
         await Bun.sleep(200 * (attempt + 1));
         continue;
       }
-      if (!r.ok) throw new Error(`it answered HTTP ${r.status}`);
+      if (!r.ok) {
+        const said = refusal(await r.text().catch(() => ""), k);
+        throw new Error(`it answered HTTP ${r.status}${said === "" ? "" : `: ${said}`}`);
+      }
       let bytes: ArrayBuffer;
       try {
         bytes = await r.arrayBuffer();
