@@ -29,14 +29,49 @@ import {
   type WorkerTeamInput,
 } from "./worker-team-types.ts";
 
-/** The team's group `name`: an existing normal active non-shared group, or a new private one. */
+/**
+ * The adopter's seat in the team's group. A group the adopt created gives its
+ * creator admin; on an existing group a missing seat is made as member, and an
+ * admin, member or sponsor seat is kept (all of them let the owner's agents act).
+ * A reader seat is refused with the reason and the command that fixes it; it is
+ * never changed here.
+ */
+export function ownerSeat(
+  c: Database,
+  group: string,
+  owner: string,
+  created: boolean,
+  now: number,
+): void {
+  const seat = c
+    .query<{ role: string }, [string, string]>(
+      "SELECT role FROM group_members WHERE group_id=?1 AND principal_id=?2 AND left_at IS NULL",
+    )
+    .get(group, owner)?.role;
+  if (seat === "reader") {
+    const who = c
+      .query<{ name: string }, [string]>("SELECT name FROM principals WHERE id=?1")
+      .get(owner)?.name;
+    const name = c
+      .query<{ name: string }, [string]>("SELECT name FROM groups WHERE id=?1")
+      .get(group)?.name;
+    throw invalid(
+      `${who} has only a reader seat in group ${name}, so the agents of this machine cannot act there. ` +
+        `Nothing was changed. Raise the seat, then adopt again: hmu group add ${name} ${who} --role member`,
+    );
+  }
+  if (seat !== undefined) return;
+  member(c, group, owner, created ? "admin" : "member", now);
+}
+
+/** The team's group `name`: an existing normal active non-shared group, or a new private one (`created`). */
 export function teamGroup(
   c: Database,
   project: string,
   name: string,
   owner: string,
   now: number,
-): string {
+): { id: string; created: boolean } {
   if (name === "" || name.includes("/")) throw invalid("A local private group name is required.");
   const found = c
     .query<{ id: string; archived_at: number | null }, [string]>(
@@ -47,13 +82,13 @@ export function teamGroup(
     if (found.id === project || found.archived_at !== null || !localGroup(c, found.id)) {
       throw invalid("Worker teams require a normal active non-shared group.");
     }
-    return found.id;
+    return { id: found.id, created: false };
   }
   const g = newId();
   c.query(
     "INSERT INTO groups(id,name,history,pins,created_by,created_at) VALUES (?1,?2,'all','admins',?3,?4)",
   ).run(g, name, owner, now);
-  return g;
+  return { id: g, created: true };
 }
 
 /** A posting seat of `principal` in `group`: the one it has, or a new one with `role`. */

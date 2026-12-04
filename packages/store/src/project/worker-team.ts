@@ -24,7 +24,7 @@ import { projectRetention } from "./retention.ts";
 import { senderTx } from "./work-sender.ts";
 import { workProfile, workRepo } from "./work-setup.ts";
 import { grant, workerDeviceOwner } from "./worker-team-grants.ts";
-import { member, roleAgent, teamGroup } from "./worker-team-seats.ts";
+import { ownerSeat, roleAgent, teamGroup } from "./worker-team-seats.ts";
 import { authorizeOwner, binding, invalid, rebindTemplate, worker } from "./worker-team-setup.ts";
 import {
   newId,
@@ -82,7 +82,13 @@ export function provisionWorkerTeam(
           "SELECT id,group_id,profile,profile_rev FROM worker_teams WHERE owner_account_id=?1 AND repo=?2",
         )
         .get(input.owner_account, repo.name);
-      const group = teamGroup(tx, db.projectId, input.group_name ?? "dev", owner, now);
+      const { id: group, created } = teamGroup(
+        tx,
+        db.projectId,
+        input.group_name ?? "dev",
+        owner,
+        now,
+      );
       let team: string;
       if (previous !== null) {
         if (previous.group_id !== group)
@@ -103,7 +109,7 @@ export function provisionWorkerTeam(
           "INSERT INTO worker_teams(id,owner_account_id,group_id,repo,profile,profile_rev) VALUES (?1,?2,?3,?4,?5,?6)",
         ).run(team, input.owner_account, group, repo.name, profile.name, profile.rev);
       }
-      member(tx, group, owner, "admin", now);
+      ownerSeat(tx, group, owner, created, now);
       const grants: WorkerGrant[] = [];
       for (const recipe of input.recipes) {
         const agent = roleAgent(db, tx, team, group, input, recipe, now);
