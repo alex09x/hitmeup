@@ -179,4 +179,8 @@ hmu worker service uninstall
 
 The job gets only the `PATH` of the shell that ran `install` and, when it is set there, `HMU_CONFIG_DIR` (as an absolute path). No tokens or session variables are copied. The log is `worker.log` in the worker's config directory, and `install` and `status` print its absolute path.
 
-One worker service per user is supported: the label and the unit name are fixed, so installing from a shell with another `HMU_CONFIG_DIR` replaces the job. `worker run` still refuses to start outside macOS (see above), so on Linux the unit is written and enabled but the worker exits until that changes.
+On Linux a user unit stops when you log out unless lingering is on. `install` prints a hint; the command is `loginctl enable-linger $USER`.
+
+If the worker folders are on an external volume, macOS asks once for permission to access removable volumes for the program. The worker waits until that is answered, so answer the prompt after the first start.
+
+One worker service per user is supported: the label and the unit name are fixed, so installing from a shell with another `HMU_CONFIG_DIR` replaces the job. The worker's own platform support is unchanged: `worker run` still refuses to start outside macOS ("This worker is supported on macOS."), so on Linux the unit is written and enabled but the worker exits until that changes. The same commands for the server are in the [README](../../README.md#run-as-a-service).

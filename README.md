@@ -56,6 +56,51 @@ in the terminal (`hmu worker trust agent NAME`). Install the ACP adapters
 recipes, models file and routing file into the catalog by itself. See
 [packages/cli/WORKER.md](packages/cli/WORKER.md#agents).
 
+## Run as a service
+
+`hmud` and the worker can start when you log in and come back after a crash.
+Both commands set up a job of your own user, not a system daemon. On macOS it
+is a launchd agent in `~/Library/LaunchAgents` (`sh.hitmeup.hmud`,
+`sh.hitmeup.worker`). On Linux it is a systemd user unit in
+`~/.config/systemd/user` (`hmud.service`, `hmu-worker.service`). Other
+platforms get "not supported on this platform" and a non-zero exit.
+
+```sh
+hmud service install [--config PATH]
+hmud service status
+hmud service uninstall
+
+hmu worker service install
+hmu worker service status
+hmu worker service uninstall
+```
+
+The job runs the same executable that you ran the command with: the compiled
+binary, or `bun` and the absolute path of `main.ts` when you run from the
+sources. Give `hmud service install` the server config with `--config`; its
+path is made absolute. `hmu worker service` acts on the worker of the current
+`HMU_CONFIG_DIR`.
+
+- `install` writes the job and starts it. It is repeatable: running it again
+  rewrites the job and restarts it.
+- `uninstall` stops the job and removes it. With nothing installed it says so
+  and exits 0.
+- `status` shows whether the job is installed, whether it runs (with its pid),
+  the last exit code and the log path. For `hmud` it also asks `/healthz` at
+  the listen address of the config and prints `responding` or `not
+  responding`. Any readable state exits 0.
+
+The job gets only the `PATH` of the shell that ran `install`. For the worker
+it also gets `HMU_CONFIG_DIR`, when that is set in the shell. Tokens and
+session variables are not copied. The log is `hmud.log` in the server's data
+directory, or `worker.log` in the worker's config directory.
+
+On Linux a user unit stops when you log out unless lingering is on. `install`
+prints a hint; the command is `loginctl enable-linger $USER`.
+
+The worker's own platform support does not change. See
+[packages/cli/WORKER.md](packages/cli/WORKER.md#run-the-worker-as-a-service).
+
 ## Develop
 
 ```sh
