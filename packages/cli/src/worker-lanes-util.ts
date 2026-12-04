@@ -274,6 +274,13 @@ export class Wake {
         this.#pending = undefined;
       });
     }
+    // A drain asked for during the wait ends it once; one already on does not.
+    let unsubscribe = () => {};
+    const drain = stop.isDraining
+      ? new Promise<never>(() => {})
+      : new Promise<"drain">((resolve) => {
+          unsubscribe = stop.onDrain(() => resolve("drain"));
+        });
     const r = await Promise.race([
       this.#pending.then(
         () => "event" as const,
@@ -281,7 +288,8 @@ export class Wake {
       ),
       Bun.sleep(15_000).then(() => "timeout" as const),
       stop.stopped().then(() => "stop" as const),
-    ]);
+      drain,
+    ]).finally(unsubscribe);
     if (r === "broken") {
       this.#reader?.cancel().catch(() => {});
       this.#reader = undefined;

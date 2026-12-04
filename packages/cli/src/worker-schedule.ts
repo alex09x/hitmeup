@@ -27,7 +27,7 @@ import { onSaved } from "./route-quota.ts";
 import { local, login, machine } from "./worker-auth.ts";
 import { active, type Cached, cap, eligible, refresh } from "./worker-catalog.ts";
 import { serveChecks } from "./worker-chat.ts";
-import { clearLeftovers, snapshotter } from "./worker-drain.ts";
+import { clearLeftovers, drainRequested, snapshotter } from "./worker-drain.ts";
 import { address, InstallSlot, journals, pendingLanes } from "./worker-install.ts";
 import { serveIntakes } from "./worker-intake.ts";
 import { Lanes } from "./worker-lane-set.ts";
@@ -150,14 +150,14 @@ export async function pass(
   }
   const [grants, hints] = latest;
   // The connection checks the owner asked for, beside the lanes.
-  if (!lanes.busy.has("checks\0")) {
+  if (!stop.isDraining && !lanes.busy.has("checks\0")) {
     lanes.spawn("checks\0", undefined, async () => {
       const n = await serveChecks(c, config);
       if (n > 0) env.out(`answered ${n} agent connection checks\n`);
     });
   }
   // A new project's intakes the owner asked for, beside them.
-  if (!lanes.busy.has("intakes\0")) {
+  if (!stop.isDraining && !lanes.busy.has("intakes\0")) {
     lanes.spawn("intakes\0", undefined, async () => {
       const n = await serveIntakes(c, config, env.var, stop, (l) => env.out(`${l}\n`));
       if (n > 0) env.out(`answered ${n} new project intakes\n`);
@@ -192,14 +192,18 @@ export async function pass(
     );
     started += 1;
   };
-  const room = () => managed !== undefined && catalogRoom(config, managed, p, limits, lanes);
+  // A drain takes nothing new; the lanes of unsettled work (recovery) still start.
+  const draining = stop.isDraining;
+  const room = () =>
+    !draining && managed !== undefined && catalogRoom(config, managed, p, limits, lanes);
   for (const s of jobs) {
     lanes.roles.set(address(s), s.role.role);
     const ready = hints.has(s.role.device_id);
     const pending = pendingLanes(config, s);
     const idle = (k: number) => !lanes.busy.has(`${address(s)}\0${k}`);
     if (s.role.role === "queue") {
-      if (idle(0) && (ready || pending.length > 0)) start(s, 0, pending.length > 0, undefined);
+      if (idle(0) && ((ready && !draining) || pending.length > 0))
+        start(s, 0, pending.length > 0, undefined);
       continue;
     }
     if (s.role.role === "chat") {
@@ -209,7 +213,7 @@ export async function pass(
     }
     // Unsettled work first: it takes no new claim.
     for (const k of pending.filter(idle)) start(s, k, true, "*");
-    if (!ready || blocked !== undefined) continue;
+    if (!ready || blocked !== undefined || draining) continue;
     const wait = managed === undefined ? `${UNCATALOGUED}; no work is taken` : undefined;
     if (lanes.floors.get(address(s)) !== wait) {
       if (wait !== undefined && ![...lanes.floors.values()].includes(wait))
@@ -257,13 +261,13 @@ export async function runWorker(
   once: boolean,
   delegated: boolean,
   given?: Stop,
+  lanes: Lanes = new Lanes(),
 ): Promise<void> {
   if (!supported(env)) throw local("This worker is supported on macOS.");
   const stop = given ?? new Stop();
   using _ = given === undefined ? stop : undefined;
   const m = machine(env);
   using locks = new Managed();
-  const lanes = new Lanes();
   // The snapshot `hmu worker drain` reads: written now, kept current as lanes
   // change, gone with the worker. This process holds the worker lock, so a
   // request or snapshot of an earlier worker is cleared first.
@@ -281,6 +285,34 @@ export async function runWorker(
   const off = onSaved(() => {
     saved = true;
   });
+  // The drain request (drain.json, bound to this pid): looked at about every
+  // second and before each pass. It sets the Stop's drain, which wakes the wait.
+  const watch = () => {
+    if (stop.isDraining) return;
+    try {
+      if (drainRequested(env.configDir, process.pid)) stop.drain();
+    } catch {
+      // An unreadable request is not a request; the next look tries again.
+    }
+  };
+  // One line when draining starts (with the Runs still running), one when it ends.
+  const noticed = () => {
+    watch();
+    if (!stop.isDraining || lanes.draining) return;
+    lanes.draining = true;
+    env.out(`draining: ${lanes.agentLanes()} Runs still running; no new work is taken\n`);
+    lanes.changed();
+  };
+  const drained = async (): Promise<boolean> => {
+    if (!stop.isDraining || stop.isSet || !lanes.empty) return false;
+    noticed();
+    await lanes.settleAll();
+    for (const f of lanes.failures.splice(0)) env.out(`${f}\n`);
+    env.out("draining ended: no Runs are running; the worker exits\n");
+    return true;
+  };
+  const timer = setInterval(watch, 1000);
+  timer.unref();
   try {
     while (!stop.isSet) {
       let session: [Client, string];
@@ -289,6 +321,8 @@ export async function runWorker(
       } catch (e) {
         if (!once && retry(e as Failure)) {
           waiting(e as Failure);
+          noticed();
+          if (await drained()) return;
           await stop.sleep(env.sleep(RETRY_MS));
           continue;
         }
@@ -301,6 +335,7 @@ export async function runWorker(
       const began = Date.now();
       try {
         while (!stop.isSet && Date.now() - began < 13 * 60_000) {
+          noticed();
           try {
             await pass(env, c, delegated, locks, lanes, stop);
           } catch (e) {
@@ -315,10 +350,16 @@ export async function runWorker(
             throw f;
           }
           if (stop.isSet || once) {
+            // A drain that arrived during this pass is still announced, then ended.
+            noticed();
             await lanes.settleAll();
             for (const f of lanes.failures.splice(0)) env.out(`${f}\n`);
+            if (stop.isDraining && !stop.isSet) {
+              env.out("draining ended: no Runs are running; the worker exits\n");
+            }
             return;
           }
+          if (await drained()) return;
           // Wait for a lane to end, new work, or a new week stored; then look again.
           if (lanes.empty) await events.wait(m, token, stop);
           else if (!saved) await Promise.race([lanes.ended(), events.wait(m, token, stop)]);
@@ -332,6 +373,7 @@ export async function runWorker(
     }
     await lanes.settleAll();
   } finally {
+    clearInterval(timer);
     off();
     lanes.changed = () => {};
     clearLeftovers(env.configDir);
