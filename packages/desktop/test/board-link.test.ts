@@ -13,9 +13,11 @@
 // opens the project's board, once; the board window only opens such links and
 // stays on their server.
 
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { join } from "node:path";
 import { boardPath as safePath } from "@hitmeup/server/src/routes/web-link.ts";
 import { startTestHmud } from "@hitmeup/server/src/testing.ts";
+import { BUILT_IN } from "@hitmeup/server/src/web-version.ts";
 import type { BoardLink, Res } from "../src/protocol.ts";
 import {
   boardLinkOf,
@@ -29,6 +31,17 @@ import { bridgeOf, desktopOf } from "./server-support.ts";
 
 const srv = startTestHmud();
 afterAll(() => srv.stop());
+
+beforeAll(() => {
+  // The board's page is the server's built-in web files, as `bun run build` in
+  // packages/web makes them. This file builds them itself: in a new checkout no
+  // earlier test file has made them, and the board's page would be a 404.
+  const r = Bun.spawnSync([process.execPath, "run", "build.ts", BUILT_IN], {
+    cwd: join(import.meta.dir, "../../web"),
+    stderr: "pipe",
+  });
+  if (r.exitCode !== 0) throw new Error(`web build failed: ${r.stderr.toString()}`);
+});
 
 let n = 0;
 async function linkOf(project: string) {
