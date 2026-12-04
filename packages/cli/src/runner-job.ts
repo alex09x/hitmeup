@@ -20,10 +20,11 @@ import { activity, delegation, type usage } from "@hitmeup/proto";
 import { at } from "./json.ts";
 import { CLAUDE_LIMIT, type LimitKey, limitOfProgram } from "./limit-key.ts";
 import { claudeLine, claudeStream, type Seen, save as saveWeek } from "./route-quota.ts";
-import { Feed, sourceOf } from "./run-activity.ts";
+import { Feed } from "./run-activity.ts";
 import { report, Spent } from "./run-usage.ts";
 import { runAcp, type Want } from "./runner-acp.ts";
 import type { RunnerConfig } from "./runner-config.ts";
+import { driverOf } from "./runner-driver.ts";
 import { Done, local } from "./runner-exec.ts";
 import { type Git, mirror } from "./runner-git.ts";
 import { changedPaths } from "./runner-git-merge.ts";
@@ -269,7 +270,7 @@ export class Job {
     more: [string, string][],
   ): Promise<Done> {
     this.j.still?.(argv);
-    const kind = this.cfg.protocol === "acp" ? "acp" : sourceOf(argv);
+    const kind = driverOf(this.cfg.protocol, argv);
     this.send(kind, []);
     if (kind === "none") return this.inside(argv, cwd, stdin, timeoutMs, more);
     if (kind === "acp") return this.#acp(argv, cwd, stdin, timeoutMs, more);
