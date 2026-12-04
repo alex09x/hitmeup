@@ -8,6 +8,8 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+export * from "./exec.ts";
+export * from "./manager.ts";
 export * from "./plist.ts";
 export * from "./spec.ts";
 export * from "./unit.ts";
