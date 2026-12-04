@@ -9,7 +9,9 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { isAbsolute } from "node:path";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import { DEFAULT_PATH, resolveRunTarget, serviceEnvironment } from "../src/index.ts";
 
 describe("serviceEnvironment", () => {
@@ -91,5 +93,45 @@ describe("resolveRunTarget", () => {
 
   test("this process: every returned path is absolute", () => {
     expect(resolveRunTarget().every((p) => isAbsolute(p))).toBe(true);
+  });
+
+  // A package manager keeps the file in a folder of its version and links it
+  // from a folder on PATH. The job names the link: it lasts through an upgrade.
+  test("the executable is named as PATH names it when that leads to the same file", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "svc-target-")));
+    try {
+      const versioned = join(root, "Cellar/bun/1.4.5/bin");
+      const bin = join(root, "bin");
+      const other = join(root, "other");
+      for (const d of [versioned, bin, other]) mkdirSync(d, { recursive: true });
+      writeFileSync(join(versioned, "bun"), "#!/bin/sh\n");
+      writeFileSync(join(other, "bun"), "#!/bin/sh\n# another program of the same name\n");
+      symlinkSync(join(versioned, "bun"), join(bin, "bun"));
+      const run = (path: string) =>
+        resolveRunTarget({
+          execPath: join(versioned, "bun"),
+          main: "/r/main.ts",
+          cwd: "/work",
+          path,
+        });
+      // The link on PATH, not the file of version 1.4.5; a relative entry and a missing folder are passed over.
+      expect(run(`rel:${join(root, "none")}:${other}:${bin}`)).toEqual([
+        join(bin, "bun"),
+        "/r/main.ts",
+      ]);
+      // The same name that is another file is not it; with no link on PATH the file itself stays.
+      expect(run(other)).toEqual([join(versioned, "bun"), "/r/main.ts"]);
+      expect(run("")).toEqual([join(versioned, "bun"), "/r/main.ts"]);
+      // A compiled binary gets its lasting name too.
+      expect(
+        resolveRunTarget({
+          execPath: join(versioned, "bun"),
+          main: "/$bunfs/root/hmud",
+          path: bin,
+        }),
+      ).toEqual([join(bin, "bun")]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

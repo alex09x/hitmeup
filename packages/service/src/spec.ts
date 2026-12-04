@@ -11,7 +11,8 @@
 // What a service job is, and the two pure facts every job starts from: what
 // to run and which environment to give it.
 
-import { isAbsolute, resolve } from "node:path";
+import { realpathSync } from "node:fs";
+import { basename, isAbsolute, join, resolve } from "node:path";
 
 /** The only environment a job gets: PATH, and HMU_CONFIG_DIR when set. */
 export interface ServiceEnvironment {
@@ -83,6 +84,34 @@ export interface RunTargetInput {
   /** Bun.main: the entry script; a virtual /$bunfs path in a compiled binary. */
   main?: string;
   cwd?: string;
+  /** The PATH of the calling shell: where a lasting name of the executable is looked for. */
+  path?: string;
+}
+
+/**
+ * The lasting name of executable `exec`: the first entry of the same name on
+ * `path` that leads to the same file, else `exec`. process.execPath is the
+ * file behind every link, and a package manager keeps that file in a folder
+ * of its version (Homebrew: Cellar/bun/1.4.5/bin/bun behind bin/bun). A job
+ * that names the versioned file stops working at the next upgrade.
+ */
+function lastingName(exec: string, path: string | undefined): string {
+  let file: string;
+  try {
+    file = realpathSync(exec);
+  } catch {
+    return exec;
+  }
+  for (const dir of (path ?? "").split(":")) {
+    if (!isAbsolute(dir)) continue;
+    const named = join(dir, basename(exec));
+    try {
+      if (named !== exec && realpathSync(named) === file) return named;
+    } catch {
+      // No such entry in this folder.
+    }
+  }
+  return exec;
 }
 
 function isCompiledMain(main: string | undefined): boolean {
@@ -93,12 +122,16 @@ function isCompiledMain(main: string | undefined): boolean {
 
 /**
  * What the job runs: the compiled binary itself (process.execPath), or bun
- * plus the absolute path of main.ts when run from source. The caller appends
- * the subcommand arguments.
+ * plus the absolute path of main.ts when run from source. The executable is
+ * named as the shell's PATH names it when that leads to the same file. The
+ * caller appends the subcommand arguments.
  */
 export function resolveRunTarget(input: RunTargetInput = {}): string[] {
   const cwd = input.cwd ?? process.cwd();
-  const exec = resolve(cwd, input.execPath ?? process.execPath);
+  const exec = lastingName(
+    resolve(cwd, input.execPath ?? process.execPath),
+    input.path ?? process.env.PATH,
+  );
   const main = input.main ?? Bun.main;
   if (isCompiledMain(main)) return [exec];
   return [exec, resolve(cwd, main)];
