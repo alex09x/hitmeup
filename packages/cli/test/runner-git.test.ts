@@ -27,10 +27,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { review } from "@hitmeup/proto";
 import { exec } from "../src/runner-exec.ts";
 import { Git, mirror } from "../src/runner-git.ts";
 import { forCandidate, verifyAuthors } from "../src/runner-git-author.ts";
-import { changedPaths, mergeByPath, modifyDelete } from "../src/runner-git-merge.ts";
+import { changedPaths, mergeByPath, modifyDelete, reviewChanges } from "../src/runner-git-merge.ts";
 import { handoffPrompt } from "../src/runner-prompt.ts";
 import { openDir, readReport } from "../src/runner-report.ts";
 import * as kept from "../src/runner-state.ts";
@@ -110,6 +111,36 @@ describe("the Runner's git", () => {
     const raw = join(d, "paths");
     await changedPaths(g, m, base, head, raw);
     expect(readFileSync(raw, "utf8")).toBe("README.md\0new file\nwith newline.md\0");
+  });
+
+  // The patch is a file the reviewer reads, so its bound is not the 12 KiB of
+  // the evidence in a verdict: a snapshot has no Git history to make it from.
+  test("a reviewer gets the patch of an ordinary change, and none past the bound", async () => {
+    const d = tmp();
+    const repo = await origin(d);
+    const seed = join(d, "seed");
+    const g = git();
+    const m = mirror(d, "review");
+    const base = await g.base(m, repo, "main");
+    writeFileSync(join(seed, "page.txt"), "one line of the page\n".repeat(2000));
+    await plain(seed, ["add", "--all"]);
+    await plain(seed, ["commit", "--quiet", "-m", "A page"]);
+    await plain(seed, ["push", repo, "main"]);
+    const head = await g.base(m, repo, "main");
+    const scope = join(d, "scope");
+    mkdirSync(scope);
+    const listed = '{"status":"A","path":"page.txt"}\n';
+    const ev = await reviewChanges(g, m, base, head, scope);
+    expect(readFileSync(ev.paths, "utf8")).toBe(listed);
+    const patch = readFileSync(ev.patch as string, "utf8");
+    expect(patch.length).toBeGreaterThan(review.CONFLICT_EVIDENCE_BYTES);
+    expect(patch).toContain("diff --git a/page.txt b/page.txt");
+    expect(patch.split("\n").filter((l) => l === "+one line of the page")).toHaveLength(2000);
+    // Past the bound there is no patch file; the list of paths is still complete.
+    const none = await reviewChanges(g, m, base, head, scope, 1024);
+    expect(none.patch).toBeUndefined();
+    expect(existsSync(join(scope, "candidate.diff"))).toBe(false);
+    expect(readFileSync(none.paths, "utf8")).toBe(listed);
   });
 
   test("a run works in a worktree and its result goes to its own ref once", async () => {

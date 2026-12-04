@@ -22,7 +22,7 @@ export function changesPrompt(base: string, head: string, paths: string, patch?:
   const diff =
     patch !== undefined
       ? `Read the complete patch in ${patch} as part of the change.`
-      : "The patch for the change is unavailable within the evidence limit. The changed-path list is complete. Use it for criteria about which files changed.";
+      : "The patch for the change is not given: it is too large or it is not text. The changed-path list is complete. Use it for criteria about which files changed.";
   return `The change is the comparison the Runner made between base commit ${base} and candidate ${head}. The complete list of changed paths and their status is in ${paths}. ${diff} Use the change to decide what this candidate changed. The snapshot has no Git history.\n`;
 }
 

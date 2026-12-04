@@ -24,7 +24,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { delegation, review } from "@hitmeup/proto";
+import { delegation } from "@hitmeup/proto";
 import { Git, type PushError } from "./runner-git.ts";
 
 /** Run git on the mirror with its standard output in file `out`. */
@@ -133,13 +133,24 @@ async function diffNames(
 export const changedPaths = (git: Git, mirror: string, base: string, head: string, out: string) =>
   diffNames(git, mirror, base, head, out, "--name-only");
 
-/** The changes a reviewer gets: the paths as JSON lines, and the patch when it fits the bound. */
+/**
+ * The largest patch a reviewer is given. The patch is a file beside the
+ * reviewer's snapshot, which it reads with its own tools, in parts when it is
+ * long; it does not travel in a message. So its bound is not the small one of
+ * the evidence in a verdict (12 KiB): with that one about half of the real
+ * changes came without a patch, and a snapshot has no Git history to make one
+ * from, so the reviewer could not compare the change with its base.
+ */
+export const REVIEW_PATCH_BYTES = 512 * 1024;
+
+/** The changes a reviewer gets: the paths as JSON lines, and the patch when it is text of at most `max` bytes. */
 export async function reviewChanges(
   git: Git,
   mirror: string,
   base: string,
   head: string,
   scope: string,
+  max = REVIEW_PATCH_BYTES,
 ) {
   const raw = join(scope, "changed-paths.raw");
   await diffNames(git, mirror, base, head, raw, "--name-status");
@@ -181,9 +192,7 @@ export async function reviewChanges(
   ];
   rmSync(patch, { force: true });
   await toFile(git, mirror, join(mirror, ".."), args, patch);
-  const fits =
-    statSync(paths).size + statSync(patch).size + base.length + head.length <=
-    review.CONFLICT_EVIDENCE_BYTES;
+  const fits = statSync(patch).size <= max;
   let text = fits;
   if (fits) {
     try {
