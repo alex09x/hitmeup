@@ -24,8 +24,9 @@ import { readFileSync, statSync } from "node:fs";
 import { admin, messages, segment } from "@hitmeup/client";
 import { work } from "@hitmeup/proto";
 import * as ops from "./board-ops.ts";
-import type { Env } from "./env.ts";
-import { call, fail } from "./failure.ts";
+import { waitForWaiting } from "./board-wait.ts";
+import { type Env, EXIT_TIMEOUT } from "./env.ts";
+import { call, Failure, fail } from "./failure.ts";
 import { printJson } from "./io.ts";
 import { at, type Json, maybeStr, shown, str } from "./json.ts";
 import { project, type Scope } from "./messages.ts";
@@ -246,8 +247,30 @@ export async function board(env: Env, s: Scope) {
   show(env, s, v, fmt.board(v, undefined, true));
 }
 
-export async function waiting(env: Env, s: Scope) {
-  const v = await ops.waiting(s.client, project(s, env));
+export interface WaitingOpts {
+  wait?: boolean;
+  /** Seconds to wait for; without it --wait waits until something does. */
+  timeout?: number;
+}
+
+export async function waiting(env: Env, s: Scope, o: WaitingOpts = {}) {
+  const p = project(s, env);
+  if (o.timeout !== undefined && o.wait !== true) throw usage("--timeout needs --wait");
+  if (o.wait !== true) {
+    const v = await ops.waiting(s.client, p);
+    show(env, s, v, fmt.waiting(v));
+    return;
+  }
+  // Without --timeout the wait is long but bounded (a day), never for ever; the poll is board-wait.ts.
+  const timeoutS = o.timeout ?? 24 * 60 * 60;
+  const v = await waitForWaiting(s.client, p, env, { timeoutS });
+  if (v === undefined) {
+    throw new Failure(
+      EXIT_TIMEOUT,
+      `nothing waited for you within ${timeoutS} seconds`,
+      "client.wait_timeout",
+    );
+  }
   show(env, s, v, fmt.waiting(v));
 }
 

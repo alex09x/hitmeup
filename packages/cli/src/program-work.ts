@@ -201,7 +201,9 @@ export function workCommands(root: Command, env: Env, run: Scoped, context: () =
   root
     .command("waiting")
     .description("what waits for you on the board, with the commands that clear it")
-    .action(run((s) => w.waiting(env, s)));
+    .option("--wait", "wait until something waits for you (returns at once if something does)")
+    .option("--timeout <n>", "with --wait: give up after N seconds (exit status 4)", int)
+    .action(run((s, o: { wait?: boolean; timeout?: number }) => w.waiting(env, s, o)));
   root
     .command("fix-rounds [n]")
     .description("how many fix rounds a Ticket gets before a person decides; with N, set it")

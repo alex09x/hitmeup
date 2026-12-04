@@ -19,6 +19,8 @@ export const EXIT_ERROR = 1;
 export const EXIT_USAGE = 2;
 /** Exit status: not logged in, or the login was revoked. */
 export const EXIT_AUTH = 3;
+/** Exit status: `hmu waiting --wait` found nothing waiting within --timeout (documented in docs). */
+export const EXIT_TIMEOUT = 4;
 
 export interface Env {
   /** Where credentials live. */
