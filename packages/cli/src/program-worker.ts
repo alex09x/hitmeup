@@ -13,6 +13,7 @@
 import type { Command } from "commander";
 import type { Env } from "./env.ts";
 import * as w from "./worker-cmd.ts";
+import { workerServiceCommands } from "./worker-service.ts";
 
 const many = (v: string, all: string[] = []) => [...all, v];
 
@@ -116,4 +117,5 @@ export function workerCommands(root: Command, env: Env): void {
     .action((o: { once?: boolean; delegated?: boolean }) =>
       w.workerRun(env, o.once === true, o.delegated === true),
     );
+  workerServiceCommands(worker, env);
 }

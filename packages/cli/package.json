@@ -9,6 +9,7 @@
   "dependencies": {
     "@hitmeup/client": "workspace:*",
     "@hitmeup/proto": "workspace:*",
+    "@hitmeup/service": "workspace:*",
     "commander": "14.0.1",
     "zod": "4.1.12"
   },

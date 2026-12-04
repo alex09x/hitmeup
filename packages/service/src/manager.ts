@@ -14,7 +14,7 @@
 // real machine in a test.
 
 import { existsSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { type ExecResult, type Executor, spawnExecutor } from "./exec.ts";
 import { renderPlist } from "./plist.ts";
@@ -194,6 +194,25 @@ export function parseSystemctl(text: string): Parsed {
   return out;
 }
 
+function xmlUnescape(text: string): string {
+  return text
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&apos;", "'")
+    .replaceAll("&amp;", "&");
+}
+
+/** The log path written into an installed job file, or undefined when it has none. */
+export function parseLogPath(text: string, kind: Kind): string | undefined {
+  if (kind === "macos") {
+    const m = /<key>StandardOutPath<\/key>\s*<string>([^<]*)<\/string>/.exec(text);
+    return m?.[1] === undefined ? undefined : xmlUnescape(m[1]);
+  }
+  const m = /^StandardOutput=append:(.*)$/m.exec(text);
+  return m?.[1] === undefined ? undefined : m[1].replaceAll("%%", "%");
+}
+
 export async function status(job: ServiceJob, ctx: ServiceContext): Promise<ServiceStatus> {
   const kind = kindOf(ctx);
   const file = jobFilePath(job, ctx);
@@ -207,6 +226,9 @@ export async function status(job: ServiceJob, ctx: ServiceContext): Promise<Serv
     ctx.print(`${job.spec.label}: not installed`);
     return st;
   }
+  // The installed job decides where the log is, not the environment of this call.
+  const written = parseLogPath(await readFile(file, "utf8").catch(() => ""), kind);
+  if (written !== undefined) st.logPath = written;
   const r =
     kind === "macos"
       ? await ctx.exec("launchctl", ["print", `gui/${ctx.uid}/${job.spec.label}`])

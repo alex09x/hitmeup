@@ -6,6 +6,7 @@
     { "path": "../proto" },
     { "path": "../client" },
     { "path": "../store" },
+    { "path": "../service" },
     { "path": "../server" }
   ]
 }

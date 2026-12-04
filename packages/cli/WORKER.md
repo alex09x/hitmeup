@@ -166,3 +166,17 @@ Without `--rebind-template` the command refuses a different template. Tickets th
 Open **Projects → New project**, enter the name, repository and base, and select the approved machine and template. The server provisions the working group and the five role principals. Approve the Coordinator's plan in the usual way. In **Settings → Team** a project administrator can see the role assignments. Only a machine's owner may grant the machine. A project override selects a locally approved recipe for that role.
 
 The machine signs a fresh challenge to obtain its short-lived machine session. One HTTP stream reports changes in eligible work. The supervisor checks current grants and trust before each native claim, renews the machine session and resumes after disconnects. The native driver handles the lease, fence, idempotent end and Git or outbox journal recovery.
+
+## Run the worker as a service
+
+```sh
+hmu worker service install
+hmu worker service status
+hmu worker service uninstall
+```
+
+`install` makes a job of your user that runs this same executable with `worker run`: a launchd agent `sh.hitmeup.worker` in `~/Library/LaunchAgents` on macOS, or the systemd user unit `hmu-worker.service` on Linux. The job starts at login and comes back after a crash. Running `install` again rewrites the job and restarts it. `uninstall` with nothing installed says so and exits 0. `status` shows whether the job is installed and running, its pid, the last exit code and the log path.
+
+The job gets only the `PATH` of the shell that ran `install` and, when it is set there, `HMU_CONFIG_DIR` (as an absolute path). No tokens or session variables are copied. The log is `worker.log` in the worker's config directory, and `install` and `status` print its absolute path.
+
+One worker service per user is supported: the label and the unit name are fixed, so installing from a shell with another `HMU_CONFIG_DIR` replaces the job. `worker run` still refuses to start outside macOS (see above), so on Linux the unit is written and enabled but the worker exits until that changes.
