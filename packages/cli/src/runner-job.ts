@@ -14,7 +14,7 @@
 // profile's checks each in a clean copy of the result, and where a Run's
 // files are.
 
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { activity, delegation, type usage } from "@hitmeup/proto";
 import { at } from "./json.ts";
@@ -26,106 +26,13 @@ import { runAcp, type Want } from "./runner-acp.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { driverOf } from "./runner-driver.ts";
 import { Done, local } from "./runner-exec.ts";
-import { type Git, mirror } from "./runner-git.ts";
+import type { Git } from "./runner-git.ts";
 import { changedPaths } from "./runner-git-merge.ts";
-import { laneRoot } from "./worker-lanes.ts";
+import { type Activity, discard, indexPath, isObj, parts, runDir, str } from "./runner-place.ts";
+import { Tail } from "./runner-tail.ts";
 
 /** How often new entries are sent while a program runs (ms). */
 export const EVERY_MS = 2000;
-
-/** Where a Run's activity goes: the source once, then entries. */
-export type Activity = (source: activity.Source | undefined, entries: activity.Entry[]) => void;
-
-/** The reports for `entries`, in order: a burst goes in parts one report takes. */
-export function parts(source: activity.Source | undefined, entries: activity.Entry[]) {
-  const out: [activity.Source | undefined, activity.Entry[]][] =
-    source !== undefined ? [[source, []]] : [];
-  const room = activity.REPORT_BYTES - 16 * 1024;
-  let part: activity.Entry[] = [];
-  let size = 0;
-  for (const e of entries) {
-    const n = Buffer.byteLength(JSON.stringify(e)) + 1;
-    if (part.length > 0 && (part.length === activity.MAX_BATCH || size + n > room)) {
-      out.push([undefined, part]);
-      part = [];
-      size = 0;
-    }
-    size += n;
-    part.push(e);
-  }
-  if (part.length > 0) out.push([undefined, part]);
-  return out;
-}
-
-const str = (v: unknown, ...path: string[]) => {
-  const x = path.reduce<unknown>((o, k) => at(o, k), v);
-  return typeof x === "string" ? x : "";
-};
-const isObj = (v: unknown) => v !== null && typeof v === "object" && !Array.isArray(v);
-
-/** The folder of Run `id` of repository `repo`: all that what it runs may write. */
-export function runDir(state: string, repo: string, id: string): string {
-  const root = laneRoot();
-  const lower = id.toLowerCase();
-  return root !== undefined ? join(root, repo, "runs", lower) : join(state, "work", lower);
-}
-
-/** Where the Runner keeps its own index files for Run `id` (not in the Run's folder). */
-export const indexPath = (state: string, id: string, name: string) =>
-  join(state, "index", `${id.toLowerCase()}.${name}`);
-
-/** Take away what Run `handoff` left on this machine. */
-export async function clean(git: Git, state: string, handoff: unknown): Promise<void> {
-  const [id, repo] = [str(handoff, "run", "id"), str(handoff, "repo", "name")];
-  const clone = mirror(state, repo);
-  await git.drop(clone, id);
-  const dir = runDir(state, repo, id);
-  await git.unlink(clone, dir);
-  // What a program left there that cannot be removed is no fault of the
-  // settled Run (Rust ignores these errors too).
-  discard(dir);
-  for (const name of ["ws", "check", "review", "shape", "merge-output", "marks"]) {
-    discard(indexPath(state, id, name));
-  }
-}
-
-/** A folder an invocation is done with; a program left behind may still hold it. */
-export function discard(path: string): void {
-  try {
-    rmSync(path, { recursive: true, force: true });
-  } catch {
-    // No fault of the finished work.
-  }
-}
-
-/** The end of a check's standard output, read as it grows; only its last 64 KiB kept. */
-class Tail {
-  #read = 0;
-  text = "";
-  /** Read what is new; false: the file is over `max` bytes. */
-  read(path: string, max: number): boolean {
-    let size: number;
-    try {
-      size = statSync(path).size;
-    } catch {
-      return true;
-    }
-    if (size > max) return false;
-    if (size <= this.#read) return true;
-    try {
-      this.text += readFileSync(path).subarray(this.#read, size).toString("utf8");
-      this.#read = size;
-    } catch {
-      return true;
-    }
-    if (this.text.length > 64 * 1024) this.text = this.text.slice(this.text.length - 64 * 1024);
-    return true;
-  }
-  output(extra: string): string | undefined {
-    const all = [this.text.trimEnd(), extra.trimEnd()].filter((s) => s !== "").join("\n");
-    return all.trim() === "" ? undefined : activity.output(all);
-  }
-}
 
 export interface JobInit {
   cfg: RunnerConfig;

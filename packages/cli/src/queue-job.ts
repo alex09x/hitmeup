@@ -34,7 +34,8 @@ import {
   verifyAuthors,
 } from "./runner-git-author.ts";
 import { commonHistory, delta, queueMerge, updateBase } from "./runner-git-merge.ts";
-import { indexPath, Job, runDir } from "./runner-job.ts";
+import { Job } from "./runner-job.ts";
+import { indexPath, runDir } from "./runner-place.ts";
 
 export const config = (why: string) => fail("client.config", why);
 export const noWord = (why: string) => fail("client.transport", line(why, 800));

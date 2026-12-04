@@ -26,7 +26,7 @@ import type { Runner } from "./runner.ts";
 import { checkCandidate } from "./runner-build.ts";
 import { mirror, oldMirror } from "./runner-git.ts";
 import { forCandidate, transport } from "./runner-git-author.ts";
-import { clean } from "./runner-job.ts";
+import { clean } from "./runner-place.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
 
