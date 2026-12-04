@@ -13,10 +13,11 @@
 // roster of live devices that can act in the Ticket's group.
 
 import type { Database } from "bun:sqlite";
-import { delegation, REBUILD } from "@hitmeup/proto";
+import { delegation, type OwnerSeatReason, REBUILD } from "@hitmeup/proto";
 import { read } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
+import { ownerSeatReason } from "./owner-seat.ts";
 import { type Caller, eligible, group } from "./queue.ts";
 import { type Ticket, ticketTx } from "./work.ts";
 import { needsConsent } from "./work-delegate.ts";
@@ -73,7 +74,7 @@ export function allows(c: Database, policy: string, b: Run): boolean {
 }
 
 /** The agent of a device that may land `b` of `t`, or why none may. */
-export type Roster = { agent: string } | { why: string };
+export type Roster = { agent: string } | { why: string; seat?: OwnerSeatReason };
 
 /**
  * Only devices that can act in the group can rule out a candidate. An
@@ -85,9 +86,13 @@ export function roster(c: Database, project: string, t: Ticket, b: Run, now: num
   let anyLive = false;
   let anyGroup = false;
   let unknown: string | null = null;
+  let seat: OwnerSeatReason | null = null;
   const allowed = eligible(c, b.repo, b.repo_url, b.base, (a, d) => {
     anyLive = true;
-    if (!group(c, project, t, a, now)) return false;
+    if (!group(c, project, t, a, now)) {
+      seat ??= ownerSeatReason(c, a, t.chat_id);
+      return false;
+    }
     anyGroup = true;
     const value = capability(c, d, b);
     if (value !== null) return value;
@@ -96,6 +101,7 @@ export function roster(c: Database, project: string, t: Ticket, b: Run, now: num
   });
   if (allowed !== null) return { agent: allowed };
   if (!anyLive) return { why: "no_device" };
-  if (!anyGroup) return { why: "no_group_device" };
+  if (!anyGroup)
+    return seat === null ? { why: "no_group_device" } : { why: "no_group_device", seat };
   return unknown !== null ? { agent: unknown } : { why: "no_profile" };
 }

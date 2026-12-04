@@ -13,7 +13,7 @@
 // for a repository base.
 
 import type { Database } from "bun:sqlite";
-import { delegation, REBUILD } from "@hitmeup/proto";
+import { delegation, ownerSeatText, REBUILD } from "@hitmeup/proto";
 import { read, write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { immediate } from "../tx.ts";
@@ -213,6 +213,7 @@ function unavailableReason(
   if ("agent" in r) return null;
   if (r.why === delegation.CONSENT_REQUIRED || r.why === REBUILD) return r.why;
   if (r.why === "no_profile") return "No Queue device allows the pinned check profile.";
-  if (r.why === "no_group_device") return "No Queue device may act in this group.";
+  if (r.why === "no_group_device")
+    return r.seat === undefined ? "No Queue device may act in this group." : ownerSeatText(r.seat);
   return "No live Queue device is enrolled for this repository.";
 }

@@ -14,6 +14,7 @@
 // queue-control.ts, device policies queue-policy.ts.
 
 import type { Database } from "bun:sqlite";
+import type { OwnerSeatReason } from "@hitmeup/proto";
 import { read } from "../conn.ts";
 import { isKind, StoreError } from "../error.ts";
 import type { OpRecord } from "../ops.ts";
@@ -240,30 +241,42 @@ export function queueAuthorizedEntry(db: ProjectDb, id: number, caller: Caller):
 
 /** What Ticket `ticket` waits for in the queue, as the board shows it. */
 export function queueAttention(db: ProjectDb, ticket: Ticket): string | null {
-  return read(db, (c) => {
+  return attention(db, ticket).code;
+}
+
+/** The owner-seat reason behind `no_group_device` for `ticket`, if that is what it waits for. */
+export function queueBlocker(db: ProjectDb, ticket: Ticket): OwnerSeatReason | null {
+  return attention(db, ticket).seat;
+}
+
+type Attention = { code: string | null; seat: OwnerSeatReason | null };
+
+function attention(db: ProjectDb, ticket: Ticket): Attention {
+  const only = (code: string | null): Attention => ({ code, seat: null });
+  return read(db, (c): Attention => {
     const now = clock(db);
     const q = liveTicket(c, ticket.id);
     if (q !== null) {
       const free = available(c, q.repo, q.url, q.branch) !== null;
       const held = q.until !== null && q.until > now;
-      if (q.refusals >= 3) return "refused_person";
-      if (q.phase === "checking" && held && free) return "checking";
-      if ((q.phase === "waiting" || q.phase === "checking") && !free) return "no_device";
-      if (q.phase === "waiting" || q.phase === "checking") return "waiting";
-      if (q.phase === "landing" && held && free) return "landing";
-      if (!free || !held) return "unknown_person";
-      return "unknown";
+      if (q.refusals >= 3) return only("refused_person");
+      if (q.phase === "checking" && held && free) return only("checking");
+      if ((q.phase === "waiting" || q.phase === "checking") && !free) return only("no_device");
+      if (q.phase === "waiting" || q.phase === "checking") return only("waiting");
+      if (q.phase === "landing" && held && free) return only("landing");
+      if (!free || !held) return only("unknown_person");
+      return only("unknown");
     }
-    if (ticket.state !== "accepted") return null;
-    if (ticket.queue_hold) return "withdrawn";
-    if (ticket.accepted_candidate_id === null) return "no_candidate";
+    if (ticket.state !== "accepted") return only(null);
+    if (ticket.queue_hold) return only("withdrawn");
+    if (ticket.accepted_candidate_id === null) return only("no_candidate");
     const b = runTx(c, ticket.accepted_candidate_id);
     if (b === null) throw new StoreError({ kind: "not_found" });
     const binding = repoTx(c, b.repo);
     if (binding === null || binding.url !== b.repo_url || binding.base !== b.base)
-      return "binding_changed";
+      return only("binding_changed");
     const r = roster(c, db.projectId, ticket, b, now);
-    return "why" in r ? r.why : null;
+    return "why" in r ? { code: r.why, seat: r.seat ?? null } : only(null);
   });
 }
 
