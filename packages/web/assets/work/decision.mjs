@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 import {el} from "./ui.mjs";
+import {seatReasonText} from "./owner-seat.mjs";
 
 const commitId=sha=>sha?String(sha).slice(0,12):"unknown";
 
@@ -16,7 +17,8 @@ const plural=(n,one)=>n+" "+one+(n===1?"":"s");
 // What happened, in plain sentences, from the facts the Ticket view holds.
 export function whatHappened(t,candidate){
   const out=[];
-  if(t.state==="queue")out.push("The Queue could not land this Ticket: "+(t.queue_problem||"the remote refused it")+".");
+  if(t.queue_blocker)out.push(seatReasonText(t.queue_blocker));
+  else if(t.state==="queue")out.push("The Queue could not land this Ticket: "+(t.queue_problem||"the remote refused it")+".");
   else if(t.state==="ready")out.push("Its Runs ended with no green result several times in a row.");
   else if(t.conflict_unchecked)out.push("The base branch moved on, so the agent merged it into the candidate and resolved a conflict itself. No one has checked that resolution.");
   else if(candidate)out.push("A builder produced the candidate "+commitId(candidate.head_sha)+".");

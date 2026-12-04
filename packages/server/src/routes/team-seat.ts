@@ -25,6 +25,14 @@ export function workGroups(ip: InProject): string[] {
   return [...new Set(visible(ip).map(([r]) => r.chat_id))];
 }
 
+/** Say on a Ticket view's `queue_blocker` whether the caller may give the seat. */
+export function markBlocker(ip: InProject, view: Json): void {
+  const b = view.queue_blocker as (Json & { group_id: string; fix: string }) | null | undefined;
+  if (b === null || b === undefined) return;
+  const g = group(ip.db, b.group_id);
+  view.queue_blocker = { ...b, can_give: g !== null && b.fix === "give_seat" && canManage(ip, g) };
+}
+
 /** Mark `seat` of `agentId` with its owner-seat reasons in `groups`, if there are any. */
 export function markOwnerSeat(ip: InProject, seat: Json, agentId: string, groups: string[]): void {
   const marks: Json[] = [];

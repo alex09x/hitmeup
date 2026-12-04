@@ -50,6 +50,7 @@ import { admit, maintain } from "../work/queue.ts";
 import { RUNS_SHOWN, runWithProvider } from "../work/runs-view.ts";
 import { logView, sourceShown, title as stateTitle, ticketView } from "../work/view.ts";
 import { inProjectAs } from "./reading.ts";
+import { markBlocker } from "./team-seat.ts";
 import { include } from "./work-comments.ts";
 
 type Json = Record<string, unknown>;
@@ -99,6 +100,7 @@ function whole(ip: InProject, key: string, n: number): Json {
   const returned = (v.delegation as Json | null)?.state === "returned";
   const peerPart = workPeerPart(ip.db, t.id) !== null;
   v.may_post = post;
+  markBlocker(ip, v);
   v.chat = `#${chat.name}`;
   v.actions = {
     accept:

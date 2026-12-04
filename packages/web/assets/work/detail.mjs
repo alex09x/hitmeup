@@ -12,6 +12,7 @@ import {reported} from "./team.mjs";
 import {detailComments} from "./comments.mjs";
 import {cancelControl} from "./cancel.mjs";
 import {decisionPanel} from "./decision.mjs";
+import {seatNotice} from "./owner-seat.mjs";
 import {routeText,routeShort,activityLines,usageText,since} from "./route-text.mjs";
 import {trackFields,showKept} from "./form-drafts.mjs";
 import {addSource,dropSaved} from "./draft-store.mjs";
@@ -271,6 +272,7 @@ function ticket(ctx,t,path,candidate) {
   if(t.delegation?.report)main.append(panel("Report from "+t.delegation.peer,line(t.delegation.report)));
   const act=actions(ctx,t,path);
   decisionPanel({...ctx,comments},t,candidate,act,side);
+  if(t.queue_blocker)side.append(el("section","panel",el("h2","h3","Why the Queue waits"),seatNotice(ctx,t.queue_blocker)));
   if(t.runs?.length)main.append(panel("Runs",...t.runs.map(r=>{
     const d=el("details","work-run",el("summary","",[r.purpose,r.by,r.state,reported(r.provider),routeShort(r.route),r.family||"family not recorded"].filter(Boolean).join(" · ")));
     d.dataset.key=r.id;

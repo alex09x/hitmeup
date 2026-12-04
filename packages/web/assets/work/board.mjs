@@ -12,6 +12,7 @@ import {sync} from "./reconcile.mjs";
 import {arrive,rememberGrid,updateLanes,queueFlight} from "./motion.mjs";
 import {trackFields,showKept,settle} from "./form-drafts.mjs";
 import {showHeld} from "./route-text.mjs";
+import {seatReasonText} from "./owner-seat.mjs";
 import {trackedSend,pendingSend,forgetSend,onSends} from "./pending-sends.mjs";
 
 const reqCols = ["inbox","shaping","building","done"];
@@ -46,6 +47,7 @@ export function stateText(t) {
   if(endStates.includes(t.state))return cap(t.state);
   if (t.delegation && ["admitted","building","returned","checking","review","blocked"].includes(t.delegation.state))
     return "Linked work needs the machine owner’s consent";
+  if (t.queue_blocker) return seatReasonText(t.queue_blocker);
   if (t.queue_problem) return t.queue_problem;
   if (t.wait_reason) return t.wait_reason;
   if (t.waits === "person") return t.next_step || "Waits for a person";

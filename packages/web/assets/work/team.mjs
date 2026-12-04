@@ -10,6 +10,7 @@
 import {el,anchor,button,errorBox} from "./ui.mjs";
 import {routeText,offersText,machineText,showLimits,showHeld} from "./route-text.mjs";
 import {trackFields,showKept} from "./form-drafts.mjs";
+import {seatNotice} from "./owner-seat.mjs";
 
 const roles=[["coordinator","Plans"],["builder","Builds"],["reviewer","Reviews"],["queue","Lands"],["chat","Answers in chat"]];
 export function reported(p){return p?.tool&&p?.model?p.tool+" · "+p.model:"Not reported";}
@@ -23,6 +24,7 @@ function seat(ctx,s){
   row.append(el("div","row",anchor(s.agent,ctx.link({view:"agent",project:ctx.project,agent:s.agent}),"link"),
     el("span","chip",s.state),destination(ctx,s.current)));
   if(s.unenrolled)return row;
+  for(const r of s.owner_seat||[])row.append(seatNotice(ctx,r));
   const info=el("dl","team-facts");
   const add=(label,value,foot)=>info.append(el("div","",el("dt","",label),el("dd","",value),foot?el("small","note",foot):null));
   add("Launch",s.method);
