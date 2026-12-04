@@ -28,6 +28,7 @@ import {
   readVerdict,
   reviewPrompt,
   VERDICT,
+  verdictInWords,
 } from "./runner-review.ts";
 import { approved, parseResult, publicRefusal, RESULT_BYTES, shapePrompt } from "./runner-shape.ts";
 import { notAllowed, pinnedBase, startCommit, str, withPrompt } from "./runner-start.ts";
@@ -160,7 +161,15 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
     try {
       text = readNamed(open, VERDICT, 8 * review.VERDICT_BYTES);
     } catch (e) {
-      throw new Error(`The reviewer did not leave a readable verdict: ${(e as Error).message}`);
+      // No file at all: the reviewer could not write beside its checkout and
+      // gave the verdict as its last message. A file that is there is the verdict.
+      const said =
+        (e as { code?: unknown }).code === "ENOENT"
+          ? verdictInWords(done.out, 8 * review.VERDICT_BYTES)
+          : undefined;
+      if (said === undefined)
+        throw new Error(`The reviewer did not leave a readable verdict: ${(e as Error).message}`);
+      text = said;
     }
     const verdict = readVerdict(h, text, ids);
     discard(scope);

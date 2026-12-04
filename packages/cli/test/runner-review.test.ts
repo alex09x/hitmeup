@@ -1,0 +1,55 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// A reviewer that cannot write the verdict file gives the verdict as its last
+// message. The Runner finds the JSON in it and reads it as strictly as the file.
+
+import { describe, expect, test } from "bun:test";
+import { readVerdict, reviewPrompt, verdictInWords } from "../src/runner-review.ts";
+
+const MET = '{"criteria":[{"id":"c1","outcome":"met"}]}';
+const MAX = 64 * 1024;
+const handoff = { ticket: { criteria: [{ id: "c1", text: "it opens" }] } };
+
+describe("a verdict given as the last message", () => {
+  test("the JSON alone, in a fenced block, or after other words is found", () => {
+    expect(verdictInWords(` ${MET}\n`, MAX)).toBe(MET);
+    expect(verdictInWords(`The verdict:\n\`\`\`json\n${MET}\n\`\`\`\nDone.`, MAX)).toBe(MET);
+    expect(verdictInWords(`I could not write the file.\n${MET}`, MAX)).toBe(MET);
+    // Of two blocks, the last one is the verdict.
+    const two = `\`\`\`json\n{"draft":true}\n\`\`\`\nthen\n\`\`\`\n${MET}\n\`\`\``;
+    expect(verdictInWords(two, MAX)).toBe(MET);
+    // What is found reads as the file does.
+    const found = verdictInWords(`Here it is: ${MET}`, MAX) ?? "";
+    expect(readVerdict(handoff, found, ["c1"]).criteria[0]?.outcome).toBe("met");
+  });
+
+  test("words with no verdict, other JSON, and a message over the bound give nothing", () => {
+    for (const words of [
+      "",
+      "All four criteria are met. I could not write verdict.json.",
+      '{"status":"ok"}',
+      '{"criteria":"all met"}',
+      "[1, 2]",
+      `${MET} and then {"more":1}`,
+    ]) {
+      expect([words, verdictInWords(words, MAX)]).toEqual([words, undefined]);
+    }
+    expect(verdictInWords(MET, MET.length - 1)).toBeUndefined();
+  });
+
+  test("the reviewer is told where the verdict goes when it cannot write the file", () => {
+    const p = reviewPrompt(handoff, "/r/verdict.json", "a".repeat(40), ["c1"], "");
+    expect(p).toContain(
+      "Write a JSON verdict to /r/verdict.json. If you cannot write that file, give the verdict as your last message: the JSON only, with no other text.",
+    );
+    expect(p.trimEnd()).toEndWith("Then stop.");
+  });
+});

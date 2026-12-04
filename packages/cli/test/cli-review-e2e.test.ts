@@ -93,7 +93,8 @@ if grep -q '"path":"extra.txt"' "$HMU_REVIEW_PATHS"; then
 else
     test "$(wc -l < "$HMU_REVIEW_PATHS")" -eq 1 || exit 37
     grep -q '^+<h1>' "$HMU_REVIEW_DIFF" || exit 38
-    printf '%s' '{"criteria":[{"id":"c1","outcome":"met"},{"id":"c2","outcome":"met"}]}' > "$HMU_RUN_VERDICT"
+    # A reviewer that cannot write beside its checkout: no file, the verdict is its last message.
+    printf 'I could not write the verdict file.\\n%s\\n' '{"criteria":[{"id":"c1","outcome":"met"},{"id":"c2","outcome":"met"}]}'
 fi`,
     );
     policyFor(h, "reviewer", review);
