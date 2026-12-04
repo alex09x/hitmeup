@@ -59,6 +59,35 @@ export function routeView(saved: string | null): Json | null {
   return { ...(r.data as Json), summary: routeSummary(r.data) };
 }
 
+/** The most of a failed check's output the next Run is given (characters). */
+const FAILED_OUTPUT = 2000;
+
+/**
+ * The checks that failed in the result of `run`, for the Run that follows it:
+ * the command, its exit status and the end of what it said. Null when no
+ * check of the result failed, or the Run left no result that reads.
+ */
+export function failedChecks(run: Run): Json[] | null {
+  if (run.facts === null) return null;
+  let checks: unknown;
+  try {
+    checks = (JSON.parse(run.facts) as Json).checks;
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(checks)) return null;
+  const failed = (checks as Check[]).filter((c) => c.skipped !== true && !passed(c));
+  if (failed.length === 0) return null;
+  return failed.map((c) => {
+    const tail = [...(c.tail ?? "")];
+    return {
+      argv: c.argv,
+      exit: c.exit,
+      output: tail.slice(Math.max(0, tail.length - FAILED_OUTPUT)).join(""),
+    };
+  });
+}
+
 /** The checks of a candidate as a review sees them; only executed checks can establish a result. */
 export function reviewChecks(run: Run): Json[] | null {
   if (run.facts === null) return null;

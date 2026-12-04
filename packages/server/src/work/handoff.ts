@@ -17,7 +17,10 @@ import { workRequest, workTicketById } from "@hitmeup/store/src/project/work.ts"
 import { workCommentHandoff } from "@hitmeup/store/src/project/work-comments.ts";
 import { workGitAuthor } from "@hitmeup/store/src/project/work-git-authors.ts";
 import { workReviewFeedback } from "@hitmeup/store/src/project/work-review.ts";
-import { workPreviousResult } from "@hitmeup/store/src/project/work-run-assignment.ts";
+import {
+  workPreviousResult,
+  workRunBefore,
+} from "@hitmeup/store/src/project/work-run-assignment.ts";
 import { workRunRoute } from "@hitmeup/store/src/project/work-run-route.ts";
 import { type Run, workRun } from "@hitmeup/store/src/project/work-runs.ts";
 import { workProfile } from "@hitmeup/store/src/project/work-setup.ts";
@@ -27,7 +30,7 @@ import { profileView } from "../routes/work-setup.ts";
 import { rfc3339 } from "../secret.ts";
 import { runData } from "./delegation.ts";
 import { conflicted, evidence, LEASE_MS, resultRef } from "./runs-core.ts";
-import { reviewChecks, runWithProvider } from "./runs-view.ts";
+import { failedChecks, reviewChecks, runWithProvider } from "./runs-view.ts";
 import { ticketView } from "./view.ts";
 
 type Json = Record<string, unknown>;
@@ -92,6 +95,10 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
       checks: reviewChecks(b),
     };
   }
+  // A build or a fix that follows a result whose checks failed is told what failed:
+  // that result was not kept, and without this the new Run repeats the mistake.
+  const before = r.purpose === "review" ? null : workRunBefore(ip.db, r);
+  const failed = before === null ? null : failedChecks(before);
   let feedback: unknown = null;
   if (r.purpose === "fix") {
     const f = workReviewFeedback(ip.db, t.id, t.fix_source_id);
@@ -119,6 +126,7 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
         : { ref: prev.ref_name, head_sha: prev.head_sha, run: prev.id, conflicts: evidence(prev) },
     candidate,
     feedback,
+    last_failed: before === null || failed === null ? null : { run: before.id, checks: failed },
     comments: workCommentHandoff(ip.db, r.id),
     delegation: runData(ip.db, req, t),
     ticket,

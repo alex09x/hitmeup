@@ -58,7 +58,10 @@ describe("a build Run", () => {
   test("the agent's files become one attributed commit on the base, checked in a clean copy", async () => {
     const d = tmp();
     const url = await origin(d);
-    const checks = [["sh", "-c", "test -f index.html && cat index.html"]];
+    const checks = [
+      ["sh", "-c", "test -f index.html && cat index.html"],
+      ["sh", "-c", `printf %s ${"x".repeat(3000)}; echo; echo END; exit 3`],
+    ];
     const digest = work.profileDigest("web", 1, "web", checks, 60);
     const cfg = parseRunnerConfig(
       "p",
@@ -100,10 +103,14 @@ describe("a build Run", () => {
     const result = end.result as Record<string, unknown>;
     expect(end.report).toBe("did it");
     expect(head).toBe(result.head_sha as string);
-    expect((result.checks as { exit: number; tail: string }[])[0]).toMatchObject({
-      exit: 0,
-      tail: "page",
-    });
+    const ran = result.checks as { exit: number; tail: string }[];
+    expect(ran[0]).toMatchObject({ exit: 0, tail: "page" });
+    // A failed check keeps the last 2000 characters of what it said: the next Run is told it.
+    expect([ran[1]?.exit, ran[1]?.tail.length, ran[1]?.tail.endsWith("END")]).toEqual([
+      3,
+      2000,
+      true,
+    ]);
     expect(entries.length).toBeGreaterThan(0);
     // Another repository address is refused before anything runs.
     expect(

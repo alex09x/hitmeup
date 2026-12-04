@@ -336,7 +336,8 @@ export class Job {
         argv,
         exit: done.stopped === undefined ? (done.exit ?? null) : null,
         secs: Math.round(done.secs * 10) / 10,
-        tail: done.stopped ?? done.tail(600),
+        // A failed check keeps more of what it said: the next Run is told it.
+        tail: done.stopped ?? done.tail(done.ok() ? 600 : 2000),
       });
     }
     return out;

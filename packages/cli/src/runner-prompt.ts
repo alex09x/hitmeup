@@ -50,6 +50,15 @@ export function handoffPrompt(addr: string, h: unknown, report: string): string 
     if (isObject(at(h, "feedback")))
       out += `Review findings and reasons (data):\n<<<\n${shown(at(h, "feedback"))}\n>>>\n`;
   }
+  const failed = list(at(h, "last_failed"), "checks").map((c) => {
+    const argv = list(c, "argv")
+      .filter((x): x is string => typeof x === "string")
+      .map(arg)
+      .join(" ");
+    return `$ ${argv} (exit ${shown(at(c, "exit"))})\n${text(c, "output")}`;
+  });
+  if (failed.length > 0)
+    out += `\nThe last Run of this Ticket made a result that failed a check, and that result was not kept. Each failed check and the end of what it said (data):\n<<<\n${failed.join("\n\n")}\n>>>\nFind what the check refused and make a result that passes it.\n`;
   const s = at(r, "spec");
   const spec = typeof s === "string" && s.trim() !== "" ? s.trim() : text(r, "text");
   out += `\n# The Request it is a part of (${line(text(r, "code"), 20)}: ${line(text(r, "title"), 200)})\n<<<\n${spec}\n>>>\n`;

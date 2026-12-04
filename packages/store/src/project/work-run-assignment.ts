@@ -84,6 +84,19 @@ export function assignmentTx(
   return a;
 }
 
+/** The Run of the same Ticket that built or fixed just before `run`; null when `run` is the first. */
+export function workRunBefore(db: ProjectDb, run: Run): Run | null {
+  return read(db, (c) =>
+    c
+      .query<Run, [string, number]>(
+        `SELECT ${RUN} FROM work_runs
+                     WHERE ticket_id=?1 AND fence<?2 AND purpose<>'review'
+                     ORDER BY fence DESC LIMIT 1`,
+      )
+      .get(run.ticket_id, run.fence),
+  );
+}
+
 /** A fix starts from the last result in the exact repository binding. */
 export function workPreviousResult(db: ProjectDb, run: Run): Run | null {
   return read(db, (c) =>
