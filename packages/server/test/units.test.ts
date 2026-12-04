@@ -65,7 +65,7 @@ test("cookies: parsing and attributes", () => {
   expect(cookieValue(h, "hmu")).toBeNull();
   const dev = { ...DEFAULT_CONFIG, egress_allow: [] };
   expect(sessionCookie(dev, "t", SESSION_TTL_MS)).toBe(
-    "hmu_session=t; Path=/; SameSite=Strict; Max-Age=43200; HttpOnly",
+    "hmu_session=t; Path=/; SameSite=Strict; Max-Age=604800; HttpOnly",
   );
   expect(sessionCookie(dev, "t", RECOVERY_TTL_MS)).toContain("Max-Age=900;");
   const prod = { ...dev, public_url: "https://hmu.lan" };

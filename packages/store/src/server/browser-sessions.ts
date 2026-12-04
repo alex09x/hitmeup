@@ -107,6 +107,28 @@ export function resolveBrowserSession(
   };
 }
 
+/**
+ * Move the end of a full session that is live at `now` to `until`; true if
+ * it moved. The end never moves back, and a recovery session keeps its end.
+ */
+export function extendBrowserSession(
+  db: ServerDb,
+  hash: Hash,
+  now: number,
+  until: number,
+): boolean {
+  return write(
+    db,
+    (c) =>
+      c
+        .query(
+          `UPDATE browser_sessions SET expires_at=?3
+             WHERE session_hash=?1 AND scope='full' AND expires_at>?2 AND expires_at<?3`,
+        )
+        .run(hash, now, until).changes === 1,
+  );
+}
+
 /** Change a session's scope. */
 export function setBrowserSessionScope(db: ServerDb, hash: Hash, scope: Scope): void {
   write(db, (c) => {

@@ -15,6 +15,7 @@ import { describe, expect, test } from "bun:test";
 import { accountByUsername, createAccount, disableAccount } from "../src/server/accounts.ts";
 import {
   type BrowserSession,
+  extendBrowserSession,
   insertBrowserSession,
   resolveBrowserSession,
   setBrowserSessionScope,
@@ -134,6 +135,27 @@ describe("devices and sessions", () => {
     expect(resolveBrowserSession(db, h(6), 10)).toBeNull();
     expect(listDevices(db, "A1")[0]?.revoked_at).toBe(20);
     expect(thrown(() => revokeDevice(db, "DX", 20)).kind).toBe("not_found");
+  });
+
+  test("the end of a live full session moves forward, never back; a recovery session keeps its end", () => {
+    const db = serverDb();
+    createAccount(db, account("A1", "alice"));
+    createDevice(db, device("D1", "A1", 1));
+    insertBrowserSession(db, session(6, "A1", "D1"));
+    insertBrowserSession(db, { ...session(8, "A1", "D1"), scope: "recovery" });
+    expect(extendBrowserSession(db, h(6), 10, 900)).toBe(true);
+    expect(resolveBrowserSession(db, h(6), 899)?.expires_at).toBe(900);
+    // Not back, and not to the end it has.
+    expect([
+      extendBrowserSession(db, h(6), 10, 700),
+      extendBrowserSession(db, h(6), 10, 900),
+    ]).toEqual([false, false]);
+    expect(resolveBrowserSession(db, h(6), 899)?.expires_at).toBe(900);
+    // A session that ended stays ended; a recovery session and an unknown one do not move.
+    expect(extendBrowserSession(db, h(6), 900, 2000)).toBe(false);
+    expect(extendBrowserSession(db, h(8), 10, 900)).toBe(false);
+    expect(resolveBrowserSession(db, h(8), 10)?.expires_at).toBe(500);
+    expect(extendBrowserSession(db, h(9), 10, 900)).toBe(false);
   });
 
   test("a session needs an enabled account and its own live device", () => {

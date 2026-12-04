@@ -18,8 +18,8 @@ import {
   sessionCookieName,
 } from "./config.ts";
 
-/** Browser sessions last 12 hours. */
-export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+/** A browser session ends a week after its last use: session-renew.ts moves its end while it is used. */
+export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** Recovery-scope sessions last 15 minutes: enough to register a passkey. */
 export const RECOVERY_TTL_MS = 15 * 60 * 1000;
 /** Path of the ceremony cookie: every `…/begin` and `…/finish` is under it. */

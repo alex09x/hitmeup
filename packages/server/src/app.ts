@@ -57,6 +57,7 @@ import * as style from "./routes/style.ts";
 import * as webLink from "./routes/web-link.ts";
 import * as webhooks from "./routes/webhooks.ts";
 import * as workWeb from "./routes/work-web.ts";
+import { renewSession } from "./session-renew.ts";
 import type { AppState } from "./state.ts";
 import { WEB_VERSION_HEADER, webVersion } from "./web-version.ts";
 import { workRoutes } from "./work/routes.ts";
@@ -197,6 +198,12 @@ export function router(state: AppState): Hono<Env> {
   app.use(async (c, next) => {
     c.set("state", state);
     await next();
+    // The request is answered already: a renewal that fails must not undo it.
+    try {
+      renewSession(c, state);
+    } catch (e) {
+      console.warn("browser session renewal failed:", e);
+    }
   });
   app.route("/v1", api(state));
   // Server to server: signed, no user tokens, no version header.
