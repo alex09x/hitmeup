@@ -11,6 +11,10 @@ replaces it).
 - No Node, npm or yarn. No other test runner.
 - Run the tests of the package you changed while you work:
   `bun test packages/store`. The full suite is the final gate.
+- Before you stop, when the change is complete: format and lint the files
+  you changed, once: `bunx biome check --write FILE...`. The final check
+  (`bun run check`) fails on code that Biome would format in another way,
+  and a result that fails it is not kept.
 
 ## The rewrite
 
