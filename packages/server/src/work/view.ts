@@ -16,7 +16,7 @@ import { work as proto, refusal } from "@hitmeup/proto";
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
 import { links } from "@hitmeup/store/src/project/links.ts";
 import { principal } from "@hitmeup/store/src/project/principals.ts";
-import { queueAttention, queueProblem } from "@hitmeup/store/src/project/queue.ts";
+import { queueAttention, queueBlocker, queueProblem } from "@hitmeup/store/src/project/queue.ts";
 import { shown } from "@hitmeup/store/src/project/remote-names.ts";
 import type { LogEntry, Request, Ticket } from "@hitmeup/store/src/project/work.ts";
 import { workBlockers } from "@hitmeup/store/src/project/work.ts";
@@ -180,6 +180,8 @@ export function ticketView(db: ProjectDb, t: Ticket, floor: number): Json {
     state: t.state,
     queue,
     queue_problem: queueProblem(db, t.id),
+    // Why no Queue device may act: the owner, the group and the fix; null when that is not what it waits for.
+    queue_blocker: queueBlocker(db, t),
     purpose: t.purpose,
     waits: t.waits,
     wait_reason: dependencyWait(t, all, floor) ?? refusalWait(db, t),

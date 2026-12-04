@@ -37,6 +37,7 @@ import { sourceShown } from "../work/view.ts";
 import { runtimeView, seatKey } from "./agent-runtime.ts";
 import { inProject } from "./projects.ts";
 import { managed } from "./team-managed.ts";
+import { markOwnerSeat, workGroups } from "./team-seat.ts";
 import { visible } from "./work-board.ts";
 
 type Json = Record<string, unknown>;
@@ -136,6 +137,7 @@ function view(ip: InProject, now: number): Json {
   const runners = workRunners(ip.db, null);
   const queues = workQueueSeats(ip.db);
   const seats: Json[] = [];
+  const groups = workGroups(ip);
   for (const agent of listPrincipals(ip.db).filter((p) => p.kind === "agent")) {
     const owner = agentOwner(ip.db, agent.id);
     const ownerId =
@@ -179,7 +181,7 @@ function view(ip: InProject, now: number): Json {
         seen !== null && (seen.phase === "checking" || seen.phase === "landing")
           ? (items.get(seen.ticket_id) ?? null)
           : null;
-      push("queue", {
+      const seat: Json = {
         key: seatKey(ip, agent.id, "queue", JSON.stringify([q.device_id, q.repo])),
         method: "Queue",
         repo: q.repo,
@@ -187,7 +189,9 @@ function view(ip: InProject, now: number): Json {
         state: current !== null ? "Working" : "Enrolled",
         current,
         last_item: seen === null ? null : (items.get(seen.ticket_id) ?? null),
-      });
+      };
+      markOwnerSeat(ip, seat, agent.id, groups);
+      push("queue", seat);
     }
     const reports = (runtime?.runners ?? []) as Json[];
     const live = reports.length > 0;

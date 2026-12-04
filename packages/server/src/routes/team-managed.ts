@@ -25,6 +25,7 @@ import type { ServerDb } from "@hitmeup/store/src/server/index.ts";
 import { worker } from "@hitmeup/store/src/server/workers.ts";
 import type { InProject } from "../projects.ts";
 import { seatKey } from "./agent-runtime.ts";
+import { markOwnerSeat, workGroups } from "./team-seat.ts";
 import { held } from "./work-board-parts.ts";
 
 type Json = Record<string, unknown>;
@@ -43,6 +44,7 @@ export function managed(server: ServerDb, ip: InProject, now: number, listing: J
   const labels: [string, string, string][] = [];
   const seats = listing.seats as Json[] | undefined;
   if (seats === undefined) return;
+  let groups: string[] | undefined;
   for (const a of workerTeams(ip.db, null, null)) {
     const m = worker(server, a.worker_id);
     if (m === null || m.revoked_at !== null || m.account_id !== a.owner_account_id) continue;
@@ -101,6 +103,8 @@ export function managed(server: ServerDb, ip: InProject, now: number, listing: J
       const seat = seats[index];
       if (seat === undefined) continue;
       seat.worker_managed = true;
+      groups ??= workGroups(ip);
+      markOwnerSeat(ip, seat, g.agent_id, groups);
       // Live visible Runs win; an older machine's recipe tool is a labelled fallback.
       const hasProvider = seat.provider !== null && typeof seat.provider === "object";
       if (!hasProvider && recipe.tool !== "") {

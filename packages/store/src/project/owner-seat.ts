@@ -14,11 +14,17 @@
 
 import type { Database } from "bun:sqlite";
 import type { OwnerSeatReason } from "@hitmeup/proto";
+import { read } from "../conn.ts";
+import type { ProjectDb } from "./index.ts";
 
 type Owner = { id: string; name: string };
 
 /** The seat roles that let an agent act (the same set senderTx accepts for an owner). */
 export const OWNER_SEAT_ENOUGH = ["admin", "member", "sponsor"];
+
+/** `ownerSeatReason` on a project database (a read of its own). */
+export const ownerSeatReasonOf = (db: ProjectDb, agent: string, group: string) =>
+  read(db, (c) => ownerSeatReason(c, agent, group));
 
 /** The reason agent `agent` may not act in `group` through its owner's seat, or null when it may (or is no agent). */
 export function ownerSeatReason(c: Database, agent: string, group: string): OwnerSeatReason | null {
