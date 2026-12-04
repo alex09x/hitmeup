@@ -5,6 +5,7 @@
     { "path": "packages/client" },
     { "path": "packages/store" },
     { "path": "packages/server" },
+    { "path": "packages/service" },
     { "path": "packages/cli" },
     { "path": "packages/desktop-core" },
     { "path": "packages/desktop" }

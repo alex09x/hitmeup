@@ -85,6 +85,10 @@
         "zod": "4.1.12",
       },
     },
+    "packages/service": {
+      "name": "@hitmeup/service",
+      "version": "0.1.0",
+    },
     "packages/store": {
       "name": "@hitmeup/store",
       "version": "0.1.0",
@@ -130,6 +134,8 @@
     "@hitmeup/proto": ["@hitmeup/proto@workspace:packages/proto"],
 
     "@hitmeup/server": ["@hitmeup/server@workspace:packages/server"],
+
+    "@hitmeup/service": ["@hitmeup/service@workspace:packages/service"],
 
     "@hitmeup/store": ["@hitmeup/store@workspace:packages/store"],
 
