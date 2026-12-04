@@ -147,7 +147,20 @@ export function requestDrain(config: string, now = new Date()): Asked {
   return { state: "asked", pid, already: false };
 }
 
-/** What the snapshot is made from: the worker's lanes (see `Lanes` in worker-schedule.ts). */
+/** The roles whose lanes work on a Run; the others (queue, chat, checks, intakes, limits, sweep) are not Runs. */
+const RUN_ROLES: ReadonlySet<string> = new Set(["shape", "build", "review"]);
+
+/** What `hmu worker status` adds while a drain is on: the Runs left and the lanes (role, address, Run or Ticket). Undefined when no worker runs or it is not draining. */
+export function drainView(config: string): { runs_left: number; lanes: LaneInfo[] } | undefined {
+  const seen = inspect(config);
+  if (!seen.running || seen.status === undefined || !seen.status.draining) return undefined;
+  const { lanes } = seen.status;
+  // A lane is a Run left only once it names its Run (`id`); one still claiming or starting has none.
+  const runs = lanes.filter((l) => RUN_ROLES.has(l.role) && l.id !== undefined);
+  return { runs_left: runs.length, lanes };
+}
+
+/** What the snapshot is made from:the worker's lanes (see `Lanes` in worker-schedule.ts). */
 export interface Snapshotted {
   readonly busy: ReadonlyMap<string, unknown>;
   readonly named: ReadonlyMap<string, string>;

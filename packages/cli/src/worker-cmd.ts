@@ -37,6 +37,7 @@ import {
   shown,
 } from "./worker-catalog.ts";
 import { checkByName } from "./worker-chat.ts";
+import { drainView } from "./worker-drain.ts";
 import { eligible } from "./worker-install.ts";
 import {
   approve,
@@ -95,7 +96,9 @@ export async function workerStatus(env: Env): Promise<void> {
     m === undefined
       ? null
       : { worker_id: m.worker_id, server: m.server, server_id: m.server_id, name: m.name };
-  printJson(env, { machine: machineId, capabilities: report(p) });
+  const drain = await wrap(() => drainView(env.configDir));
+  const out = { machine: machineId, capabilities: report(p) };
+  printJson(env, drain === undefined ? out : { ...out, draining: true, drain });
 }
 
 export interface ImportOptions {

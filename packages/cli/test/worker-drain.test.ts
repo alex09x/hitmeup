@@ -16,8 +16,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Env } from "../src/env.ts";
+import { workerStatus } from "../src/worker-cmd.ts";
 import {
   drainRequested,
+  drainView,
   inspect,
   laneList,
   REQUEST_FILE,
@@ -178,6 +181,64 @@ describe("the lanes in the snapshot", () => {
     await lanes.settleAll();
     expect(lanes.named.size).toBe(0);
     expect(laneList(lanes.busy.keys(), lanes.named, (a) => roles[a])).toEqual([]);
+  });
+});
+
+async function statusJson(c: string): Promise<Record<string, unknown>> {
+  const out: string[] = [];
+  const env: Env = {
+    configDir: c,
+    out: (t) => out.push(t),
+    err: (t) => out.push(t),
+    write: () => {},
+    var: () => undefined,
+    openUrl: () => false,
+    sleep: async () => {},
+    hostname: "box",
+    prompt: () => undefined,
+    now: () => Date.now(),
+  };
+  await workerStatus(env);
+  return JSON.parse(out.join("")) as Record<string, unknown>;
+}
+
+describe("hmu worker status during a drain", () => {
+  test("no worker running: the output has no drain fields", async () => {
+    const c = config();
+    const plain = await statusJson(c);
+    expect(plain).not.toHaveProperty("draining");
+    expect(plain).not.toHaveProperty("drain");
+    expect(drainView(c)).toBeUndefined();
+  });
+
+  test("a worker not draining: the same output as without a worker", async () => {
+    const c = config();
+    const plain = await statusJson(c);
+    using _lock = lockWorker(c);
+    writeStatus(c, status({ lanes: [{ role: "build", address: "shop/builder", id: "run-1" }] }));
+    expect(await statusJson(c)).toEqual(plain);
+  });
+
+  test("draining: says so and counts only the Runs left", async () => {
+    const c = config();
+    const plain = await statusJson(c);
+    using _lock = lockWorker(c);
+    const lanes = [
+      { role: "build", address: "shop/builder", id: "run-1" },
+      { role: "review", address: "shop/reviewer", id: "run-2" },
+      { role: "build", address: "shop/builder2" },
+      { role: "queue", address: "shop/queue", id: "T-3" },
+      { role: "checks", address: "" },
+      { role: "sweep", address: "" },
+    ];
+    writeStatus(c, status({ draining: true, lanes }));
+    const seen = await statusJson(c);
+    expect(seen).toEqual({ ...plain, draining: true, drain: { runs_left: 2, lanes } });
+    writeStatus(c, status({ draining: true, lanes: [{ role: "checks", address: "" }] }));
+    expect((await statusJson(c)).drain).toEqual({
+      runs_left: 0,
+      lanes: [{ role: "checks", address: "" }],
+    });
   });
 });
 
