@@ -38,6 +38,9 @@ export function renderPlist(spec: ServiceSpec): string {
     "  <array>",
     ...spec.programArguments.map((a) => str("    ", a)),
     "  </array>",
+    ...(spec.workingDirectory === undefined
+      ? []
+      : ["  <key>WorkingDirectory</key>", str("  ", spec.workingDirectory)]),
     "  <key>EnvironmentVariables</key>",
     "  <dict>",
     ...env.flatMap(([k, v]) => [`    <key>${xmlEscape(k)}</key>`, str("    ", v)]),

@@ -26,6 +26,7 @@ import { init } from "./init.ts";
 import { splitListen } from "./listen.ts";
 import { closeAll } from "./projects.ts";
 import { reconcileMemberships } from "./routes/membership.ts";
+import { registerService } from "./service-cmd.ts";
 import { newState, TICK_MS } from "./state.ts";
 import { websocket } from "./stream-socket.ts";
 import { startTicks } from "./ticks.ts";
@@ -106,6 +107,7 @@ program
   .option("--web-assets <DIR>", "Read web assets afresh from DIR for local development")
   .option("--config <path>", "YAML config file (optional; HMUD_* env overrides it)")
   .action((o: { config?: string; webAssets?: string }) => runServe(o.config, o.webAssets));
+registerService(program);
 
 try {
   program.parse();

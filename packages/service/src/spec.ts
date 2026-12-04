@@ -27,6 +27,8 @@ export interface ServiceSpec {
   environment: ServiceEnvironment;
   /** Absolute path; stdout and stderr both go here. */
   logPath: string;
+  /** Absolute directory the job starts in; none when absent. */
+  workingDirectory?: string;
   /** One line for the systemd unit; the label when absent. */
   description?: string;
 }
@@ -52,6 +54,9 @@ export function assertSpec(spec: ServiceSpec): void {
   }
   if (!isAbsolute(spec.logPath)) {
     throw new Error(`service log path must be an absolute path: ${spec.logPath}`);
+  }
+  if (spec.workingDirectory !== undefined && !isAbsolute(spec.workingDirectory)) {
+    throw new Error(`service working directory must be an absolute path: ${spec.workingDirectory}`);
   }
   if (spec.label === "") throw new Error("service label must not be empty");
 }

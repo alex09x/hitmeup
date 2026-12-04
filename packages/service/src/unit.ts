@@ -43,6 +43,9 @@ export function renderUnit(spec: ServiceSpec): string {
     "[Service]",
     "Type=simple",
     `ExecStart=${spec.programArguments.map((a) => quoteUnit(a, true)).join(" ")}`,
+    ...(spec.workingDirectory === undefined
+      ? []
+      : [`WorkingDirectory=${noControl(spec.workingDirectory).replaceAll("%", "%%")}`]),
     ...env.map(([k, v]) => `Environment=${quoteUnit(`${k}=${v}`)}`),
     "Restart=always",
     "RestartSec=10",

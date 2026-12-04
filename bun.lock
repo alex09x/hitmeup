@@ -79,6 +79,7 @@
       },
       "dependencies": {
         "@hitmeup/proto": "workspace:*",
+        "@hitmeup/service": "workspace:*",
         "@hitmeup/store": "workspace:*",
         "@simplewebauthn/server": "13.1.1",
         "commander": "14.0.1",
