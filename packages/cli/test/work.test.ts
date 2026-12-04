@@ -15,6 +15,8 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Client } from "@hitmeup/client";
+import { ticketList } from "../src/board-ops.ts";
 import { type Env, EXIT_OK, run } from "../src/index.ts";
 import * as fmt from "../src/work-fmt.ts";
 import { activity, checks, route, shapeText } from "../src/work-fmt-parts.ts";
@@ -204,6 +206,13 @@ describe("board text", () => {
   });
 });
 
+const BOARD = {
+  requests: [
+    { code: "site", title: "Site", state: "plan", tickets: [] },
+    { code: "other", title: "Other", state: "plan", tickets: [] },
+  ],
+};
+
 describe("board commands", () => {
   const seen: { method: string; path: string; body: unknown }[] = [];
   const server = Bun.serve({
@@ -217,6 +226,7 @@ describe("board commands", () => {
         path: u.pathname,
         body: text ? JSON.parse(text) : undefined,
       });
+      if (u.pathname.endsWith("/board")) return Response.json(BOARD);
       if (u.pathname.endsWith("/tickets/2") && req.method === "GET")
         return Response.json({ name: "site#2", state: "review", rev: 7 });
       if (u.pathname.endsWith("/move"))
@@ -277,6 +287,20 @@ describe("board commands", () => {
     await run(["ticket", "move", "site-2", "backlog"], env);
     expect(seen.at(-2)?.method).toBe("GET");
     expect(seen.at(-1)?.body).toEqual({ to: "backlog", if_rev: 7, note: null });
+  });
+
+  test("ticket list CODE --json is one board read and the server's JSON", async () => {
+    const boards = () => seen.filter((r) => r.path.endsWith("/board")).length;
+    const before = boards();
+    out = "";
+    expect(await run(["ticket", "list", "SITE", "--json"], env)).toBe(EXIT_OK);
+    expect(boards() - before).toBe(1);
+    expect(JSON.parse(out)).toEqual(BOARD);
+  });
+
+  test("ops.ticketList returns the server's JSON unchanged", async () => {
+    const client = new Client(`http://127.0.0.1:${server.port}`).withToken("t");
+    expect(await ticketList(client, "shop")).toEqual(BOARD);
   });
 
   test("a profile's checks: split at spaces, as JSON, or none", async () => {

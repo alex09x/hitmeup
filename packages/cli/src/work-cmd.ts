@@ -12,13 +12,18 @@
 // work_cmd/requests.rs): `hmu request`, `ticket`, `board`, `waiting`,
 // `fix-rounds` and `queue`, as a person or as an agent (--as).
 //
+// The board operations themselves are in board-ops.ts (they return the
+// server's JSON and print nothing, so the MCP tools share them); this file
+// reads the files, calls them and formats the result.
+//
 // A change is decided on the item as it is read just before, or on the
 // revision given with --if-rev: when someone changed it meanwhile the server
 // refuses (`work.stale`), and nothing is done twice.
 
 import { readFileSync, statSync } from "node:fs";
-import { admin, work as api, messages, segment } from "@hitmeup/client";
+import { admin, messages, segment } from "@hitmeup/client";
 import { work } from "@hitmeup/proto";
+import * as ops from "./board-ops.ts";
 import type { Env } from "./env.ts";
 import { call, fail } from "./failure.ts";
 import { printJson } from "./io.ts";
@@ -46,35 +51,6 @@ export function textOf(text: string | undefined, file: string | undefined): stri
   }
 }
 
-/** `site#2` as its Request's code and its number. */
-function named(name: string): [string, number] {
-  const t = work.parseTicketName(name);
-  if (!t) throw usage(`\`${name}\` is no Ticket name; write it like site#2`);
-  return [t.code, t.n];
-}
-
-/** An accept is given for a revision that was read: `show` is the command that prints it. */
-function readFirst(ifRev: number | undefined, showCmd: string): void {
-  if (ifRev === undefined) {
-    throw usage(
-      `say which revision you accept: --if-rev N (\`${showCmd}\` prints it as \`rev N\`)`,
-    );
-  }
-}
-
-/** The revision a change is decided on: the one given, or the item's now. */
-const rev = (given: number | undefined, now: Json) =>
-  given ?? (typeof at(now, "rev") === "number" ? (at(now, "rev") as number) : 0);
-
-/** Move Ticket `name` to `to`. */
-async function go(s: Scope, p: string, name: string, to: string, ifRev?: number, note?: string) {
-  const [code, n] = named(name);
-  const now = ifRev === undefined ? await call(api.ticketGet(s.client, p, code, n)) : null;
-  const m: api.Move = { to, ifRev: rev(ifRev, now) };
-  if (note !== undefined) m.note = note;
-  return call(api.ticketMove(s.client, p, code, n, m));
-}
-
 const moved = (v: Json) => `${maybeStr(v, "name") ?? "?"} is in ${stateOf(v)}\n`;
 
 export interface RequestNew {
@@ -86,14 +62,12 @@ export interface RequestNew {
 
 export async function requestNew(env: Env, s: Scope, chat: string, title: string[], o: RequestNew) {
   const p = project(s, env);
-  const body = {
-    chat,
-    title: title.join(" "),
-    code: o.code ?? null,
-    text: textOf(o.text, o.file) ?? "",
-  };
-  // A long title is split by the server: its first line, cut to fit, is the title.
-  const v = await call(api.requestNew(s.client, p, body, o.key));
+  const args: ops.RequestNewArgs = { chat, title: title.join(" ") };
+  const text = textOf(o.text, o.file);
+  if (text !== undefined) args.text = text;
+  if (o.code !== undefined) args.code = o.code;
+  if (o.key !== undefined) args.key = o.key;
+  const v = await ops.requestNew(s.client, p, args);
   // As it is now: a repeat with its key answers with a Request that may have moved.
   const code = maybeStr(v, "code") ?? "?";
   const inbox = str(v, "state") === "inbox";
@@ -108,12 +82,12 @@ export async function requestNew(env: Env, s: Scope, chat: string, title: string
 }
 
 export async function requestList(env: Env, s: Scope, state?: string) {
-  const v = await call(api.requestList(s.client, project(s, env), state));
+  const v = await ops.requestList(s.client, project(s, env), state);
   show(env, s, v, fmt.requests(v));
 }
 
 export async function requestShow(env: Env, s: Scope, code: string) {
-  const v = await call(api.requestGet(s.client, project(s, env), code));
+  const v = await ops.requestGet(s.client, project(s, env), code);
   show(env, s, v, fmt.request(v));
 }
 
@@ -127,10 +101,7 @@ export async function requestSpec(
 ) {
   const p = project(s, env);
   const spec = textOf(words.length === 0 ? undefined : words.join(" "), file);
-  if (spec === undefined) throw usage("give the spec: --file SPEC.md, or its words");
-  const now = ifRev === undefined ? await call(api.requestGet(s.client, p, code)) : null;
-  if ((at(now, "shape") ?? null) !== null) readFirst(ifRev, `hmu -p ${p} request show ${code}`);
-  const v = await call(api.requestSpec(s.client, p, code, spec, rev(ifRev, now)));
+  const v = await ops.requestSpec(s.client, p, code, spec, ifRev);
   const c = maybeStr(v, "code") ?? "?";
   show(
     env,
@@ -148,12 +119,7 @@ export async function requestMove(
   note?: string,
   ifRev?: number,
 ) {
-  const p = project(s, env);
-  if (to === "building") readFirst(ifRev, `hmu -p ${p} request show ${code}`);
-  const now = ifRev === undefined ? await call(api.requestGet(s.client, p, code)) : null;
-  const m: api.Move = { to, ifRev: rev(ifRev, now) };
-  if (note !== undefined) m.note = note;
-  const v = await call(api.requestMove(s.client, p, code, m));
+  const v = await ops.requestMove(s.client, project(s, env), code, to, note, ifRev);
   const text =
     at(v, "cancel_pending") === true
       ? `${code}: the cancel waits for a Ticket that is landing; the Request stays in ${stateOf(v)} until its result is known\n`
@@ -167,18 +133,12 @@ export async function requestAnswer(
   code: string,
   a: { round: number; ifRev: number; choices?: string; recommended?: boolean },
 ) {
-  const answer = {
-    round: a.round,
-    if_rev: a.ifRev,
-    choices: a.choices ?? null,
-    recommended: a.recommended === true,
-  };
-  const v = await call(api.requestAnswer(s.client, project(s, env), code, answer));
+  const v = await ops.requestAnswer(s.client, project(s, env), code, a);
   show(env, s, v, `${code}: answered round ${a.round}.\n`);
 }
 
 export async function requestReturn(env: Env, s: Scope, code: string, ifRev: number, note: string) {
-  const v = await call(api.requestReturn(s.client, project(s, env), code, ifRev, note));
+  const v = await ops.requestReturn(s.client, project(s, env), code, ifRev, note);
   show(env, s, v, `${code}: draft returned to the Coordinator.\n`);
 }
 
@@ -192,25 +152,26 @@ export interface TicketNew {
 }
 
 export async function ticketNew(env: Env, s: Scope, code: string, title: string[], o: TicketNew) {
-  const body = {
-    title: title.join(" "),
-    text: textOf(o.text, o.file) ?? "",
-    criteria: o.criterion ?? [],
-    profile: o.profile ?? null,
-    blocked_by: o.blockedBy ?? [],
-  };
-  const v = await call(api.ticketNew(s.client, project(s, env), code, body, o.key));
+  const a: ops.TicketNewArgs = { title: title.join(" ") };
+  const text = textOf(o.text, o.file);
+  if (text !== undefined) a.text = text;
+  if (o.criterion !== undefined) a.criteria = o.criterion;
+  if (o.profile !== undefined) a.profile = o.profile;
+  if (o.blockedBy !== undefined) a.blockedBy = o.blockedBy;
+  if (o.key !== undefined) a.key = o.key;
+  const v = await ops.ticketNew(s.client, project(s, env), code, a);
   show(env, s, v, `ticket ${maybeStr(v, "name") ?? "?"} is in ${stateOf(v)}\n`);
 }
 
 export async function ticketList(env: Env, s: Scope, code?: string) {
-  const v = await call(api.board(s.client, project(s, env)));
+  // One board read; the formatter narrows the text to the Request, --json prints it whole.
+  const v = await ops.ticketList(s.client, project(s, env));
   show(env, s, v, fmt.board(v, code, false));
 }
 
 export async function ticketShow(env: Env, s: Scope, name: string) {
-  const [code, n] = named(name);
-  const v = await call(api.ticketGet(s.client, project(s, env), code, n));
+  ops.named(name); // a malformed name is a usage error before the project is looked up
+  const v = await ops.ticketGet(s.client, project(s, env), name);
   show(env, s, v, fmt.ticket(v, env.var("TZ") || undefined));
 }
 
@@ -227,23 +188,16 @@ export interface TicketEdit {
 
 export async function ticketEdit(env: Env, s: Scope, name: string, o: TicketEdit) {
   const p = project(s, env);
-  const [code, n] = named(name);
-  if (o.blocks === false && (o.blockedBy ?? []).length > 0)
-    throw usage("--blocked-by and --no-blocks exclude each other");
-  const now = o.ifRev === undefined ? await call(api.ticketGet(s.client, p, code, n)) : null;
-  // --no-blocks clears them; --blocked-by sets them; neither keeps them.
-  let blocks = (o.blockedBy ?? []).length > 0 ? o.blockedBy : null;
-  if (o.blocks === false) blocks = [];
-  const criteria = (o.criterion ?? []).length > 0 ? o.criterion : null;
-  const body = {
-    if_rev: rev(o.ifRev, now),
-    title: o.title ?? null,
-    text: textOf(o.text, o.file) ?? null,
-    criteria,
-    profile: o.profile ?? null,
-    blocked_by: blocks,
-  };
-  const v = await call(api.ticketEdit(s.client, p, code, n, body));
+  const a: ops.TicketEditArgs = {};
+  if (o.title !== undefined) a.title = o.title;
+  // The file is read late, as before: a bad name or flags and the revision lookup come first.
+  if (o.text !== undefined || o.file !== undefined) a.text = () => textOf(o.text, o.file);
+  if (o.criterion !== undefined) a.criteria = o.criterion;
+  if (o.profile !== undefined) a.profile = o.profile;
+  if (o.blockedBy !== undefined) a.blockedBy = o.blockedBy;
+  if (o.blocks !== undefined) a.blocks = o.blocks;
+  if (o.ifRev !== undefined) a.ifRev = o.ifRev;
+  const v = await ops.ticketEdit(s.client, p, name, a);
   show(env, s, v, `${name} is changed (in ${stateOf(v)})\n`);
 }
 
@@ -255,14 +209,13 @@ export async function ticketMove(
   note?: string,
   ifRev?: number,
 ) {
-  if (to === "queue" && ifRev === undefined)
-    throw usage("Read the Ticket and pass --if-rev N to retry its landing.");
-  const v = await go(s, project(s, env), name, to, ifRev, note);
+  ops.moveCheck(to, ifRev); // the usage error comes before the project is looked up
+  const v = await ops.ticketMove(s.client, project(s, env), name, to, note, ifRev);
   show(env, s, v, moved(v));
 }
 
 export async function ticketTake(env: Env, s: Scope, name: string) {
-  const v = await go(s, project(s, env), name, "running");
+  const v = await ops.ticketTake(s.client, project(s, env), name);
   show(env, s, v, moved(v));
 }
 
@@ -273,20 +226,12 @@ export async function ticketAccept(
   note?: string,
   ifRev?: number,
 ) {
-  const p = project(s, env);
-  readFirst(ifRev, `hmu -p ${p} ticket show ${name}`);
-  const v = await go(s, p, name, "accepted", ifRev, note);
+  const v = await ops.ticketAccept(s.client, project(s, env), name, note, ifRev);
   show(env, s, v, moved(v));
 }
 
 export async function ticketReturn(env: Env, s: Scope, name: string, note: string, ifRev?: number) {
-  const p = project(s, env);
-  if (ifRev === undefined) {
-    throw usage(
-      `Say which revision you want to return: --if-rev N (hmu -p ${p} ticket show ${name} prints it as rev N).`,
-    );
-  }
-  const v = await go(s, p, name, "ready", ifRev, note);
+  const v = await ops.ticketReturn(s.client, project(s, env), name, note, ifRev);
   const log = at(v, "log");
   const last = Array.isArray(log) ? log.at(-1) : undefined;
   const text =
@@ -297,12 +242,12 @@ export async function ticketReturn(env: Env, s: Scope, name: string, note: strin
 }
 
 export async function board(env: Env, s: Scope) {
-  const v = await call(api.board(s.client, project(s, env)));
+  const v = await ops.board(s.client, project(s, env));
   show(env, s, v, fmt.board(v, undefined, true));
 }
 
 export async function waiting(env: Env, s: Scope) {
-  const v = await call(api.waiting(s.client, project(s, env)));
+  const v = await ops.waiting(s.client, project(s, env));
   show(env, s, v, fmt.waiting(v));
 }
 
@@ -332,10 +277,10 @@ export async function queueWithdraw(env: Env, s: Scope, ticket: string, ifRev: n
   const p = project(s, env);
   const t = work.parseTicketName(ticket);
   if (!t) throw usage("Name the Ticket as request#number.");
-  const current = await call(api.ticketGet(s.client, p, t.code, t.n));
+  const current = await ops.ticketGet(s.client, p, ticket);
   if (str(current, "state") !== "queue" || at(current, "rev") !== ifRev) {
     throw usage("Read the Ticket again. Withdrawal requires its current Queue revision.");
   }
-  const v = await go(s, p, ticket, "accepted", ifRev);
+  const v = await ops.ticketGo(s.client, p, ticket, "accepted", ifRev);
   show(env, s, v, `${ticket} is in Accepted.\n`);
 }
