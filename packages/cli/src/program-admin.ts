@@ -145,6 +145,10 @@ export function adminCommands(root: Command, env: Env, context: () => Context, p
         adm.groupAdd(env, c, g, m, o.role),
       ),
     );
+  group
+    .command("give-seat <group> <agent>")
+    .description("seat the owner of an agent in a group as member so the agent may act there")
+    .action(signedIn((c, g: string, a: string) => adm.groupGiveSeat(env, c, g, a)));
 
   const ln = root
     .command("link")

@@ -41,6 +41,8 @@ export type OwnerSeatReason = z.infer<typeof OwnerSeatReason>;
 export const GiveSeatReply = z.object({
   outcome: z.enum(["given", "unchanged"]),
   agent: z.string(),
+  /** The owner of the agent, who has the seat now (or had it already). */
+  owner: z.string().nullish(),
   group: z.looseObject({ id: z.string(), name: z.string() }),
 });
 export type GiveSeatReply = z.infer<typeof GiveSeatReply>;

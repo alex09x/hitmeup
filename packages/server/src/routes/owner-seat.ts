@@ -55,6 +55,7 @@ export async function giveSeat(c: Context, st: AppState): Promise<Response> {
   return c.json({
     outcome: r.outcome,
     agent: agent.name,
+    owner: r.owner_name,
     group: view(ip.db, g),
   });
 }

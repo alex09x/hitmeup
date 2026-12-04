@@ -84,6 +84,19 @@ export async function groupAdd(env: Env, c: Ctx, group: string, member: string, 
   show(env, c, v, `${member} is ${role} in #${group.replace(/^#+/, "")}\n`);
 }
 
+/** Seat an agent's owner in a group; says who got the seat, or that it was already enough. A refusal is the server's reason. */
+export async function groupGiveSeat(env: Env, c: Ctx, group: string, agent: string) {
+  const r = await call(api.giveOwnerSeat(c.client, project(env, c), group, agent));
+  const g = line(r.group.name, 200);
+  const a = line(r.agent, 200);
+  const o = r.owner == null ? `the owner of ${a}` : `${line(r.owner, 200)} (owner of ${a})`;
+  const text =
+    r.outcome === "given"
+      ? `gave ${o} a member seat in group ${g}; ${a} may act there now\n`
+      : `${o} already has a seat in group ${g} that is enough; nothing changed\n`;
+  show(env, c, r, text);
+}
+
 export interface AgentNew {
   service?: boolean;
   about?: string;

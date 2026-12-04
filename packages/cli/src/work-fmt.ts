@@ -14,6 +14,7 @@
 import { work } from "@hitmeup/proto";
 import { at, type Json, list, maybeStr, shown, str } from "./json.ts";
 import { line, pad, terminalText } from "./msgfmt.ts";
+import { blockerMark, blockerText } from "./work-fmt-blocker.ts";
 import {
   activity,
   checks,
@@ -69,7 +70,9 @@ function marks(t: Json): string {
   const holder = maybeStr(t, "holder");
   if (holder !== undefined) out.push(`held by @${line(holder, 64)}`);
   const q = maybeStr(t, "queue");
-  if (q !== undefined && Object.hasOwn(QUEUE, q)) out.push(QUEUE[q] as string);
+  const blocked = blockerMark(at(t, "queue_blocker"));
+  if (blocked !== undefined) out.push(blocked);
+  else if (q !== undefined && Object.hasOwn(QUEUE, q)) out.push(QUEUE[q] as string);
   if (str(t, "purpose") === "fix" && ["ready", "running"].includes(str(t, "state"))) {
     const round = at(t, "fix_round");
     out.push(typeof round === "number" && round > 0 ? `fix round ${round}` : "fix");
@@ -171,7 +174,9 @@ export function ticket(v: Json, zone?: string): string {
   const note = maybeStr(v, "note");
   if (note !== undefined) out += `Last note: ${line(note)}\n`;
   const problem = maybeStr(v, "queue_problem");
-  if (problem !== undefined) out += `Queue: ${line(problem, 1200)}\n`;
+  const blocker = blockerText(at(v, "queue_blocker"));
+  if (blocker !== undefined) out += `Queue: ${blocker}\n`;
+  else if (problem !== undefined) out += `Queue: ${line(problem, 1200)}\n`;
   return out + runs(v, zone) + journal(v);
 }
 
