@@ -27,8 +27,10 @@ import { onSaved } from "./route-quota.ts";
 import { local, login, machine } from "./worker-auth.ts";
 import { active, type Cached, cap, eligible, refresh } from "./worker-catalog.ts";
 import { serveChecks } from "./worker-chat.ts";
+import { clearLeftovers, snapshotter } from "./worker-drain.ts";
 import { address, InstallSlot, journals, pendingLanes } from "./worker-install.ts";
 import { serveIntakes } from "./worker-intake.ts";
+import { Lanes } from "./worker-lane-set.ts";
 import { Managed, runningOf, SWEEP_EVERY_MS, seated, sweep, Wake } from "./worker-lanes-util.ts";
 import { programs as codexOrder } from "./worker-limits-codex.ts";
 import { migrate } from "./worker-migrate-send.ts";
@@ -36,61 +38,11 @@ import { loadPolicy, type Policy, report as policyReport } from "./worker-policy
 import { stateDir } from "./worker-state.ts";
 import { directory, drive, eligibleSlots, installSlots } from "./worker-supervisor.ts";
 
+export { Lanes };
+
 const LIMITS_EVERY_MS = 300_000;
 const UNCATALOGUED =
   "this machine has no agent catalog yet, and its Runs start only agents of it: add one in Settings → Agents, or let the next pass of `hmu worker run` bring the recipes' providers into it";
-
-/** The lanes that run now. */
-export class Lanes {
-  /** Each running lane (`addr\0lane`), with its tool ("*") when it is an agent Run. */
-  readonly busy = new Map<string, string | undefined>();
-  readonly #tasks = new Set<Promise<void>>();
-  #wakeup: () => void = () => {};
-  said: string | undefined;
-  catalogSaid: string | undefined;
-  migrationSaid: string | undefined;
-  readonly floors = new Map<string, string>();
-  swept: number | undefined;
-  limitsRead: number | undefined;
-  worktrees: string | undefined;
-  /** The failures of ended lanes, said by the loop. */
-  readonly failures: string[] = [];
-
-  /** Run `task` as lane `key`; it is free again when it ends. */
-  spawn(key: string, tool: string | undefined, task: () => Promise<void>): void {
-    this.busy.set(key, tool);
-    const p = task()
-      .catch((e) => {
-        this.failures.push(`${key.split("\0")[0]}: ${(e as Failure).message ?? String(e)}`);
-      })
-      .finally(() => {
-        this.busy.delete(key);
-        this.#tasks.delete(p);
-        this.#wakeup();
-      });
-    this.#tasks.add(p);
-  }
-
-  get empty(): boolean {
-    return this.#tasks.size === 0;
-  }
-
-  /** Resolves when a lane ends. */
-  ended(): Promise<void> {
-    return new Promise((r) => {
-      this.#wakeup = r;
-    });
-  }
-
-  async settleAll(): Promise<void> {
-    while (this.#tasks.size > 0) await Promise.allSettled([...this.#tasks]);
-  }
-
-  /** Agent lanes now, in all. */
-  agentLanes(): number {
-    return [...this.busy.values()].filter((t) => t !== undefined).length;
-  }
-}
 
 /** Whether one more lane that launches a catalog agent fits: under the total, and under the agents' free places. */
 function catalogRoom(config: string, c: Cached, p: Policy, limits: Limits, lanes: Lanes): boolean {
@@ -234,13 +186,15 @@ export async function pass(
   let started = 0;
   const start = (s: InstallSlot, lane: number, recovering: boolean, tool: string | undefined) => {
     const root = lanes.worktrees === undefined ? undefined : join(lanes.worktrees, s.grant.project);
-    lanes.spawn(`${address(s)}\0${lane}`, tool, () =>
-      drive(env, s, lane, root, recovering, delegated, stop),
+    const key = `${address(s)}\0${lane}`;
+    lanes.spawn(key, tool, () =>
+      drive(env, s, lane, root, recovering, delegated, stop, (id) => lanes.name(key, id)),
     );
     started += 1;
   };
   const room = () => managed !== undefined && catalogRoom(config, managed, p, limits, lanes);
   for (const s of jobs) {
+    lanes.roles.set(address(s), s.role.role);
     const ready = hints.has(s.role.device_id);
     const pending = pendingLanes(config, s);
     const idle = (k: number) => !lanes.busy.has(`${address(s)}\0${k}`);
@@ -310,6 +264,12 @@ export async function runWorker(
   const m = machine(env);
   using locks = new Managed();
   const lanes = new Lanes();
+  // The snapshot `hmu worker drain` reads: written now, kept current as lanes
+  // change, gone with the worker. This process holds the worker lock, so a
+  // request or snapshot of an earlier worker is cleared first.
+  clearLeftovers(env.configDir);
+  lanes.changed = snapshotter(env.configDir, new Date(), lanes, (l) => env.out(l));
+  lanes.changed();
   let saved = false;
   // One line per outage, not one per retry; no error detail, so no address or token is printed.
   let down = false;
@@ -373,5 +333,7 @@ export async function runWorker(
     await lanes.settleAll();
   } finally {
     off();
+    lanes.changed = () => {};
+    clearLeftovers(env.configDir);
   }
 }

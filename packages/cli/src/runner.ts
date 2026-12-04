@@ -41,7 +41,7 @@ import { doRun } from "./runner-drive.ts";
 import { forget, renew, runGone, settle } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
-import { currentLane, laneDir } from "./worker-lanes.ts";
+import { currentLane, laneDir, noteWork } from "./worker-lanes.ts";
 import { current, policyPath } from "./worker-scope.ts";
 
 /** How often an idle Runner asks for work (ms). */
@@ -134,8 +134,13 @@ export class Runner {
   }
 
   async pass(): Promise<Pass> {
+    noteWork(undefined);
     await signedIn(this.env, this.own);
-    for (const k of kept.all(this.state)) await settle(this, k);
+    for (const k of kept.all(this.state)) {
+      noteWork(kept.keptId(k) || undefined);
+      await settle(this, k);
+    }
+    noteWork(undefined);
     const recoveryOnly = this.env.var("HMU_WORKER_RECOVER_ONLY") === "1";
     const claimFile = this.shape ? "shape-claim.json" : "claim.json";
     if (recoveryOnly && !(await Bun.file(`${this.state}/${claimFile}`).exists())) return "idle";
@@ -207,6 +212,7 @@ export class Runner {
       last_push_refusal: null,
     };
     kept.keep(this.state, k);
+    noteWork(kept.keptId(k) || undefined);
     next();
     // A replay may carry only the tail of its original lease.
     const asked = performance.now();

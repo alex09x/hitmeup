@@ -20,6 +20,8 @@ interface Lane {
   lane: number;
   /** `<worktrees>/<project>` of the machine owner's routing file, when set. */
   root?: string;
+  /** Called with the id of the Run or Ticket this lane works on now, or undefined when it has none. */
+  named?: (id: string | undefined) => void;
 }
 
 const lanes = new AsyncLocalStorage<Lane>();
@@ -29,6 +31,9 @@ export const inLane = <T>(l: Lane, f: () => Promise<T>): Promise<T> => lanes.run
 
 /** The lane of this task; 0 outside the worker. */
 export const currentLane = () => lanes.getStore()?.lane ?? 0;
+
+/** Tell the worker which Run or Ticket this lane works on now (undefined: none); a no-op outside the worker. */
+export const noteWork = (id: string | undefined): void => lanes.getStore()?.named?.(id);
 
 /** Where this task's project keeps its clones and Run worktrees; undefined: under the Runner's state. */
 export const laneRoot = () => lanes.getStore()?.root;

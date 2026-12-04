@@ -36,6 +36,7 @@ import { dropRecovery } from "./runner-git-merge.ts";
 import { runGone } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
+import { noteWork } from "./worker-lanes.ts";
 import { current, policyPath } from "./worker-scope.ts";
 
 type Obj = Record<string, unknown>;
@@ -138,6 +139,7 @@ class QueueWorker {
     }
     const id = record.id;
     if (!Number.isInteger(id)) throw config("Saved landing has no id.");
+    noteWork(typeof record.ticket_id === "string" ? record.ticket_id : undefined);
     try {
       const v = await this.#post(`${this.root}/${id}/step`, record.body);
       if (v.state === "done") {
@@ -149,6 +151,8 @@ class QueueWorker {
       }
     } catch (e) {
       if (!runGone(e)) throw agentApi(e);
+    } finally {
+      noteWork(undefined);
     }
     files.remove(this.state, OBSERVATION);
     kept.nextClaim(this.state);
@@ -237,6 +241,7 @@ class QueueWorker {
       throw agentApi(e);
     }
     const q = reply.entry as Obj | null | undefined;
+    noteWork(typeof q?.ticket_id === "string" ? q.ticket_id : undefined);
     if (q === null || q === undefined) {
       kept.nextClaim(this.state);
       if (typeof reply.why === "string") this.say(`The Queue took nothing. ${reply.why}`);

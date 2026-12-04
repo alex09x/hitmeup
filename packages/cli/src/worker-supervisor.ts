@@ -171,6 +171,7 @@ export async function drive(
   recovery: boolean,
   delegated: boolean,
   stop: Stop,
+  named?: (id: string | undefined) => void,
 ): Promise<void> {
   const addr = address(s);
   const key = agentReference(env.configDir, s.grant.project, s.role.agent);
@@ -203,7 +204,12 @@ export async function drive(
         return serveRunner(lenv, addr, true, false, delegated, stop);
     }
   };
-  await within(slot, () => inLane(root === undefined ? { lane } : { lane, root }, run));
+  await within(slot, () =>
+    inLane(
+      { lane, ...(root === undefined ? {} : { root }), ...(named === undefined ? {} : { named }) },
+      run,
+    ),
+  );
 }
 
 export { journals };
