@@ -44,6 +44,8 @@ export interface ServiceContext {
   exec: Executor;
   /** One output line. */
   print: (line: string) => void;
+  /** The pause between two tries of a start; a real pause when absent. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export interface ServiceStatus {
@@ -98,10 +100,34 @@ function failed(r: ExecResult, command: string): never {
   throw new ServiceError(`${command} failed (exit ${r.code})${why ? `: ${why}` : ""}`);
 }
 
-/** bootout: a job that is not loaded is fine, any other failure stops. */
-async function bootout(ctx: ServiceContext, label: string): Promise<void> {
+/** bootout: true when a loaded job was stopped. A job that is not loaded is fine, any other failure stops. */
+async function bootout(ctx: ServiceContext, label: string): Promise<boolean> {
   const r = await ctx.exec("launchctl", ["bootout", `gui/${ctx.uid}/${label}`]);
-  if (r.code !== 0 && !notLoaded(r)) failed(r, "launchctl bootout");
+  if (r.code === 0) return true;
+  if (!notLoaded(r)) failed(r, "launchctl bootout");
+  return false;
+}
+
+/** How long a start is tried again after a stop: the job's ExitTimeOut (30 s) and a margin. */
+const START_WAIT_MS = 35_000;
+const START_EVERY_MS = 250;
+
+/**
+ * bootstrap. launchd lets go of a job a moment after its bootout returns, and
+ * at the latest when the old process has ended; a bootstrap in that time
+ * fails with error 5 and leaves the job stopped. So after a stop (`stopped`)
+ * error 5 is tried again for START_WAIT_MS. Any other failure, and error 5
+ * when nothing was stopped, is an error at once.
+ */
+async function bootstrap(ctx: ServiceContext, file: string, stopped: boolean): Promise<void> {
+  const args = ["bootstrap", `gui/${ctx.uid}`, file];
+  const more = stopped ? Math.ceil(START_WAIT_MS / START_EVERY_MS) : 0;
+  for (let i = 0; ; i++) {
+    const r = await ctx.exec("launchctl", args);
+    if (r.code === 0) return;
+    if (r.code !== 5 || i >= more) failed(r, `launchctl ${args.join(" ")}`);
+    await (ctx.sleep ?? Bun.sleep)(START_EVERY_MS);
+  }
 }
 
 async function must(ctx: ServiceContext, command: string, args: string[]): Promise<ExecResult> {
@@ -130,8 +156,7 @@ export async function install(job: ServiceJob, ctx: ServiceContext): Promise<voi
   await mkdir(dirname(job.spec.logPath), { recursive: true });
   await writeFile(file, kind === "macos" ? renderPlist(job.spec) : renderUnit(job.spec));
   if (kind === "macos") {
-    await bootout(ctx, label);
-    await must(ctx, "launchctl", ["bootstrap", `gui/${ctx.uid}`, file]);
+    await bootstrap(ctx, file, await bootout(ctx, label));
   } else {
     await systemctl(ctx, "daemon-reload");
     await systemctl(ctx, "enable", "--now", job.unitName);
