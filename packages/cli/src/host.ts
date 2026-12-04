@@ -82,6 +82,11 @@ export class Host {
     return "quit";
   }
 
+  drained(): "quit" {
+    this.say("drained: the host takes no new answers");
+    return "quit";
+  }
+
   /** A local failure of the host's own files. */
   static config(e: unknown): Failure {
     return e instanceof Failure ? e : fail("client.config", (e as Error).message);
@@ -159,6 +164,8 @@ export class Host {
       await pending(this.own.client, project).catch((e) => Promise.reject(agentApi(e)))
     ).items;
     const [kept, worked] = await this.reconcile();
+    // A drain takes no new answer; what reconcile settled above is recovery and was done.
+    if (this.stop.isDraining && !this.stop.isSet) return this.drained();
     if (this.env.var("HMU_WORKER_RECOVER_ONLY") === "1") return "idle";
     if (this.stop.isSet) return this.stopped();
     if (worked && this.once) return "handled";
@@ -186,6 +193,7 @@ export class Host {
     );
     if (taken === undefined) {
       if (this.stop.isSet) return this.stopped();
+      if (this.stop.isDraining) return this.drained();
       this.rep.beat(c, runs);
       return "idle";
     }

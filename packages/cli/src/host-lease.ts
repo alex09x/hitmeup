@@ -148,7 +148,8 @@ export const taken = (e: ClientError) => e.code === "delivery.taken";
 /**
  * The first of `work` this host can take, and when that take was asked.
  * One another session holds, or one that is gone, is passed by; a server
- * that is away or a refused token ends the pass; nothing is taken after a stop.
+ * that is away or a refused token ends the pass; nothing is taken after a stop
+ * or once a drain was asked for.
  */
 export async function takeFirst(
   c: Client,
@@ -157,7 +158,7 @@ export async function takeFirst(
   stop: Stop,
 ): Promise<[Item, number] | undefined> {
   for (const i of work) {
-    if (stop.isSet) return undefined;
+    if (stop.noNewWork) return undefined;
     // The lease holds from this take at least: timed from before it was asked.
     const asked = now();
     try {

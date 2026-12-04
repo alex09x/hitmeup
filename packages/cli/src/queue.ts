@@ -77,6 +77,11 @@ class QueueWorker {
       try {
         const work = await this.pass();
         if (once) return;
+        // Nothing more is taken under a drain: the pass that took nothing ends the Queue.
+        if (!work && this.stop.isDraining) {
+          this.say("drained: the Queue takes no new work");
+          return;
+        }
         st.resigned = false;
         down = undefined;
         delay = work ? 0 : 5000;
@@ -215,7 +220,10 @@ class QueueWorker {
     if (await this.finishObservation()) return true;
     await this.cleanRecoveryRefs();
     const recoveryOnly = this.env.var("HMU_WORKER_RECOVER_ONLY") === "1";
-    if (recoveryOnly && !(await Bun.file(join(this.state, "claim.json")).exists())) return false;
+    const replay = await Bun.file(join(this.state, "claim.json")).exists();
+    if (recoveryOnly && !replay) return false;
+    // A drain takes no new candidate; the replay of a claim already made is recovery and goes on.
+    if (this.stop.isDraining && !replay) return false;
     const binding = this.cfg.repos[this.repo];
     if (binding === undefined) throw config("The Queue policy has no repository binding.");
     const allowed = Object.entries(this.cfg.profiles).map(([profile, p]) => ({
@@ -230,7 +238,7 @@ class QueueWorker {
     let reply: Obj;
     try {
       reply = await this.#post(
-        `${this.root}/claim${recoveryOnly ? "?replay_only=true" : ""}`,
+        `${this.root}/claim${recoveryOnly || this.stop.isDraining ? "?replay_only=true" : ""}`,
         body,
       );
     } catch (e) {

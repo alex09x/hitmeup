@@ -143,10 +143,20 @@ export class Runner {
     noteWork(undefined);
     const recoveryOnly = this.env.var("HMU_WORKER_RECOVER_ONLY") === "1";
     const claimFile = this.shape ? "shape-claim.json" : "claim.json";
-    if (recoveryOnly && !(await Bun.file(`${this.state}/${claimFile}`).exists())) return "idle";
+    const replay = await Bun.file(`${this.state}/${claimFile}`).exists();
+    if (recoveryOnly && !replay && !this.stop.isDraining) return "idle";
     if (this.stop.isSet) return "quit";
-    if (!recoveryOnly) {
+    // A drain takes no new claim; the replay of a claim already made is recovery and goes on.
+    const drained = () => {
+      if (!this.stop.isDraining || replay) return false;
+      this.say("drained: the runner takes no new work");
+      return true;
+    };
+    if (drained()) return "quit";
+    if (!recoveryOnly && !this.stop.isDraining) {
       const why = await blocked(this.env.now());
+      // A drain asked for while blocked() was pending must still stop the claim.
+      if (drained()) return "quit";
       if (why !== undefined) {
         if (this.why !== why) this.say(`nothing taken: ${why}`);
         this.why = why;
@@ -180,7 +190,8 @@ export class Runner {
       );
     }
     const next = () => (this.shape ? kept.nextShapeClaim(this.state) : kept.nextClaim(this.state));
-    const path = `${this.project}/${this.shape ? "shape-runs" : "runs"}/claim${recoveryOnly ? "?replay_only=true" : ""}`;
+    const replayOnly = recoveryOnly || this.stop.isDraining;
+    const path = `${this.project}/${this.shape ? "shape-runs" : "runs"}/claim${replayOnly ? "?replay_only=true" : ""}`;
     const claimAsked = performance.now();
     let h: Record<string, unknown>;
     try {
