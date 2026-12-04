@@ -199,20 +199,28 @@ export function addGroupMemberIfAbsent(
   now: number,
 ): boolean {
   return write(db, (c) =>
-    immediate(c, (tx) => {
-      activePrincipal(tx, principalId);
-      const seated = tx
-        .query(
-          "SELECT 1 FROM group_members WHERE group_id=?1 AND principal_id=?2 AND left_at IS NULL",
-        )
-        .get(groupId, principalId);
-      if (seated !== null) return false;
-      seat(tx, groupId, principalId, role, now, logEnd(tx));
-      audit(tx, actor, "put_group_member", groupId, `${principalId} ${role}`, now);
-      syncTx(tx, groupId, now);
-      return true;
-    }),
+    immediate(c, (tx) => addGroupMemberIfAbsentTx(tx, groupId, principalId, role, actor, now)),
   );
+}
+
+/** `addGroupMemberIfAbsent` inside a transaction the caller already holds. */
+export function addGroupMemberIfAbsentTx(
+  tx: Database,
+  groupId: string,
+  principalId: string,
+  role: string,
+  actor: string,
+  now: number,
+): boolean {
+  activePrincipal(tx, principalId);
+  const seated = tx
+    .query("SELECT 1 FROM group_members WHERE group_id=?1 AND principal_id=?2 AND left_at IS NULL")
+    .get(groupId, principalId);
+  if (seated !== null) return false;
+  seat(tx, groupId, principalId, role, now, logEnd(tx));
+  audit(tx, actor, "put_group_member", groupId, `${principalId} ${role}`, now);
+  syncTx(tx, groupId, now);
+  return true;
 }
 
 /** Add a member or change an active member's role. */

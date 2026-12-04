@@ -37,6 +37,14 @@ export const OwnerSeatReason = z.strictObject({
 });
 export type OwnerSeatReason = z.infer<typeof OwnerSeatReason>;
 
+/** The answer of the give-seat call: `given` (a member seat was added) or `unchanged` (the owner's seat was already enough). */
+export const GiveSeatReply = z.object({
+  outcome: z.enum(["given", "unchanged"]),
+  agent: z.string(),
+  group: z.looseObject({ id: z.string(), name: z.string() }),
+});
+export type GiveSeatReply = z.infer<typeof GiveSeatReply>;
+
 /** One plain sentence for a note or a line of the CLI. */
 export function ownerSeatText(r: OwnerSeatReason): string {
   const owner = r.owner_name ?? "its owner";

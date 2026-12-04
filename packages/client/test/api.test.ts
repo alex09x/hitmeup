@@ -68,6 +68,9 @@ const server = Bun.serve({
       return Response.json({ error: { code: "auth.denied", message: "No." } }, { status: 403 });
     }
     if (req.method === "DELETE") return new Response(null, { status: 204 });
+    if (u.pathname.endsWith("/owner-seat")) {
+      return Response.json({ outcome: "given", agent: "builder", group: { id: "G", name: "ops" } });
+    }
     return Response.json({ ok: true });
   },
 });
@@ -116,6 +119,17 @@ describe("API calls", () => {
     });
     await work.requestList(c, "shop", "inbox,shaping");
     expect(last().url).toBe("/v1/projects/shop/requests?state=inbox%2Cshaping");
+  });
+
+  test("give-seat posts the agent and answers with a typed reply", async () => {
+    const r = await admin.giveOwnerSeat(c, "shop", "#ops", "builder");
+    expect(last()).toMatchObject({
+      method: "POST",
+      url: "/v1/projects/shop/groups/%23ops/owner-seat",
+      body: { agent: "builder" },
+    });
+    const outcome: "given" | "unchanged" = r.outcome;
+    expect([outcome, r.agent, r.group.name]).toEqual(["given", "builder", "ops"]);
   });
 
   test("a device-code login waits as the server says, then gets its token once", async () => {

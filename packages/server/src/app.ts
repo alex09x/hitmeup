@@ -45,6 +45,7 @@ import * as login from "./routes/login.ts";
 import * as me from "./routes/me.ts";
 import * as membership from "./routes/membership.ts";
 import * as messages from "./routes/messages.ts";
+import * as ownerSeat from "./routes/owner-seat.ts";
 import * as pages from "./routes/pages.ts";
 import * as passkeys from "./routes/passkeys.ts";
 import * as projects from "./routes/projects.ts";
@@ -106,6 +107,7 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("GET", "/projects/:p/groups/:g", groups.get);
   on("PUT", "/projects/:p/groups/:g/members/:id", groupMembers.putMember);
   on("DELETE", "/projects/:p/groups/:g/members/:id", groupMembers.removeMember);
+  on("POST", "/projects/:p/groups/:g/owner-seat", ownerSeat.giveSeat);
   on("PUT", "/projects/:p/blobs/:sha", blobs.upload);
   on("GET", "/projects/:p/blobs/:sha", blobs.download);
   on("GET", "/projects/:p/retention", retention.project);

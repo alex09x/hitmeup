@@ -12,7 +12,9 @@
 // before it has a session (crates/hitmeup-client/src/admin.rs). Replies are
 // JSON values.
 
+import { GiveSeatReply } from "@hitmeup/proto";
 import type { Client } from "./client.ts";
+import { ClientError } from "./error.ts";
 import { getJson, json } from "./messaging.ts";
 import { segment } from "./types.ts";
 
@@ -55,6 +57,25 @@ export const createGroup = (c: Client, p: string, body: unknown) =>
 /** Add a member to a group, or change its role there. */
 export const putGroupMember = (c: Client, p: string, group: string, member: string, role: string) =>
   putJson(c, `${project(p)}/groups/${segment(group)}/members/${segment(member)}`, { role });
+
+/**
+ * Seat `agent`'s owner in `group` as member so the agent may act there. An existing
+ * seat is never changed; a reader seat or an owner outside the project is refused
+ * (the error carries the reason and the command).
+ */
+export async function giveOwnerSeat(
+  c: Client,
+  p: string,
+  group: string,
+  agent: string,
+): Promise<GiveSeatReply> {
+  const r = await c.call("POST", `${project(p)}/groups/${segment(group)}/owner-seat`, {
+    body: { agent },
+    schema: GiveSeatReply,
+  });
+  if (r === undefined) throw ClientError.protocol("empty reply to the give-seat call");
+  return r;
+}
 
 /** Create an agent or service owned by the caller. */
 export const createAgent = (c: Client, p: string, body: unknown) =>
