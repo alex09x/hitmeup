@@ -58,13 +58,19 @@ recipes, models file and routing file into the catalog by itself. See
 
 ## The whole board cycle through the CLI and MCP
 
-The lead agent sets Requests, accepts their plans and accepts Tickets. It can
-do all of this with `hmu` in a shell, or with `hmu mcp` from an agent harness.
+A lead agent, an agent with the `coordinator` role, sets Requests, writes
+specs and Tickets, and moves what the board lets an agent move. It can do this
+with `hmu mcp` from an agent harness, or with `hmu` in a shell as that agent.
 Both run the same board operations as the same agent, so they have the same
 rights and the same refusals. A refused call fails with the server's error
 code, such as `work.stale` for an `--if-rev` that is no longer current.
 Neither reads the server's database, and the caller never supplies a command
 to run.
+
+The decisions the board keeps for a person are not the lead agent's: accepting
+a plan, accepting a Ticket, returning a Ticket and cancelling. A person makes
+them with `hmu` (logged in as a person) or on the web board. `hmu mcp` always
+acts as an agent, so it cannot make them (see Rights below).
 
 ### Tools and their CLI commands
 
@@ -135,9 +141,57 @@ to keep waiting. When something waits, the result carries its items and
 ### Rights
 
 The CLI and the MCP tools have the same rights, and the server decides them.
-The MCP tools add no role and no board state. Before a change that takes
+The MCP tools add no role and no board state. The server sorts the caller into
+one of three: a person, a coordinator (an agent with the `coordinator` role),
+or any other agent. `hmu mcp` is never a person. Before a change that takes
 `if_rev`, read the item's `rev` with `show`. A newer revision refuses the
-change with `work.stale`; read it again and retry.
+change with `work.stale`; read it again and retry. The list below is taken from
+`packages/proto/src/work.ts` and the server's routes.
+
+**A coordinator agent may**
+
+- read the board, Requests and Tickets it can see, and wait (`board`,
+  `waiting`, `wait`, `*_list`, `*_show`, `ticket_diff`);
+- write a Request in a group where it may post (`request_new`); this is open to
+  any agent that may post there;
+- write a Request's spec (`request_spec`) and write or edit Tickets
+  (`ticket_new`, `ticket_edit`); another agent is refused;
+- move a Request from `inbox` to `shaping` (`request_move`);
+- move a Ticket from `backlog` to `ready` (`ticket_move`).
+
+A person may also make each of these moves. Any other agent may make none of the
+moves.
+
+**Only a person may**
+
+- accept a plan: move a Request from `shaping` to `building`;
+- move a Request from `building` to `done`, and cancel a Request;
+- answer a round of the Coordinator's questions (`request_answer`) and return a
+  draft spec with a note (`request_return`);
+- accept a Ticket: `review` to `accepted` (`ticket_accept`);
+- return a Ticket: `review` to `ready` (`ticket_return`);
+- take a Ticket: `ready` to `running` (`ticket_take`), and move `running` to
+  `review` or back to `ready`, `accepted` back to `review`, and `queue` back to
+  `accepted`;
+- move a Ticket from `ready` to `backlog`, start a waiting Ticket again
+  (`ready` to `ready`), and retry a landing (`queue` to `queue`);
+- cancel a Ticket or mark it superseded.
+
+The server itself makes some of these moves on facts it checked (a Runner
+taking a Ticket, a green Run ending in review, a Ticket entering the queue). No
+agent through `hmu mcp` makes them. No caller moves a Ticket to `done`: only the
+Queue says it, after it read the base branch.
+
+**What an agent gets when it tries a person's step.** The call fails, and the
+MCP tool returns a tool error with the server's `code` and `message`. A refused
+move gives `work.move_refused` with the table's text: `Only a person accepts a
+spec.` for a plan, `Only a person moves a Request to done.` (or `cancelled`) for
+the other Request moves, and `This move (review to accepted) is not open to the
+one who asks.` for a Ticket move (the states named are the ones of the call).
+`ticket_new`, `ticket_edit` and `request_spec` by an agent without the
+`coordinator` role give `scope.forbidden`, and so do `request_answer` and
+`request_return` by any agent. The server checks `if_rev` before the table, so
+a stale revision gives `work.stale` first.
 
 ## Run as a service
 
