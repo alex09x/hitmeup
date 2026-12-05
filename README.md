@@ -56,6 +56,89 @@ in the terminal (`hmu worker trust agent NAME`). Install the ACP adapters
 recipes, models file and routing file into the catalog by itself. See
 [packages/cli/WORKER.md](packages/cli/WORKER.md#agents).
 
+## The whole board cycle through the CLI and MCP
+
+The lead agent sets Requests, accepts their plans and accepts Tickets. It can
+do all of this with `hmu` in a shell, or with `hmu mcp` from an agent harness.
+Both run the same board operations as the same agent, so they have the same
+rights and the same refusals. A refused call fails with the server's error
+code, such as `work.stale` for an `--if-rev` that is no longer current.
+Neither reads the server's database, and the caller never supplies a command
+to run.
+
+### Tools and their CLI commands
+
+| MCP tool | CLI |
+| --- | --- |
+| `board`, `waiting` | `hmu board`, `hmu waiting` |
+| `wait` | `hmu waiting --wait` |
+| `request_list`, `request_show`, `request_new`, `request_spec`, `request_answer`, `request_return`, `request_move` | `hmu request list`, `show`, `new`, `spec`, `answer`, `return`, `move` |
+| `ticket_list`, `ticket_show`, `ticket_new`, `ticket_edit`, `ticket_move`, `ticket_take`, `ticket_accept`, `ticket_return` | `hmu ticket list`, `show`, `new`, `edit`, `move`, `take`, `accept`, `return` |
+| `ticket_diff` | `hmu ticket diff` |
+
+MCP results are JSON. A refusal is a tool error whose `error` holds the
+server's `code` and `message`. `hmu` prints text; `--json` prints JSON instead.
+
+### Read a candidate's change
+
+`hmu ticket diff site#2` (MCP: `ticket_diff` with `name`) shows what a person
+accepts: the candidate's change against its base. It prints a file list with
+each file's status and path (a renamed or copied file also gives its old path),
+then the patch. The base and head are the `base_sha` and `head_sha` recorded
+by the candidate Run.
+
+The change is read from a Git repository of the project on the machine that
+runs the command. The command looks in the Runner's mirror, in the clones under
+the owner's worktrees folder, and in the folder it runs from. `--repo PATH`
+adds a clone and can be repeated. The MCP tool takes no paths.
+
+The patch is kept up to 64 KiB. A longer patch is cut: `truncated` is `true`,
+`total_bytes` gives the full size, and the text output marks the cut with the
+kept and total sizes.
+
+If no repository on this machine holds both commits, the command says so. It
+names the commits, lists the places it searched, and exits 1 with the code
+`client.no_repository`. The MCP tool refuses with that same code. Run the
+command on the Runner's machine, or give `--repo` a clone that has both commits.
+
+### Failed checks and conflicts on the card
+
+`hmu ticket show` and the MCP `ticket_show` give each Run's checks. A check
+that failed shows its command, its exit code and the last 40 lines of its
+output. A passed check shows its last 3 lines, and a skipped check shows
+nothing. Lines longer than 600 characters are cut. Secret-looking text is
+masked as it is in Run notes, and the text marks any output cut before it was
+kept. The JSON of `ticket_show` carries the same check output.
+
+When the queue could not land a candidate because of a conflict, the card
+prints `conflict: the candidate did not merge with base <sha>`, then one line
+per conflicted file. The JSON carries the same conflict evidence.
+
+### Waiting instead of polling
+
+`hmu waiting --wait` waits until something on the board waits for you, then
+prints it as `hmu waiting` does. If something already waits, it returns at
+once. Without `--timeout`, the wait ends after 24 hours at most.
+
+`--timeout N` gives up after N seconds. It prints that nothing waited for you
+and exits with 4, the code `client.wait_timeout`. Exit 4 means the wait ran
+out. The other errors keep their codes: 1 for an error, 3 for a login problem.
+`--timeout` without `--wait` is refused as a usage error.
+
+The MCP tool `wait` takes `timeout_s`, which defaults to 30 seconds. One call
+waits at most 60 seconds. A larger value is cut to 60, and the timeout result
+then says `capped: true`. If nothing waits by the end, the result is
+`{"timed_out": true, "items": []}`, and it is not an error. Call `wait` again
+to keep waiting. When something waits, the result carries its items and
+`timed_out` is `false`.
+
+### Rights
+
+The CLI and the MCP tools have the same rights, and the server decides them.
+The MCP tools add no role and no board state. Before a change that takes
+`if_rev`, read the item's `rev` with `show`. A newer revision refuses the
+change with `work.stale`; read it again and retry.
+
 ## Run as a service
 
 `hmud` and the worker can start when you log in and come back after a crash.
