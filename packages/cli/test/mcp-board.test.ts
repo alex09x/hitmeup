@@ -113,6 +113,9 @@ const BAD: [string, unknown][] = [
   ["ticket_new", { request: "site", title: "T", criteria: "one h1" }],
   ["ticket_new", { request: "site", title: "T", blocked_by: [1] }],
   ["ticket_edit", { title: "T" }],
+  ["ticket_edit", { name: "site#1", criteria: [] }],
+  ["ticket_edit", { name: "site#1", blocked_by: [] }],
+  ["ticket_return", { name: "site#1", if_rev: 4, note: "" }],
   ["ticket_edit", { name: "site#1", no_blocks: "true" }],
   ["ticket_move", { name: "site#1" }],
   ["ticket_take", {}],
@@ -261,6 +264,29 @@ describe("an MCP session on the board", () => {
       expect("err" in r ? r.err.code : "").toBe("request.invalid");
     }
     expect(seen.length).toBe(before);
+  });
+
+  test("request_answer without choices or recommended is client.usage, with no request", async () => {
+    const before = seen.length;
+    const all = await session([
+      ["request_answer", { code: "site", round: 1, if_rev: 2 }],
+      ["request_answer", { code: "site", round: 1, if_rev: 2, choices: "1a", recommended: true }],
+    ]);
+    for (const r of all) {
+      expect("err" in r ? r.err.code : "").toBe("client.usage");
+    }
+    expect(seen.length).toBe(before);
+  });
+
+  test("an empty optional note is sent as no note", async () => {
+    seen.length = 0;
+    await session([
+      ["ticket_accept", { name: "site#2", if_rev: 7, note: "" }],
+      ["ticket_move", { name: "site#2", to: "queue", if_rev: 6, note: "" }],
+      ["request_move", { code: "site", to: "building", if_rev: 3, note: "" }],
+    ]);
+    expect(seen.length).toBe(3);
+    for (const l of seen) expect(l.endsWith('"note":null}')).toBe(true);
   });
 
   test("each tool makes the API call of its CLI command and returns the JSON", async () => {

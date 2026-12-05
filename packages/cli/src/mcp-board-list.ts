@@ -25,6 +25,12 @@ const name = {
   description: "The Ticket's name: its Request's code and number, e.g. site#2.",
 };
 const note = { type: "string", minLength: 1, description: "A note kept in the item's log." };
+// An optional note may be empty: it is then sent as no note.
+const optNote = {
+  type: "string",
+  minLength: 0,
+  description: "A note kept in the item's log; an empty one is no note.",
+};
 const key = {
   type: "string",
   minLength: 1,
@@ -41,6 +47,8 @@ const strings = (description: string) => ({
   items: { type: "string", minLength: 1 },
   description,
 });
+// For `ticket_edit`: an empty array would read as "not given", so it is refused.
+const someStrings = (description: string) => ({ ...strings(description), minItems: 1 });
 
 /** The board tools, as `tools/list` returns them after the message tools. */
 export const BOARD_TOOLS = [
@@ -139,7 +147,7 @@ export const BOARD_TOOLS = [
       {
         code,
         to: { type: "string", minLength: 1, description: "The state to move to." },
-        note,
+        note: optNote,
         if_rev: ifRev("Needed to move to building."),
       },
       ["code", "to"],
@@ -184,9 +192,13 @@ export const BOARD_TOOLS = [
         name,
         title: { type: "string", minLength: 1, description: "A new title." },
         text: clearable("The new text; an empty string clears it."),
-        criteria: strings("The criteria, replacing the old."),
+        criteria: someStrings(
+          "The criteria, replacing the old; give at least one (criteria cannot be made empty) or leave the field out to keep them.",
+        ),
         profile: clearable("The check profile; an empty string takes it away."),
-        blocked_by: strings("The blockers, replacing the old."),
+        blocked_by: someStrings(
+          "The blockers, replacing the old; give at least one, or use no_blocks: true to clear them.",
+        ),
         no_blocks: { type: "boolean", description: "true clears the blockers." },
         if_rev: ifRev("Without it the Ticket's current one is used."),
       },
@@ -201,7 +213,7 @@ export const BOARD_TOOLS = [
       {
         name,
         to: { type: "string", minLength: 1, description: "The state to move to." },
-        note,
+        note: optNote,
         if_rev: ifRev("Needed to move to queue."),
       },
       ["name", "to"],
@@ -215,7 +227,7 @@ export const BOARD_TOOLS = [
   {
     name: "ticket_accept",
     description: "Accept a Ticket in review, for the revision you read.",
-    inputSchema: obj({ name, note, if_rev: ifRev("Required.") }, ["name", "if_rev"]),
+    inputSchema: obj({ name, note: optNote, if_rev: ifRev("Required.") }, ["name", "if_rev"]),
   },
   {
     name: "ticket_return",

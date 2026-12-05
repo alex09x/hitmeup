@@ -138,9 +138,14 @@ test("what rights keep from an agent is refused with the server's code", async (
     "scope.forbidden",
   );
   // Only a person answers a plan, returns a draft, accepts or returns a Ticket.
-  expect(await refusedWith(h, "request_answer", { code: "site", round: 1, if_rev: rr })).toBe(
-    "scope.forbidden",
-  );
+  expect(
+    await refusedWith(h, "request_answer", {
+      code: "site",
+      round: 1,
+      if_rev: rr,
+      recommended: true,
+    }),
+  ).toBe("scope.forbidden");
   expect(await refusedWith(h, "request_return", { code: "site", if_rev: rr, note: "n" })).toBe(
     "scope.forbidden",
   );
@@ -234,6 +239,38 @@ test("board, waiting, request_list and ticket_list are refused when the agent's 
   await pause();
   expect(await h.run(["--as", "shop/builder", ...S, "board"])).toBe(EXIT_AUTH);
   h.err.take();
+});
+
+test("local checks match the CLI: answer without choices, empty optional notes, empty arrays", async () => {
+  const [h] = await board();
+  const r1 = await rev(h, "site#1");
+  // request_answer with neither choices nor recommended is refused before any request.
+  expect(await refusedWith(h, "request_answer", { code: "site", round: 1, if_rev: 1 })).toBe(
+    "client.usage",
+  );
+  // An empty optional note reaches the server as no note: a wrong revision is work.stale.
+  expect(await refusedWith(h, "ticket_accept", { name: "site#1", if_rev: r1 + 5, note: "" })).toBe(
+    "work.stale",
+  );
+  expect(
+    await refusedWith(h, "ticket_move", { name: "site#2", to: "queue", if_rev: 99, note: "" }),
+  ).toBe("work.stale");
+  expect(
+    await refusedWith(h, "request_move", { code: "site", to: "building", if_rev: 1, note: "" }),
+  ).toBe("work.stale");
+  // A required note stays non-empty.
+  expect(await refusedWith(h, "ticket_return", { name: "site#1", if_rev: r1, note: "" })).toBe(
+    "request.invalid",
+  );
+  // Empty arrays of ticket_edit are refused, and the message says what to do.
+  const out = await mcp(h, [
+    ["ticket_edit", { name: "site#2", criteria: [] }],
+    ["ticket_edit", { name: "site#2", blocked_by: [] }],
+  ]);
+  const text = out.map((o) => JSON.stringify(o));
+  expect(text.every((t) => t.includes('"err"'))).toBe(true);
+  expect(text[0]).toContain("cannot be made empty");
+  expect(text[1]).toContain("no_blocks");
 });
 
 test("the published schemas refuse what the tools refuse: empty required text", async () => {

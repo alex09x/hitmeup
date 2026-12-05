@@ -143,6 +143,10 @@ export async function callBoardTool(
     case "request_spec":
       return ops.requestSpec(c, p, s(a, "code"), s(a, "spec"), on(a, "if_rev"));
     case "request_answer": {
+      // As the CLI: the choices or `recommended`, one of them, before any request.
+      if ((os(a, "choices") === undefined) === (at(a, "recommended") !== true)) {
+        throw fail("client.usage", "give the choices (1b, 2a) or `recommended: true`, not both");
+      }
       const n: ops.AnswerArgs = { round: on(a, "round") ?? 0, ifRev: on(a, "if_rev") ?? 0 };
       put(n, "choices", os(a, "choices"));
       put(n, "recommended", at(a, "recommended") === true ? true : undefined);
@@ -169,6 +173,16 @@ export async function callBoardTool(
       return ops.ticketNew(c, p, s(a, "request"), n);
     }
     case "ticket_edit": {
+      // The shared operation reads an empty array as "not given": refuse it here.
+      if (strs(a, "criteria")?.length === 0) {
+        throw fail("client.usage", "`criteria` is empty: give at least one, or leave it out");
+      }
+      if (strs(a, "blocked_by")?.length === 0) {
+        throw fail(
+          "client.usage",
+          "`blocked_by` is empty: give at least one, or `no_blocks: true`",
+        );
+      }
       const n: ops.TicketEditArgs = {};
       put(n, "title", os(a, "title"));
       put(n, "text", maybeStr(a, "text"));

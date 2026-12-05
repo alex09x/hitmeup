@@ -48,7 +48,8 @@ function value(k: string, p: Json, v: Json): string | undefined {
       (typeof few === "number" && v.length < few) ||
       (typeof many === "number" && v.length > many)
     ) {
-      return `\`${k}\` has too few or too many items`;
+      const why = at(p, "description");
+      return `\`${k}\` has too few or too many items${typeof why === "string" ? `: ${why}` : ""}`;
     }
     for (const it of v) {
       const e = value(`${k}[]`, at(p, "items"), it);
