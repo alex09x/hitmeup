@@ -13,6 +13,7 @@
 import type { Command } from "commander";
 import type { Env } from "./env.ts";
 import * as w from "./worker-cmd.ts";
+import { workerDrain } from "./worker-drain-cmd.ts";
 import { workerServiceCommands } from "./worker-service.ts";
 
 const many = (v: string, all: string[] = []) => [...all, v];
@@ -116,6 +117,16 @@ export function workerCommands(root: Command, env: Env): void {
     .option("--delegated", "legacy option: linked execution waits for the machine owner's consent")
     .action((o: { once?: boolean; delegated?: boolean }) =>
       w.workerRun(env, o.once === true, o.delegated === true),
+    );
+  worker
+    .command("drain")
+    .description(
+      "stop taking new work, let the running work finish, then the worker exits (exit 5: no worker running; 6: --timeout)",
+    )
+    .option("--no-wait", "only leave the request and return")
+    .option("--timeout <seconds>", "give up waiting after this long; the worker keeps draining")
+    .action((o: { wait: boolean; timeout?: string }) =>
+      workerDrain(env, { wait: o.wait, timeout: o.timeout }),
     );
   workerServiceCommands(worker, env);
 }

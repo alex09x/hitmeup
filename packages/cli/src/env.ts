@@ -21,6 +21,10 @@ export const EXIT_USAGE = 2;
 export const EXIT_AUTH = 3;
 /** Exit status: `hmu waiting --wait` found nothing waiting within --timeout (documented in docs). */
 export const EXIT_TIMEOUT = 4;
+/** Exit status: `hmu worker drain` found no worker running. */
+export const EXIT_NO_WORKER = 5;
+/** Exit status: `hmu worker drain --timeout` ran out of time; the worker goes on draining. */
+export const EXIT_DRAIN_TIMEOUT = 6;
 
 export interface Env {
   /** Where credentials live. */

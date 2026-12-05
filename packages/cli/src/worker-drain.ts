@@ -25,7 +25,7 @@ import { persist, protectedPath, stateDir } from "./worker-state.ts";
 export const REQUEST_FILE = "drain.json";
 export const STATUS_FILE = "status.json";
 
-export const DrainRequest = z.object({ pid: z.number().int(), requested: z.string() });
+export const DrainRequest = z.object({ pid: z.number().int().nullable(), requested: z.string() });
 export type DrainRequest = z.infer<typeof DrainRequest>;
 
 export const LaneInfo = z.object({
@@ -120,29 +120,34 @@ export function inspect(config: string): Inspected {
 
 /** The worker's own check, each second or so: is there a request bound to this very process? Other pids' requests are ignored. */
 export function drainRequested(config: string, pid: number): boolean {
-  return load(config, REQUEST_FILE, DrainRequest)?.pid === pid;
+  const r = load(config, REQUEST_FILE, DrainRequest);
+  // `pid: null` is a request made before the worker wrote its snapshot: it is
+  // for the worker that held the lock then, and a new worker clears it at start.
+  return r !== undefined && (r.pid === null || r.pid === pid);
 }
 
 export type Asked =
   | { state: "none" }
-  | { state: "unknown" }
-  | { state: "asked"; pid: number; already: boolean };
+  | { state: "asked"; pid: number | undefined; already: boolean };
 
 /**
- * Ask the running worker to drain: the request is bound to its pid (named in
- * its snapshot). No worker (free lock): "none". A worker whose snapshot is not
- * there yet: "unknown", try again. A request already there changes nothing.
+ * Ask the running worker to drain. The request names its pid when the snapshot
+ * has one; a worker that has not written its snapshot yet (starting, or its
+ * writes fail) is asked all the same, with no pid. No worker (free lock):
+ * "none". A request already there changes nothing.
  */
 export function requestDrain(config: string, now = new Date()): Asked {
   const seen = inspect(config);
   if (!seen.running) return { state: "none" };
-  if (seen.status === undefined) return { state: "unknown" };
-  const pid = seen.status.pid;
-  if (drainRequested(config, pid)) return { state: "asked", pid, already: true };
+  const pid = seen.status?.pid;
+  const had = load(config, REQUEST_FILE, DrainRequest);
+  if (had !== undefined && (had.pid === null || had.pid === pid)) {
+    return { state: "asked", pid, already: true };
+  }
   persist(
     config,
     REQUEST_FILE,
-    JSON.stringify({ pid, requested: now.toISOString() } satisfies DrainRequest),
+    JSON.stringify({ pid: pid ?? null, requested: now.toISOString() } satisfies DrainRequest),
   );
   return { state: "asked", pid, already: false };
 }

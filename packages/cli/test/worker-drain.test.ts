@@ -83,11 +83,13 @@ describe("worker state files", () => {
     expect(requestDrain(c)).toEqual({ state: "asked", pid: process.pid, already: true });
   });
 
-  test("a worker with no snapshot yet is running but cannot be asked", () => {
+  test("a worker with no snapshot yet is asked at once, with no pid", () => {
     const c = config();
     using _lock = lockWorker(c);
-    expect(requestDrain(c)).toEqual({ state: "unknown" });
-    expect(existsSync(file(c, REQUEST_FILE))).toBe(false);
+    expect(requestDrain(c)).toEqual({ state: "asked", pid: undefined, already: false });
+    expect(existsSync(file(c, REQUEST_FILE))).toBe(true);
+    expect(drainRequested(c, process.pid)).toBe(true);
+    expect(requestDrain(c)).toEqual({ state: "asked", pid: undefined, already: true });
   });
 
   test("a file with broad permissions is refused", () => {
