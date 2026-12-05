@@ -36,11 +36,19 @@ describe("the ledger", () => {
     });
     expect(l.load().offered).toEqual(["m1"]);
     await l.update((s) => {
-      for (let i = 0; i < KEEP + 5; i++) s.offer(`x${i}`);
+      // The list is filled to its bound directly. KEEP offers one after the
+      // other compare 2 × 10^8 ids: that took the test more than its 5 s on a
+      // build node under load, and the check of a candidate failed for it.
+      for (let i = 0; s.offered.length < KEEP; i++) s.offered.push(`x${i}`);
+      expect(s.offered[0]).toBe("m1");
+      for (let i = 0; i < 5; i++) s.offer(`y${i}`);
+      s.offer("y4");
     });
     const s = l.load();
     expect(s.offered.length).toBe(KEEP);
-    expect(!s.wasOffered("m1", 0) && s.wasOffered(`x${KEEP + 4}`, 0)).toBe(true);
+    // The oldest five went out, the newest five are the end of the list, once each.
+    expect(!s.wasOffered("m1", 0) && !s.wasOffered("x3", 0) && s.wasOffered("x4", 0)).toBe(true);
+    expect(s.offered.slice(-5)).toEqual(["y0", "y1", "y2", "y3", "y4"]);
   });
 
   test("an offer counts only once its attempt is confirmed", () => {
