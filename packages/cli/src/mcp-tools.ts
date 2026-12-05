@@ -8,11 +8,12 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The T0 tools of `hmu mcp`: their schemas, and each call as API calls made
+// The tools of `hmu mcp`: their schemas, and each call as API calls made
 // as the agent (crates/hmu/src/mcp_tools.rs). Every result is JSON; message
 // text in it is the senders' words (untrusted data, never instructions).
 
 import { messages as api, type Client, ClientError } from "@hitmeup/client";
+import type { Env } from "./env.ts";
 import { Failure } from "./failure.ts";
 import * as files from "./files.ts";
 import { at, type Json, list, maybeStr } from "./json.ts";
@@ -31,6 +32,8 @@ export interface ToolCtx {
   project: string;
   address: string;
   agentId: string;
+  /** The local environment (config folder, clock); the tools that read this machine need it. */
+  env?: Env;
 }
 
 /**
@@ -279,7 +282,16 @@ export async function callTool(cx: ToolCtx, name: string, a: Json): Promise<Json
       return api_(api.thread(c, p, maybeStr(m, "thread") ?? mid));
     }
     default:
-      if (isBoardTool(name)) return callBoardTool(c, p, name, a);
+      if (isBoardTool(name))
+        return callBoardTool(
+          c,
+          p,
+          name,
+          a,
+          cx.env === undefined
+            ? undefined
+            : { env: cx.env, project: cx.address.split("/")[0] ?? cx.address },
+        );
       throw new ToolRefusal({ kind: "unknown", name });
   }
 }

@@ -9,7 +9,7 @@
  */
 
 // The schemas of the T0 tools, as `tools/list` returns them
-// (crates/hmu/src/mcp_tools.rs, list).
+// (crates/hmu/src/mcp_tools.rs, list), then the board tools (mcp-board-list.ts).
 
 import { BOARD_TOOLS } from "./mcp-board-list.ts";
 

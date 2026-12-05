@@ -15,8 +15,12 @@
 
 import type { Client } from "@hitmeup/client";
 import * as ops from "./board-ops.ts";
+import { MAX_WAIT_S, waitForWaiting } from "./board-wait.ts";
+import type { Env } from "./env.ts";
 import { fail } from "./failure.ts";
 import { at, type Json, list, maybeStr } from "./json.ts";
+import { loadLimits } from "./route-config.ts";
+import { repoPlaces, ticketDiff } from "./ticket-diff.ts";
 
 const BOARD_NAMES = new Set([
   "board",
@@ -36,6 +40,8 @@ const BOARD_NAMES = new Set([
   "ticket_take",
   "ticket_accept",
   "ticket_return",
+  "ticket_diff",
+  "wait",
 ]);
 
 export const isBoardTool = (name: string) => BOARD_NAMES.has(name);
@@ -69,9 +75,56 @@ function narrowed(v: Json, request: string): Json {
   return { ...(v as Record<string, Json>), requests };
 }
 
+/** This machine's side of the two local tools: the environment and the project's name. */
+export interface Local {
+  env: Env;
+  /** The project's name (the Runner's mirrors are kept under it), not its id. */
+  project: string;
+}
+
+/** The default wait of the `wait` tool, in seconds. */
+export const DEFAULT_WAIT_S = 30;
+
+/** `wait`: the waiting items, or a timed-out result (not an error) after the capped time. */
+async function waitTool(c: Client, p: string, a: Json, env: Env): Promise<Json> {
+  const asked = on(a, "timeout_s") ?? DEFAULT_WAIT_S;
+  const timeoutS = Math.min(Math.max(asked, 0), MAX_WAIT_S);
+  const v = await waitForWaiting(c, p, env, { timeoutS });
+  if (v === undefined) {
+    return { timed_out: true, waited_s: timeoutS, capped: asked > MAX_WAIT_S, items: [] };
+  }
+  return { ...(v as Record<string, Json>), timed_out: false };
+}
+
+/** `ticket_diff`: the candidate's change, read from a Git repository on this machine. */
+async function diffTool(c: Client, p: string, a: Json, local: Local): Promise<Json> {
+  const { env } = local;
+  const t = await ops.ticketGet(c, p, s(a, "name"));
+  let worktrees: string | undefined;
+  try {
+    worktrees = loadLimits(env.configDir, env.var).worktrees;
+  } catch {
+    // An unreadable routing file only means no clone folder is known.
+  }
+  // No path comes from the caller: the places are this machine's own, with the folder the
+  // server runs in (a clone being worked in), as for the CLI.
+  const places = repoPlaces([], env.configDir, local.project, worktrees, process.cwd());
+  return (await ticketDiff(t, places)) as unknown as Json;
+}
+
 /** Run board tool `name` as the client's agent in project `p`. */
-export async function callBoardTool(c: Client, p: string, name: string, a: Json): Promise<Json> {
+export async function callBoardTool(
+  c: Client,
+  p: string,
+  name: string,
+  a: Json,
+  local?: Local,
+): Promise<Json> {
   switch (name) {
+    case "ticket_diff":
+    case "wait":
+      if (local === undefined) throw fail("client.usage", `${name} needs the local environment`);
+      return name === "wait" ? waitTool(c, p, a, local.env) : diffTool(c, p, a, local);
     case "board":
       return ops.board(c, p);
     case "waiting":

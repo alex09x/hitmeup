@@ -54,6 +54,8 @@ const BOARD = [
   "ticket_take",
   "ticket_accept",
   "ticket_return",
+  "ticket_diff",
+  "wait",
 ];
 
 describe("the tool list", () => {

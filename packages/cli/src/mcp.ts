@@ -73,7 +73,7 @@ const refusalOf = (e: unknown): ToolError => {
   throw e;
 };
 
-/** An MCP request id: a string or an integer, not null and not fractional. */
+/** An MCP request id: a string or an integer (not null, not fractional). */
 const validId = (id: Json) => typeof id === "string" || Number.isSafeInteger(id);
 
 /** `initialize` params as the schema requires: a version, capabilities, client name and version. */
@@ -108,6 +108,7 @@ async function call(env: Env, own: OwnSession, addr: string, name: string, args:
         project: own.key.project_id,
         address: addr,
         agentId: own.key.agent_id,
+        env,
       },
       name,
       args,

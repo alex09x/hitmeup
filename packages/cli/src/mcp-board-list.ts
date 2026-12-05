@@ -222,4 +222,22 @@ export const BOARD_TOOLS = [
     description: "Return a Ticket for a fix, with a note on what is wrong.",
     inputSchema: obj({ name, note, if_rev: ifRev("Required.") }, ["name", "note", "if_rev"]),
   },
+  {
+    name: "ticket_diff",
+    description:
+      "What a person accepts: the candidate's change against its base, as files (status, path) and a patch cut at 64 KiB with `truncated`. It is read from a Git repository of the project on the machine this server runs on; with none there, the call is refused (client.no_repository). It reads no database and runs nothing you give.",
+    inputSchema: obj({ name }, ["name"]),
+  },
+  {
+    name: "wait",
+    description:
+      "Wait until something on the board waits for you. Returns the items at once if some wait, else after the time: `{timed_out: true, items: []}` (not an error). One call waits at most 60 seconds; call again to keep waiting.",
+    inputSchema: obj({
+      timeout_s: {
+        type: "integer",
+        minimum: 0,
+        description: "Seconds to wait (default 30); more than 60 is limited to 60.",
+      },
+    }),
+  },
 ];
