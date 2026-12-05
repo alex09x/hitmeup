@@ -184,3 +184,41 @@ On Linux a user unit stops when you log out unless lingering is on. `install` pr
 If the worker folders are on an external volume, macOS asks once for permission to access removable volumes for the program. The worker waits until that is answered, so answer the prompt after the first start.
 
 One worker service per user is supported: the label and the unit name are fixed, so installing from a shell with another `HMU_CONFIG_DIR` replaces the job. The worker's own platform support is unchanged: `worker run` still refuses to start outside macOS ("This worker is supported on macOS."), so on Linux the unit is written and enabled but the worker exits until that changes. The same commands for the server are in the [README](../../README.md#run-as-a-service).
+
+## Update without losing work
+
+To move a running worker to a new version without cutting off its Runs:
+
+1. Install the new `hmu` the way you installed the old one.
+2. Run `hmu worker drain`. The worker takes no new work (no Runs, chat answers, Queue candidates, connection checks or project intakes), lets everything already running finish and report as usual, and then exits with code 0. Unsettled work (recovery) is still finished, because it takes no new claim.
+3. The service starts the worker again, and it comes back on the new version.
+
+The service definitions restart the worker after any exit: the launchd agent has `KeepAlive` and the systemd unit has `Restart=always` (see [Run the worker as a service](#run-the-worker-as-a-service)). A worker that ended by drain therefore comes back by itself, after the restart delay of about ten seconds (`ThrottleInterval`, `RestartSec`), on the version installed at that moment. Install first, drain second; a worker that restarts before the install finished starts the old version again.
+
+```sh
+hmu worker drain                  # wait until the worker is gone
+hmu worker drain --timeout 600    # give up waiting after 600 seconds
+hmu worker drain --no-wait        # leave the request and return
+```
+
+`hmu worker drain` talks to the worker through files in the worker's state folder, not through signals. The worker notices the request within about a second. A worker is running exactly when it holds the lock in that folder; leftover files with no worker are ignored and cleared.
+
+- By default the command waits. It prints `still running: ...` (each lane with its role, agent address, and Run or Ticket) whenever that changes, then `the worker has ended` and exits 0. It also ends with 0 when a new worker (another pid) has already taken the old one's place.
+- `--timeout SECONDS` (a number above 0) stops the waiting after that time, prints what is still running and exits 6. The worker keeps draining; nothing is killed.
+- `--no-wait` only leaves the request and returns 0.
+- A second `hmu worker drain` while a drain is on changes nothing and says the worker is already draining.
+
+Exit codes of `hmu worker drain`:
+
+| Code | Meaning |
+|---|---|
+| 0 | The worker ended (or, with `--no-wait`, the request is left). |
+| 2 | `--timeout` is not a number above 0. |
+| 5 | No worker is running on this machine; no request was written. |
+| 6 | `--timeout` ran out; the worker is still draining. |
+
+A drain is not a stop. SIGTERM and SIGINT keep their meaning: the worker stops at once, without waiting for its Runs. Stopping the service with launchd or systemd sends SIGTERM, and launchd kills the worker after `ExitTimeOut` (30 seconds), so it is not a way to update without losing work. Use `hmu worker drain`. No Run is ever killed by a drain, and a `--timeout` of the command does not change that.
+
+During a drain the worker log (`worker.log`, or the terminal of a worker you started yourself) gets one line when it starts, `draining: N Runs still running; no new work is taken`, and one when it ends, `draining ended: no Runs are running; the worker exits`. `hmu worker status` adds `"draining": true` and a `drain` object while a drain is on: `runs_left` (the Runs not yet settled) and `lanes` (role, agent address, Run or Ticket of each lane still running).
+
+Restarting the service from `drain` (so that one command ends the old worker and starts the new one) belongs to the separate `service` request and is not done here. Today the service restarts the worker only because it restarts it after any exit.
