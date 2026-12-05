@@ -14,7 +14,7 @@
 
 import { type Env, EXIT_DRAIN_TIMEOUT, EXIT_NO_WORKER, EXIT_USAGE } from "./env.ts";
 import { Failure } from "./failure.ts";
-import { inspect, type LaneInfo, requestDrain } from "./worker-drain.ts";
+import { askedWorkerEnded, inspect, type LaneInfo, requestDrain } from "./worker-drain.ts";
 
 export interface DrainOptions {
   /** False for `--no-wait`. */
@@ -55,14 +55,20 @@ const timedOut = (limit: number | undefined, left: string) =>
     "client.drain_timeout",
   );
 
-export async function workerDrain(env: Env, o: DrainOptions): Promise<void> {
+/**
+ * `at` is the time of the request (tests give their own; otherwise it is read
+ * inside the guard, where the lock holder is chosen). The request is for
+ * the worker that holds the lock now; the command waits for that worker, and
+ * decides it has ended from the lock and the snapshot's `started`, never from
+ * a pid (a snapshot left by an earlier worker names another pid).
+ */
+export async function workerDrain(env: Env, o: DrainOptions, at?: Date): Promise<void> {
   const limit = seconds(o.timeout);
   const deadline = limit === undefined ? undefined : env.now() + limit * 1000;
   // The request is written at once while the lock is held, snapshot or not.
-  const r = requestDrain(env.configDir);
+  const r = requestDrain(env.configDir, at);
   if (r.state === "none") throw noWorker();
-  let pid = r.pid;
-  const who = pid === undefined ? "the worker" : `the worker (pid ${pid})`;
+  const who = r.pid === undefined ? "the worker" : `the worker (pid ${r.pid})`;
   env.out(
     r.already
       ? `${who} is already draining\n`
@@ -72,16 +78,15 @@ export async function workerDrain(env: Env, o: DrainOptions): Promise<void> {
   let shown: string | undefined;
   for (;;) {
     const seen = inspect(env.configDir);
-    if (seen.running) pid ??= seen.status?.pid;
-    // Gone, or a new worker (another pid) already took its place.
-    if (!seen.running || (seen.status !== undefined && seen.status.pid !== pid)) {
+    // Gone (the lock is free), or a later worker started after the request.
+    // A snapshot of another pid that started before the request is the
+    // worker asked (it is starting, or an older snapshot is not yet replaced).
+    if (askedWorkerEnded(seen, r.requested)) {
       env.out("the worker has ended\n");
       return;
     }
-    // A worker starting up clears leftovers once it holds the lock; if that
-    // swallowed the request, write it again (a no-op when it is there).
-    requestDrain(env.configDir);
-    const left = seen.status === undefined ? running([]) : running(seen.status.lanes);
+    const lanes = seen.running && seen.status !== undefined ? seen.status.lanes : [];
+    const left = running(lanes);
     if (left !== shown) {
       env.out(`still running: ${left}\n`);
       shown = left;

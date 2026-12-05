@@ -19,6 +19,7 @@ import { join } from "node:path";
 import type { Env } from "../src/env.ts";
 import { workerStatus } from "../src/worker-cmd.ts";
 import {
+  clearLeftovers,
   drainRequested,
   drainView,
   inspect,
@@ -48,7 +49,7 @@ function config(): string {
 const status = (over: Partial<Status> = {}): Status => ({
   pid: process.pid,
   draining: false,
-  started: "2026-12-04T10:00:00.000Z",
+  started: "2026-01-01T00:00:00.000Z",
   lanes: [],
   ...over,
 });
@@ -72,24 +73,116 @@ describe("worker state files", () => {
     expect(seen).toEqual({ running: true, status: s });
   });
 
-  test("the request is bound to the worker's pid, owner-only, and a second one changes nothing", () => {
+  test("a request is owner-only, and a second one made after the snapshot's start changes nothing", () => {
     const c = config();
     using _lock = lockWorker(c);
     writeStatus(c, status());
-    expect(requestDrain(c)).toEqual({ state: "asked", pid: process.pid, already: false });
+    const first = new Date("2026-06-01T00:00:00.000Z");
+    expect(requestDrain(c, first)).toEqual({
+      state: "asked",
+      pid: process.pid,
+      already: false,
+      requested: first,
+    });
     expect(statSync(file(c, REQUEST_FILE)).mode & 0o777).toBe(0o600);
-    expect(drainRequested(c, process.pid)).toBe(true);
-    expect(drainRequested(c, process.pid + 1)).toBe(false);
-    expect(requestDrain(c)).toEqual({ state: "asked", pid: process.pid, already: true });
+    const later = new Date("2026-06-01T00:00:05.000Z");
+    expect(requestDrain(c, later)).toEqual({
+      state: "asked",
+      pid: process.pid,
+      already: true,
+      requested: first,
+    });
   });
 
-  test("a worker with no snapshot yet is asked at once, with no pid", () => {
+  test("a worker with no snapshot yet is asked at once, with no pid; asking again writes it again", () => {
     const c = config();
     using _lock = lockWorker(c);
-    expect(requestDrain(c)).toEqual({ state: "asked", pid: undefined, already: false });
+    const first = new Date("2026-06-01T00:00:00.000Z");
+    const second = new Date("2026-06-01T00:00:05.000Z");
+    expect(requestDrain(c, first)).toEqual({
+      state: "asked",
+      pid: undefined,
+      already: false,
+      requested: first,
+    });
     expect(existsSync(file(c, REQUEST_FILE))).toBe(true);
-    expect(drainRequested(c, process.pid)).toBe(true);
-    expect(requestDrain(c)).toEqual({ state: "asked", pid: undefined, already: true });
+    expect(requestDrain(c, second)).toEqual({
+      state: "asked",
+      pid: undefined,
+      already: false,
+      requested: second,
+    });
+  });
+
+  test("a request is for the worker that held the lock when it was made: drainRequested by time, whatever the pid", () => {
+    const c = config();
+    using _lock = lockWorker(c);
+    const since = new Date("2026-06-01T00:00:10.000Z");
+    const request = (requested: string, pid: number | null) =>
+      writeFileSync(file(c, REQUEST_FILE), JSON.stringify({ pid, requested }), { mode: 0o600 });
+    expect(drainRequested(c, since)).toBe(false); // no request
+    request("2026-06-01T00:00:09.999Z", process.pid); // older, even for this very pid
+    expect(drainRequested(c, since)).toBe(false);
+    request("2026-06-01T00:00:10.000Z", null); // at the time, no pid
+    expect(drainRequested(c, since)).toBe(true);
+    request("2026-06-01T00:00:11.000Z", 999_999); // after, another pid
+    expect(drainRequested(c, since)).toBe(true);
+    request("not a time", process.pid);
+    expect(drainRequested(c, since)).toBe(false);
+    writeFileSync(file(c, REQUEST_FILE), "{not json", { mode: 0o600 });
+    expect(drainRequested(c, since)).toBe(false);
+  });
+
+  test("clearLeftovers at a worker's start keeps a request made at or after its time and removes the older", () => {
+    const c = config();
+    using _lock = lockWorker(c);
+    const since = new Date("2026-06-01T00:00:10.000Z");
+    const request = (requested: string, pid: number | null) =>
+      writeFileSync(file(c, REQUEST_FILE), JSON.stringify({ pid, requested }), { mode: 0o600 });
+    for (const [requested, pid, kept] of [
+      ["2026-06-01T00:00:09.000Z", null, false],
+      ["2026-06-01T00:00:09.000Z", 999_999, false],
+      ["2026-06-01T00:00:09.000Z", process.pid, false],
+      ["2026-06-01T00:00:10.000Z", null, true],
+      ["2026-06-01T00:00:12.000Z", 999_999, true],
+    ] as const) {
+      writeStatus(c, status({ pid: 999_999 }));
+      request(requested, pid);
+      clearLeftovers(c, since);
+      expect(existsSync(file(c, STATUS_FILE))).toBe(false);
+      expect(existsSync(file(c, REQUEST_FILE))).toBe(kept);
+      rmSync(file(c, REQUEST_FILE), { force: true });
+    }
+    // Without a time (the worker's end) everything goes.
+    writeStatus(c, status());
+    request("2026-06-01T00:00:12.000Z", null);
+    clearLeftovers(c);
+    expect(existsSync(file(c, STATUS_FILE))).toBe(false);
+    expect(existsSync(file(c, REQUEST_FILE))).toBe(false);
+  });
+
+  test("a request older than the snapshot's start is written again; one at or after it is already there", () => {
+    const c = config();
+    using _lock = lockWorker(c);
+    const started = "2026-06-01T00:00:10.000Z";
+    writeStatus(c, status({ started }));
+    writeFileSync(
+      file(c, REQUEST_FILE),
+      JSON.stringify({ pid: 999_999, requested: "2026-06-01T00:00:09.000Z" }),
+      { mode: 0o600 },
+    );
+    const now = new Date("2026-06-01T00:00:20.000Z");
+    expect(requestDrain(c, now)).toEqual({
+      state: "asked",
+      pid: process.pid,
+      already: false,
+      requested: now,
+    });
+    expect(drainRequested(c, new Date(started))).toBe(true);
+    expect(requestDrain(c, new Date("2026-06-01T00:00:30.000Z"))).toMatchObject({
+      already: true,
+      requested: now,
+    });
   });
 
   test("a file with broad permissions is refused", () => {
@@ -142,7 +235,7 @@ describe("running is the worker lock", () => {
     expect(existsSync(file(c, REQUEST_FILE))).toBe(false);
     // The next worker does not start in drain.
     using _lock = lockWorker(c);
-    expect(drainRequested(c, process.pid)).toBe(false);
+    expect(drainRequested(c, new Date(0))).toBe(false);
   });
 
   test("a damaged leftover with a free lock is cleared too", () => {
@@ -250,7 +343,7 @@ describe("the worker keeps its snapshot current", () => {
     using _lock = lockWorker(c);
     const lanes = new Lanes();
     const said: string[] = [];
-    lanes.changed = snapshotter(c, new Date("2026-12-04T10:00:00.000Z"), lanes, (l) =>
+    lanes.changed = snapshotter(c, new Date("2026-01-01T00:00:00.000Z"), lanes, (l) =>
       said.push(l),
     );
     lanes.changed();

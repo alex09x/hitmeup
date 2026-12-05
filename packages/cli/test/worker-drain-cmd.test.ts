@@ -38,10 +38,17 @@ function config(): string {
   return c;
 }
 
-const snapshot = (lanes: LaneInfo[], draining = false): Status => ({
-  pid: process.pid,
+const STARTED = "2026-01-01T00:00:00.000Z";
+
+const snapshot = (
+  lanes: LaneInfo[],
+  draining = false,
+  started = STARTED,
+  pid = process.pid,
+): Status => ({
+  pid,
   draining,
-  started: "2026-12-04T10:00:00.000Z",
+  started,
   lanes,
 });
 
@@ -205,6 +212,67 @@ describe("hmu worker drain", () => {
     expect(f.code).toBe(EXIT_NO_WORKER);
     expect(existsSync(file(c, STATUS_FILE))).toBe(false);
     expect(existsSync(file(c, REQUEST_FILE))).toBe(false);
+  });
+
+  test("an old snapshot of a killed worker: the command waits for the worker it asked, it does not say the worker has ended", async () => {
+    const c = config();
+    using _lock = lockWorker(c); // the new worker holds the lock
+    writeStatus(c, snapshot([build], true, STARTED, 999_999)); // left by the killed one
+    const at = new Date("2026-06-01T00:00:10.000Z"); // the command's own request
+    const out: string[] = [];
+    const f = await failure(
+      workerDrain(
+        env(c, out, (n) => {
+          // The new worker replaces the snapshot: another pid, its lock time before the request.
+          if (n === 1) writeStatus(c, snapshot([queue], false, "2026-06-01T00:00:09.000Z"));
+        }),
+        { wait: true, timeout: "4" },
+        at,
+      ),
+    );
+    expect(f.code).toBe(EXIT_DRAIN_TIMEOUT);
+    expect(f.message).toContain("queue shop/queue T-3");
+    expect(out.join("")).not.toContain("the worker has ended");
+    // The request stays for the worker that holds the lock.
+    const kept = JSON.parse(await Bun.file(file(c, REQUEST_FILE)).text()) as { requested: string };
+    expect(kept.requested).toBe(at.toISOString());
+  });
+
+  test("a snapshot of a worker that started after the request is a later worker: the asked one has ended", async () => {
+    const c = config();
+    using _lock = lockWorker(c);
+    writeStatus(c, snapshot([build], true));
+    const at = new Date("2026-06-01T00:00:10.000Z");
+    const out: string[] = [];
+    await workerDrain(
+      env(c, out, (n) => {
+        if (n === 1) writeStatus(c, snapshot([], false, "2026-06-01T00:00:11.000Z", 999_999));
+      }),
+      { wait: true },
+      at,
+    );
+    expect(out.join("").endsWith("the worker has ended\n")).toBe(true);
+  });
+
+  test("--no-wait with an old snapshot writes one request at the given time and returns without waiting", async () => {
+    const c = config();
+    using _lock = lockWorker(c);
+    writeStatus(c, snapshot([build], true, STARTED, 999_999));
+    let slept = 0;
+    const at = new Date("2026-06-01T00:00:10.000Z");
+    await workerDrain(
+      env(c, [], () => {
+        slept++;
+      }),
+      { wait: false },
+      at,
+    );
+    expect(slept).toBe(0);
+    const made = JSON.parse(await Bun.file(file(c, REQUEST_FILE)).text()) as {
+      pid: number | null;
+      requested: string;
+    };
+    expect(made).toEqual({ pid: 999_999, requested: at.toISOString() });
   });
 
   test("a second drain during a drain changes nothing and shows the current state", async () => {

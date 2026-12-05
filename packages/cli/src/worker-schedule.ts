@@ -262,6 +262,7 @@ export async function runWorker(
   delegated: boolean,
   given?: Stop,
   lanes: Lanes = new Lanes(),
+  since: Date = new Date(),
 ): Promise<void> {
   if (!supported(env)) throw local("This worker is supported on macOS.");
   const stop = given ?? new Stop();
@@ -269,10 +270,11 @@ export async function runWorker(
   const m = machine(env);
   using locks = new Managed();
   // The snapshot `hmu worker drain` reads: written now, kept current as lanes
-  // change, gone with the worker. This process holds the worker lock, so a
-  // request or snapshot of an earlier worker is cleared first.
-  clearLeftovers(env.configDir);
-  lanes.changed = snapshotter(env.configDir, new Date(), lanes, (l) => env.out(l));
+  // change, gone with the worker. `since` is the time read just before the
+  // worker lock was taken: a request made at or after it is for this worker
+  // and stays; the snapshot of an earlier worker and its older requests go.
+  clearLeftovers(env.configDir, since);
+  lanes.changed = snapshotter(env.configDir, since, lanes, (l) => env.out(l));
   lanes.changed();
   let saved = false;
   // One line per outage, not one per retry; no error detail, so no address or token is printed.
@@ -285,12 +287,12 @@ export async function runWorker(
   const off = onSaved(() => {
     saved = true;
   });
-  // The drain request (drain.json, bound to this pid): looked at about every
-  // second and before each pass. It sets the Stop's drain, which wakes the wait.
+  // The drain request (drain.json, made at or after `since`): looked at about
+  // every second and before each pass. It sets the Stop's drain, which wakes the wait.
   const watch = () => {
     if (stop.isDraining) return;
     try {
-      if (drainRequested(env.configDir, process.pid)) stop.drain();
+      if (drainRequested(env.configDir, since)) stop.drain();
     } catch {
       // An unreadable request is not a request; the next look tries again.
     }

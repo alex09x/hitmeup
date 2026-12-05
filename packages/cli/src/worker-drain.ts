@@ -9,18 +9,29 @@
  */
 
 // The files `hmu worker drain` and the worker talk through, in the worker's
-// state folder, owner-only like the rest of it: `drain.json` (the request,
-// bound to the pid of the worker it was made for) and `status.json` (the
-// snapshot the worker keeps current: pid, draining, started, the lanes still
-// running). Whether a worker is running is decided by one thing: another
-// process holds the worker lock. Leftovers with a free lock are cleared.
+// state folder, owner-only like the rest of it: `drain.json` (the request) and
+// `status.json` (the snapshot the worker keeps current: pid, draining, started,
+// the lanes still running). Whether a worker is running is decided by one
+// thing: another process holds the worker lock. Leftovers with a free lock are
+// cleared.
+//
+// One rule says whom a request is for: the worker that held the worker lock
+// when the request was made. A worker reads the time (`since`) inside the
+// guard, just before it takes the lock, and keeps it as `started` in its
+// snapshot; a request made at or after that time is for it, an older one is
+// not. A request reads its own time inside the same guard, where the lock
+// holder is chosen, so neither time can be read before a wait for the guard
+// and used after it. The pid in the request is for messages only. The guard
+// (worker-drain-guard.ts) makes the worker's start, a request and the clearing
+// of leftovers happen one at a time.
 
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { files } from "@hitmeup/client";
 import { z } from "zod";
-import { tryLock } from "./lock.ts";
-import { persist, protectedPath, stateDir } from "./worker-state.ts";
+import { type FileLock, tryLock } from "./lock.ts";
+import { guarded } from "./worker-drain-guard.ts";
+import { lockWorker, persist, prepare, protectedPath, stateDir } from "./worker-state.ts";
 
 export const REQUEST_FILE = "drain.json";
 export const STATUS_FILE = "status.json";
@@ -64,12 +75,71 @@ function load<T>(config: string, name: string, shape: z.ZodType<T>): T | undefin
   return shape.parse(files.loadJson(d, name));
 }
 
-/** Remove both files. The caller holds the worker lock (the worker at its start, or `inspect` with a free lock). */
-export function clearLeftovers(config: string): void {
-  const d = stateDir(config);
-  files.remove(d, REQUEST_FILE);
-  files.remove(d, STATUS_FILE);
+/** The time a request was made at, in ms; NaN for a request that names no time. */
+const madeAt = (r: DrainRequest): number => Date.parse(r.requested);
+
+/** The request in the folder when it is for the worker whose lock time is `since`; a damaged or unreadable one is for nobody. */
+function requestFor(config: string, since: Date): DrainRequest | undefined {
+  try {
+    const r = load(config, REQUEST_FILE, DrainRequest);
+    return r !== undefined && madeAt(r) >= since.getTime() ? r : undefined;
+  } catch {
+    return undefined;
+  }
 }
+
+/**
+ * Remove the snapshot, and the request too, except a request made at or after
+ * `before` (the time the worker read just before it took the lock: it was made
+ * while that worker held the lock, so it is for it). Without `before` the
+ * request goes as well. The caller holds the worker lock (the worker at its
+ * start or end, or `inspect` with a free lock). Under the guard, so no request
+ * is written between the look at it and its removal.
+ */
+export const clearLeftovers = (config: string, before?: Date): void =>
+  guarded(config, () => clearHeld(config, before));
+
+/** The clearing itself; the caller holds the guard and the worker lock. */
+function clearHeld(config: string, before?: Date): void {
+  const d = stateDir(config);
+  files.remove(d, STATUS_FILE);
+  if (before !== undefined && requestFor(config, before) !== undefined) return;
+  files.remove(d, REQUEST_FILE);
+}
+
+/** The worker lock, and the time the worker read just before it took it. */
+export interface Started {
+  readonly held: FileLock;
+  readonly since: Date;
+}
+
+/**
+ * A worker's start: the time read, the worker lock taken and the leftovers
+ * cleared (see `clearLeftovers`) in one guarded step. The time is read inside
+ * the guard, just before the lock is taken, so a request made to the earlier
+ * lock holder is older than it and one made to this worker is not (requests
+ * are made under the same guard). `given` is the time the tests choose. A
+ * command that finds the lock held then sees a folder the holder has cleared,
+ * never the snapshot or the old request of an earlier worker.
+ */
+export function startWorker(config: string, given?: Date): Started {
+  prepare(config);
+  return guarded(config, () => {
+    const since = given ?? new Date();
+    const held = lockWorker(config);
+    try {
+      clearHeld(config, since);
+    } catch (e) {
+      held.close();
+      throw e;
+    }
+    return { held, since };
+  });
+}
+
+/** `startWorker` for the callers that need the lock only. */
+export const takeWorkerLock = (config: string, since?: Date): FileLock =>
+  startWorker(config, since).held;
 
 /** The lanes of the worker as the snapshot lists them: `busy` keys are `addr\0lane`, the worker's own lanes `name\0`. */
 export function laneList(
@@ -103,11 +173,14 @@ export function workerRunning(config: string): boolean {
   const d = stateDir(config);
   if (!exists(d)) return false;
   protectedPath(d, true);
-  const mine = tryLock(join(d, "lock"));
-  if (mine === undefined) return true;
-  using _held = mine;
-  clearLeftovers(config);
-  return false;
+  // Under the guard: a worker starting now has its lock and its cleared folder, or has not begun.
+  return guarded(config, () => {
+    const mine = tryLock(join(d, "lock"));
+    if (mine === undefined) return true;
+    using _held = mine;
+    clearHeld(config);
+    return false;
+  });
 }
 
 export type Inspected = { running: false } | { running: true; status: Status | undefined };
@@ -118,38 +191,57 @@ export function inspect(config: string): Inspected {
   return { running: true, status: load(config, STATUS_FILE, Status) };
 }
 
-/** The worker's own check, each second or so: is there a request bound to this very process? Other pids' requests are ignored. */
-export function drainRequested(config: string, pid: number): boolean {
-  const r = load(config, REQUEST_FILE, DrainRequest);
-  // `pid: null` is a request made before the worker wrote its snapshot: it is
-  // for the worker that held the lock then, and a new worker clears it at start.
-  return r !== undefined && (r.pid === null || r.pid === pid);
+/**
+ * The worker's own check, each second or so: is there a request made at or
+ * after `since`, the time this worker read just before it took the lock?
+ * Whatever pid it names; an older request is for an earlier worker.
+ */
+export function drainRequested(config: string, since: Date): boolean {
+  return requestFor(config, since) !== undefined;
 }
 
 export type Asked =
   | { state: "none" }
-  | { state: "asked"; pid: number | undefined; already: boolean };
+  | { state: "asked"; pid: number | undefined; already: boolean; requested: Date };
 
 /**
- * Ask the running worker to drain. The request names its pid when the snapshot
- * has one; a worker that has not written its snapshot yet (starting, or its
- * writes fail) is asked all the same, with no pid. No worker (free lock):
- * "none". A request already there changes nothing.
+ * Ask the running worker to drain. A request is `already` there only when it
+ * was made at or after the `started` of the snapshot read now; with no
+ * snapshot, or an older request, it is written again with the time `now`.
+ * `requested` is the time of the request in force. The pid (when the snapshot
+ * has one) is for messages. No worker (free lock): "none".
  */
-export function requestDrain(config: string, now = new Date()): Asked {
-  const seen = inspect(config);
-  if (!seen.running) return { state: "none" };
-  const pid = seen.status?.pid;
-  const had = load(config, REQUEST_FILE, DrainRequest);
-  if (had !== undefined && (had.pid === null || had.pid === pid)) {
-    return { state: "asked", pid, already: true };
-  }
-  persist(
-    config,
-    REQUEST_FILE,
-    JSON.stringify({ pid: pid ?? null, requested: now.toISOString() } satisfies DrainRequest),
-  );
-  return { state: "asked", pid, already: false };
+export function requestDrain(config: string, given?: Date): Asked {
+  return guarded(config, (): Asked => {
+    // Read inside the guard, where the lock holder is chosen: the request can
+    // never carry a time from before a worker that started while it waited for
+    // the guard (tests give their own time).
+    const now = given ?? new Date();
+    const seen = inspect(config);
+    if (!seen.running) return { state: "none" };
+    const pid = seen.status?.pid;
+    const had =
+      seen.status === undefined ? undefined : requestFor(config, new Date(seen.status.started));
+    if (had !== undefined) {
+      return { state: "asked", pid, already: true, requested: new Date(madeAt(had)) };
+    }
+    persist(
+      config,
+      REQUEST_FILE,
+      JSON.stringify({ pid: pid ?? null, requested: now.toISOString() } satisfies DrainRequest),
+    );
+    return { state: "asked", pid, already: false, requested: now };
+  });
+}
+
+/**
+ * Whether the worker that was asked at `requested` is gone: the lock is free,
+ * or the snapshot names a worker that started after the request (a later one).
+ * A snapshot that started before it, whatever its pid, is the worker asked.
+ */
+export function askedWorkerEnded(seen: Inspected, requested: Date): boolean {
+  if (!seen.running) return true;
+  return seen.status !== undefined && Date.parse(seen.status.started) > requested.getTime();
 }
 
 /** The roles whose lanes work on a Run; the others (queue, chat, checks, intakes, limits, sweep) are not Runs. */

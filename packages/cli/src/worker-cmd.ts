@@ -37,7 +37,7 @@ import {
   shown,
 } from "./worker-catalog.ts";
 import { checkByName } from "./worker-chat.ts";
-import { drainView } from "./worker-drain.ts";
+import { drainView, startWorker } from "./worker-drain.ts";
 import { eligible } from "./worker-install.ts";
 import {
   approve,
@@ -333,5 +333,22 @@ export const workerReport = (env: Env) =>
     }),
   );
 
-export const workerRun = (env: Env, once: boolean, delegated: boolean) =>
-  locked(env, () => runWorker(env, once, delegated));
+/**
+ * `given` is the start time the tests choose; otherwise the time is read by
+ * `startWorker` inside the guard, just before the lock is taken, so a drain
+ * request made to the worker that held the lock before is older than it and
+ * one made from the moment this worker holds the lock is not.
+ */
+export async function workerRun(
+  env: Env,
+  once: boolean,
+  delegated: boolean,
+  given?: Date,
+): Promise<void> {
+  const { held, since } = await wrap(() => startWorker(env.configDir, given));
+  try {
+    await runWorker(env, once, delegated, undefined, undefined, since);
+  } finally {
+    held.close();
+  }
+}
