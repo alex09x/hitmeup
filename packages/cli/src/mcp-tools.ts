@@ -16,6 +16,7 @@ import { messages as api, type Client, ClientError } from "@hitmeup/client";
 import { Failure } from "./failure.ts";
 import * as files from "./files.ts";
 import { at, type Json, list, maybeStr } from "./json.ts";
+import { callBoardTool, isBoardTool } from "./mcp-board.ts";
 import { checkArgs } from "./mcp-schema.ts";
 import { TOOLS } from "./mcp-tool-list.ts";
 import { replyChat, selectorChat, taskAnswer } from "./messages.ts";
@@ -278,6 +279,7 @@ export async function callTool(cx: ToolCtx, name: string, a: Json): Promise<Json
       return api_(api.thread(c, p, maybeStr(m, "thread") ?? mid));
     }
     default:
+      if (isBoardTool(name)) return callBoardTool(c, p, name, a);
       throw new ToolRefusal({ kind: "unknown", name });
   }
 }

@@ -11,6 +11,8 @@
 // The schemas of the T0 tools, as `tools/list` returns them
 // (crates/hmu/src/mcp_tools.rs, list).
 
+import { BOARD_TOOLS } from "./mcp-board-list.ts";
+
 const obj = (props: Record<string, unknown>, required: string[] = []) => ({
   type: "object",
   properties: props,
@@ -168,5 +170,6 @@ export const TOOLS = {
       description: "A whole thread, from any of its messages.",
       inputSchema: obj({ id }, ["id"]),
     },
+    ...BOARD_TOOLS,
   ],
 };

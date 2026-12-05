@@ -22,7 +22,8 @@ const isObject = (v: Json): v is Record<string, Json> =>
 function value(k: string, p: Json, v: Json): string | undefined {
   const want = at(p, "type");
   const checks: Record<string, (x: Json) => boolean> = {
-    string: (x) => typeof x === "string" && x !== "",
+    // An empty string is refused unless the schema says `minLength: 0`.
+    string: (x) => typeof x === "string" && (x !== "" || at(p, "minLength") === 0),
     integer: (x) => Number.isSafeInteger(x),
     boolean: (x) => typeof x === "boolean",
     array: (x) => Array.isArray(x),
