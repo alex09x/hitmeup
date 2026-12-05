@@ -22,7 +22,7 @@ import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
 import { notAllowed } from "./runner-build.ts";
 import type { RunnerConfig } from "./runner-config.ts";
-import { refreshConflictDiffs } from "./runner-conflict.ts";
+import { conflict, refreshConflictDiffs } from "./runner-conflict.ts";
 import { type Git, mirror } from "./runner-git.ts";
 import {
   checkCandidate,
@@ -70,6 +70,26 @@ async function stage(git: Git, m: string, url: string, head: string, ref: string
 }
 
 type Obj = Record<string, unknown>;
+
+/** The base `head` did not merge with and the conflicted files, as evidence; empty when git cannot say. */
+async function conflictNamed(
+  git: Git,
+  m: string,
+  base: string,
+  head: string,
+  output: string,
+): Promise<review.ConflictEvidence> {
+  try {
+    const found = await conflict(git, m, base, head, output);
+    if (found?.paths === undefined) return [];
+    const one = [{ base, paths: [...new Set(found.paths)].slice(0, 100), diff: null }];
+    return review.conflictDiffsError(one) === undefined ? one : [];
+  } catch {
+    return [];
+  } finally {
+    rmSync(output, { force: true });
+  }
+}
 
 /** Prepare the landing of entry `q`: red, an intent with its checks, or a recheck of a changed diff. */
 export async function prepare(
@@ -139,8 +159,13 @@ export async function prepare(
       };
     }
     const merged = await git_(queueMerge(git, m, old, head, join(w, "merge"), message));
-    if (merged === undefined)
-      return { action: "red", why: "The candidate conflicts with the current base." };
+    if (merged === undefined) {
+      return {
+        action: "red",
+        why: "The candidate conflicts with the current base.",
+        conflicts: await conflictNamed(git, m, old, head, join(w, "conflict.raw")),
+      };
+    }
     try {
       next = await singleCandidate(git, m, old, merged, message);
     } catch (e) {
@@ -203,6 +228,8 @@ export async function prepare(
     return {
       action: "red",
       why: `A candidate check did not pass. ${[...text].slice(0, 600).join("")}`,
+      // The whole end of each failed check's output stays with the refusal, for the card.
+      checks: checks.filter((v) => v.exit !== 0 || v.skipped === true),
     };
   }
   const red = await verified();

@@ -13,7 +13,7 @@
 // and the shaping questions and plan.
 
 import { at, type Json, list, maybeStr, shown, str } from "./json.ts";
-import { arg, line, pad, terminalText } from "./msgfmt.ts";
+import { line, pad, terminalText } from "./msgfmt.ts";
 
 const s = (v: Json, k: string) => line(str(v, k), 200);
 const num = (v: Json, k: string) => {
@@ -81,31 +81,7 @@ export function route(r: Json, zone?: string): string {
   return `${out}\n`;
 }
 
-/** The checks of a Run: how each ended and the last three lines it said. */
-export function checks(items: Json): string {
-  let out = "";
-  for (const c of Array.isArray(items) ? items : []) {
-    const argv = list(c, "argv").map((a) => arg(typeof a === "string" ? a : ""));
-    const exit = num(c, "exit");
-    const skipped = at(c, "skipped") === true;
-    out += `  ${checkHow(exit, skipped)}: ${line(argv.join(" "), 200)}\n`;
-    if (skipped) continue;
-    const said = str(c, "tail")
-      .split("\n")
-      .map((l) => l.replace(/\r$/, ""))
-      .filter((l) => l.trim() !== "");
-    // The candidate controls this text: one safe, indented line each.
-    for (const l of said.slice(-3)) out += `    | ${line(l, 600)}\n`;
-  }
-  return out;
-}
-
-/** How one check command ended. */
-function checkHow(exit: number | undefined, skipped: boolean): string {
-  if (exit === 0 && !skipped) return "passed";
-  if (exit !== undefined) return `failed (${exit})`;
-  return skipped ? "not run" : "stopped";
-}
+export { checks } from "./work-fmt-checks.ts";
 
 /** What a returned delegated Ticket waits for here. */
 function returnedPhase(t: Json): string {

@@ -15,14 +15,8 @@ import { work } from "@hitmeup/proto";
 import { at, type Json, list, maybeStr, shown, str } from "./json.ts";
 import { line, pad, terminalText } from "./msgfmt.ts";
 import { blockerMark, blockerText } from "./work-fmt-blocker.ts";
-import {
-  activity,
-  checks,
-  delegationMarks,
-  questions,
-  route,
-  shapeText,
-} from "./work-fmt-parts.ts";
+import { checks, conflicts, refusal } from "./work-fmt-checks.ts";
+import { activity, delegationMarks, questions, route, shapeText } from "./work-fmt-parts.ts";
 import { usageLine } from "./work-fmt-usage.ts";
 
 const s = (v: Json, k: string) => line(str(v, k), 200);
@@ -136,6 +130,7 @@ function runs(v: Json, zone?: string): string {
     const head = maybeStr(r, "head_sha");
     if (head !== undefined) out += `  result ${line(head, 64)} at ${s(r, "ref")}\n`;
     out += checks(at(at(r, "facts"), "checks"));
+    out += conflicts(at(at(r, "facts"), "conflicts"));
     const why = maybeStr(r, "why");
     if (why !== undefined) out += `  why: ${line(why, 300)}\n`;
     out += usageLine(r);
@@ -177,6 +172,7 @@ export function ticket(v: Json, zone?: string): string {
   const blocker = blockerText(at(v, "queue_blocker"));
   if (blocker !== undefined) out += `Queue: ${blocker}\n`;
   else if (problem !== undefined) out += `Queue: ${line(problem, 1200)}\n`;
+  out += refusal(at(v, "queue_refusal")) ?? "";
   return out + runs(v, zone) + journal(v);
 }
 

@@ -277,6 +277,73 @@ for (const [name, diff] of [
   });
 }
 
+test("a candidate the Queue's check refused keeps the failed check's output for the card", async () => {
+  const t = await team();
+  const [lander, q] = await claimed(t);
+  const tail = [
+    ...Array.from({ length: 60 }, (_, i) => `line ${i + 1}`),
+    "export GITHUB_TOKEN=ghp_abcSECRET && run",
+  ].join("\n");
+  const checks = [
+    { argv: ["bun", "test"], exit: 1, secs: 2, tail },
+    { argv: ["bun", "lint"], exit: 0, secs: 1, tail: "fine" },
+  ];
+  const why = "A candidate check did not pass. line 60";
+  await ok(step(t, lander, q, "red", { action: "red", why, checks }));
+  const refusal = (await ticket1(t)).queue_refusal as Json;
+  const failed = refusal.failed_checks as Json[];
+  // Only the check that did not pass, the last 40 lines of it, the cut marked, the secret masked.
+  expect(failed).toHaveLength(1);
+  const f = failed[0] as Json;
+  expect([f.argv, f.exit, f.truncated, f.lines_cut]).toEqual([["bun", "test"], 1, true, 21]);
+  const output = f.output as string[];
+  expect(output).toHaveLength(40);
+  expect(output.at(-1)).toBe("export GITHUB_TOKEN=*** && run");
+  expect(JSON.stringify(refusal)).not.toContain("SECRET");
+});
+
+test("the raw check output in a run's facts is masked like the failed-check summary", async () => {
+  const t = await team();
+  const [list, builder] = await reviewSetup(t);
+  const claimed = await ok(claim(t, builder, "secret-tail", list));
+  const body = endBody(claimed.run as Json, "secret-end", 1);
+  const check = ((body.result as Json).checks as Json[])[0] as Json;
+  Object.assign(check, { tail: "boom\nexport GITHUB_TOKEN=ghp_abcSECRET && run" });
+  const id = String((claimed.run as Json).id);
+  const ended = await ok(post(t, builder, `/runs/${id}/end`, body));
+  const run = ended.run as Json;
+  const raw = (((run.facts as Json).checks as Json[])[0] as Json).tail as string;
+  expect(raw).toContain("GITHUB_TOKEN=***");
+  expect(JSON.stringify(run)).not.toContain("SECRET");
+  const card = await ticket1(t);
+  expect(JSON.stringify(card)).not.toContain("SECRET");
+});
+
+test("output the Queue had to cut is marked on the card", async () => {
+  const t = await team();
+  const [lander, q] = await claimed(t);
+  const tail = `${"a".repeat(20 * 1024)}\nlast line`;
+  const checks = [{ argv: ["bun", "test"], exit: 1, secs: 2, tail }];
+  await ok(
+    step(t, lander, q, "red", { action: "red", why: "A candidate check did not pass.", checks }),
+  );
+  const refusal = (await ticket1(t)).queue_refusal as Json;
+  const f = (refusal.failed_checks as Json[])[0] as Json;
+  expect([f.truncated, f.tail_cut]).toEqual([true, true]);
+  expect((f.output as string[]).at(-1)).toBe("last line");
+});
+
+test("a candidate the Queue refused for a conflict names the files and the base", async () => {
+  const t = await team();
+  const [lander, q] = await claimed(t);
+  const base = "c".repeat(40);
+  const conflicts = [{ base, paths: ["NOTES.md", "src/a.ts"], diff: null }];
+  await ok(step(t, lander, q, "red", { action: "red", why: BASE_CONFLICT, conflicts }));
+  const refusal = (await ticket1(t)).queue_refusal as Json;
+  expect(refusal.conflict).toEqual([{ base, files: ["NOTES.md", "src/a.ts"] }]);
+  expect(refusal.failed_checks).toEqual([]);
+});
+
 test("a base conflict at the fix round limit stays in Review with a note", async () => {
   const t = await team();
   const set = await ok(send(t, "PUT", t.alex, "/fix-rounds", { max_fix_rounds: 1 }));

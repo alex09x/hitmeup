@@ -50,7 +50,7 @@ export type Step =
   | { kind: "renew" }
   | { kind: "intent"; old: string; head: string; checks: string }
   | { kind: "recheck"; id: string; old: string; head: string; facts: string }
-  | { kind: "red"; why: string; manual: boolean }
+  | { kind: "red"; why: string; manual: boolean; facts: string | null }
   | { kind: "unknown"; why: string | null }
   | { kind: "refused"; base: string; why: string }
   | { kind: "contained"; base: string }
@@ -240,13 +240,22 @@ function apply(
     case "contained":
       return contained(c, q, t, step.base, now);
     case "red":
-      return red(c, q, t, step.why, step.manual, now);
+      return red(c, q, t, step.why, step.manual, step.facts, now);
     case "recheck":
       return recheck(c, project, q, t, step, now);
   }
 }
 
-function red(c: Database, q: Entry, t: Ticket, why: string, asked: boolean, now: number): Applied {
+/** The Queue refused the candidate; `facts` (its failed checks, its conflict) stay with the entry. */
+function red(
+  c: Database,
+  q: Entry,
+  t: Ticket,
+  why: string,
+  asked: boolean,
+  facts: string | null,
+  now: number,
+): Applied {
   before(c, q, t);
   const build = runTx(c, q.candidate);
   if (build === null) throw notFound();
@@ -261,7 +270,9 @@ function red(c: Database, q: Entry, t: Ticket, why: string, asked: boolean, now:
     !retry && !manual
       ? `${reason} The fix round limit was reached. Cancel or supersede the Ticket.`
       : reason;
-  c.query("UPDATE work_queue SET phase='retired',lease_until=NULL WHERE id=?1").run(q.id);
+  c.query(
+    "UPDATE work_queue SET phase='retired',lease_until=NULL,checks=coalesce(?2,checks) WHERE id=?1",
+  ).run(q.id, facts);
   c.query(
     `UPDATE work_tickets SET state=?2,waits=?3,rev=rev+1,updated_at=?4,
                 accepted_candidate_id=NULL, candidate_id=CASE WHEN ?5 THEN NULL ELSE candidate_id END,

@@ -286,5 +286,14 @@ describe("hmu queue --once", () => {
     expect(red.why).toBe("The candidate conflicts with the current base.");
     expect(red.manual).toBeUndefined();
     expect(r.said).toContain("web#1: ready");
+    // It names the base the candidate did not merge with and the conflicted file; git before
+    // 2.38 cannot list the conflicted paths (`merge-tree --write-tree`), so it names none.
+    const remote = (await r.g.run(r.d, undefined, ["ls-remote", "--", r.url, "refs/heads/main"]))
+      .out;
+    const v = /(\d+)\.(\d+)/.exec(Bun.spawnSync(["git", "--version"]).stdout.toString());
+    const listed = v !== null && (Number(v[1]) > 2 || (Number(v[1]) === 2 && Number(v[2]) >= 38));
+    expect(red.conflicts).toEqual(
+      listed ? [{ base: remote.split("\t")[0], paths: ["NOTES.md"], diff: null }] : [],
+    );
   }, 30_000);
 });

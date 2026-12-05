@@ -33,6 +33,7 @@ import type { Shape } from "@hitmeup/store/src/project/work-shape.ts";
 import type { RunSource } from "@hitmeup/store/src/project/work-sources.ts";
 import type { Chat } from "../messaging/chat.ts";
 import { rfc3339 } from "../secret.ts";
+import { refusalView } from "./check-view.ts";
 import { named } from "./core.ts";
 import { conflictUnchecked, nextStep } from "./next-step.ts";
 
@@ -180,6 +181,8 @@ export function ticketView(db: ProjectDb, t: Ticket, floor: number): Json {
     state: t.state,
     queue,
     queue_problem: queueProblem(db, t.id),
+    // The checks the Queue's own run failed and the files it could not merge; null when none.
+    queue_refusal: refusalView(db, t),
     // Why no Queue device may act: the owner, the group and the fix; null when that is not what it waits for.
     queue_blocker: queueBlocker(db, t),
     purpose: t.purpose,

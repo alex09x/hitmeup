@@ -85,7 +85,7 @@ describe("board text", () => {
     expect(text.includes("old")).toBe(false);
   });
 
-  test("a check shows how it ended and its last three lines safely", () => {
+  test("a check shows how it ended and the end of what it said safely", () => {
     const list = [
       {
         argv: ["/bin/check"],
@@ -99,6 +99,7 @@ describe("board text", () => {
     expect(checks(list)).toBe(
       `${[
         "  failed (1): /bin/check",
+        "    | one",
         "    | two",
         "    | three [2J",
         "    | CHECK site: FAILED at: test",

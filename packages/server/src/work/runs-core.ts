@@ -153,6 +153,7 @@ export function wireCheck(c: Check): Record<string, unknown> {
     tail: c.tail ?? "",
   };
   if (c.skipped === true) w.skipped = true;
+  if (c.tail_cut === true) w.tail_cut = true;
   return w;
 }
 

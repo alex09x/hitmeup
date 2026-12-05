@@ -283,6 +283,30 @@ function attention(db: ProjectDb, ticket: Ticket): Attention {
 export const queueProblem = (db: ProjectDb, ticket: string) =>
   read(db, (c) => liveTicket(c, ticket)?.problem ?? null);
 
+/**
+ * What the Queue kept of its last refusal of Ticket `t`'s candidate: the candidate's id and
+ * the facts (JSON: failed checks, conflict) the Runner sent; null when the Ticket has since
+ * moved to another candidate or the refusal kept nothing.
+ */
+export function queueRefusal(
+  db: ProjectDb,
+  t: Ticket,
+): { candidate: string; facts: string } | null {
+  return read(db, (c) => {
+    const r = c
+      .query<{ candidate: string; facts: string }, [string]>(
+        `SELECT candidate_id AS candidate, checks AS facts FROM work_queue
+          WHERE ticket_id=?1 AND phase='retired' AND checks IS NOT NULL ORDER BY id DESC LIMIT 1`,
+      )
+      .get(t.id);
+    if (r === null) return null;
+    const mine =
+      (t.candidate_id === null || t.candidate_id === r.candidate) &&
+      (t.candidate_id === r.candidate || t.fix_source_id === r.candidate);
+    return mine ? r : null;
+  });
+}
+
 /** The next open entry of `repo`: one in flight first, then the oldest waiting. */
 export function queuePeek(db: ProjectDb, repo: string): Entry | null {
   return read(db, (c) => {

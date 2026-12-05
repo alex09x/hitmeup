@@ -41,6 +41,9 @@ export const wireCheck = (c: z.infer<typeof CheckReq>) => {
   return w;
 };
 
+/** The most characters of a check's output the Queue keeps when it refuses a candidate. */
+const RED_TAIL = 16 * 1024;
+
 export const Action = z.discriminatedUnion("action", [
   z.object({ action: z.literal("renew") }),
   z.object({
@@ -58,7 +61,15 @@ export const Action = z.discriminatedUnion("action", [
     checks: z.array(CheckReq),
     conflicts: review.ConflictEvidence.default(() => []),
   }),
-  z.object({ action: z.literal("red"), why: z.string(), manual: z.boolean().default(false) }),
+  z.object({
+    action: z.literal("red"),
+    why: z.string(),
+    manual: z.boolean().default(false),
+    /** The checks that did not pass, with the end of their output. */
+    checks: z.array(CheckReq).default(() => []),
+    /** The base the candidate did not merge with, and the conflicted files. */
+    conflicts: review.ConflictEvidence.default(() => []),
+  }),
   z.object({ action: z.literal("unknown"), why: z.string().nullish() }),
   z.object({ action: z.literal("refused"), base: z.string(), why: z.string() }),
   z.object({ action: z.literal("contained"), base: z.string() }),
@@ -89,10 +100,13 @@ export function wireAction(a: Action): Record<string, unknown> {
       if (a.conflicts === null || a.conflicts.length > 0) w.conflicts = a.conflicts;
       return w;
     }
-    case "red":
-      return a.manual
-        ? { action: a.action, why: a.why, manual: true }
-        : { action: a.action, why: a.why };
+    case "red": {
+      const w: Record<string, unknown> = { action: a.action, why: a.why };
+      if (a.manual) w.manual = true;
+      if (a.checks.length > 0) w.checks = a.checks.map(wireCheck);
+      if (a.conflicts === null || a.conflicts.length > 0) w.conflicts = a.conflicts;
+      return w;
+    }
     case "unknown":
       return a.why === undefined || a.why === null
         ? { action: a.action }
@@ -174,8 +188,25 @@ export function prepare(ip: InProject, q: Entry, a: Action): Step {
         kind: "unknown",
         why: a.why === undefined || a.why === null ? null : remoteWords(a.why),
       };
-    case "red":
-      return { kind: "red", why: bounded(a.why, 2000, "why", false), manual: a.manual };
+    case "red": {
+      // Only what failed, and the end of each output: the card shows no more.
+      const checks = a.checks
+        .filter((c) => c.skipped || c.exit !== 0)
+        .slice(0, 20)
+        .map((c): Check & { tail: string } => {
+          const chars = [...c.tail];
+          // A cut here is marked, so the card never shows a clipped output as whole.
+          if (chars.length <= RED_TAIL) return c;
+          return { ...c, tail: chars.slice(-RED_TAIL).join(""), tail_cut: true };
+        });
+      const keep = checks.length > 0 || a.conflicts === null || a.conflicts.length > 0;
+      return {
+        kind: "red",
+        why: bounded(a.why, 2000, "why", false),
+        manual: a.manual,
+        facts: keep ? factsOf(checks, a.conflicts, null) : null,
+      };
+    }
     case "refused":
       return { kind: "refused", base: sha(a.base, "base"), why: remoteWords(a.why) };
     case "contained":

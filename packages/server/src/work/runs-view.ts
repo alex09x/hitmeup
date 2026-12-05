@@ -11,7 +11,7 @@
 // A Run as the API shows it (hitmeup-server work/runs/serialization.rs, the
 // route of routes/work_board/cards.rs and as_agent of work/runs.rs).
 
-import { type Provider, Route, routeSummary } from "@hitmeup/proto";
+import { mask, type Provider, Route, routeSummary } from "@hitmeup/proto";
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
 import { principal } from "@hitmeup/store/src/project/principals.ts";
 import { workRunActivity } from "@hitmeup/store/src/project/work-run-activity.ts";
@@ -22,6 +22,7 @@ import type { Project } from "@hitmeup/store/src/server/projects.ts";
 import { internal } from "../errors.ts";
 import type { InProject } from "../projects.ts";
 import { rfc3339 } from "../secret.ts";
+import { factsReport } from "./check-view.ts";
 
 type Json = Record<string, unknown>;
 
@@ -41,6 +42,8 @@ export interface Check {
   tail?: string;
   /** The Runner skipped this check after an earlier check failed. */
   skipped?: boolean;
+  /** The Queue cut the output to its last characters before keeping it. */
+  tail_cut?: boolean;
 }
 
 export const passed = (c: Check) => c.exit === 0 && c.skipped !== true;
@@ -123,8 +126,18 @@ export function runWithProvider(ip: InProject, r: Run, provider: Provider | null
       facts = JSON.parse(r.facts);
     } catch {}
   }
-  if (facts !== null && typeof facts === "object" && !Array.isArray(facts))
+  if (facts !== null && typeof facts === "object" && !Array.isArray(facts)) {
     delete (facts as Json).mode;
+    // The raw check output is masked here too, as on the summary, so no
+    // secret-looking value leaves in `facts`.
+    const checks = (facts as Json).checks;
+    if (Array.isArray(checks)) {
+      for (const c of checks as unknown[]) {
+        if (c !== null && typeof c === "object" && typeof (c as Json).tail === "string")
+          (c as Json).tail = ((c as Json).tail as string).split("\n").map(mask).join("\n");
+      }
+    }
+  }
   let verdict: unknown = null;
   if (r.verdict !== null) {
     try {
@@ -162,6 +175,8 @@ export function runWithProvider(ip: InProject, r: Run, provider: Provider | null
     report: r.report,
     why: r.why,
     facts,
+    // The checks that failed (the end of their output, bounded and masked) and the conflict.
+    ...factsReport(facts),
     verdict,
     lease_until: r.state === "claimed" ? rfc3339(r.lease_until) : null,
     created_at: rfc3339(r.created_at),
