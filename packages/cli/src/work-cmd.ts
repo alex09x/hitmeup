@@ -30,6 +30,8 @@ import { call, Failure, fail } from "./failure.ts";
 import { printJson } from "./io.ts";
 import { at, type Json, maybeStr, shown, str } from "./json.ts";
 import { project, type Scope } from "./messages.ts";
+import { loadLimits } from "./route-config.ts";
+import { diffText, ticketDiff as readDiff, repoPlaces } from "./ticket-diff.ts";
 import * as fmt from "./work-fmt.ts";
 
 /** The longest text read from a file (the server's own limit is lower). */
@@ -174,6 +176,21 @@ export async function ticketShow(env: Env, s: Scope, name: string) {
   ops.named(name); // a malformed name is a usage error before the project is looked up
   const v = await ops.ticketGet(s.client, project(s, env), name);
   show(env, s, v, fmt.ticket(v, env.var("TZ") || undefined));
+}
+
+/** The candidate's change against its base, read from a repository on this machine. */
+export async function ticketDiff(env: Env, s: Scope, name: string, repos: string[] = []) {
+  ops.named(name);
+  const p = project(s, env);
+  const t = await ops.ticketGet(s.client, p, name);
+  let worktrees: string | undefined;
+  try {
+    worktrees = loadLimits(env.configDir, env.var).worktrees;
+  } catch {
+    // An unreadable routing file only means no clone folder is known.
+  }
+  const d = await readDiff(t, repoPlaces(repos, env.configDir, p, worktrees));
+  show(env, s, d as unknown as Json, diffText(d));
 }
 
 export interface TicketEdit {

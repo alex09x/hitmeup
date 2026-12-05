@@ -144,6 +144,13 @@ export function workCommands(root: Command, env: Env, run: Scoped, context: () =
     .description("one Ticket: its criteria, what it waits for, its journal")
     .action(run((s, name: string) => w.ticketShow(env, s, name)));
   ticket
+    .command("diff <name>")
+    .description("the change of its candidate against its base: files and patch (cut at 64 KiB)")
+    .option("--repo <path>", "a Git repository of the project to read it from (repeatable)", many)
+    .action(
+      run((s, name: string, o: { repo?: string[] }) => w.ticketDiff(env, s, name, o.repo ?? [])),
+    );
+  ticket
     .command("edit <name>")
     .description("change a Ticket; criteria and blocks are replaced as a whole")
     .option("--title <title>", "the new title")
