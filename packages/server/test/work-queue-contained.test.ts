@@ -39,6 +39,7 @@ test("a candidate already in the base ends Done and settles the Request", async 
   expect(v.phase).toBe("done");
   expect(await ok(step(t, lander, q, "contained", contained("a")))).toEqual(v);
   const req = await get(t, t.alex, "/requests/site");
+  expect(req.state).toBe("done");
   const words = await thread(t, t.alex, req.thread_id);
   expect(words.some((l) => l.includes("last open Ticket landed"))).toBe(true);
 });

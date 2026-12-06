@@ -113,6 +113,23 @@ for (const hadIntent of [false, true]) {
   });
 }
 
+test("a last Ticket cancelled while it lands leaves its Request in Building", async () => {
+  const t = await team();
+  const list = allowed(await ready(t));
+  const [b] = await runner(t, "builder", 1);
+  await accepted(t, 1, b, list);
+  const a = await queueDevice(t, "lander", 2);
+  const q = await entry(take(t, a, "take"));
+  await ok(step(t, a, q, "intent", intent("a", "b", 0)));
+  await ok(go(t, t.alex, 1, "cancelled"));
+  expect((await ok(step(t, a, q, "moved", observed("c", false)))).state).toBe("cancelled");
+  const req = await get(t, t.alex, "/requests/site");
+  expect(req.state).toBe("building");
+  const words = await thread(t, t.alex, req.thread_id);
+  expect(words.some((l) => l.includes("The last open Ticket was cancelled"))).toBe(true);
+  expect(words.some((l) => l.includes("The Request is done"))).toBe(false);
+});
+
 test("a stale base rebuilds and a changed diff requires review", async () => {
   const t = await team();
   const list = allowed(await ready(t));

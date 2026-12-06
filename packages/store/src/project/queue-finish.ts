@@ -141,7 +141,7 @@ export function queueStep(
       }
       if (state === "done" || state === "cancelled") {
         releaseDependents(db, tx, t, by, lines.ticket, lines.max, state, null);
-        requestLine(db, tx, t, by, lines);
+        requestLine(db, tx, t, by, lines, state === "done");
       }
       const reply = tx
         .query<{ j: string }, [number, string, string]>(
@@ -158,11 +158,19 @@ export function queueStep(
 
 /**
  * The Request of a Ticket that left the queue settles when it has no open
- * Ticket left: a Request in Building is done (owner, 2026-12-05: it closes by
- * itself, a person does not close it by hand), and a cancel waiting for the
- * last landing is made.
+ * Ticket left. A cancel waiting for the last landing is made. A Request in
+ * Building is done when that last Ticket `landed` (owner, 2026-12-05: it
+ * closes by itself, a person does not close it by hand); when that Ticket was
+ * cancelled, nothing new landed, so it stays in Building and says so.
  */
-function requestLine(db: ProjectDb, tx: Database, t: Ticket, by: By, lines: Lines): void {
+function requestLine(
+  db: ProjectDb,
+  tx: Database,
+  t: Ticket,
+  by: By,
+  lines: Lines,
+  landed: boolean,
+): void {
   const r = requestTx(tx, t.request_id);
   if (r === null) throw notFound();
   const open = tx
@@ -173,12 +181,14 @@ function requestLine(db: ProjectDb, tx: Database, t: Ticket, by: By, lines: Line
     .get(r.id)?.x;
   if (open === 1) return;
   if (!r.cancel_pending && r.state !== "building") return;
-  const [to, body] = r.cancel_pending
-    ? [
-        "cancelled",
-        "The last landing was resolved. The Request is cancelled. Landed Tickets keep their result.",
-      ]
-    : ["done", "The last open Ticket landed. The Request is done."];
+  let [to, body] = landed
+    ? ["done", "The last open Ticket landed. The Request is done."]
+    : [r.state, "The last open Ticket was cancelled. Close the Request, or add a Ticket."];
+  if (r.cancel_pending)
+    [to, body] = [
+      "cancelled",
+      "The last landing was resolved. The Request is cancelled. Landed Tickets keep their result.",
+    ];
   tx.query(
     "UPDATE work_requests SET state=?2,cancel_pending=0,rev=rev+1,updated_at=?3 WHERE id=?1",
   ).run(r.id, to, by.now);
