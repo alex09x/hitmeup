@@ -67,9 +67,9 @@ test("a queue claim serializes workers and acceptance order then replays the rea
   expect((await ok(step(t, a, second, "intent2", intent("b", "c", 0)))).phase).toBe("landing");
   expect((await ok(step(t, a, second, "observed2", observed("c", true)))).state).toBe("done");
   const req = await get(t, t.alex, "/requests/site");
-  expect(req.state).toBe("building");
+  expect(req.state).toBe("done");
   const words = await thread(t, t.alex, req.thread_id);
-  expect(words.some((l) => l.includes("last open Ticket landed"))).toBe(true);
+  expect(words.some((l) => l.includes("The Request is done"))).toBe(true);
 });
 
 test("withdrawal before the intent holds that acceptance out of the queue", async () => {

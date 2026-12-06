@@ -156,7 +156,12 @@ export function queueStep(
   );
 }
 
-/** The Request of a Ticket that left the queue settles when it has no open Ticket left. */
+/**
+ * The Request of a Ticket that left the queue settles when it has no open
+ * Ticket left: a Request in Building is done (owner, 2026-12-05: it closes by
+ * itself, a person does not close it by hand), and a cancel waiting for the
+ * last landing is made.
+ */
 function requestLine(db: ProjectDb, tx: Database, t: Ticket, by: By, lines: Lines): void {
   const r = requestTx(tx, t.request_id);
   if (r === null) throw notFound();
@@ -173,7 +178,7 @@ function requestLine(db: ProjectDb, tx: Database, t: Ticket, by: By, lines: Line
         "cancelled",
         "The last landing was resolved. The Request is cancelled. Landed Tickets keep their result.",
       ]
-    : [r.state, "The last open Ticket landed. You can close this Request."];
+    : ["done", "The last open Ticket landed. The Request is done."];
   tx.query(
     "UPDATE work_requests SET state=?2,cancel_pending=0,rev=rev+1,updated_at=?3 WHERE id=?1",
   ).run(r.id, to, by.now);
