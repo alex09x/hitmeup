@@ -13,6 +13,7 @@ import {arrive,rememberGrid,updateLanes,queueFlight} from "./motion.mjs";
 import {trackFields,showKept,settle} from "./form-drafts.mjs";
 import {showHeld} from "./route-text.mjs";
 import {seatReasonText} from "./owner-seat.mjs";
+import {limitLane,toggleLane} from "./lane-limit.mjs";
 import {trackedSend,pendingSend,forgetSend,onSends} from "./pending-sends.mjs";
 
 const reqCols = ["inbox","shaping","building","done"];
@@ -29,15 +30,17 @@ export function setShowCancelled(project,on){showCancelled.set(project,on===true
 const NEED_GROUP="A local group is needed for the Request thread.";
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 
-function lanes(states, cards, empty) {
+function lanes(states, cards, empty, project, kind) {
   const grid = el("div","lanes lanes--" + states.length);
   for (const state of states) {
     const items = cards.filter(x => x.column === state);
     const head = el("div","lane__head",cap(state),el("span","lane__n",String(items.length)));
     const lane = el("section","lane",head);
     lane.dataset.state=state;
+    const {shown,more} = limitLane(project,kind,state,items.map(x => x.node));
     if (!items.length) lane.append(el("div","lane__none",empty));
-    else lane.append(...items.map(x => x.node));
+    else lane.append(...shown);
+    if (more) lane.append(more);
     grid.append(lane);
   }
   return rememberGrid(grid);
@@ -219,14 +222,23 @@ export function drawBoard(ctx, data, groups) {
     const now=snapshots.get(section);
     updateBoard(section,drawBoard(now.ctx,now.data,now.groups),now.data,now.data,now.ctx);
   });
+  // One listener on the root serves every lane control, also those a later
+  // read mounts; it redraws from the latest snapshot.
+  section.addEventListener("click",e=>{
+    const key=e.target?.dataset?.more;
+    const now=snapshots.get(section);
+    if(!key||!now)return;
+    toggleLane(key);
+    updateBoard(section,drawBoard(now.ctx,now.data,now.groups),now.data,now.data,now.ctx);
+  });
   snapshots.set(section,{ctx,data,groups});
   // Cancelled Requests and Tickets are off the lanes unless the toggle is on.
   // The Tickets are taken from every Request: a cancelled Request keeps its
   // done and superseded Tickets on the Ticket board.
   const requests = shownCancelled?data.requests:data.requests.filter(r=>r.state!=="cancelled");
   const tickets = data.requests.flatMap(r => r.tickets.filter(t=>shownCancelled||t.state!=="cancelled").map(t => [t,r]));
-  const reqGrid = lanes(reqCols,requests.map(r => card(r,null,ctx)),"No Requests");
-  const tGrid = lanes(ticketCols,tickets.map(([t,r]) => card(t,r,ctx)),"No Tickets");
+  const reqGrid = lanes(reqCols,requests.map(r => card(r,null,ctx)),"No Requests",ctx.project,"requests");
+  const tGrid = lanes(ticketCols,tickets.map(([t,r]) => card(t,r,ctx)),"No Tickets",ctx.project,"tickets");
   function highlight(code) {
     for (const c of tGrid.querySelectorAll(".card"))
       c.classList.toggle("card--rel",c.dataset.request===code);

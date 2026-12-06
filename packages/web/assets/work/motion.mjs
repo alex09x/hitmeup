@@ -76,7 +76,13 @@ export function updateLanes(grid,fresh,before=new Map(),crossings=new Map(),defe
     const empty=lane.querySelector(".lane__none"),blank=dest.querySelector(".lane__none");
     if(empty&&!blank)empty.remove();
     if(!empty&&blank)lane.append(blank);
-    let next=null;
+    // The lane's expand control stays the same node (its focus is kept) and
+    // is the last child: the cards go before it.
+    const more=lane.querySelector(".lane__more"),moreNew=dest.querySelector(".lane__more");
+    if(more&&!moreNew)more.remove();
+    else if(more)sync(more,moreNew);
+    else if(moreNew)lane.append(moreNew);
+    let next=lane.querySelector(".lane__more");
     const cards=[...dest.querySelectorAll(".card")],inLane=new Set(cards.map(m=>m.dataset.key));
     for(const model of cards.reverse()){
       const c=existing.get(model.dataset.key);
