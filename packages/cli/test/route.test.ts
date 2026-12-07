@@ -13,7 +13,7 @@
 // the seats; and the catalog, the approvals and the machine's limits.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, commandDigest } from "@hitmeup/proto";
@@ -367,6 +367,29 @@ describe("the catalog, the approvals and the limits", () => {
 });
 
 describe("defaults of parsed files", () => {
+  test("owner review command is validated and survives grants", async () => {
+    const { allow, parseRunnerConfig } = await import("../src/runner-config.ts");
+    const review = { argv: ["ocr", "review", "BASE", "HEAD"], timeout_s: 600 };
+    const parse = (value: unknown) => parseRunnerConfig("policy", JSON.stringify(value), "A", true);
+    expect(parse({ agent_id: "A", command: ["x"] }).review).toBeUndefined();
+    expect(parse({ agent_id: "A", command: ["x"], review }).review).toEqual(review);
+    for (const argv of [[], [""]]) {
+      expect(() => parse({ agent_id: "A", command: ["x"], review: { argv } })).toThrow(
+        "review.argv",
+      );
+    }
+    for (const timeout_s of [0, -1]) {
+      expect(() =>
+        parse({ agent_id: "A", command: ["x"], review: { ...review, timeout_s } }),
+      ).toThrow("review.timeout_s");
+    }
+    const file = join(tmp(), "policy.json");
+    writeFileSync(file, JSON.stringify({ agent_id: "A", command: ["x"], review }));
+    await allow(file, "A", "web", { repo: { url: "u", base: "main" } });
+    await allow(file, "A", "web", { profile: { rev: 1, sha256: "hash" } });
+    expect(JSON.parse(readFileSync(file, "utf8")).review).toEqual(review);
+  });
+
   test("a default is a fresh value for each file read: a change to one never reaches the next", async () => {
     const { parseRunnerConfig } = await import("../src/runner-config.ts");
     const one = parseRunnerConfig(

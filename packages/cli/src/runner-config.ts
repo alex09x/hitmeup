@@ -51,6 +51,16 @@ export const RunnerConfig = z.strictObject({
   session_options: z.record(z.string(), z.string()).default(() => ({})),
   /** Environment variables passed to the trusted Git transport only. */
   git_env: z.array(z.string()).default(() => []),
+  /** Owner-selected review argv; BASE and HEAD are replaced with commit IDs. */
+  review: z
+    .strictObject({
+      argv: z
+        .array(z.string())
+        .min(1)
+        .refine((argv) => argv[0] !== "", "program must not be empty"),
+      timeout_s: z.number().int().positive().optional(),
+    })
+    .optional(),
   /** Wall time of the agent's run (s). */
   timeout_s: z.number().int().default(1800),
   /** Output the agent or one check may write; more stops it. */
