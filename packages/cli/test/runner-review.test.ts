@@ -52,4 +52,13 @@ describe("a verdict given as the last message", () => {
     );
     expect(p.trimEnd()).toEndWith("Then stop.");
   });
+
+  test("check evidence keeps the argv as it ran, beside its masked shown line", () => {
+    const argv = ["env", "API_TOKEN=s3cret", "true"];
+    const check = { argv, shown: "env API_TOKEN=*** true", status: "passed", exit: 0 };
+    const h = { ...handoff, candidate: { checks: [check] } };
+    const p = reviewPrompt(h, "/r/verdict.json", "a".repeat(40), ["c1"], "");
+    expect(p).toContain(`Runner check evidence for candidate ${"a".repeat(40)}.`);
+    expect(p).toContain(JSON.stringify([check]));
+  });
 });

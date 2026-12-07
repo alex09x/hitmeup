@@ -24,7 +24,14 @@ import { z } from "zod";
 import { invalid } from "../errors.ts";
 import type { InProject } from "../projects.ts";
 import { bounded, cut } from "../work/core.ts";
-import { acceptedByPerson, type Check, facts as factsOf, green, sha } from "../work/runs-core.ts";
+import {
+  acceptedByPerson,
+  type Check,
+  facts as factsOf,
+  green,
+  sha,
+  withShown,
+} from "../work/runs-core.ts";
 
 export const CheckReq = z.object({
   argv: z.array(z.string()),
@@ -32,13 +39,17 @@ export const CheckReq = z.object({
   secs: z.number(),
   tail: z.string().default(""),
   skipped: z.boolean().default(false),
+  /** The number of the check's activity entry; a skipped check has none. */
+  entry: z.number().int().min(0).optional(),
+  /** The check's command line masked for a person; `argv` stays as it is. */
+  shown: z.string().optional(),
 });
 
-/** A check as Rust serializes it: `skipped` only when true. */
+/** A check as Rust serializes it: `skipped` only when true; `entry` and `shown` when given. */
 export const wireCheck = (c: z.infer<typeof CheckReq>) => {
   const w: Record<string, unknown> = { argv: c.argv, exit: c.exit, secs: c.secs, tail: c.tail };
   if (c.skipped) w.skipped = true;
-  return w;
+  return withShown(w, c);
 };
 
 /** The most characters of a check's output the Queue keeps when it refuses a candidate. */

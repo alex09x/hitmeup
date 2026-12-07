@@ -92,11 +92,23 @@ export function output(s: string): string {
 }
 
 /**
+ * `s` as one line, masked as a title is (the whole text at once, so a secret
+ * in the word after `Authorization:` goes too), without control characters,
+ * and not shortened.
+ */
+export function line(s: string): string {
+  return noControls(mask(s).split(/\s+/u).filter(Boolean).join(" "), false);
+}
+
+/** A check's command line as a person reads it: masked as its entry title is, but whole. */
+export const shown = (argv: readonly string[]): string => line(argv.join(" "));
+
+/**
  * One line of at most TITLE_MAX characters, no control characters, and what
  * looks like a secret masked. The server refuses a title this would change.
  */
 export function title(s: string): string {
-  const flat = noControls(mask(s).split(/\s+/u).filter(Boolean).join(" "), false);
+  const flat = line(s);
   const chars = [...flat];
   return chars.length > TITLE_MAX ? `${chars.slice(0, TITLE_MAX - 1).join("")}…` : flat;
 }

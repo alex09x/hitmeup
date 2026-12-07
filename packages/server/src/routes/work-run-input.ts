@@ -24,6 +24,7 @@ import {
 import { z } from "zod";
 import { invalid } from "../errors.ts";
 import { hash } from "../secret.ts";
+import { withShown } from "../work/runs-core.ts";
 
 const Check = z.object({
   argv: z.array(z.string()),
@@ -31,6 +32,10 @@ const Check = z.object({
   secs: z.number(),
   tail: z.string().default(""),
   skipped: z.boolean().default(false),
+  /** The number of the check's activity entry; a skipped check has none. */
+  entry: z.number().int().min(0).optional(),
+  /** The check's command line masked for a person; `argv` stays as it is. */
+  shown: z.string().optional(),
 });
 
 export const AllowedReq = z.object({
@@ -85,7 +90,7 @@ export function receipt(key: string, req: unknown): Uint8Array {
 const wireCheck = (c: z.infer<typeof Check>) => {
   const w: Record<string, unknown> = { argv: c.argv, exit: c.exit, secs: c.secs, tail: c.tail };
   if (c.skipped) w.skipped = true;
-  return w;
+  return withShown(w, c);
 };
 
 export function claimReceipt(r: ClaimReq): Uint8Array {

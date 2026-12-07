@@ -154,6 +154,16 @@ export function wireCheck(c: Check): Record<string, unknown> {
   };
   if (c.skipped === true) w.skipped = true;
   if (c.tail_cut === true) w.tail_cut = true;
+  return withShown(w, c);
+}
+
+/** `w` with the check's entry number and display line, when it has them (Runners before them do not). */
+export function withShown(
+  w: Record<string, unknown>,
+  c: { entry?: number | undefined; shown?: string | undefined },
+): Record<string, unknown> {
+  if (c.entry !== undefined) w.entry = c.entry;
+  if (c.shown !== undefined) w.shown = c.shown;
   return w;
 }
 

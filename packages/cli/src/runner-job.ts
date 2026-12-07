@@ -23,6 +23,7 @@ import { claudeLine, claudeStream, type Seen, save as saveWeek } from "./route-q
 import { Feed } from "./run-activity.ts";
 import { report, Spent } from "./run-usage.ts";
 import { runAcp, type Want } from "./runner-acp.ts";
+import { ranFact, skippedFact } from "./runner-check-fact.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { driverOf } from "./runner-driver.ts";
 import { Done, local } from "./runner-exec.ts";
@@ -312,7 +313,7 @@ export class Job {
     let broken = false;
     for (const [step, argv] of list.entries()) {
       if (broken) {
-        out.push({ argv, exit: null, secs: 0.0, tail: "A check before it failed", skipped: true });
+        out.push(skippedFact(argv));
         continue;
       }
       const scope = this.fresh(`check-${step}`);
@@ -329,27 +330,21 @@ export class Job {
         ["HMU_CHECK_BASE", base],
         ["HMU_CHECK_HEAD", head],
       ];
-      const done = await this.#watched(argv, dir, timeoutMs, inputs);
+      const [entry, done] = await this.#watched(argv, dir, timeoutMs, inputs);
       discard(scope);
       broken = !done.ok();
-      out.push({
-        argv,
-        exit: done.stopped === undefined ? (done.exit ?? null) : null,
-        secs: Math.round(done.secs * 10) / 10,
-        // A failed check keeps more of what it said: the next Run is told it.
-        tail: done.stopped ?? done.tail(done.ok() ? 600 : 2000),
-      });
+      out.push(ranFact(argv, entry, done));
     }
     return out;
   }
 
-  /** One check as an entry of the Run's list: its command line, its output as it comes, then its end. */
+  /** One check as an entry of the Run's list (its number and how it ended): its command line, its output as it comes, then its end. */
   async #watched(
     argv: string[],
     dir: string,
     timeoutMs: number,
     inputs: [string, string][],
-  ): Promise<Done> {
+  ): Promise<[number, Done]> {
     const entry: activity.Entry = {
       n: this.nextEntry++,
       at: Date.now(),
@@ -395,6 +390,6 @@ export class Job {
     const result = new Done(done.exit, tail.text, done.err, stopped, done.secs);
     entry.state = result.ok() ? "done" : "failed";
     this.send(undefined, [{ ...entry }]);
-    return result;
+    return [entry.n, result];
   }
 }

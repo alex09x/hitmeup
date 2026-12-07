@@ -11,7 +11,7 @@
 // A Run as the API shows it (hitmeup-server work/runs/serialization.rs, the
 // route of routes/work_board/cards.rs and as_agent of work/runs.rs).
 
-import { mask, type Provider, Route, routeSummary } from "@hitmeup/proto";
+import { activity, mask, type Provider, Route, routeSummary } from "@hitmeup/proto";
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
 import { principal } from "@hitmeup/store/src/project/principals.ts";
 import { workRunActivity } from "@hitmeup/store/src/project/work-run-activity.ts";
@@ -44,6 +44,10 @@ export interface Check {
   skipped?: boolean;
   /** The Queue cut the output to its last characters before keeping it. */
   tail_cut?: boolean;
+  /** The number of the check's entry in the Run's activity list; none when it did not run. */
+  entry?: number | undefined;
+  /** The command line for a person: masked as the entry title is, but whole. Not compared. */
+  shown?: string | undefined;
 }
 
 export const passed = (c: Check) => c.exit === 0 && c.skipped !== true;
@@ -133,8 +137,10 @@ export function runWithProvider(ip: InProject, r: Run, provider: Provider | null
     const checks = (facts as Json).checks;
     if (Array.isArray(checks)) {
       for (const c of checks as unknown[]) {
-        if (c !== null && typeof c === "object" && typeof (c as Json).tail === "string")
-          (c as Json).tail = ((c as Json).tail as string).split("\n").map(mask).join("\n");
+        if (c === null || typeof c !== "object") continue;
+        const x = c as Json;
+        if (typeof x.tail === "string") x.tail = x.tail.split("\n").map(mask).join("\n");
+        if (typeof x.shown === "string") x.shown = activity.line(x.shown);
       }
     }
   }
