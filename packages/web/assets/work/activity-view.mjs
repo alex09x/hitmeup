@@ -142,7 +142,6 @@ export function activityBody(r,live,now=Date.now()){
   let key=chosen.get(id)||"all";
   if(!o.filters.some(f=>f.key===key))key="all";
   const body=el("div","act",statsRow(o));
-  if(o.story.settings.length)body.append(el("p","act-set mono",o.story.settings.join(" · ")));
   if(hidden>0)body.append(el("p","act-cut","The first "+hidden+(hidden===1?" entry is":" entries are")+
     " not shown. The counts are for the last "+entries.length+". The timeline starts at the first entry shown."));
   const slot=el("div","act-view",...view(m,key));

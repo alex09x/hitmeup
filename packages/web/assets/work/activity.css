@@ -13,7 +13,6 @@
 .hm .act { display: flex; flex-direction: column; gap: 12px; margin: 8px 0 4px; }
 
 .hm .act-counts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; font: 12px/1.4 var(--mono); color: var(--muted); }
-.hm .act-set { margin-inline-start: auto; color: var(--faint); }
 .hm .act-cut { margin: 0; font-size: 12px; color: var(--muted); }
 
 .hm .act-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 4px; font: 500 11px/1 var(--mono); white-space: nowrap; }
@@ -91,6 +90,8 @@
 .hm .act-stat { display: flex; flex-direction: column; gap: 2px; min-width: 64px; }
 .hm .act-stat__n { font: 600 28px/1.1 var(--mono); color: var(--text); }
 .hm .act-stat__l { font-size: 12px; color: var(--muted); }
+/* The settings of the Run: a caption at the right end of the row, as small and pale as the labels. */
+.hm .act-set { margin-inline-start: auto; align-self: flex-end; font: 12px/1.4 var(--mono); color: var(--faint); white-space: nowrap; }
 .hm .act-stat--zero .act-stat__n { color: var(--faint); }
 .hm .act-stat--blocked:not(.act-stat--zero) .act-stat__n { color: var(--warn); }
 .hm .act-stat--failed .act-stat__n { color: var(--danger); }

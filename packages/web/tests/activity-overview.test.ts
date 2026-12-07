@@ -199,3 +199,24 @@ test("a live Run's timeline grows with each refresh; a refresh keeps open steps 
   expect(first.querySelector('[data-filter="files"]').className).toContain("is-on");
   expect(first.querySelectorAll(".act-flat .act-row").map((r: any) => r.querySelector(".act-at").textContent)).toEqual(["0:03", "0:11", "0:12", "0:13", "0:40", "0:50"]);
 });
+
+const withSettings = () => {
+  const r = run();
+  r.activity.entries = [e(0, "other", "model set to sonnet", ""), e(0, "other", "effort set to medium", ""), ...sample()];
+  return r;
+};
+
+test("the settings line is a small caption at the right end of the row of numbers", () => {
+  const b = activityBody(withSettings(), false);
+  const set = b.querySelectorAll(".act-set");
+  expect(set.length).toBe(1);
+  expect(set[0].textContent).toBe("model sonnet · effort medium");
+  const row = b.querySelector(".act-stats");
+  expect(row.querySelectorAll(".act-set").length).toBe(1);
+  expect(row.children.at(-1)).toBe(set[0]);
+});
+
+test("no settings line is drawn when the Run has no settings", () => {
+  const b = activityBody(run(), false);
+  expect(b.querySelectorAll(".act-set").length).toBe(0);
+});

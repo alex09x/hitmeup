@@ -18,14 +18,17 @@ const pct=(t,span)=>span>0?Math.min(100,Math.max(0,t/span*100)).toFixed(2)+"%":"
 // One is "1 command", not "1 commands".
 const one=label=>label.replace(/^files /,"file ").replace(/^(\w+ )?(commands|refusals|notes)$/,(_,a,w)=>(a||"")+w.slice(0,-1));
 
-/** The large numbers, each with its caption. */
+/** The large numbers, each with its caption; the settings of the Run (when
+ *  there are any) are a small pale caption at the right end of the row. */
 export function statsRow(o){
-  return el("div","act-stats",...o.stats.map(s=>{
+  const row=el("div","act-stats",...o.stats.map(s=>{
     const node=el("div","act-stat act-stat--"+s.key+(s.value?"":" act-stat--zero"),
       el("strong","act-stat__n",String(s.value)),el("span","act-stat__l",s.value===1?one(s.label):s.label));
     node.dataset.key="s-"+s.key;
     return node;
   }));
+  if(o.story.settings.length)row.append(el("span","act-set mono",o.story.settings.join(" · ")));
+  return row;
 }
 
 const KIND={command:"Command",read:"Read",edit:"Edit",note:"Note",blocked:"Hook refusal",check:"Check"};
