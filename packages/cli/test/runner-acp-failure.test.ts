@@ -12,7 +12,7 @@
 // answered with, and only after it comes the end of the adapter's stderr.
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Feed } from "../src/run-activity.ts";
@@ -67,6 +67,42 @@ describe("a failed ACP session", () => {
     expect(done.exit).toBe(1);
     expect(done.err).toContain("[session/create] sessionId=s1199 phase=register");
     expect(done.why("the agent").startsWith("the ACP session failed: Internal error")).toBe(true);
+  }, 15_000);
+
+  test("an adapter that stays up after its turn with stderr open is stopped at once, its stderr kept", async () => {
+    const d = mkdtempSync(join(tmpdir(), "hmu-acp-stay-"));
+    const pidFile = join(d, "pid");
+    const s = {
+      cwd: d,
+      prompt: "do it",
+      options: {},
+      feed: new Feed("acp", d),
+      week: {},
+      claude: {},
+      want: { model: [] },
+    };
+    const set: [string, string][] = [
+      ["FIXTURE_ACP_STDERR", "first line\nlast line without newline"],
+      ["FIXTURE_ACP_PID_FILE", pidFile],
+    ];
+    const t0 = performance.now();
+    const done = await runAcp([process.execPath, fixture], set, s, 20_000, never);
+    const took = performance.now() - t0;
+    expect(done.exit).toBe(0);
+    expect(took).toBeLessThan(1500);
+    expect(done.err).toContain("first line\nlast line without newline");
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    expect(pid).toBeGreaterThan(1);
+    let alive = true;
+    for (let i = 0; i < 50 && alive; i++) {
+      try {
+        process.kill(pid, 0);
+        await Bun.sleep(20);
+      } catch {
+        alive = false;
+      }
+    }
+    expect(alive).toBe(false);
   }, 15_000);
 
   test("an error without data still starts the reason", async () => {

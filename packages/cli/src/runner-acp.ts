@@ -300,10 +300,14 @@ export function runAcp(
     );
     child.stdout.on("data", (b: Buffer) => peer.feed(b.toString("utf8")));
     child.stdout.on("close", () => peer.end());
-    // However the session ends, the adapter's last stderr may still be on
-    // its way: wait for it to close (a few seconds at most), then build Done.
-    const ending = (build: () => Done) =>
-      stderr.settled(STDERR_WAIT_MS).then(() => finish(build()));
+    // However the session ends, stop the adapter first (it stays up after its
+    // turn and would keep stderr open), then wait for stderr to close (a few
+    // seconds at most) and build Done from what it wrote. finish() kills the
+    // group again; that is harmless.
+    const ending = (build: () => Done) => {
+      killGroup(child.pid);
+      return stderr.settled(STDERR_WAIT_MS).then(() => finish(build()));
+    };
     session(peer, s).then(
       (ended) =>
         ending(() => {

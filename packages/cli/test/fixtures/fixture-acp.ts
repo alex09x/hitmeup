@@ -238,6 +238,13 @@ for (let next = await input.next(); !next.done; next = await input.next()) {
     } else if (usage === "tokens") {
       update("s1", { sessionUpdate: "usage_update", used: 300, size: 1000 });
     }
+    // FIXTURE_ACP_STDERR: text written to stderr just before the turn ends
+    // (the last line without a newline); the process then stays up, stderr
+    // open. FIXTURE_ACP_PID_FILE names a file that gets the process id.
+    const late = process.env.FIXTURE_ACP_STDERR;
+    if (late !== undefined) process.stderr.write(late);
+    const pidFile = process.env.FIXTURE_ACP_PID_FILE;
+    if (pidFile !== undefined) writeFileSync(pidFile, String(process.pid));
     send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
   }
 }
