@@ -139,7 +139,7 @@ function pausesOf(marks: Mark[], end: number): Pause[] {
 function changedOf(marks: Mark[]): ChangedFile[] {
   const files = new Map<string, ChangedFile>();
   for (const m of marks) {
-    if (m.row?.kind !== "edit") continue;
+    if (m.row?.kind !== "edit" || m.row.report) continue;
     const path = m.row.place + m.row.text, f = files.get(path);
     if (f) f.edits++;
     else files.set(path, { path, place: m.row.place, name: m.row.text, edits: 1 });

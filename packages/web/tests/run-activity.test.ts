@@ -356,3 +356,50 @@ test("a check is found by its entry number even when the title differs, by title
   // An older fact has no `shown`: the command text, without the cd.
   expect(byTitle.checks[0]!.shown).toBe(ENV);
 });
+
+test("an edit under runs/<run>/agent/ is the agent report: not counted, no path; code edits stay", () => {
+  n = 0;
+  const entries = [
+    e(1, "edit", "/Volumes/w/hitmeup/runs/01abc/agent/report.md"),
+    e(2, "edit", `${TREE}/packages/web/a.ts`),
+    e(3, "edit", "/Volumes/w/hitmeup/runs/01abc/agent/tree"),
+  ];
+  const s = story(entries, [], at(9));
+  const rows = s.steps[0]!.rows;
+  expect(rows[0]).toMatchObject({kind: "edit", text: "agent report", place: "", report: true});
+  expect(rows[0]!.title).toBe("agent report");
+  expect(rows[1]).toMatchObject({text: "a.ts", place: "packages/web/"});
+  expect(rows[1]!.report).toBeUndefined();
+  expect(rows[2]!.report).toBeUndefined();
+  expect(s.counts.changed).toBe(2);
+  expect(s.steps[0]!.counts.changed).toBe(2);
+});
+
+test("an agent report under a folder with spaces is still the agent report", async () => {
+  const {overview} = await import("../assets/work/run-overview.ts");
+  n = 0;
+  const entries = [
+    e(1, "edit", "/Users/Alex Smith/hitmeup/runs/01abc/agent/report.md"),
+    e(2, "edit", "/Users/Alex Smith/hitmeup/runs/01abc/agent/tree/src/runs/x/agent/y.ts"),
+  ];
+  const s = story(entries, [], at(9));
+  const rows = s.steps[0]!.rows;
+  expect(rows[0]).toMatchObject({text: "agent report", place: "", report: true});
+  expect(rows[1]!.report).toBeUndefined();
+  expect(s.counts.changed).toBe(1);
+  const o = overview(entries, [], {start: at(0), end: at(10), hidden: 0, live: false} as never);
+  expect(o.stats.find(x => x.key === "changed")!.value).toBe(1);
+  expect(o.changed).toHaveLength(1);
+});
+
+test("the overview leaves the agent report out of the changed stat and the changed list", async () => {
+  const {overview} = await import("../assets/work/run-overview.ts");
+  n = 0;
+  const entries = [
+    e(1, "edit", "/Volumes/w/hitmeup/runs/01abc/agent/report.md"),
+    e(2, "edit", `${TREE}/packages/web/a.ts`),
+  ];
+  const o = overview(entries, [], {start: at(0), end: at(10), hidden: 0, live: false} as never);
+  expect(o.stats.find(s => s.key === "changed")!.value).toBe(1);
+  expect(o.changed.map(f => f.path)).toEqual(["packages/web/a.ts"]);
+});

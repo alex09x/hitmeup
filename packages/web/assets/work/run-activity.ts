@@ -47,6 +47,8 @@ export interface Row {
   skipped?: boolean;
   /** A check: the line for its card (the fact's `shown`, else the command text). */
   shown?: string;
+  /** An edit of the agent's own report (runs/<run>/agent/…): not a code change. */
+  report?: boolean;
 }
 
 export interface Counts {
@@ -73,6 +75,9 @@ const HOOK = /^PreToolUse:\S+ hook error:\s*/;
 const CD = /^cd\s+([^&;|]*?)\s*&&\s*/;
 // The copy of the code a Run works in: its path says nothing to a reader.
 const TREE = /^\S*\/runs\/[^/\s]+\/[^/\s]+\/tree(?:\/|$)/;
+// A file under the Run's agent folder (not its tree): the agent's report.
+// Folders above it may contain spaces; the first /runs/<run>/agent/ decides.
+const REPORT = /^(?:(?!\/runs\/[^/]+\/agent\/).)*\/runs\/[^/]+\/agent\/(?!tree(?:\/|$)).+/;
 const SETTING = /^(model|effort) set to /;
 
 const zero = (): Counts => ({ commands: 0, blocked: 0, failed: 0, read: 0, changed: 0, searches: 0, tools: 0, notes: 0 });
@@ -80,7 +85,9 @@ const zero = (): Counts => ({ commands: 0, blocked: 0, failed: 0, read: 0, chang
 function count(c: Counts, r: Row): void {
   if (r.kind === "command") c.commands++;
   else if (r.kind === "read") c.read++;
-  else if (r.kind === "edit") c.changed++;
+  else if (r.kind === "edit") {
+    if (!r.report) c.changed++;
+  }
   else if (r.kind === "search") c.searches++;
   else if (r.kind === "tool") c.tools++;
   if (r.blocked) c.blocked++;
@@ -226,6 +233,7 @@ function rowOf(e: Entry, check: Check | undefined): Row {
     output: blocked ? "" : output,
   };
   if (e.kind === "command") return { ...base, kind: "command", ...splitCommand(e.title) };
+  if (e.kind === "edit" && REPORT.test(e.title)) return { ...base, kind: "edit", title: "agent report", place: "", text: "agent report", report: true };
   if (e.kind === "read" || e.kind === "edit") return { ...base, kind: e.kind, ...splitPath(e.title) };
   if (e.kind === "search") return { ...base, kind: "search", place: "", text: e.title };
   return { ...base, kind: "tool", place: "", text: e.title };
