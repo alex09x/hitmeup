@@ -17,6 +17,8 @@ import {seatNotice} from "./owner-seat.mjs";
 import {routeText,routeShort,activityLines,usageText,since} from "./route-text.mjs";
 import {trackFields,showKept} from "./form-drafts.mjs";
 import {activityBody} from "./activity-view.mjs";
+import {story} from "./run-activity.mjs";
+import {check} from "./activity-rows.mjs";
 import {addSource,dropSaved} from "./draft-store.mjs";
 
 // A typed note, specification or chosen answer is a draft of this revision,
@@ -85,12 +87,11 @@ export function ocrLine(run){
     ? "ocr ran · "+(ocr.remarks ?? 0)+" remarks · "+ocr.secs+" seconds"
     : "ocr did not run · "+(ocr.reason || "No reason reported"));
 }
-function checkStatus(check){
-  if(check.skipped)return "Skipped";
-  if(check.exit===0)return "Passed";
-  return check.exit===null||check.exit===undefined?"No exit status":"Exit "+check.exit;
+// The Runner's checks as the cards of the Run page (the fact-only rows of run-activity.ts).
+function checkCards(checks){
+  const rows=story([],checks,0).checks;
+  return el("div","act-checks",...rows.map((x,i)=>check(x,i,0)));
 }
-const list=(items)=>el("ul","list",...items.map(t=>el("li","",t)));
 function facts(rows){
   return el("dl","facts",...rows.filter(([,v])=>v!=null&&v!=="").map(([k,v])=>el("div","",el("dt","",k),el("dd","",v instanceof Node?v:String(v)))));
 }
@@ -233,12 +234,11 @@ function request(ctx,r,path) {
   body.append(comments.earlier(),journal(r));
   return el("div","detail",body,side);
 }
-function evidence(run,comments) {
+export function evidence(run,comments) {
   const checks=run.facts?.checks||[];
   return panel("Candidate",facts([["Commit",commitId(run.head_sha)],["Base",commitId(run.base_sha)],["Changes",run.head_sha&&run.base_sha?"git diff "+commitId(run.base_sha)+" "+commitId(run.head_sha):null],["Ref",run.ref],
     ["Profile",run.profile?run.profile+" · rev "+run.profile_rev:null],["Builder",run.by],["Family",run.family],["Tool and model · reported by the machine",reported(run.provider)]]),
-    el("h3","h3","Checks"),checks.length?list(checks.map(c=>(c.argv||[]).join(" ")+" · "+
-       checkStatus(c))):line("No check results were reported."),
+    el("h3","h3","Checks"),checks.length?checkCards(checks):line("No check results were reported."),
     el("h3","h3","Builder’s report"),comments.field("report",run.report||"No report was submitted.","div","bodytext","",true));
 }
 function ticket(ctx,t,path,candidate) {
@@ -275,7 +275,11 @@ function ticket(ctx,t,path,candidate) {
   const act=actions(ctx,t,path);
   decisionPanel({...ctx,comments},t,candidate,act,side);
   if(t.queue_blocker)side.append(el("section","panel",el("h2","h3","Why the Queue waits"),seatNotice(ctx,t.queue_blocker)));
-  if(t.runs?.length)main.append(panel("Runs",...t.runs.map(r=>{
+  if(t.runs?.length)main.append(panel("Runs",...t.runs.map(runView)));
+  main.append(comments.earlier(),journal(t));
+  return el("div","detail",main,side);
+}
+export function runView(r){
     const d=el("details","work-run",el("summary","",[r.purpose,r.by,r.state,reported(r.provider),routeShort(r.route),r.family||"family not recorded"].filter(Boolean).join(" · ")));
     d.dataset.key=r.id;
     d.append(facts([["Run",r.id],["Model",routeText(r.route)],["Usage",usageText(r.usage)],["Base",commitId(r.base_sha)],["Head",commitId(r.head_sha)],["Started",r.created_at],["Ended",r.ended_at],["Reason",r.why]]));
@@ -286,11 +290,7 @@ function ticket(ctx,t,path,candidate) {
     if(did)d.append(runList(r,did));
     if(r.state==="claimed")d.open=true;
     if(r.report)d.append(markdownView(r.report,"bodytext md"));
-    if(r.facts)d.append(el("pre","work-text",JSON.stringify(r.facts,null,2)));
     return d;
-  })));
-  main.append(comments.earlier(),journal(t));
-  return el("div","detail",main,side);
 }
 
 const viewerNames=new WeakMap();
