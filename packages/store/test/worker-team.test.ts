@@ -254,7 +254,8 @@ test("the team migration preserves existing project rows", () => {
   const a = agent(db, "native-agent", "account");
   closeProject(db);
   sql(db, (c) =>
-    c.run(`DROP TABLE work_shape_run_usage; DROP TABLE work_run_usage;
+    c.run(`ALTER TABLE work_runs DROP COLUMN ocr;
+        DROP TABLE work_shape_run_usage; DROP TABLE work_run_usage;
         DROP TABLE work_shape_run_activity_sources; DROP TABLE work_shape_run_activity;
         DROP TABLE work_run_activity_sources; DROP TABLE work_run_activity;
         DROP TABLE work_run_routes; DROP TABLE work_git_authors;

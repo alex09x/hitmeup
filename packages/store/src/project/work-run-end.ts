@@ -255,7 +255,7 @@ export function workEndRun(
       const outcome = `{"ticket_state":"${state}","waits":${waits ? '"person"' : "null"}}`;
       tx.query(
         `UPDATE work_runs SET state=?2, base_sha=?3, head_sha=?4, ref=?5, facts=?6, why=?7,
-                   end_key=?8, ended_at=?9, report=?10, outcome=?11, end_digest=?12, verdict=?13
+                   end_key=?8, ended_at=?9, report=?10, outcome=?11, end_digest=?12, verdict=?13, ocr=?14
                  WHERE id=?1`,
       ).run(
         id,
@@ -271,6 +271,7 @@ export function workEndRun(
         outcome,
         said.digest,
         verdict,
+        end.kind === "review" ? (end.ocr ?? null) : null,
       );
       routeTx(tx, id, said.route);
       if (end.kind === "result") finishComments(tx, "ticket", t.id, id, as, said.answers);

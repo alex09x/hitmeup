@@ -150,6 +150,12 @@ export function runWithProvider(ip: InProject, r: Run, provider: Provider | null
       verdict = JSON.parse(r.verdict);
     } catch {}
   }
+  let ocr: unknown;
+  if (r.ocr !== null) {
+    try {
+      ocr = JSON.parse(r.ocr);
+    } catch {}
+  }
   const a = workRunActivity(ip.db, r.id, ACTIVITY_SHOWN);
   return {
     // With its summary sentence, as on a card: the page shows that line.
@@ -184,6 +190,8 @@ export function runWithProvider(ip: InProject, r: Run, provider: Provider | null
     // The checks that failed (the end of their output, bounded and masked) and the conflict.
     ...factsReport(facts),
     verdict,
+    // Only a review that came with the record has it.
+    ...(ocr === undefined ? {} : { ocr }),
     lease_until: r.state === "claimed" ? rfc3339(r.lease_until) : null,
     created_at: rfc3339(r.created_at),
     ended_at: r.ended_at === null ? null : rfc3339(r.ended_at),

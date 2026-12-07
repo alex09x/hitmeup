@@ -92,6 +92,8 @@ export interface Run {
   family: string | null;
   candidate_id: string | null;
   verdict: string | null;
+  /** The external review record of a review's end (JSON). */
+  ocr: string | null;
 }
 
 /** The functional role a Run's work rests on. */
@@ -103,7 +105,7 @@ export const runTicketState = (r: Run) => (r.purpose === "review" ? "review" : "
 export const RUN = `id, ticket_id, purpose, fence, agent_id, session_id, device_id, mode,
   machine, ticket_rev, criteria_rev, repo, repo_url, base, profile, profile_rev, state, lease_until,
   base_sha, head_sha, ref AS ref_name, report, facts, why, created_at, ended_at, end_key, outcome, end_digest,
-  family, candidate_id, verdict`;
+  family, candidate_id, verdict, ocr`;
 
 /** The Run with id `id`, inside the caller's transaction. */
 export const runTx = (c: Database, id: string) =>

@@ -164,6 +164,7 @@ export async function end(c: Context, st: AppState): Promise<Response> {
       verdict: JSON.stringify(r.verdict),
       outcome,
     };
+    if (r.ocr !== undefined) e.ocr = JSON.stringify(r.ocr);
   } else {
     const why = req.failed ?? "";
     what = `Run ${run8} failed: ${cut(why.trim(), 160)}`;

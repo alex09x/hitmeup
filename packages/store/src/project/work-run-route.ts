@@ -47,6 +47,8 @@ export type End =
       head_sha: string;
       verdict: string;
       outcome: VerdictOutcome;
+      /** The external review record (JSON), when the Runner ran one. */
+      ocr?: string;
     };
 
 /** What an end comes with. */
