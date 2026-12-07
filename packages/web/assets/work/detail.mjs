@@ -10,6 +10,7 @@
 import {el,anchor,button,errorBox,hue,commitId,journalTime} from "./ui.mjs";
 import {reported} from "./team.mjs";
 import {detailComments} from "./comments.mjs";
+import {markdownView} from "./report-view.mjs";
 import {cancelControl} from "./cancel.mjs";
 import {decisionPanel} from "./decision.mjs";
 import {seatNotice} from "./owner-seat.mjs";
@@ -238,7 +239,7 @@ function evidence(run,comments) {
     ["Profile",run.profile?run.profile+" · rev "+run.profile_rev:null],["Builder",run.by],["Family",run.family],["Tool and model · reported by the machine",reported(run.provider)]]),
     el("h3","h3","Checks"),checks.length?list(checks.map(c=>(c.argv||[]).join(" ")+" · "+
        checkStatus(c))):line("No check results were reported."),
-    el("h3","h3","Builder’s report"),comments.field("report",run.report||"No report was submitted."));
+    el("h3","h3","Builder’s report"),comments.field("report",run.report||"No report was submitted.","div","bodytext","",true));
 }
 function ticket(ctx,t,path,candidate) {
   const comments=detailComments(ctx,t,path);
@@ -284,7 +285,7 @@ function ticket(ctx,t,path,candidate) {
     const did=activityLines(r.activity)||(r.facts?.checks?.length?{heading:"Checks",lines:[]}:null);
     if(did)d.append(runList(r,did));
     if(r.state==="claimed")d.open=true;
-    if(r.report)d.append(line(r.report));
+    if(r.report)d.append(markdownView(r.report,"bodytext md"));
     if(r.facts)d.append(el("pre","work-text",JSON.stringify(r.facts,null,2)));
     return d;
   })));

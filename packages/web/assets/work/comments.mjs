@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 import {el,button,conversationTime} from "./ui.mjs";
+import {renderMarkdown} from "./report-view.mjs";
 import {sentenceRanges,readableFragment,anchorAt,validAnchor,visitDrafts,hasDrafts,bindRevision,returnBody,reviewDrafts,operation,ambiguous} from "./comment-state.mjs";
 
 export function detailComments(ctx,obj,path){
@@ -24,7 +25,7 @@ export function detailComments(ctx,obj,path){
   const mutable=()=>editable()&&mounted();
   if(!hasDrafts(state)&&!ambiguous(state))state.rev=obj.rev;
   const stale=()=>state.rev!==obj.rev||state.conflictRev!==null;
-  const views=new Map(),controls=new Set(),headings=new Map();
+  const views=new Map(),controls=new Set(),headings=new Map(),markdown=new Set();
   let detached;
   const mounted=()=>[...views.values(),...controls,detached].some(n=>n&&n.isConnected!==false);
   const canReturn=()=>writable&&(!obj.comment_pending||obj.comment_can_retry);
@@ -111,14 +112,61 @@ export function detailComments(ctx,obj,path){
     }
     return box;
   }
+  function bindSentence(sentence,target,anchor){
+    if(!writable||!readableFragment(anchor.quote))return;
+    sentence.dataset.commentFocus="sentence:"+target+":"+anchor.range.start;sentence.tabIndex=0;sentence.setAttribute("role","button");sentence.setAttribute("aria-label","Comment on: "+anchor.quote);
+    sentence.onclick=()=>open(anchor);sentence.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();open(anchor);}};
+  }
+  // The Markdown view: visible pieces are source ranges; a sentence that is cut
+  // by markup is several spans that open the same comment. What hangs on an
+  // anchor is drawn after the first block that ends past the anchor start.
+  function markdownChildren(target){
+    const chars=scalars[target],ranges=sentenceRanges(chars),items=[];
+    const add=(a,make)=>{if(validAnchor(a,scalars)&&a.target===target)items.push({start:a.range.start,make});};
+    for(const t of threads)add(t.anchor,()=>thread(t));
+    for(const d of state.drafts)if(!d.thread_id)add(d.anchor,()=>pending(d));
+    if(state.editor?.anchor)add(state.editor.anchor,editor);
+    items.sort((a,b)=>a.start-b.start);
+    const take=(end,all)=>{
+      const out=[];
+      while(items.length&&(all||items[0].start<end))out.push(items.shift().make());
+      return out;
+    };
+    const takeIn=r=>{
+      const out=[];
+      for(let i=0;i<items.length;){
+        if(items[i].start>=r.start&&items[i].start<r.end)out.push(items.splice(i,1)[0].make());else i++;
+      }
+      return out;
+    };
+    const takeEnded=end=>{
+      const out=[];
+      for(let i=0;i<items.length;){
+        const r=ranges.find(r=>items[i].start>=r.start&&items[i].start<r.end);
+        if(r&&r.end<=end)out.push(items.splice(i,1)[0].make());else i++;
+      }
+      return out;
+    };
+    const out=renderMarkdown(fields[target],{
+      leaf:(text,s,e,plain)=>ranges.filter(r=>r.start<e&&r.end>s).flatMap(r=>{
+        const sentence=el("span","comment-sentence",chars.slice(Math.max(r.start,s),Math.min(r.end,e)).join(""));
+        bindSentence(sentence,target,anchorAt(target,chars,r));
+        // A thread follows the sentence that holds its anchor start: right
+        // after a plain text leaf that ends it, else after the top-level inline
+        // element (bold, link, code) where the sentence ends.
+        return plain&&r.end<=e?[sentence,...takeIn(r)]:[sentence];
+      }),
+      inlineEnd:takeEnded,
+      after:(s,e,last)=>take(e,last),
+    });
+    return [...out,...take(0,true)];
+  }
   function fieldChildren(target){
+    if(markdown.has(target))return markdownChildren(target);
     const chars=scalars[target],out=[];
     for(const range of sentenceRanges(chars)){
       const anchor=anchorAt(target,chars,range),sentence=el("span","comment-sentence",anchor.quote);
-      if(writable&&readableFragment(anchor.quote)){
-        sentence.dataset.commentFocus="sentence:"+target+":"+range.start;sentence.tabIndex=0;sentence.setAttribute("role","button");sentence.setAttribute("aria-label","Comment on: "+anchor.quote);
-        sentence.onclick=()=>open(anchor);sentence.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();open(anchor);}};
-      }
+      bindSentence(sentence,target,anchor);
       out.push(sentence);
       const here=a=>a?.target===target&&a.range.start>=range.start&&a.range.start<range.end;
       for(const t of threads.filter(t=>validAnchor(t.anchor,scalars)&&here(t.anchor)))out.push(thread(t));
@@ -129,8 +177,9 @@ export function detailComments(ctx,obj,path){
       ...out.filter(n=>n.tagName!=="SPAN"&&n.tagName!=="span")];
     return out;
   }
-  function field(target,fallback,tag="div",cls="bodytext",prefix=""){
-    if(typeof fields[target]!=="string")return el(tag,cls,prefix,fallback);
+  function field(target,fallback,tag="div",cls="bodytext",prefix="",asMarkdown=false){
+    if(typeof fields[target]!=="string")return asMarkdown?el(tag,cls+" md",...renderMarkdown(String(fallback??""))):el(tag,cls,prefix,fallback);
+    if(asMarkdown)markdown.add(target);
     if(tag==="h3")headings.set(target,prefix);
     const node=owned(el(tag==="h3"?"div":tag,cls+" comment-field"),"comment-field:"+target);views.set(target,node);
     node.commentRefresh=()=>{refreshRevision();node.replaceChildren(...fieldChildren(target));};
