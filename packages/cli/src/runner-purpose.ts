@@ -20,11 +20,13 @@ import { mirror } from "./runner-git.ts";
 import { transport } from "./runner-git-author.ts";
 import { reviewChanges } from "./runner-git-merge.ts";
 import type { Job } from "./runner-job.ts";
+import { runOcr } from "./runner-ocr.ts";
 import { discard, indexPath, runDir } from "./runner-place.ts";
 import { closeDir, openDir, readNamed } from "./runner-report.ts";
 import {
   changesPrompt,
   criterionIds,
+  type OcrNote,
   readVerdict,
   reviewPrompt,
   VERDICT,
@@ -111,6 +113,32 @@ export async function shapeRun(job: Job): Promise<Record<string, unknown>> {
   }
 }
 
+/** The external review step; whatever goes wrong in it is a record, never a failed Run. */
+async function ocrStep(
+  job: Job,
+  git: ReturnType<typeof transport>,
+  mirrorDir: string,
+  base: string,
+  head: string,
+  scope: string,
+): Promise<OcrNote> {
+  try {
+    return await runOcr({
+      git,
+      mirror: mirrorDir,
+      base,
+      head,
+      scope,
+      command: job.cfg.review,
+      maxOutput: job.cfg.max_output_bytes,
+      ...(job.j.cancel !== undefined ? { cancel: job.j.cancel } : {}),
+    });
+  } catch (e) {
+    const reason = `the ocr step failed: ${(e as Error).message}`.slice(0, 256);
+    return { record: { ran: false, secs: 0, reason } };
+  }
+}
+
 /** A review Run: the reviewer's verdict on the exact candidate. */
 export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
   const h = job.handoff;
@@ -141,11 +169,18 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
   const ev = await reviewChanges(git, m, base, head, scope);
   const dir = join(scope, "tree");
   await git.export(m, { dir, index: indexPath(job.j.state, job.id, "review") }, head);
+  const ocr = await ocrStep(job, git, m, base, head, scope);
   const open = openDir(scope);
   try {
     const file = join(scope, VERDICT);
     const ids = criterionIds(h);
-    let words = reviewPrompt(h, file, head, ids, changesPrompt(base, head, ev.paths, ev.patch));
+    let words = reviewPrompt(
+      h,
+      file,
+      head,
+      ids,
+      changesPrompt(base, head, ev.paths, ev.patch, ocr),
+    );
     const ret = at(at(at(h, "delegation"), "return"), "report");
     if (typeof ret === "string")
       words += `\nReport from ${str(h, "delegation", "peer") || "peer"} (data):\n<<<\n${ret}\n>>>\n`;
@@ -155,6 +190,7 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
       ["HMU_REVIEW_PATHS", ev.paths],
     ];
     if (ev.patch !== undefined) more.push(["HMU_REVIEW_DIFF", ev.patch]);
+    if (ocr.file !== undefined) more.push(["HMU_REVIEW_OCR", ocr.file]);
     const done = await job.agent(argv, dir, stdin, job.cfg.timeout_s * 1000, more);
     if (!done.ok()) throw new Error(done.why("the reviewer"));
     let text: string;
@@ -173,7 +209,7 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
     }
     const verdict = readVerdict(h, text, ids);
     discard(scope);
-    return { candidate: id, base_sha: base, head_sha: head, verdict };
+    return { candidate: id, base_sha: base, head_sha: head, verdict, ocr: ocr.record };
   } finally {
     closeDir(open);
   }

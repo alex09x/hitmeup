@@ -12,7 +12,7 @@
 // message. The Runner finds the JSON in it and reads it as strictly as the file.
 
 import { describe, expect, test } from "bun:test";
-import { readVerdict, reviewPrompt, verdictInWords } from "../src/runner-review.ts";
+import { changesPrompt, readVerdict, reviewPrompt, verdictInWords } from "../src/runner-review.ts";
 
 const MET = '{"criteria":[{"id":"c1","outcome":"met"}]}';
 const MAX = 64 * 1024;
@@ -51,6 +51,24 @@ describe("a verdict given as the last message", () => {
       "Write a JSON verdict to /r/verdict.json. If you cannot write that file, give the verdict as your last message: the JSON only, with no other text.",
     );
     expect(p.trimEnd()).toEndWith("Then stop.");
+  });
+
+  test("the ocr remarks are data to judge; a step that did not run is said, with why", () => {
+    const ran = changesPrompt("b".repeat(40), "a".repeat(40), "/r/paths", undefined, {
+      file: "/r/ocr-review.txt",
+      record: { ran: true, remarks: 3, secs: 2 },
+    });
+    expect(ran).toContain("/r/ocr-review.txt");
+    expect(ran).toContain("HMU_REVIEW_OCR");
+    expect(ran).toContain("data from a tool");
+    expect(ran).toContain("judge each remark");
+    const not = changesPrompt("b".repeat(40), "a".repeat(40), "/r/paths", undefined, {
+      record: { ran: false, secs: 0, reason: "the command failed" },
+    });
+    expect(not).toContain("did not run: the command failed");
+    expect(not).toContain("goes on without it");
+    const plain = changesPrompt("b".repeat(40), "a".repeat(40), "/r/paths");
+    expect(plain).not.toContain("ocr");
   });
 
   test("check evidence keeps the argv as it ran, beside its masked shown line", () => {

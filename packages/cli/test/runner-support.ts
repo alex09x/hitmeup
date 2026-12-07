@@ -65,7 +65,7 @@ export function agent(dir: string, name: string, body: string): string {
 export const state = (h: Harness) => join(h.configDir(), "runner-state", "shop", "builder");
 
 /** Install the approved local program for shop/`name`. */
-export function policyFor(h: Harness, name: string, command: string): void {
+export function policyFor(h: Harness, name: string, command: string, extra: Json = {}): void {
   const key = JSON.parse(
     readFileSync(join(h.configDir(), "agents", "shop", `${name}.json`), "utf8"),
   ) as Json;
@@ -88,6 +88,7 @@ export function policyFor(h: Harness, name: string, command: string): void {
       timeout_s: 60,
       repos: old.repos ?? {},
       profiles: old.profiles ?? {},
+      ...extra,
     }),
   );
 }
