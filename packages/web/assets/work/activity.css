@@ -33,16 +33,18 @@
 .hm .act-step--blocked .act-dot { background: var(--warn); }
 .hm .act-step--failed .act-dot { background: var(--danger); }
 .hm .act-what { flex: 1; min-width: 0; }
-.hm .act-note { margin: 0; font-size: 13.5px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
+.hm .act-note { margin: 0; white-space: pre-wrap; font-size: 13.5px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
 .hm .act-step:not([open]) .act-note { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .hm .act-step--start .act-note { color: var(--muted); }
 .hm .act-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 3px 0 0; font: 12px/1.4 var(--mono); color: var(--muted); }
 .hm .act-span { flex: none; font: 11.5px/1.6 var(--mono); color: var(--faint); white-space: nowrap; }
-.hm .act-span::before { content: "▸ "; }
-.hm .act-step[open] > .act-head .act-span::before { content: "▾ "; }
+.hm .act-toggle { flex: none; display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); font: 500 12.5px/1 var(--mono); color: var(--text); white-space: nowrap; }
+.hm .act-toggle::before { content: "Show actions ▾"; }
+.hm .act-step[open] > .act-head .act-toggle::before { content: "Hide actions ▴"; }
+.hm .act-head:hover .act-toggle { border-color: var(--tint); color: var(--tint); background: color-mix(in srgb, var(--tint) 10%, var(--surface)); }
+.hm .act-head:focus-visible .act-toggle { border-color: var(--tint); box-shadow: 0 0 0 2px color-mix(in srgb, var(--tint) 40%, transparent); }
 .hm .act-head:hover .act-note { color: var(--tint); }
 .hm .act-step--note > .act-head { cursor: default; }
-.hm .act-step--note .act-span::before { content: ""; }
 .hm .act-step--note > .act-head:hover .act-note { color: var(--text); }
 .hm .act-step--note:not([open]) .act-note { display: block; }
 .hm .act-head:focus-visible { outline: 2px solid var(--tint); outline-offset: 2px; border-radius: 4px; }

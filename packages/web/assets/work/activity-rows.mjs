@@ -58,6 +58,20 @@ function checkStatus(r){
   return r.passed?["Check passed","ok"]:["Check failed","failed"];
 }
 
+const SHELLS=new Set(["sh","bash","zsh","bun","node","python","python3","deno"]);
+
+/** A check line as its script name: no env, VAR=value words or folder. */
+export function scriptName(line){
+  const words=String(line||"").split(/\s+/).filter(Boolean);
+  while(words.length&&(/^(?:\S*\/)?env$/.test(words[0])||/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])||(words[0].startsWith("-")&&words.length>1)))words.shift();
+  const base=w=>(w||"").split("/").filter(Boolean).at(-1)||w||"";
+  if(words.length>1&&SHELLS.has(base(words[0]))&&!words.includes("-c")){
+    const next=words.slice(1).find(w=>!w.startsWith("-"));
+    if(next)return base(next);
+  }
+  return base(words[0])||String(line||"");
+}
+
 export function check(r,i,start){
   const [word,cls]=checkStatus(r);
   // A check with no entry in the list (r.n is -1) has no time of its own.
@@ -65,8 +79,9 @@ export function check(r,i,start){
   const facts=[r.secs===undefined?"":Math.round(r.secs)+" s",entry?clock(r.at,start):""].filter(Boolean).join(" · ");
   const node=el("div","act-check act-check--"+cls,
     el("div","act-check__head",el("strong","",word),el("span","act-check__facts mono",facts)),
-    el("div","act-line mono act-check__cmd",r.shown||r.text));
-  node.title=r.title;
+    el("div","act-line mono act-check__cmd",scriptName(r.shown||r.text)));
+  // The full line on hover.
+  node.title=r.shown||r.text||r.title;
   const out=output(r);if(out){out.open=!r.passed;node.append(out);}
   node.dataset.key=entry?"e"+r.n:"c"+i;
   return node;

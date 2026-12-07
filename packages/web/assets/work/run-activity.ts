@@ -231,6 +231,9 @@ function rowOf(e: Entry, check: Check | undefined): Row {
   return { ...base, kind: "tool", place: "", text: e.title };
 }
 
+/** The agent's whole note (the entry's output); older Runs kept only the title. */
+const wholeNote = (e: Entry): string => (e.output ?? "").trim() || e.title;
+
 /**
  * The story of `entries` (oldest first). `end` is the Run's end in Unix ms
  * (now, for a live Run); `checks` are the Runner's checks of the candidate,
@@ -251,7 +254,7 @@ export function story(entries: Entry[], checks: Check[], end: number): Story {
     if (e.kind === "message") {
       counts.notes++;
       if (cur.rows.length || cur.note) steps.push(cur);
-      cur = { key: `n${e.n}`, note: e.title, at: e.at, end, rows: [], counts: zero() };
+      cur = { key: `n${e.n}`, note: wholeNote(e), at: e.at, end, rows: [], counts: zero() };
       continue;
     }
     const check = byEntry.get(i);

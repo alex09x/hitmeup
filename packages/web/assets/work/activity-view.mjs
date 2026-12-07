@@ -44,7 +44,12 @@ function step(s,cut,last,live,start){
   const sum=el("p","act-sum",countsText(s.counts));
   if(s.counts.blocked)sum.append(chip("blocked",s.counts.blocked+" blocked by hook"));
   if(s.counts.failed)sum.append(chip("failed",s.counts.failed+" failed"));
-  const fold=el("details",cls,el("summary","act-head",el("span","act-dot"),el("div","act-what",note,sum),span),
+  // The control that opens the step; the whole head is its target.
+  const toggle=el("span","act-toggle");
+  toggle.setAttribute("aria-hidden","true");
+  const head=el("summary","act-head",el("span","act-dot"),el("div","act-what",note,sum),span,toggle);
+  head.setAttribute("tabindex","0");
+  const fold=el("details",cls,head,
     el("div","act-rows",...s.rows.map(r=>row(r,start))));
   fold.dataset.key=s.key;fold.dataset.fold="follow";
   // Open: the step that goes on now, and a step with a failure.
