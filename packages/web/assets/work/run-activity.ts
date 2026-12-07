@@ -15,7 +15,11 @@
 // that failed: it did not run.
 
 export interface Entry { n: number; at: number; kind: string; title: string; state?: string; output?: string }
-export interface Check { argv?: string[]; exit?: number | null; secs?: number; skipped?: boolean; tail?: string }
+export interface Check { argv?: string[]; exit?: number | null; secs?: number; skipped?: boolean; tail?: string;
+  /** The Runner's list entry number of the check; absent in older facts. */
+  entry?: number;
+  /** The masked display line of the check; absent in older facts. */
+  shown?: string }
 
 export type RowKind = "command" | "read" | "edit" | "search" | "tool" | "check";
 
@@ -41,6 +45,8 @@ export interface Row {
   passed?: boolean;
   secs?: number;
   skipped?: boolean;
+  /** A check: the line for its card (the fact's `shown`, else the command text). */
+  shown?: string;
 }
 
 export interface Counts {
@@ -159,12 +165,23 @@ function titles(t: string, c: Check): boolean {
  * agent's own run of the same command stays in its step.
  */
 function checkEntries(entries: Entry[], checks: Check[]): Map<number, Check> {
-  const ran = checks.filter((c) => !c.skipped);
   const found = new Map<number, Check>();
-  for (let i = entries.length - 1, j = ran.length - 1; i >= 0 && j >= 0; i--, j--) {
-    const e = entries[i] as Entry, c = ran[j] as Check;
+  // A fact with the entry number finds its entry by it, whatever the title says.
+  const byN = new Map(entries.map((e, i) => [e.n, i] as const));
+  const old: Check[] = [];
+  for (const c of checks) {
+    if (c.skipped) continue;
+    const i = c.entry === undefined ? undefined : byN.get(c.entry);
+    if (i !== undefined) found.set(i, c);
+    else if (c.entry === undefined) old.push(c);
+  }
+  // An older fact has no number: by title, from the end.
+  for (let i = entries.length - 1, j = old.length - 1; i >= 0 && j >= 0; i--) {
+    if (found.has(i)) continue;
+    const e = entries[i] as Entry, c = old[j] as Check;
     if (e.kind !== "command" || !titles(e.title, c)) break;
     found.set(i, c);
+    j--;
   }
   return found;
 }
@@ -174,7 +191,7 @@ function factRow(c: Check, end: number): Row {
   const line = flat(c.argv ?? []), passed = !c.skipped && c.exit === 0;
   const row: Row = {
     n: -1, at: end, kind: "check", title: line, place: "", text: line, blocked: "",
-    failed: !passed && !c.skipped, running: false, output: c.tail ?? "", passed,
+    failed: !passed && !c.skipped, running: false, output: c.tail ?? "", passed, shown: c.shown ?? line,
   };
   if (c.skipped) row.skipped = true;
   else if (c.secs !== undefined) row.secs = c.secs;
@@ -192,6 +209,7 @@ function checkRow(e: Entry, c: Check, output: string): Row {
     n: e.n, at: e.at, kind: "check", title: e.title, ...splitCommand(e.title), blocked: "",
     failed: !passed, running: false, output: [output, why].filter(Boolean).join("\n"), passed,
   };
+  row.shown = c.shown ?? row.text;
   if (c.secs !== undefined) row.secs = c.secs;
   return row;
 }

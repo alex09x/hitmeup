@@ -270,3 +270,88 @@ test("a masked title matches its check word by word, not by its program", () => 
   // A short title that ends with "…" was not cut: it is the agent's own.
   expect(n("bun test --url…")).toBe(-1);
 });
+
+// The overview: counts, timeline, filters, files changed, check lookup.
+const {overview, PAUSE_MS} = await import("../assets/work/run-overview.ts");
+
+const ENV = "/usr/bin/env HOME=/Users/alex USER=alex /Users/alex/demo/check-ts.sh";
+const opts = (over: Record<string, unknown> = {}) => ({start: T0, end: at(500), live: false, hidden: 0, ...over});
+
+function overviewSample() {
+  n = 0;
+  return [
+    e(2, "command", "git status --short", "done", "x"),
+    e(3, "read", `${TREE}/packages/web/a.mjs`),
+    e(4, "command", "sed -n 1,5p a.mjs", "failed", "```\n" + HOOK + "\n```"),
+    e(10, "message", "Editing now.", ""),
+    e(11, "edit", "packages/web/a.mjs"),
+    e(12, "edit", "packages/web/a.mjs"),
+    e(13, "edit", "packages/web/b.mjs"),
+    e(20, "command", "bash /x/check-ts.sh", "done", "ok"),
+    e(300, "command", ENV, "done", "pass"),
+  ];
+}
+
+test("overview: five counts, no failures row, flat lists and each changed file once", () => {
+  const o = overview(overviewSample(), [{argv: CHECK, exit: 0, secs: 200, entry: 9}], opts());
+  expect(o.stats.map(s => [s.key, s.value])).toEqual([["commands", 3], ["blocked", 1], ["read", 1], ["changed", 3], ["notes", 1]]);
+  expect(o.filters.map(f => [f.key, f.count])).toEqual([["all", 9], ["notes", 1], ["commands", 3], ["files", 4], ["blocked", 1]]);
+  for (const f of o.filters) if (f.key !== "all") expect(o.lists[f.key]).toHaveLength(f.count);
+  expect(o.lists.files.map(m => m.time)).toEqual(["0:03", "0:11", "0:12", "0:13"]);
+  expect(o.changed.map(f => [f.path, f.edits])).toEqual([["packages/web/a.mjs", 2], ["packages/web/b.mjs", 1]]);
+  expect(o.marks.map(m => m.kind)).toEqual(["command", "read", "blocked", "note", "edit", "edit", "edit", "command", "check"]);
+});
+
+test("overview: a long pause is named with its duration, short gaps are not", () => {
+  const o = overview(overviewSample(), [{argv: CHECK, exit: 0, secs: 200, entry: 9}], opts());
+  expect(PAUSE_MS).toBe(60_000);
+  // The agent's script ran at 0:20, the check at 5:00 and ended with the Run at 8:20.
+  expect(o.pauses.map(p => p.caption)).toEqual(["check-ts.sh · 5 min", "check-ts.sh · 3 min"]);
+  expect(o.pauses[0]!.from).toBe(20_000);
+});
+
+test("overview: a live Run ends at now, a finished one at its end; an intact head starts at 0:00", () => {
+  const live = overview(overviewSample(), [], opts({live: true, end: at(400)}));
+  expect([live.endLabel, live.live, live.cut, live.origin, live.span]).toEqual(["now", true, false, T0, 400_000]);
+  expect(live.ticks[0]).toEqual({t: 0, label: "0:00"});
+  const done = overview(overviewSample(), [], opts({end: at(500)}));
+  expect(done.endLabel).toBe("8:20");
+});
+
+test("overview: a cut head starts the timeline at the first kept entry and says so", () => {
+  const o = overview(overviewSample(), [], opts({hidden: 7}));
+  expect([o.cut, o.origin, o.marks[0]!.time, o.marks[0]!.t, o.span]).toEqual([true, at(2), "0:00", 0, 498_000]);
+});
+
+test("overview: a Run with no notes has an empty Notes list and a zero count", () => {
+  n = 0;
+  const o = overview([e(1, "command", "ls"), e(2, "edit", "a.ts")], [], opts());
+  expect(o.stats.find(s => s.key === "notes")!.value).toBe(0);
+  expect(o.lists.notes).toEqual([]);
+  expect(o.filters.find(f => f.key === "notes")!.count).toBe(0);
+  expect(o.story.steps).toHaveLength(1);
+});
+
+test("overview: a failed check counts as a failure; a skipped one has no mark", () => {
+  const failed = overview(overviewSample(), [{argv: CHECK, exit: 1, secs: 5, entry: 9, tail: "1 fail"}], opts());
+  expect(failed.stats.at(-1)).toEqual({key: "failed", value: 1, label: "failure"});
+  expect(failed.marks.at(-1)!.kind).toBe("check");
+  const skipped = overview(overviewSample().slice(0, 4), [{argv: CHECK, skipped: true}], opts());
+  expect(skipped.stats.some(s => s.key === "failed")).toBe(false);
+  expect(skipped.marks.some(m => m.kind === "check")).toBe(false);
+  expect(skipped.story.checks[0]).toMatchObject({skipped: true, passed: false, failed: false});
+});
+
+test("a check is found by its entry number even when the title differs, by title otherwise; shown falls back", () => {
+  n = 0;
+  const entries = [e(1, "command", "bash /x/check-ts.sh", "done", "ok"), e(2, "command", "something else", "done", "pass")];
+  const byNumber = story(entries, [{argv: CHECK, exit: 0, entry: 2, shown: "check-ts.sh"}], at(9));
+  expect(byNumber.checks[0]).toMatchObject({n: 2, shown: "check-ts.sh"});
+  expect(byNumber.steps[0]!.rows.map(r => r.n)).toEqual([1]);
+  n = 0;
+  const byTitle = story([e(1, "command", "ls"), e(2, "command", ENV, "done", "pass")], [{argv: CHECK, exit: 0}], at(9));
+  expect(byTitle.checks[0]).toMatchObject({n: 2});
+  expect(byTitle.steps[0]!.rows.map(r => r.n)).toEqual([1]);
+  // An older fact has no `shown`: the command text, without the cd.
+  expect(byTitle.checks[0]!.shown).toBe(ENV);
+});
