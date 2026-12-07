@@ -26,6 +26,30 @@ const {
 } = review;
 
 describe("review", () => {
+  test("review end accepts bounded OCR results and older reports", () => {
+    const end = { candidate: "c", base_sha: "base", head_sha: "head", verdict: { criteria: [] } };
+    const accepts = (ocr: unknown) => review.ReviewEnd.safeParse({ ...end, ocr }).success;
+    expect(review.ReviewEnd.safeParse(end).success).toBe(true);
+    for (const ocr of [
+      { ran: true, remarks: 0, secs: 1.5 },
+      { ran: false, secs: 1, reason: "failed with exit code 1" },
+      { ran: false, secs: 600, reason: "timed out" },
+      { ran: false, secs: 0, reason: "not configured" },
+      { ran: false, secs: 1, reason: "output too large" },
+    ])
+      expect(accepts(ocr)).toBe(true);
+    for (const ocr of [
+      { ran: true, secs: 0, extra: true },
+      { ran: true, secs: -1 },
+      { ran: true, secs: 0x1_0000_0000 },
+      { ran: true, secs: 0, remarks: -1 },
+      { ran: true, secs: 0, remarks: 1.5 },
+      { ran: true, secs: 0, remarks: 0x1_0000_0000 },
+      { ran: false, secs: 0, reason: "x".repeat(257) },
+    ])
+      expect(accepts(ocr)).toBe(false);
+    expect(accepts({ ran: false, secs: 0, reason: "x".repeat(256) })).toBe(true);
+  });
   test("the wire budget counts paths and labels with the diff", () => {
     const base = "a".repeat(40);
     const evidence = (n: number) => [{ base, paths: ["notes/TEAM.md"], diff: "x".repeat(n) }];

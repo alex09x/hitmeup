@@ -104,12 +104,20 @@ export const Verdict = z.strictObject({
   criteria: z.array(Criterion),
   findings: z.array(Finding).default(() => []),
 });
+export const ReviewOcr = z.strictObject({
+  ran: z.boolean(),
+  remarks: z.number().int().min(0).max(0xffff_ffff).optional(),
+  secs: z.number().min(0).max(0xffff_ffff),
+  reason: z.string().max(256).optional(),
+});
+export type ReviewOcr = z.infer<typeof ReviewOcr>;
 /** The Runner binds the file's verdict to the assigned build. */
 export const ReviewEnd = z.strictObject({
   candidate: z.string(),
   base_sha: z.string(),
   head_sha: z.string(),
   verdict: Verdict,
+  ocr: ReviewOcr.optional(),
 });
 
 export type Criterion = z.infer<typeof Criterion>;
