@@ -16,7 +16,8 @@
 // ends its turn. FIXTURE_ACP_LOG names a file for what the client said.
 // FIXTURE_ACP_PROMPT_ERROR (a JSON object with message, code and data) makes
 // session/prompt write over 64 KB of stderr lines like "[session/create]
-// sessionId=s1 phase=register" and then answer with that JSON-RPC error.
+// sessionId=s1 phase=register" and then answer with that JSON-RPC error and
+// exit (stderr closes); with FIXTURE_ACP_KEEP_OPEN set it stays up instead.
 
 import { appendFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -126,6 +127,7 @@ for (let next = await input.next(); !next.done; next = await input.next()) {
       for (let i = 0; i < 1200; i++)
         process.stderr.write(`[session/create] sessionId=s${i} phase=register\n`);
       send({ jsonrpc: "2.0", id, error: JSON.parse(failure) as Json });
+      if (process.env.FIXTURE_ACP_KEEP_OPEN === undefined) process.exit(0);
       continue;
     }
     const prompt = String(((params.prompt as Json[])[0] as Json).text);

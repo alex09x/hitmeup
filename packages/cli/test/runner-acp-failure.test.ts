@@ -22,7 +22,7 @@ import { acpFailure } from "../src/runner-acp-error.ts";
 const never = new Promise<string>(() => {});
 const fixture = join(import.meta.dir, "fixtures/fixture-acp.ts");
 
-async function failing(error: unknown) {
+async function failing(error: unknown, extra: [string, string][] = []) {
   const d = mkdtempSync(join(tmpdir(), "hmu-acp-fail-"));
   const s = {
     cwd: d,
@@ -33,7 +33,7 @@ async function failing(error: unknown) {
     claude: {},
     want: { model: [] },
   };
-  const set: [string, string][] = [["FIXTURE_ACP_PROMPT_ERROR", JSON.stringify(error)]];
+  const set: [string, string][] = [["FIXTURE_ACP_PROMPT_ERROR", JSON.stringify(error)], ...extra];
   return runAcp([process.execPath, fixture], set, s, 20_000, never);
 }
 
@@ -46,6 +46,7 @@ describe("a failed ACP session", () => {
     });
     expect(done.exit).toBe(1);
     expect(done.err.length).toBeGreaterThan(40_000);
+    expect(done.err).toContain("[session/create] sessionId=s1199 phase=register");
     expect(done.err).not.toContain("the ACP session failed");
     const why = done.why("the agent");
     expect(why.startsWith("the ACP session failed: Internal error")).toBe(true);
@@ -57,6 +58,16 @@ describe("a failed ACP session", () => {
     expect(debug).toBeGreaterThan(data);
     expect(why.length).toBeLessThan(2500);
   });
+
+  test("a child that neither closes stderr nor exits still gives Done after the bounded wait", async () => {
+    const done = await failing({ message: "Internal error", code: -32603 }, [
+      ["FIXTURE_ACP_KEEP_OPEN", "1"],
+    ]);
+    // Not the 20 s limit: the exit and the reason come from the session itself.
+    expect(done.exit).toBe(1);
+    expect(done.err).toContain("[session/create] sessionId=s1199 phase=register");
+    expect(done.why("the agent").startsWith("the ACP session failed: Internal error")).toBe(true);
+  }, 15_000);
 
   test("an error without data still starts the reason", async () => {
     const why = (await failing({ message: "no data here", code: -32000 })).why("the agent");

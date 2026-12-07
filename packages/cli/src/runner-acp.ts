@@ -20,6 +20,7 @@ import { childEnv, killGroup } from "./host-run.ts";
 import { claudeErrorWeek, claudeWeek, type Seen, snapshotWeek } from "./route-quota.ts";
 import type { Feed } from "./run-activity.ts";
 import { acpFailure } from "./runner-acp-error.ts";
+import { collectStderr, STDERR_WAIT_MS } from "./runner-acp-stderr.ts";
 import { Done } from "./runner-exec.ts";
 
 /** The routed model (names in order of preference) and effort. */
@@ -245,7 +246,6 @@ export function runAcp(
   for (const [k, v] of set) env[k] = v;
   return new Promise((resolve) => {
     let settled = false;
-    let err = "";
     const finish = (d: Done) => {
       if (settled) return;
       settled = true;
@@ -270,9 +270,7 @@ export function runAcp(
     );
     child.on("error", (e) => finish(stopped(`cannot start ${program}: ${e.message}`)));
     child.stdin.on("error", () => {});
-    child.stderr.on("data", (b: Buffer) => {
-      if (err.length < 64 * 1024) err += b.toString("utf8");
-    });
+    const stderr = collectStderr(child.stderr);
     cancel.then((why) => finish(stopped(why)));
     const peer = new Peer(
       (line) => child.stdin.write(`${line}\n`),
@@ -302,15 +300,18 @@ export function runAcp(
     );
     child.stdout.on("data", (b: Buffer) => peer.feed(b.toString("utf8")));
     child.stdout.on("close", () => peer.end());
+    // However the session ends, the adapter's last stderr may still be on
+    // its way: wait for it to close (a few seconds at most), then build Done.
+    const ending = (build: () => Done) =>
+      stderr.settled(STDERR_WAIT_MS).then(() => finish(build()));
     session(peer, s).then(
-      (ended) => {
-        if ("notOffered" in ended) return finish(stopped(ended.notOffered));
-        if (ended.turn === "end_turn") return finish(new Done(0, "", err, undefined, secs()));
-        finish(stopped(`the agent stopped its turn: ${ended.turn}`));
-      },
-      (e) => {
-        finish(new Done(1, "", err, undefined, secs(), acpFailure(e)));
-      },
+      (ended) =>
+        ending(() => {
+          if ("notOffered" in ended) return stopped(ended.notOffered);
+          if (ended.turn === "end_turn") return new Done(0, "", stderr.text(), undefined, secs());
+          return stopped(`the agent stopped its turn: ${ended.turn}`);
+        }),
+      (e) => ending(() => new Done(1, "", stderr.text(), undefined, secs(), acpFailure(e))),
     );
   });
 }
