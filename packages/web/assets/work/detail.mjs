@@ -77,6 +77,13 @@ const panel=(title,...children)=>{
   return section;
 };
 const line=(text)=>el("p","bodytext",text);
+export function ocrLine(run){
+  if(run.purpose!=="review"||!run.ocr)return null;
+  const ocr=run.ocr;
+  return line(ocr.ran
+    ? "ocr ran · "+(ocr.remarks ?? 0)+" remarks · "+ocr.secs+" seconds"
+    : "ocr did not run · "+(ocr.reason || "No reason reported"));
+}
 function checkStatus(check){
   if(check.skipped)return "Skipped";
   if(check.exit===0)return "Passed";
@@ -271,6 +278,8 @@ function ticket(ctx,t,path,candidate) {
     const d=el("details","work-run",el("summary","",[r.purpose,r.by,r.state,reported(r.provider),routeShort(r.route),r.family||"family not recorded"].filter(Boolean).join(" · ")));
     d.dataset.key=r.id;
     d.append(facts([["Run",r.id],["Model",routeText(r.route)],["Usage",usageText(r.usage)],["Base",commitId(r.base_sha)],["Head",commitId(r.head_sha)],["Started",r.created_at],["Ended",r.ended_at],["Reason",r.why]]));
+    const ocr=ocrLine(r);
+    if(ocr)d.append(ocr);
     // The Runner's checks are drawn also when the Run kept no activity.
     const did=activityLines(r.activity)||(r.facts?.checks?.length?{heading:"Checks",lines:[]}:null);
     if(did)d.append(runList(r,did));

@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {decisionPanel} from "../assets/work/decision.mjs";
+import {ocrLine} from "../assets/work/detail.mjs";
 
 // A small DOM surface: a node keeps its children, and its text is theirs.
 class Node {
@@ -17,6 +18,20 @@ class Node {
   append(...nodes){for(const n of nodes)if(n!==null&&n!==undefined)this.children.push(n);}
   get textContent(){return this.children.map(n=>typeof n==="object"?n.textContent:String(n)).join("");}
 }
+
+test("review Runs show the ocr record as text",()=>{
+  const old=globalThis.document;
+  globalThis.document={createElement:tag=>new Node(tag)};
+  try{
+    assert.equal(ocrLine({purpose:"review",ocr:{ran:true,remarks:0,secs:12.5}}).textContent,"ocr ran · 0 remarks · 12.5 seconds");
+    const reason="<img src=x onerror=alert(1)>";
+    const failed=ocrLine({purpose:"review",ocr:{ran:false,secs:0,reason}});
+    assert.equal(failed.textContent,"ocr did not run · "+reason);
+    assert.equal(typeof failed.children[0],"string");
+    assert.equal(ocrLine({purpose:"review"}),null);
+    assert.equal(ocrLine({purpose:"build",ocr:{ran:true,remarks:1,secs:1}}),null);
+  }finally{globalThis.document=old;}
+});
 
 // What the panel puts on a Ticket's page: its text and the buttons it adds.
 function panel(t,candidate=null){
