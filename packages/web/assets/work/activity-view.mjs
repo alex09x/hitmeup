@@ -10,6 +10,7 @@
 import {el} from "./ui.mjs";
 import {countsText,clock} from "./run-activity.mjs";
 import {overview} from "./run-overview.mjs";
+import {verdictNode,verdictHead} from "./verdict-note.mjs";
 import {noteToggle} from "./reconcile.mjs";
 import {chip,row,check} from "./activity-rows.mjs";
 import {statsRow,timeline} from "./activity-overview.mjs";
@@ -32,12 +33,13 @@ const chosen=new Map();
 function step(s,cut,last,live,start){
   const cls="act-step"+(s.note?"":" act-step--start")+(s.counts.blocked>1?" act-step--blocked":"")+(s.counts.failed?" act-step--failed":"");
   // Only the first step can be without a note.
-  const note=el("p","act-note",s.note||(cut?"Earlier actions":"Start"));
+  const words=s.note?verdictNode(s.note):null;
+  const note=el("p","act-note",(words&&verdictHead(s.note))||s.note||(cut?"Earlier actions":"Start"));
   if(s.note)note.title=s.note;
   const span=el("span","act-span mono",clock(s.at,start)+"–"+(last&&live?"now":clock(s.end,start)));
   // A note with no action after it has nothing to unfold: a plain line.
   if(!s.rows.length){
-    const line=el("div",cls+" act-step--note",el("div","act-head",el("span","act-dot"),el("div","act-what",note),span));
+    const line=el("div",cls+" act-step--note",el("div","act-head",el("span","act-dot"),el("div","act-what",words||note),span));
     line.dataset.key=s.key;
     return line;
   }
@@ -50,7 +52,7 @@ function step(s,cut,last,live,start){
   const head=el("summary","act-head",el("span","act-dot"),el("div","act-what",note,sum),span,toggle);
   head.setAttribute("tabindex","0");
   const fold=el("details",cls,head,
-    el("div","act-rows",...s.rows.map(r=>row(r,start))));
+    el("div","act-rows",...(words?[words]:[]),...s.rows.map(r=>row(r,start))));
   fold.dataset.key=s.key;fold.dataset.fold="follow";
   // Open: the step that goes on now, and a step with a failure.
   fold.open=(last&&live)||s.counts.failed>0;

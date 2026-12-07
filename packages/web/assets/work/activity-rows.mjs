@@ -10,6 +10,7 @@
 
 import {el} from "./ui.mjs";
 import {clock} from "./run-activity.mjs";
+import {verdictNode} from "./verdict-note.mjs";
 
 // The rows of a Run's activity: an action with its output, and a Runner's
 // check card. Used by the steps and by the flat lists of the filters.
@@ -91,7 +92,9 @@ export function check(r,i,start){
 export function noteRow(m,start){
   const first=m.note.split("\n")[0]||m.note;
   const text=el("p","act-note act-note--flat",m.note);text.title=first;
-  const node=el("div","act-row act-row--note",el("span","act-tag act-tag--note","Note"),el("div","act-main",text),
+  // A verdict is shown in words, its JSON folded; any other note as it is.
+  const words=verdictNode(m.note);
+  const node=el("div","act-row act-row--note",el("span","act-tag act-tag--note","Note"),el("div","act-main",words||text),
     el("span","act-end",el("span","act-at mono",clock(m.at,start))));
   node.dataset.key="f"+m.n;
   return node;

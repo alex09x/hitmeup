@@ -135,3 +135,7 @@
 .hm .act-files__c { font-size: 11.5px; color: var(--faint); }
 .hm .act-files__list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; overflow-wrap: anywhere; }
 .hm .act-files__n { margin-inline-start: 8px; color: var(--faint); }
+
+.act-verdict__head { margin: 0; font-weight: 600; }
+.act-verdict__list { margin: 4px 0 0; padding-left: 18px; }
+.act-verdict__json { margin-top: 6px; }
