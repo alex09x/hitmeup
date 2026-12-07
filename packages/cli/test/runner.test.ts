@@ -105,7 +105,7 @@ describe("a Runner", () => {
   });
   afterAll(() => srv.server.stop(true));
 
-  async function setup(extra: Record<string, string> = {}) {
+  async function setup(extra: Record<string, string> = {}, command?: string) {
     const d = tmp();
     url = await origin(d);
     const dir = join(d, "config");
@@ -125,7 +125,11 @@ describe("a Runner", () => {
       join(dir, "runner", "shop", "builder.json"),
       JSON.stringify({
         agent_id: "A1",
-        command: ["sh", "-c", 'echo page > index.html; echo "built the page" > "$HMU_RUN_REPORT"'],
+        command: [
+          "sh",
+          "-c",
+          command ?? 'echo page > index.html; echo "built the page" > "$HMU_RUN_REPORT"',
+        ],
         repos: { web: { url, base: "main" } },
         profiles: { web: { rev: 1, sha256: work.profileDigest("web", 1, "web", checks, 60) } },
         git_env: ["PATH", "HOME"],
@@ -167,6 +171,15 @@ describe("a Runner", () => {
     expect(end?.report).toBe("built the page");
     expect((await remoteRef("refs/heads/hmu/web-1/r1"))?.trim()).toBe(result.head_sha as string);
     expect(srv.state.activity).toBeGreaterThan(0);
+  }, 30_000);
+
+  test("fallback report contains the answer without stderr", async () => {
+    const { env } = await setup(
+      {},
+      "echo page > index.html; echo answer; yes stderr | head -c 40000 >&2",
+    );
+    await run(["--as", "shop/builder", "runner", "--once"], env);
+    expect(srv.state.ended[0]?.report).toBe("answer");
   }, 30_000);
 
   test("a Runner that ended after the push sends the same end, with the same key, and never builds again", async () => {

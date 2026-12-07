@@ -187,7 +187,7 @@ async function work(
       } catch {
         words = undefined;
       }
-      if (words === undefined || words.trim() === "") words = ran.tail(REPORT_MAX / 2);
+      if (words === undefined || words.trim() === "") words = ran.out;
       const kept = [...words.trim()].slice(0, REPORT_MAX).join("");
       if (kept !== "") report.words = kept;
       if (!ran.ok()) throw new Error(ran.why("the agent's program"));
