@@ -19,6 +19,7 @@ import { spawn } from "node:child_process";
 import { childEnv, killGroup } from "./host-run.ts";
 import { claudeErrorWeek, claudeWeek, type Seen, snapshotWeek } from "./route-quota.ts";
 import type { Feed } from "./run-activity.ts";
+import { acpFailure } from "./runner-acp-error.ts";
 import { Done } from "./runner-exec.ts";
 
 /** The routed model (names in order of preference) and effort. */
@@ -308,8 +309,7 @@ export function runAcp(
         finish(stopped(`the agent stopped its turn: ${ended.turn}`));
       },
       (e) => {
-        const why = `the ACP session failed: ${typeof o(e).message === "string" ? o(e).message : String(e)}`;
-        finish(new Done(1, "", `${why}\n${err}`, undefined, secs()));
+        finish(new Done(1, "", err, undefined, secs(), acpFailure(e)));
       },
     );
   });

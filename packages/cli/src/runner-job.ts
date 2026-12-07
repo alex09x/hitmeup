@@ -26,7 +26,7 @@ import { runAcp, type Want } from "./runner-acp.ts";
 import { ranFact, skippedFact } from "./runner-check-fact.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { driverOf } from "./runner-driver.ts";
-import { Done, local } from "./runner-exec.ts";
+import { type Done, local } from "./runner-exec.ts";
 import type { Git } from "./runner-git.ts";
 import { changedPaths } from "./runner-git-merge.ts";
 import { type Activity, discard, indexPath, isObj, parts, runDir, str } from "./runner-place.ts";
@@ -229,7 +229,7 @@ export class Job {
       const [text] = claudeStream(readFileSync(path, "utf8"), Date.now());
       out = text ?? feed.lastMessage ?? "";
     }
-    return new Done(done.exit, out, done.err, done.stopped, done.secs);
+    return done.withOutput(out);
   }
 
   /** An ACP agent: the prompt goes as the session's prompt; its updates fill the activity list. */
@@ -292,7 +292,7 @@ export class Job {
     this.sendUsage(feed);
     if (feed.usage.cost !== undefined) this.spent.add(feed.usage.cost);
     keep();
-    return new Done(done.exit, feed.lastMessage ?? "", done.err, done.stopped, done.secs);
+    return done.withOutput(feed.lastMessage ?? "");
   }
 
   /** The profile's checks on commit `head`, in order, each in a clean copy; after a failure the rest are skipped. */
@@ -387,7 +387,7 @@ export class Job {
     const output = tail.output(done.err);
     if (output === undefined) delete entry.output;
     else entry.output = output;
-    const result = new Done(done.exit, tail.text, done.err, stopped, done.secs);
+    const result = done.withOutput(tail.text, stopped);
     entry.state = result.ok() ? "done" : "failed";
     this.send(undefined, [{ ...entry }]);
     return [entry.n, result];

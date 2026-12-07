@@ -28,7 +28,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { review } from "@hitmeup/proto";
-import { exec } from "../src/runner-exec.ts";
+import { Done, exec } from "../src/runner-exec.ts";
 import { Git, mirror } from "../src/runner-git.ts";
 import { forCandidate, verifyAuthors } from "../src/runner-git-author.ts";
 import { changedPaths, mergeByPath, modifyDelete, reviewChanges } from "../src/runner-git-merge.ts";
@@ -351,5 +351,31 @@ describe("the Runner's records", () => {
       maxOutput: 100,
     });
     expect(failed.why("the check")).toBe("the check ended with status 4: no");
+  });
+
+  test("a Done without a leading text words its reason as before", () => {
+    const plain = new Done(4, "", "no\n", undefined, 0);
+    expect(plain.why("the check")).toBe("the check ended with status 4: no");
+    expect(plain.tail(2)).toBe("no");
+    expect(new Done(undefined, "", "", undefined, 0).why("x")).toBe("x was ended by a signal");
+  });
+
+  test("a leading text comes first and whole, then the end of stderr, never its start", () => {
+    const err = `START-OF-ERR\n${"debug line\n".repeat(500)}END-OF-ERR`;
+    const lead = "the ACP session failed: boom (code -32603) data: {}";
+    const why = new Done(1, "", err, undefined, 0, lead).why("the agent");
+    expect(why.startsWith(`${lead}\n`)).toBe(true);
+    expect(why.endsWith("END-OF-ERR")).toBe(true);
+    expect(why).not.toContain("START-OF-ERR");
+    expect(why.length).toBeLessThan(lead.length + 400);
+    expect(new Done(1, "", "", undefined, 0, lead).why("the agent")).toBe(lead);
+  });
+
+  test("a leading text over the cap is cut with a marker", () => {
+    const why = new Done(1, "", "tail", undefined, 0, "x".repeat(5000)).why("the agent");
+    expect(why.startsWith("x".repeat(2000))).toBe(true);
+    expect(why).not.toContain("x".repeat(2001));
+    expect(why).toContain("[cut]");
+    expect(why.endsWith("tail")).toBe(true);
   });
 });

@@ -1,0 +1,79 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// A failed ACP session: the reason of the Run starts with the error the agent
+// answered with, and only after it comes the end of the adapter's stderr.
+
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Feed } from "../src/run-activity.ts";
+import { runAcp } from "../src/runner-acp.ts";
+import { acpFailure } from "../src/runner-acp-error.ts";
+
+const never = new Promise<string>(() => {});
+const fixture = join(import.meta.dir, "fixtures/fixture-acp.ts");
+
+async function failing(error: unknown) {
+  const d = mkdtempSync(join(tmpdir(), "hmu-acp-fail-"));
+  const s = {
+    cwd: d,
+    prompt: "do it",
+    options: {},
+    feed: new Feed("acp", d),
+    week: {},
+    claude: {},
+    want: { model: [] },
+  };
+  const set: [string, string][] = [["FIXTURE_ACP_PROMPT_ERROR", JSON.stringify(error)]];
+  return runAcp([process.execPath, fixture], set, s, 20_000, never);
+}
+
+describe("a failed ACP session", () => {
+  test("the Run reason starts with the error, its code and data, then the end of stderr", async () => {
+    const done = await failing({
+      message: "Internal error",
+      code: -32603,
+      data: { details: "auto mode refused kyb_brief" },
+    });
+    expect(done.exit).toBe(1);
+    expect(done.err.length).toBeGreaterThan(40_000);
+    expect(done.err).not.toContain("the ACP session failed");
+    const why = done.why("the agent");
+    expect(why.startsWith("the ACP session failed: Internal error")).toBe(true);
+    const code = why.indexOf("-32603");
+    const data = why.indexOf("auto mode refused kyb_brief");
+    const debug = why.indexOf("[session/create]");
+    expect(code).toBeGreaterThan(0);
+    expect(data).toBeGreaterThan(code);
+    expect(debug).toBeGreaterThan(data);
+    expect(why.length).toBeLessThan(2500);
+  });
+
+  test("an error without data still starts the reason", async () => {
+    const why = (await failing({ message: "no data here", code: -32000 })).why("the agent");
+    expect(why.startsWith("the ACP session failed: no data here")).toBe(true);
+    expect(why).toContain("-32000");
+  });
+
+  test("an Error, a string or another value gives its text", () => {
+    expect(acpFailure(new Error("cut off"))).toBe("the ACP session failed: cut off");
+    expect(acpFailure("plain text")).toBe("the ACP session failed: plain text");
+    expect(acpFailure(42)).toBe("the ACP session failed: 42");
+    expect(acpFailure({ code: 7 })).toStartWith("the ACP session failed: ");
+  });
+
+  test("a huge data field is cut with a marker", () => {
+    const text = acpFailure({ message: "m", code: 1, data: "d".repeat(50_000) });
+    expect(text.length).toBeLessThan(1200);
+    expect(text).toContain("[cut]");
+  });
+});

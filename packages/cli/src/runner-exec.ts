@@ -35,6 +35,11 @@ export interface Exec {
   maxOutput: number;
 }
 
+/** The most characters of a leading failure text that why() keeps. */
+export const LEAD_MAX = 2000;
+/** The most characters of output that why() shows after a leading text. */
+const LEAD_TAIL = 300;
+
 /** How it ended. */
 export class Done {
   constructor(
@@ -45,7 +50,14 @@ export class Done {
     /** Why it was stopped, when it was. */
     readonly stopped: string | undefined,
     readonly secs: number,
+    /** A failure text that why() puts first and keeps whole, up to LEAD_MAX characters. */
+    readonly lead?: string,
   ) {}
+
+  /** The same end with other output; the leading text stays. */
+  withOutput(out: string, stopped: string | undefined = this.stopped): Done {
+    return new Done(this.exit, out, this.err, stopped, this.secs, this.lead);
+  }
 
   /** Whether it ended by itself with status 0. */
   ok(): boolean {
@@ -61,6 +73,13 @@ export class Done {
   /** One line on how it failed. */
   why(program: string): string {
     if (this.stopped !== undefined) return this.stopped;
+    if (this.lead !== undefined && this.exit !== undefined) {
+      const chars = [...this.lead];
+      const lead =
+        chars.length > LEAD_MAX ? `${chars.slice(0, LEAD_MAX).join("")} [cut]` : this.lead;
+      const tail = this.tail(LEAD_TAIL);
+      return tail === "" ? lead : `${lead}\n${tail}`;
+    }
     if (this.exit !== undefined)
       return `${program} ended with status ${this.exit}: ${this.tail(300)}`;
     return `${program} was ended by a signal`;
