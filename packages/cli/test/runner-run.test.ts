@@ -208,7 +208,7 @@ describe("an ACP agent", () => {
       ["other", "model set to opus", null, null],
       ["command", "ls -la", "done", "README.md"],
       ["other", "permission refused: rm -rf /", "failed", null],
-      ["message", "All done.", null, null],
+      ["message", "All done.", null, "All done."],
     ]);
     expect(feed.lastMessage).toBe("All done.");
   });

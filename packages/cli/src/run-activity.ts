@@ -17,20 +17,23 @@
 import { realpathSync } from "node:fs";
 import { basename } from "node:path";
 import { activity } from "@hitmeup/proto";
+import {
+  ACP_KINDS,
+  acpSaid,
+  acpState,
+  arr,
+  bare,
+  firstLine,
+  generic,
+  o,
+  s,
+  textOf,
+} from "./run-activity-json.ts";
 import { SessionUsage } from "./run-usage.ts";
 
-type Kind = activity.Kind;
+export { textOf };
 
-/** An ACP tool call's kind as an entry's kind; any other is "other" (`think` is skipped). */
-const ACP_KINDS = new Map<string, Kind>([
-  ["read", "read"],
-  ["fetch", "read"],
-  ["edit", "edit"],
-  ["delete", "edit"],
-  ["move", "edit"],
-  ["search", "search"],
-  ["execute", "command"],
-]);
+type Kind = activity.Kind;
 type State = activity.State;
 type Entry = activity.Entry;
 type Src = activity.Source;
@@ -56,54 +59,6 @@ export function sourceOf(argv: string[]): Src {
 
 /** Whether `argv` asks for an event stream of its own rather than speaking ACP. */
 export const streams = (argv: string[]) => ["claude_stream", "codex_json"].includes(sourceOf(argv));
-
-/** The text of a tool result: a string, or the text parts of a list. */
-export function textOf(v: unknown): string {
-  if (typeof v === "string") return v;
-  if (!Array.isArray(v)) return "";
-  return v
-    .map((p) => {
-      if (typeof p === "string") return p;
-      return typeof p?.text === "string" ? p.text : undefined;
-    })
-    .filter((t): t is string => t !== undefined)
-    .join("\n");
-}
-
-type J = Record<string, unknown>;
-const o = (v: unknown): J =>
-  v !== null && typeof v === "object" && !Array.isArray(v) ? (v as J) : {};
-const s = (v: unknown, k: string) => (typeof o(v)[k] === "string" ? (o(v)[k] as string) : "");
-const arr = (v: unknown) => (Array.isArray(v) ? (v as unknown[]) : []);
-const firstLine = (t: string) => t.split("\n").find((l) => l.trim() !== "");
-
-/** A title without the backticks some adapters put around a command. */
-const bare = (t: string) =>
-  t
-    .trim()
-    .replace(/^`+|`+$/g, "")
-    .trim();
-/** Only a tool's name: one word with no path, such as "Terminal". */
-const generic = (t: string) => t !== "" && !/[ /.*]/.test(t);
-
-function acpState(v: unknown): State | undefined {
-  if (v === "pending" || v === "in_progress") return "running";
-  if (v === "completed") return "done";
-  if (v === "failed") return "failed";
-  return undefined;
-}
-
-/** What an ACP tool call said: its content blocks' text, else its raw output. */
-function acpSaid(u: unknown): string | undefined {
-  const blocks = arr(o(u).content)
-    .map((c) => s(o(c).content, "text"))
-    .filter((t) => t !== "");
-  if (blocks.length > 0) return blocks.join("\n");
-  const raw = o(u).rawOutput;
-  if (typeof raw === "string") return raw;
-  const parts = ["output", "stdout", "stderr"].map((k) => s(raw, k)).filter((x) => x !== "");
-  return parts.length > 0 ? parts.join("\n") : undefined;
-}
 
 /** The entries read so far, and which changed since they were last taken. */
 export class Feed {
@@ -185,11 +140,25 @@ export class Feed {
     this.#changed.add(n);
   }
 
-  /** The output so far of command entry `n` (its end, masked); other kinds keep none. */
+  /**
+   * An agent's note: its first non-empty line is the title (as ever), the
+   * whole text goes to the output, masked and bounded by `activity.output`.
+   */
+  #say(id: string | undefined, text: string, at: number): void {
+    const first = firstLine(text);
+    if (first === undefined) return;
+    const n = this.next();
+    this.#add(id, "message", first, undefined, at);
+    const known = id === undefined ? undefined : this.#ids.get(id);
+    this.output(known ?? n, text.trim());
+  }
+
+  /** The output so far of command entry `n` or the whole text of a note (its end, masked); other kinds keep none. */
   output(n: number, text: string): void {
     const tail = activity.output(text);
     const e = this.#at(n);
-    if (e !== undefined && e.kind === "command" && tail.trim() !== "" && e.output !== tail) {
+    const keeps = e?.kind === "command" || e?.kind === "message";
+    if (e !== undefined && keeps && tail.trim() !== "" && e.output !== tail) {
       e.output = tail;
       this.#changed.add(n);
     }
@@ -252,9 +221,8 @@ export class Feed {
       const ct = o(c).type;
       if (type === "assistant" && ct === "text") {
         const text = s(c, "text");
-        const first = firstLine(text);
-        if (first !== undefined) {
-          this.#add(undefined, "message", first, undefined, at);
+        if (firstLine(text) !== undefined) {
+          this.#say(undefined, text, at);
           this.lastMessage = text.trim();
         }
       } else if (type === "assistant" && ct === "tool_use") {
@@ -314,13 +282,12 @@ export class Feed {
       case "agent_message": {
         const t = s(item, "text");
         if (type === "item.completed" && t.trim() !== "") this.lastMessage = t.trim();
-        [kind, text] = ["message", firstLine(t) ?? ""];
-        break;
+        this.#say(id, t, at);
+        return;
       }
       default:
         return;
     }
-    if (kind === "message") state = undefined;
     this.#add(id, kind, text, state, at);
     if (typeof item.aggregated_output === "string") this.#outputOf(id, item.aggregated_output);
   }
@@ -364,9 +331,8 @@ export class Feed {
   flush(at: number): void {
     const text = this.#message.trim();
     this.#message = "";
-    const first = firstLine(text);
-    if (first !== undefined) {
-      this.#add(undefined, "message", first, undefined, at);
+    if (firstLine(text) !== undefined) {
+      this.#say(undefined, text, at);
       this.lastMessage = text;
     }
   }
