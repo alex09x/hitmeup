@@ -79,6 +79,14 @@ test("a long pause has its caption; the ticks run from 0:00 to the end", () => {
   expect(ticks.at(-1)).toBe("8:20");
 });
 
+test("pause captions keep the full tool title and the command program", () => {
+  const entries = [e(0, "tool", "prod-code: code_exec"), e(240, "command", "bun test packages/web")];
+  const b = activityBody(run({ended_at: new Date(at(480)).toISOString(), activity: {source: "claude_stream", total: 2, entries}, facts: {}}), false);
+  const pauses = b.querySelectorAll(".act-pause");
+  expect(pauses.map((p: any) => p.textContent)).toEqual(["prod-code: code_exec · 4 min", "bun · 4 min"]);
+  expect(pauses[0].title).toBe("prod-code: code_exec · 4 min");
+});
+
 test("clicking a mark opens its step and finds the action; a flat list finds the row", () => {
   const b = activityBody(run(), false);
   dom.body.append(b);

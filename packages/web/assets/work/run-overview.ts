@@ -85,6 +85,7 @@ function markKind(r: Row): MarkKind {
 /** The word that names a thing that ran: a script's file name, or a command's program. */
 function nameOf(m: Mark): string {
   if (m.kind === "note") return "note";
+  if (m.row?.kind === "tool") return m.row.title;
   const text = m.row?.kind === "check" ? (m.row.shown ?? m.row.text) : (m.row?.text ?? m.text);
   const words = text.split(/\s+/u).filter((w) => w && !/^[A-Za-z_]\w*=/u.test(w) && w !== "/usr/bin/env");
   // `bash /x/check.sh` is the script; `bun test a.ts` is the program.
