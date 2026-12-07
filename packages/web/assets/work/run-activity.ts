@@ -47,6 +47,8 @@ export interface Row {
   skipped?: boolean;
   /** A check: the line for its card (the fact's `shown`, else the command text). */
   shown?: string;
+  /** A check: its exit code; null or absent when it was stopped. */
+  exit?: number | null;
   /** An edit of the agent's own report (runs/<run>/agent/…): not a code change. */
   report?: boolean;
 }
@@ -200,6 +202,7 @@ function factRow(c: Check, end: number): Row {
     n: -1, at: end, kind: "check", title: line, place: "", text: line, blocked: "",
     failed: !passed && !c.skipped, running: false, output: c.tail ?? "", passed, shown: c.shown ?? line,
   };
+  if (c.exit !== undefined) row.exit = c.exit;
   if (c.skipped) row.skipped = true;
   else if (c.secs !== undefined) row.secs = c.secs;
   return row;
@@ -217,6 +220,7 @@ function checkRow(e: Entry, c: Check, output: string): Row {
     failed: !passed, running: false, output: [output, why].filter(Boolean).join("\n"), passed,
   };
   row.shown = c.shown ?? row.text;
+  if (c.exit !== undefined) row.exit = c.exit;
   if (c.secs !== undefined) row.secs = c.secs;
   return row;
 }

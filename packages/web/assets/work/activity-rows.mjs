@@ -73,6 +73,18 @@ export function scriptName(line){
   return base(words[0])||String(line||"");
 }
 
+/** The last non-empty line of a check's output; "" when there is none. */
+export function summaryLine(text){
+  const lines=String(text||"").split("\n").map(l=>l.trim()).filter(Boolean);
+  return lines.at(-1)||"";
+}
+
+// Only a check that did not pass tells how it ended.
+function exitText(r){
+  if(r.passed)return "";
+  return typeof r.exit==="number"?"exit "+r.exit:"no exit status";
+}
+
 export function check(r,i,start){
   const [word,cls]=checkStatus(r);
   // A check with no entry in the list (r.n is -1) has no time of its own.
@@ -81,6 +93,10 @@ export function check(r,i,start){
   const node=el("div","act-check act-check--"+cls,
     el("div","act-check__head",el("strong","",word),el("span","act-check__facts mono",facts)),
     el("div","act-line mono act-check__cmd",scriptName(r.shown||r.text)));
+  const summary=summaryLine(r.output);
+  if(summary)node.append(el("p","act-check__summary mono",summary));
+  const why=exitText(r);
+  if(why)node.append(el("span","act-check__exit mono",why));
   // The full line on hover.
   node.title=r.shown||r.text||r.title;
   const out=output(r);if(out){out.open=!r.passed;node.append(out);}
