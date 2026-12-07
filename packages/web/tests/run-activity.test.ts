@@ -153,8 +153,9 @@ const run = (extra: object = {}) => ({
 
 test("the view draws the counts, folds the steps and ends with the check", () => {
   const body = activityBody(run(), false);
-  expect(body.querySelector(".act-counts")!.textContent).toContain("4 commands · 1 file read · 1 file changed · 1 tool call · 2 notes");
-  expect(body.querySelector(".act-counts")!.textContent).toContain("1 blocked by hook");
+  expect(body.querySelector(".act-counts")).toBeNull();
+  expect(body.querySelectorAll(".act-stat").map(s => [s.querySelector(".act-stat__n")!.textContent, s.querySelector(".act-stat__l")!.textContent]))
+    .toEqual([["4", "commands"], ["1", "hook refusal"], ["1", "file read"], ["1", "file changed"], ["2", "agent notes"], ["1", "failure"]]);
   const steps = body.querySelectorAll(".act-step");
   expect(steps.map(s => s.dataset.key)).toEqual(["start", "n6", "n11"]);
   // A step with a failure is open; the others are folded.
@@ -181,7 +182,7 @@ test("a live Run keeps its last step open and says it goes on", () => {
   expect((last as any).open).toBe(true);
   expect(last.querySelector(".act-span")!.textContent).toBe("0:14–now");
   // Earlier entries are not shown: the list says so.
-  expect(body.querySelector(".act-cut")!.textContent).toBe("The first 11 entries are not shown. The counts are for the last 9.");
+  expect(body.querySelector(".act-cut")!.textContent).toBe("The first 11 entries are not shown. The counts are for the last 9. The timeline starts at the first entry shown.");
   expect(steps[0]!.querySelector(".act-note")!.textContent).toBe("Earlier actions");
   expect(body.querySelector(".act-checks")).toBeNull();
 });

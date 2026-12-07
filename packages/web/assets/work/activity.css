@@ -23,6 +23,7 @@
 
 /* The time line: a dot per note, a thin line down to the next one. */
 .hm .act-steps { display: flex; flex-direction: column; }
+.hm .act-steps[hidden] { display: none; }
 .hm .act-step { position: relative; margin-inline-start: 5px; padding: 0 0 12px 18px; border-inline-start: 1px solid var(--line); }
 .hm .act-step:last-child { border-inline-start-color: transparent; padding-block-end: 0; }
 .hm .act-head { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; list-style: none; }
@@ -71,6 +72,7 @@
 
 /* The Runner's checks of the candidate, after the last step. */
 .hm .act-checks { display: flex; flex-direction: column; gap: 8px; }
+.hm .act-checks[hidden] { display: none; }
 .hm .act-check { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .hm .act-check--ok { border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); background: color-mix(in srgb, var(--ok) 6%, var(--surface)); }
 .hm .act-check--failed { border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); background: color-mix(in srgb, var(--danger) 6%, var(--surface)); }
@@ -81,3 +83,52 @@
 .hm .act-check__facts { margin-inline-start: auto; font-size: 11.5px; color: var(--faint); }
 .hm .act-check__cmd { margin-top: 4px; color: var(--muted); }
 .hm .act-check .console { margin: 6px 0 0; }
+
+/* The overview (design 1c): the large numbers, the timeline, the filters. */
+.hm .act-stats { display: flex; flex-wrap: wrap; gap: 14px 28px; }
+.hm .act-stat { display: flex; flex-direction: column; gap: 2px; min-width: 64px; }
+.hm .act-stat__n { font: 600 28px/1.1 var(--mono); color: var(--text); }
+.hm .act-stat__l { font-size: 12px; color: var(--muted); }
+.hm .act-stat--zero .act-stat__n { color: var(--faint); }
+.hm .act-stat--blocked:not(.act-stat--zero) .act-stat__n { color: var(--warn); }
+.hm .act-stat--failed .act-stat__n { color: var(--danger); }
+
+.hm .act-time { display: flex; flex-direction: column; gap: 4px; padding: 0 6px; }
+.hm .act-track { position: relative; height: 44px; border-block-end: 1px solid var(--line); }
+.hm .act-mark { position: absolute; bottom: 0; width: 5px; height: 18px; margin-inline-start: -2px; padding: 0; border: 0; border-radius: 2px; background: var(--faint); cursor: pointer; }
+.hm .act-mark:hover, .hm .act-mark:focus-visible { outline: 2px solid var(--tint); outline-offset: 1px; z-index: 2; }
+.hm .act-mark--command { background: var(--muted); }
+.hm .act-mark--read { background: var(--tint); height: 14px; }
+.hm .act-mark--edit { background: var(--ok); height: 24px; }
+.hm .act-mark--note { background: var(--text); height: 34px; width: 3px; }
+.hm .act-mark--blocked { background: var(--warn); height: 28px; }
+.hm .act-mark--check { background: var(--text); height: 34px; width: 7px; border-radius: 1px; }
+.hm .act-mark--failed { background: var(--danger); }
+.hm .act-pause { position: absolute; top: 0; height: 14px; border-inline: 1px solid var(--line); background: color-mix(in srgb, var(--faint) 12%, transparent); overflow: hidden; }
+.hm .act-pause__text { display: block; padding: 0 6px; font-size: 11px; line-height: 14px; color: var(--muted); white-space: nowrap; }
+.hm .act-ticks { position: relative; height: 16px; font-size: 11px; color: var(--faint); }
+.hm .act-tick { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.hm .act-tick:first-child { transform: none; }
+.hm .act-tick--end { transform: translateX(-100%); }
+.hm .act-time--live .act-tick--end { color: var(--tint); }
+
+.hm .act-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.hm .act-filter { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); font: 500 12.5px/1 inherit; color: var(--muted); cursor: pointer; }
+.hm .act-filter:hover { color: var(--text); }
+.hm .act-filter.is-on { border-color: var(--tint); color: var(--tint); background: color-mix(in srgb, var(--tint) 10%, var(--surface)); }
+.hm .act-filter__n { font-size: 11.5px; color: var(--faint); }
+.hm .act-filter.is-on .act-filter__n { color: inherit; }
+.hm .act-view { display: flex; flex-direction: column; }
+.hm .act-empty { margin: 0; font-size: 12.5px; color: var(--muted); }
+.hm .act-flat { margin-top: 0; }
+.hm .act-tag--note { color: var(--text); }
+.hm .act-note--flat { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
+.hm .act-hit { animation: act-hit 1.6s ease-out; }
+@keyframes act-hit { from { background: color-mix(in srgb, var(--tint) 22%, transparent); } to { background: transparent; } }
+
+/* The files the agent changed, each once. */
+.hm .act-files { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.hm .act-files__h { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; font-size: 13.5px; }
+.hm .act-files__c { font-size: 11.5px; color: var(--faint); }
+.hm .act-files__list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; overflow-wrap: anywhere; }
+.hm .act-files__n { margin-inline-start: 8px; color: var(--faint); }
