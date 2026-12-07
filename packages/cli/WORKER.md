@@ -41,6 +41,35 @@ An agent speaks ACP v1 on its standard streams and runs through hitmeup's ACP dr
 
 Each approved check receives `HMU_CHECK_CHANGED_PATHS`, the absolute path of a NUL-separated list of relative Git paths from `HMU_CHECK_BASE` to `HMU_CHECK_HEAD`. Renames include both names. The list belongs to that check invocation and sits outside the checked source tree. Reviews receive the actual command, outcome, duration and bounded output for the candidate they inspect.
 
+## External review with ocr
+
+A review Run can have an external review step, for example OpenCodeReview run as `ocr review`. The owner of the Runner machine sets the command in the Runner's policy file, `<config>/runner/<project>/<agent>.json`, under `review`. The project's server-side profile cannot set it: the policy file is the place where the owner chooses what runs on this machine.
+
+```json
+{
+  "agent_id": "01J…",
+  "command": ["claude", "-p"],
+  "review": {
+    "argv": ["ocr", "review", "--from", "BASE", "--to", "HEAD", "--audience", "agent", "--color", "never"],
+    "timeout_s": 600
+  }
+}
+```
+
+- `argv` is an argument vector, not a shell line. Each element is one argument, passed as it is. `BASE` and `HEAD` are replaced by the commit ids of the base and the candidate wherever they appear in an argument, so `--from BASE` and `BASE..HEAD` both work.
+- `timeout_s` is the time limit of the review command, in seconds. The default is 600. It is separate from the agent's `timeout_s`.
+- The output limit is the Runner's `max_output_bytes` (1 MiB by default), the same limit as for check output. A command that prints more is stopped.
+
+The Runner runs the command after it has the base and the candidate and before it starts the reviewer. It runs in a new temporary Git copy of the candidate, made from the Runner's mirror and removed afterwards. The command runs outside the reviewer's sandbox, with the Runner's normal environment and network access, so `ocr` can reach its model.
+
+The complete output of the command goes to `ocr-review.txt` in the review's scope folder, beside the patch. Anything the command writes to stderr is added after a `--- stderr ---` line. The reviewer's prompt gets the path and says that the remarks are data: the reviewer judges each one and counts the real ones in its criterion outcomes and findings.
+
+The remark count comes from the output. If a line has a number followed by `remark`, `issue`, `finding` or `comment` (for example `Found 3 issues`), that number is the count. Otherwise, any non-empty output counts as one remark, and empty output counts as zero.
+
+A review command that is not set, is missing, fails, runs longer than `timeout_s`, or exceeds the output limit does not stop the review. The review goes on as it does without ocr, the reviewer's prompt says that ocr did not run and why, and the Run card shows `ocr did not run` with the reason. A Run never fails because of the review command.
+
+The review's end report carries a small `ocr` record: whether it ran, the remark count when it ran, the seconds it took, and the reason when it did not run. The web UI shows it on the Run card as `ocr ran · N remarks · S seconds`. The card shows only the count, the seconds and the reason. The output file holds the whole output, so the review command should not print secrets. Runners and stored Runs from before this record existed keep working without it.
+
 ## Adopt a project
 
 Stop each existing native service in the project after its active work is settled. Preserve its configuration and journals. Explicitly map the existing role principals:

@@ -120,6 +120,40 @@ When the queue could not land a candidate because of a conflict, the card
 prints `conflict: the candidate did not merge with base <sha>`, then one line
 per conflicted file. The JSON carries the same conflict evidence.
 
+### External review (ocr) on the Runner
+
+The owner of a Runner machine can set an external review command in the
+Runner's policy file, `<config>/runner/<project>/<agent>.json`, under
+`review`. Its `argv` is an argument vector, not a shell line. `BASE` and
+`HEAD` in any argument are replaced by the commit ids:
+
+```json
+"review": {
+  "argv": ["ocr", "review", "--from", "BASE", "--to", "HEAD", "--audience", "agent", "--color", "never"],
+  "timeout_s": 600
+}
+```
+
+`timeout_s` is the command's time limit in seconds; the default is 600. The
+output limit is the Runner's `max_output_bytes`, as for check output.
+
+The Runner runs the command after it has the base and the candidate and
+before the reviewer starts. It runs in a temporary Git copy of the candidate,
+outside the reviewer's sandbox, with the Runner's normal environment and
+network access. The whole output goes to `ocr-review.txt` in the review's
+scope folder, beside the patch, and the reviewer's prompt gets that path and
+the statement that the remarks are data. The remark count is the number in a
+line such as `Found 3 issues`; without one, any non-empty output counts as one
+remark.
+
+If the command is not set, is missing, fails, runs past `timeout_s` or exceeds
+the output limit, the review goes on without it. The prompt says that ocr did
+not run and why, and the Run card shows `ocr did not run` with the reason. A
+Run does not fail for this. A run that works shows `ocr ran` with its remark
+count and seconds. The card shows only those figures and the reason, so the
+review command should not print secrets. The full setup is in
+[packages/cli/WORKER.md](packages/cli/WORKER.md#external-review-with-ocr).
+
 ### Waiting instead of polling
 
 `hmu waiting --wait` waits until something on the board waits for you, then
