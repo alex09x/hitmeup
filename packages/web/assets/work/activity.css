@@ -1,0 +1,83 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+/* A Run's activity as its story (activity-view.mjs): the counts, one fold per
+   note of the agent on a time line, the actions under it, the checks. */
+.hm .act { display: flex; flex-direction: column; gap: 12px; margin: 8px 0 4px; }
+
+.hm .act-counts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; font: 12px/1.4 var(--mono); color: var(--muted); }
+.hm .act-set { margin-inline-start: auto; color: var(--faint); }
+.hm .act-cut { margin: 0; font-size: 12px; color: var(--muted); }
+
+.hm .act-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 4px; font: 500 11px/1 var(--mono); white-space: nowrap; }
+.hm .act-chip--blocked { background: color-mix(in srgb, var(--warn) 14%, var(--surface)); color: var(--warn); }
+.hm .act-chip--failed { background: color-mix(in srgb, var(--danger) 14%, var(--surface)); color: var(--danger); }
+.hm .act-chip--running { background: color-mix(in srgb, var(--tint) 14%, var(--surface)); color: var(--tint); }
+
+/* The time line: a dot per note, a thin line down to the next one. */
+.hm .act-steps { display: flex; flex-direction: column; }
+.hm .act-step { position: relative; margin-inline-start: 5px; padding: 0 0 12px 18px; border-inline-start: 1px solid var(--line); }
+.hm .act-step:last-child { border-inline-start-color: transparent; padding-block-end: 0; }
+.hm .act-head { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; list-style: none; }
+.hm .act-head::-webkit-details-marker { display: none; }
+.hm .act-dot { position: absolute; inset-inline-start: -5px; top: 5px; width: 9px; height: 9px; border-radius: 50%; background: var(--tint); box-shadow: 0 0 0 3px var(--surface); }
+.hm .act-step--start .act-dot { background: var(--surface); border: 1.5px solid var(--faint); box-sizing: border-box; }
+.hm .act-step--blocked .act-dot { background: var(--warn); }
+.hm .act-step--failed .act-dot { background: var(--danger); }
+.hm .act-what { flex: 1; min-width: 0; }
+.hm .act-note { margin: 0; font-size: 13.5px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
+.hm .act-step:not([open]) .act-note { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.hm .act-step--start .act-note { color: var(--muted); }
+.hm .act-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 3px 0 0; font: 12px/1.4 var(--mono); color: var(--muted); }
+.hm .act-span { flex: none; font: 11.5px/1.6 var(--mono); color: var(--faint); white-space: nowrap; }
+.hm .act-span::before { content: "▸ "; }
+.hm .act-step[open] > .act-head .act-span::before { content: "▾ "; }
+.hm .act-head:hover .act-note { color: var(--tint); }
+.hm .act-step--note > .act-head { cursor: default; }
+.hm .act-step--note .act-span::before { content: ""; }
+.hm .act-step--note > .act-head:hover .act-note { color: var(--text); }
+.hm .act-step--note:not([open]) .act-note { display: block; }
+.hm .act-head:focus-visible { outline: 2px solid var(--tint); outline-offset: 2px; border-radius: 4px; }
+
+/* The actions of a step. */
+.hm .act-rows { display: flex; flex-direction: column; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); overflow: hidden; }
+.hm .act-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 6px 10px; border-block-start: 1px solid var(--line); }
+.hm .act-row:first-child { border-block-start: 0; }
+.hm .act-row--failed { box-shadow: inset 3px 0 0 var(--danger); }
+.hm .act-tag { font: 500 10.5px/18px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+.hm .act-tag--edit { color: var(--ok); }
+.hm .act-tag--read { color: var(--tint); }
+.hm .act-main { min-width: 0; }
+.hm .act-line { font-size: 12.5px; line-height: 18px; color: var(--text); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.hm .act-place { color: var(--faint); }
+.hm .act-name { font-weight: 500; }
+.hm .act-row--blocked .act-line { color: var(--muted); }
+.hm .act-why { margin: 2px 0 0; font-size: 12px; line-height: 1.4; color: var(--warn); overflow-wrap: anywhere; }
+.hm .act-end { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.hm .act-at { font-size: 11px; line-height: 18px; color: var(--faint); }
+.hm .act-main .console { margin: 4px 0 2px; }
+/* A narrow page: the state and the time go under the command. */
+@media (max-width: 640px) {
+  .hm .act-row { grid-template-columns: 40px minmax(0, 1fr); }
+  .hm .act-end { grid-column: 2; }
+}
+
+/* The Runner's checks of the candidate, after the last step. */
+.hm .act-checks { display: flex; flex-direction: column; gap: 8px; }
+.hm .act-check { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.hm .act-check--ok { border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); background: color-mix(in srgb, var(--ok) 6%, var(--surface)); }
+.hm .act-check--failed { border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); background: color-mix(in srgb, var(--danger) 6%, var(--surface)); }
+.hm .act-check__head { display: flex; align-items: baseline; gap: 10px; font-size: 13.5px; }
+.hm .act-check--skipped strong { color: var(--muted); }
+.hm .act-check--ok strong { color: var(--ok); }
+.hm .act-check--failed strong { color: var(--danger); }
+.hm .act-check__facts { margin-inline-start: auto; font-size: 11.5px; color: var(--faint); }
+.hm .act-check__cmd { margin-top: 4px; color: var(--muted); }
+.hm .act-check .console { margin: 6px 0 0; }

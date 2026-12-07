@@ -8,6 +8,16 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 const key=n=>n.nodeType===1?(n.dataset.key||n.getAttribute("href")||""):"";
+
+// The <details> the person opened or closed: a click on a summary (Enter and
+// Space on it click too). A refresh leaves them as they are.
+const toggled=new WeakSet();
+/** Notes a person's toggle of the <details> whose summary `event` hit. */
+export function noteToggle(event){
+  const summary=event.target?.closest?.("summary"),box=summary?.parentElement;
+  if(box?.tagName==="DETAILS"&&box.firstElementChild===summary)toggled.add(box);
+}
+globalThis.document?.addEventListener?.("click",noteToggle,true);
 const same=(a,b)=>a&&a.nodeType===b.nodeType&&a.nodeName===b.nodeName&&key(a)===key(b);
 
 // Moving a connected DOM node with moveBefore also keeps its focus and selection.
@@ -61,11 +71,20 @@ export function sync(old,next,options={}){
     return;
   }
   if(old.isEqualNode(next)&&!next.querySelector("[data-comment-ui]"))return;
+  // A <details> keeps what the person opened or closed. One they did not
+  // touch takes the render's `open` when it is marked to follow it
+  // (data-fold="follow"); else it opens with the render but never closes.
+  const kept=a=>old.tagName==="DETAILS"&&a.name==="open";
+  if(old.tagName==="DETAILS"&&!toggled.has(old)){
+    if(next.hasAttribute("open"))old.setAttribute("open","");
+    else if(next.dataset.fold==="follow")old.removeAttribute("open");
+  }
   for(const a of [...old.attributes]){
-    if(old.tagName==="DETAILS"&&a.name==="open")continue;
+    if(kept(a))continue;
     if(!next.hasAttribute(a.name))old.removeAttribute(a.name);
   }
   for(const a of next.attributes){
+    if(kept(a))continue;
     if(old.getAttribute(a.name)!==a.value)old.setAttribute(a.name,a.value);
   }
   let cursor=old.firstChild;

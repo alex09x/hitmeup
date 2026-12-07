@@ -15,6 +15,7 @@ import {decisionPanel} from "./decision.mjs";
 import {seatNotice} from "./owner-seat.mjs";
 import {routeText,routeShort,activityLines,usageText,since} from "./route-text.mjs";
 import {trackFields,showKept} from "./form-drafts.mjs";
+import {activityBody} from "./activity-view.mjs";
 import {addSource,dropSaved} from "./draft-store.mjs";
 
 // A typed note, specification or chosen answer is a draft of this revision,
@@ -51,24 +52,17 @@ export function resetUnknownWrites(){for(const held of unknownWrites.values())he
 /// scrolled up follows its new lines.
 const scrolledUp=new Map();
 
-/// A Run's activity: each entry on its line, a command's output in a console
-/// block (open while it runs or while it is short), the newest at the bottom.
+/// A Run's activity as its story (activity-view.mjs): the agent's notes as
+/// steps with what it did under each, the Runner's checks at the end.
 function runList(r,did){
   const live=r.state==="claimed"||r.state==="running";
   // The time of a live Run counts on by itself, each second (app.mjs, tick).
   const started=Date.parse(r.created_at),clock=el("span","since",since(started,Date.now()));
   clock.dataset.since=String(started);
   const head=live?[el("span","run-mark"),did.heading+" · ",clock]:[did.heading];
-  const list=el("details","work-activity"+(live?" work-activity--live":""),el("summary","",...head));
-  const entries=r.activity?.entries||[];
-  did.lines.forEach((text,i)=>{
-    const e=entries[i];list.append(el("div","mono",text));
-    if(!e?.output)return;
-    const lines=e.output.split("\n").length;
-    const block=el("details","console",el("summary","",lines+(lines===1?" line":" lines")+" of output"),el("pre","console__out",e.output));
-    block.open=e.state==="running"||lines<=12;list.append(block);
-  });
-  list.open=live||(did.lines.length>0&&did.lines.length<=10);
+  const list=el("details","work-activity"+(live?" work-activity--live":""),el("summary","",...head),activityBody(r,live));
+  // The steps fold by themselves: the list is open from the start.
+  list.open=true;
   if(live){
     list.onscroll=()=>scrolledUp.set(r.id,list.scrollTop+list.clientHeight<list.scrollHeight-8);
     setTimeout(()=>{if(!scrolledUp.get(r.id))list.scrollTop=list.scrollHeight;},0);
@@ -277,7 +271,8 @@ function ticket(ctx,t,path,candidate) {
     const d=el("details","work-run",el("summary","",[r.purpose,r.by,r.state,reported(r.provider),routeShort(r.route),r.family||"family not recorded"].filter(Boolean).join(" · ")));
     d.dataset.key=r.id;
     d.append(facts([["Run",r.id],["Model",routeText(r.route)],["Usage",usageText(r.usage)],["Base",commitId(r.base_sha)],["Head",commitId(r.head_sha)],["Started",r.created_at],["Ended",r.ended_at],["Reason",r.why]]));
-    const did=activityLines(r.activity);
+    // The Runner's checks are drawn also when the Run kept no activity.
+    const did=activityLines(r.activity)||(r.facts?.checks?.length?{heading:"Checks",lines:[]}:null);
     if(did)d.append(runList(r,did));
     if(r.state==="claimed")d.open=true;
     if(r.report)d.append(line(r.report));
