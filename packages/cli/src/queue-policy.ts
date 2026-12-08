@@ -15,7 +15,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { ProfileAllow, type RunnerConfig } from "./runner-config.ts";
+import { KYB_COMMAND, ProfileAllow, type RunnerConfig } from "./runner-config.ts";
 import { stripObsolete } from "./worker-scope.ts";
 
 export const QueuePolicy = z.strictObject({
@@ -68,6 +68,7 @@ export const forChecks = (p: QueuePolicy): RunnerConfig => ({
   protocol: "plain",
   session_options: {},
   git_env: p.git_env,
+  kyb_command: [...KYB_COMMAND],
   timeout_s: 0,
   max_output_bytes: 1024 * 1024,
   repos: { [p.repo]: { url: p.url, base: p.base } },

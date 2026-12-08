@@ -21,6 +21,7 @@ import { streams } from "./run-activity.ts";
 import type { Pass, Runner } from "./runner.ts";
 import { build, handoffDenied } from "./runner-build.ts";
 import { Job } from "./runner-job.ts";
+import { resolveRules } from "./runner-kyb.ts";
 import { forget, renew, settle } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import type { Watch } from "./runner-watch.ts";
@@ -110,11 +111,12 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
       cancel = res;
     });
     const managed = r.env.var("HMU_WORKER_RECOVER_ONLY") !== undefined;
+    const handoff = await resolveRules(cfg, k.handoff);
     const job = new Job({
       cfg,
       state: r.state,
       addr: r.addr,
-      handoff: k.handoff,
+      handoff,
       argv: chosen.argv,
       limits: r.env.configDir,
       managed,

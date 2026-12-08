@@ -25,6 +25,7 @@ import { choose, RefusedError } from "./route.ts";
 import { streams } from "./run-activity.ts";
 import type { Runner } from "./runner.ts";
 import { Job } from "./runner-job.ts";
+import { resolveRules } from "./runner-kyb.ts";
 import { discard } from "./runner-place.ts";
 import { closeDir, openDir, readNamed } from "./runner-report.ts";
 import { str, withPrompt } from "./runner-start.ts";
@@ -147,7 +148,11 @@ export async function coordinatePass(r: Runner): Promise<boolean> {
   try {
     const cfg = { ...r.cfg };
     if (chosen.acp && !streams(chosen.argv)) cfg.protocol = "acp";
-    const handoff = { ...h, run: { id: message, purpose: "coordinate" }, repo: { name: "ask" } };
+    const handoff = await resolveRules(cfg, {
+      ...h,
+      run: { id: message, purpose: "coordinate" },
+      repo: { name: "ask" },
+    });
     let stop: (why: string) => void = () => {};
     const cancel = new Promise<string>((res) => {
       stop = res;
