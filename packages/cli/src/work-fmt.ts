@@ -14,6 +14,7 @@
 import { work } from "@hitmeup/proto";
 import { at, type Json, list, maybeStr, shown, str } from "./json.ts";
 import { line, pad, terminalText } from "./msgfmt.ts";
+import { askText, originText, threadBlock } from "./work-fmt-ask.ts";
 import { blockerMark, blockerText } from "./work-fmt-blocker.ts";
 import { checks, conflicts, refusal } from "./work-fmt-checks.ts";
 import { activity, delegationMarks, questions, route, shapeText } from "./work-fmt-parts.ts";
@@ -100,6 +101,7 @@ export function request(v: Json): string {
   const pending =
     at(v, "cancel_pending") === true ? "  (a cancel waits for a Ticket that is landing)" : "";
   let out = `${s(v, "code")}  ${cap(s(v, "state"))}  rev ${shown(at(v, "rev"))}  ${s(v, "chat")}${pending}\n${s(v, "title")}\nby @${s(v, "created_by")}, thread ${s(v, "thread_id")}\n`;
+  out += originText(at(v, "origin"));
   const text = maybeStr(v, "text");
   if (text) out += block(text);
   const spec = maybeStr(v, "spec");
@@ -115,6 +117,9 @@ export function request(v: Json): string {
   const tickets = list(v, "tickets");
   out +=
     tickets.length === 0 ? "Tickets: none yet.\n" : `Tickets:\n${tickets.map(ticketLine).join("")}`;
+  if (at(v, "origin") !== null && at(v, "origin") !== undefined) {
+    out += threadBlock("Thread with the asking project", list(v, "thread"));
+  }
   return out + journal(v);
 }
 
@@ -166,6 +171,7 @@ export function ticket(v: Json, zone?: string): string {
   if (report !== undefined) out += `Report from ${s(d, "peer")}: ${line(report, 500)}\n`;
   const wait = maybeStr(v, "wait_reason");
   if (wait !== undefined) out += `Wait: ${line(wait)}\n`;
+  out += askText(at(v, "ask"));
   const note = maybeStr(v, "note");
   if (note !== undefined) out += `Last note: ${line(note)}\n`;
   const problem = maybeStr(v, "queue_problem");
@@ -173,6 +179,9 @@ export function ticket(v: Json, zone?: string): string {
   if (blocker !== undefined) out += `Queue: ${blocker}\n`;
   else if (problem !== undefined) out += `Queue: ${line(problem, 1200)}\n`;
   out += refusal(at(v, "queue_refusal")) ?? "";
+  if (at(v, "ask") !== null && at(v, "ask") !== undefined) {
+    out += threadBlock("Ask thread", list(v, "thread"));
+  }
   return out + runs(v, zone) + journal(v);
 }
 

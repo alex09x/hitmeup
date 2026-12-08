@@ -13,6 +13,7 @@
 
 import { admin, messages, segment } from "@hitmeup/client";
 import { type Command, InvalidArgumentError } from "commander";
+import * as ask from "./ask-cmd.ts";
 import type { Env } from "./env.ts";
 import { fail } from "./failure.ts";
 import type { Context } from "./program.ts";
@@ -198,6 +199,62 @@ export function workCommands(root: Command, env: Env, run: Scoped, context: () =
     .action(
       run((s, name: string, o: { note: string; ifRev?: number }) =>
         w.ticketReturn(env, s, name, o.note, o.ifRev),
+      ),
+    );
+  ticket
+    .command("ask <name> [words...]")
+    .description("ask a linked project for work from a Ticket; the words are the text of the ask")
+    // --project is also the global option that names the working project:
+    // `-p A ticket ask T --project B` (two values: the first works, the last
+    // is asked), or `--project B` with $HMU_PROJECT naming the working one.
+    // --to is the same as the target --project.
+    .option("--to <project>", "the linked project to ask (its link alias; same as --project)")
+    .requiredOption("--title <title>", "the title of the Request it gets")
+    .option("--file <file>", "the text of the ask, from a file")
+    .option("--key <key>", "idempotency key; the same key is the same ask")
+    .option("--if-rev <n>", "only if the Ticket is still at this revision", int)
+    .action(
+      run((s, name: string, words: string[], o: ask.AskOpts) =>
+        ask.ticketAsk(env, s, name, words, o),
+      ),
+    );
+  ticket
+    .command("withdraw <name>")
+    .description("take back the open ask of a Ticket; the other project's Request is cancelled")
+    .option("--if-rev <n>", "only if the Ticket is still at this revision", int)
+    .action(
+      run((s, name: string, o: { ifRev?: number }) => ask.ticketWithdraw(env, s, name, o.ifRev)),
+    );
+  const ticketThread = ticket
+    .command("thread")
+    .description("the thread of a Ticket's ask, shared with the other project");
+  ticketThread
+    .command("list <name>")
+    .description("the messages, in thread order, with author and project")
+    .action(run((s, name: string) => ask.ticketThread(env, s, name)));
+  ticketThread
+    .command("post <name> [words...]")
+    .description("post a message: the words, or --file")
+    .option("--file <file>", "the message, from a file")
+    .action(
+      run((s, name: string, words: string[], o: { file?: string }) =>
+        ask.ticketPost(env, s, name, words, o.file),
+      ),
+    );
+  const requestThread = request
+    .command("thread")
+    .description("the thread of the ask a Request came in by, shared with the asking project");
+  requestThread
+    .command("list <code>")
+    .description("the messages, in thread order, with author and project")
+    .action(run((s, code: string) => ask.requestThread(env, s, code)));
+  requestThread
+    .command("post <code> [words...]")
+    .description("post a message: the words, or --file")
+    .option("--file <file>", "the message, from a file")
+    .action(
+      run((s, code: string, words: string[], o: { file?: string }) =>
+        ask.requestPost(env, s, code, words, o.file),
       ),
     );
 

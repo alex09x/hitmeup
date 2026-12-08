@@ -47,7 +47,13 @@ export function scoped(env: Env, context: () => Context): Scoped {
       const c = context();
       if (c.as === undefined) {
         await f(
-          { client: session(env).client, project: c.project, as: undefined, json: c.json },
+          {
+            client: session(env).client,
+            project: c.project,
+            projects: c.projects,
+            as: undefined,
+            json: c.json,
+          },
           ...a,
         );
         return;
@@ -57,6 +63,7 @@ export function scoped(env: Env, context: () => Context): Scoped {
       const scope = (x: AsAgent): m.Scope => ({
         client: x.client,
         project: c.project ?? x.key.project_id,
+        projects: c.projects,
         as,
         json: c.json,
       });

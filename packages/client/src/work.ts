@@ -78,3 +78,27 @@ export const board = (c: Client, p: string) => getJson(c, `/v1/projects/${segmen
 
 /** What waits for the caller, each with the commands that clear it. */
 export const waiting = (c: Client, p: string) => getJson(c, `/v1/projects/${segment(p)}/waiting`);
+
+/** Ask a linked project from a Ticket: `{project, title, text?, if_rev?, idempotency_key?}`. */
+export const ticketAsk = (c: Client, p: string, code: string, n: number, body: unknown) =>
+  postJson(c, `${ticket(p, code, n)}/ask`, body);
+
+/** Take the Ticket's open ask back: `{if_rev?}`. */
+export const ticketAskWithdraw = (c: Client, p: string, code: string, n: number, body: unknown) =>
+  postJson(c, `${ticket(p, code, n)}/ask/withdraw`, body);
+
+/** The thread of the Ticket's ask, in thread order. */
+export const ticketThread = (c: Client, p: string, code: string, n: number) =>
+  getJson(c, `${ticket(p, code, n)}/ask/thread`);
+
+/** One more message of the Ticket's ask thread: `{body, message?}`. */
+export const ticketThreadPost = (c: Client, p: string, code: string, n: number, body: unknown) =>
+  postJson(c, `${ticket(p, code, n)}/ask/thread`, body);
+
+/** The thread of the ask a Request came in by. */
+export const requestThread = (c: Client, p: string, code: string) =>
+  getJson(c, `${request(p, code)}/thread`);
+
+/** One more message of the thread of the ask a Request came in by: `{body, message?}`. */
+export const requestThreadPost = (c: Client, p: string, code: string, body: unknown) =>
+  postJson(c, `${request(p, code)}/thread`, body);

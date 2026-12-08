@@ -26,6 +26,8 @@ import * as fmt from "./msgfmt.ts";
 export interface Scope {
   client: Client;
   project: string | undefined;
+  /** Every --project given, in order; `ticket ask` reads its target from them. */
+  projects?: string[];
   as: string | undefined;
   json: boolean;
 }

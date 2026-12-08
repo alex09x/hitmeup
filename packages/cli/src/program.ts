@@ -36,12 +36,15 @@ export interface Context {
   json: boolean;
   /** The project (id or name) for project commands, or $HMU_PROJECT. */
   project: string | undefined;
+  /** Every -p/--project value in the order given (a command may take the last as its target). */
+  projects: string[];
   /** An agent enrolled on this machine, `project/agent`, or $HMU_AS. */
   as: string | undefined;
 }
 
 /** Build the program for one run; `ran` hears the context of the command that runs. */
 export function program(env: Env, ran: (c: Context) => void): Command {
+  const projects: string[] = [];
   const root = new Command("hmu")
     .description("hitmeup command line")
     .version(VERSION)
@@ -49,6 +52,10 @@ export function program(env: Env, ran: (c: Context) => void): Command {
     .option(
       "-p, --project <project>",
       "the project (id or name) for project commands (or $HMU_PROJECT)",
+      (v: string) => {
+        projects.push(v);
+        return v;
+      },
     )
     .option("--as <project/agent>", "act as an agent enrolled on this machine (or $HMU_AS)")
     .exitOverride()
@@ -57,7 +64,12 @@ export function program(env: Env, ran: (c: Context) => void): Command {
   const context = (): Context => {
     const o = root.opts<{ json?: boolean; project?: string; as?: string }>();
     const as = o.as ?? env.var("HMU_AS");
-    const c = { json: o.json === true, project: o.project, as: as === "" ? undefined : as };
+    const c = {
+      json: o.json === true,
+      project: o.project,
+      projects: [...projects],
+      as: as === "" ? undefined : as,
+    };
     ran(c);
     return c;
   };
