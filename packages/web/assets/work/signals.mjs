@@ -19,18 +19,14 @@ export function liveStatus(board,offline){
   if(pill.textContent!==label)pill.replaceChildren(el("i",""),label);
   pill.classList.toggle("live--on",Boolean(busy&&!offline));
 }
-export function counts(store,place,unread){
+export function counts(store,place){
   const total=store?.total;
   const suffix=total===null||total===undefined?"…":String(total);
   const badge=document.querySelector("[data-work-count]");
   if(badge&&badge.textContent!==suffix)badge.textContent=suffix;
   badge?.parentElement.setAttribute("aria-label","For you · "+(total===null||total===undefined?"checking decisions":total+" decisions"));
-  const n=unread?String(unread.count)+(unread.more?"+":""):"…";
-  const chats=document.querySelector("[data-chat-count]");
-  if(chats){chats.hidden=unread?.count===0;chats.textContent=n;chats.parentElement.setAttribute("aria-label","Chats · "+n+" unread");}
-  const name=place.ticket?place.request+"#"+place.ticket:place.request||place.agent||({waiting:"For you",board:"Board",chat:"Chats",settings:"Settings"})[place.view]||"Workspace";
-  const signals=[total>0?String(total):"",unread?.count?n+" unread":""].filter(Boolean).join(" · ");
-  const title=(signals?"("+signals+") ":"")+name+" · "+(place.project?place.project+" · ":"")+"hitmeup";
+  const name=place.ticket?place.request+"#"+place.ticket:place.request||place.agent||({waiting:"For you",board:"Board",settings:"Settings"})[place.view]||"Workspace";
+  const title=(total>0?"("+total+") ":"")+name+" · "+(place.project?place.project+" · ":"")+"hitmeup";
   if(document.title!==title)document.title=title;
 }
 export function notice(project,item,store){

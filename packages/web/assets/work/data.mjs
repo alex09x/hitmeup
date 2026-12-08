@@ -13,8 +13,12 @@ const enc = encodeURIComponent;
 export const apiUrl=path=>"/v1"+path;
 export function route(path) {
   let parts;
-  try {parts = path.split("/").slice(2).filter(Boolean).map(decodeURIComponent);}
-  catch {return {view:"missing"};}
+  try {
+    const segments = path.split("/").slice(2).filter(Boolean);
+    parts = segments.slice(0,3).map(decodeURIComponent);
+    if(parts[0]==="p"&&parts[1]&&parts[2]==="chats")return {view:"board",project:parts[1]};
+    parts = parts.concat(segments.slice(3).map(decodeURIComponent));
+  } catch {return {view:"missing"};}
   if (parts.length === 0) return {view:"home"};
   if(parts.length===2&&parts[0]==="projects"&&parts[1]==="new")return {view:"new-project"};
   if (parts.length === 1 && parts[0] === "waiting") return {view:"waiting"};
@@ -23,11 +27,6 @@ export function route(path) {
   if (parts[0] === "p" && parts[1]) {
     const project = parts[1];
     if (parts.length === 2) return {view:"board",project};
-    if(parts[2]==="chats"){
-      if(parts.length===3)return {view:"chat",project};
-      if(parts.length===4)return {view:"chat",project,chat:parts[3]};
-      if(parts.length===6&&parts[4]==="thread")return {view:"chat",project,chat:parts[3],thread:parts[5]};
-    }
     if(parts.length===4&&parts[2]==="settings"&&["team","people"].includes(parts[3]))
       return {view:"settings",project,tab:parts[3]};
     if(parts.length===4&&parts[2]==="agent")return {view:"agent",project,agent:parts[3]};
@@ -41,17 +40,12 @@ export function route(path) {
   return {view:"missing"};
 }
 
-export function link({view,project,request,ticket,tab,agent,chat,thread}) {
+export function link({view,project,request,ticket,tab,agent}) {
   if (view === "waiting") return "/app/waiting";
   if(view==="new-project")return "/app/projects/new";
   if(view==="settings"&&!project)return "/app/account/"+(["security","machines","agents"].includes(tab)?tab:"appearance");
   if (!project) return "/app";
   let path = "/app/p/" + enc(project);
-  if(view==="chat"){
-    path+="/chats";if(!chat)return path;
-    path+="/"+enc(chat);if(thread)path+="/thread/"+enc(thread);
-    return path;
-  }
   if(view==="settings")return path+"/settings/"+(tab==="people"?"people":"team");
   if(view==="agent"&&agent)return path+"/agent/"+enc(agent);
   if (request) path += "/r/" + enc(request);

@@ -8,13 +8,9 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 // Drafts and unfinished writes of screens the person left still hold the
-// reload; file answers name the web version; kept edits and groups come back
-// only where they still fit.
-import {test, expect, mock, beforeEach, afterEach} from "bun:test";
-import {uploadFile, downloadFile, MAX_FILE_BYTES} from "../assets/work/chat-files.ts";
-mock.module("../assets/work/chat-files.mjs", () => ({uploadFile, downloadFile, MAX_FILE_BYTES, MAX_FILES: 8}));
-const {messageActions, clearChatDrafts} = await import("../assets/work/chat-actions.ts");
-const {noteVersion, newVersion, resetVersion} = await import("../assets/work/web-version.ts");
+// reload. Kept form values come back only where they still fit.
+import {test, expect, beforeEach, afterEach} from "bun:test";
+const {noteVersion, resetVersion} = await import("../assets/work/web-version.ts");
 const {setReloader, mayReloadFor} = await import("../assets/work/reload-guard.ts");
 const {pending, resetDrafts, savedDrafts} = await import("../assets/work/draft-store.ts");
 const {trackFields, resetForms} = await import("../assets/work/form-drafts.ts");
@@ -58,7 +54,7 @@ const labelled = (root: any, label: string) => all(root).find(n => n.attributes[
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 let body: Element, store: Store, reloads: number, watch: any, lives: AbortController[];
 const saved = {document: globalThis.document, sessionStorage: (globalThis as any).sessionStorage,
-  location: globalThis.location, Node: (globalThis as any).Node, fetch: globalThis.fetch};
+  location: globalThis.location, Node: (globalThis as any).Node};
 const life = () => {const l = new AbortController(); lives.push(l); return l;};
 const press = () => named(watch.bar(), BUTTON_TEXT).handlers.click();
 
@@ -70,7 +66,7 @@ function page(version = "v1") {
   globalThis.document = {createElement: (t: string) => new Element(t), body, cookie: "", querySelector: () => null,
     getElementById: (id: string) => all(body).find(n => n.id === id) ?? null,
     addEventListener() {}, removeEventListener() {}} as any;
-  resetVersion(); resetDrafts(); resetForms(); clearChatDrafts(); clearCommentDrafts(); resetUnknownWrites();
+  resetVersion(); resetDrafts(); resetForms(); clearCommentDrafts(); resetUnknownWrites();
   watch?.stop(); watch = watchVersion();
 }
 beforeEach(() => {
@@ -84,7 +80,7 @@ afterEach(() => {
   watch?.stop(); watch = null;
   for (const l of lives) l.abort();
   globalThis.document = saved.document; (globalThis as any).sessionStorage = saved.sessionStorage;
-  globalThis.location = saved.location; (globalThis as any).Node = saved.Node; globalThis.fetch = saved.fetch;
+  globalThis.location = saved.location; (globalThis as any).Node = saved.Node;
 });
 
 test("a form left for another screen still holds the reload and comes back there", () => {
@@ -92,7 +88,7 @@ test("a form left for another screen still holds the reload and comes back there
   trackFields({key: "note", label: "Return note", fields: {note}, rev: 3, signal: first.signal});
   note.value = "please fix";
   first.abort();
-  globalThis.location = {pathname: "/app/p/site/chats"} as any;
+  globalThis.location = {pathname: "/app/p/site/settings/team"} as any;
   noteVersion("v2");
   expect(reloads).toBe(0);
   expect(watch.bar()).not.toBeNull();
@@ -113,41 +109,17 @@ test("a form left for another screen still holds the reload and comes back there
   expect(store.getItem("hmu.web.drafts")).toContain("spec edit");
 });
 
-test("comment drafts and an open message editor of a left screen hold the reload", () => {
+test("comment drafts of a left screen hold the reload", () => {
   const visit = life();
   const state = visitDrafts(visit.signal, "/projects/site/requests/r1", "writer");
   state.rev = 2; state.note = "Note on r1";
-  const ctx = {api: async () => ({}), scope: "/projects/site", project: "site", user: "me", signal: visit.signal};
-  const box = messageActions(ctx, {id: "m1", from: {id: "me"}, body: "text", edited_at: "t1"}, {canPost: true});
-  named(box, "Edit").handlers.click();
-  expect(box.dataset.open).toBe("true");
-  labelled(box, "Edit message").value = "my edit";
   visit.abort();
   noteVersion("v2");
   expect(reloads).toBe(0);
-  const kinds = pending().drafts.map((d: any) => d.kind).sort();
-  expect(kinds).toEqual(["comments", "edit"]);
+  expect(pending().drafts.map(d => d.kind)).toEqual(["comments"]);
   // Back on the screen both come back.
   const back = life();
   expect(visitDrafts(back.signal, "/projects/site/requests/r1", "writer").note).toBe("Note on r1");
-  const again = messageActions({...ctx, signal: back.signal}, {id: "m1", from: {id: "me"}, body: "text", edited_at: "t1"}, {canPost: true});
-  expect(labelled(again, "Edit message").value).toBe("my edit");
-});
-
-test("a message edited and changed back is another revision: the kept edit is shown, not reopened", () => {
-  const first = life();
-  const ctx = {api: async () => ({}), scope: "/projects/site", project: "site", user: "me", signal: first.signal};
-  const box = messageActions(ctx, {id: "m2", from: {id: "me"}, body: "same text", edited_at: "t1"}, {canPost: true});
-  named(box, "Edit").handlers.click();
-  labelled(box, "Edit message").value = "my edit";
-  noteVersion("v2"); press(); expect(reloads).toBe(1);
-  page("v2");
-  const again = messageActions({...ctx, signal: life().signal}, {id: "m2", from: {id: "me"}, body: "same text", edited_at: "t3"}, {canPost: true});
-  expect(labelled(again, "Edit message")).toBeUndefined();
-  expect(again.textContent).toContain("my edit");
-  // Folded message actions open, so the kept text is in view.
-  expect(again.dataset.open).toBe("true");
-  expect(savedDrafts()).toEqual([]);
 });
 
 test("a new Request keeps the group it was written in, also a default one", () => {
@@ -218,18 +190,6 @@ test("a kept specification of an object the person may no longer write to is dro
   // Still a member of the project, but no longer a writer of its group.
   await drawDetail(detailCtx(life().signal, async () => request(4, false)));
   expect(savedDrafts()).toEqual([]);
-});
-
-test("file uploads and downloads name the web version too", async () => {
-  const ctx = {scope: "/projects/site", user: "me", signal: new AbortController().signal};
-  globalThis.fetch = (async () => new Response("", {status: 500, headers: {"hmu-web-version": "v7"}})) as any;
-  const file = {name: "a.txt", size: 3, type: "text/plain", arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer};
-  await expect(uploadFile(ctx, file)).rejects.toThrow("File upload failed");
-  expect(newVersion()).toBe("v7");
-  page();
-  globalThis.fetch = (async () => new Response("", {status: 404, headers: {"hmu-web-version": "v8"}})) as any;
-  await expect(downloadFile(ctx, {name: "a.txt", sha256: "a".repeat(64)})).rejects.toThrow("File download failed");
-  expect(newVersion()).toBe("v8");
 });
 
 test("the marks of automatic reloads last as long as the tab", () => {

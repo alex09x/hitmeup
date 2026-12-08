@@ -17,7 +17,7 @@
 /// One kept draft. `text` is what the person sees and can copy when the
 /// draft cannot go back to its place.
 export interface SavedDraft {
-  kind: string;
+  kind: "form" | "comments";
   key: string;
   path: string;
   label: string;
@@ -70,7 +70,7 @@ export function addSource(source: DraftSource, signal?: AbortSignal): () => void
 }
 
 function valid(d: any): d is SavedDraft {
-  return d && typeof d.kind === "string" && typeof d.key === "string" &&
+  return d && (d.kind === "form" || d.kind === "comments") && typeof d.key === "string" &&
     typeof d.path === "string" && typeof d.text === "string";
 }
 
@@ -113,14 +113,6 @@ export function claim(kind: string, key: string): SavedDraft | undefined {
   return at < 0 ? undefined : list.splice(at, 1)[0];
 }
 
-/// Take every kept draft of one kind.
-export function claimKind(kind: string): SavedDraft[] {
-  const list = savedDrafts();
-  const taken = list.filter(d => d.kind === kind);
-  restored = list.filter(d => d.kind !== kind);
-  return taken;
-}
-
 /// Drop kept drafts the owner no longer allows, as after a lost access.
 export function dropSaved(denied: (draft: SavedDraft) => boolean): void {
   restored = savedDrafts().filter(d => !denied(d));
@@ -135,10 +127,8 @@ export function take(wanted: (draft: SavedDraft) => boolean): SavedDraft[] {
 }
 
 /// Take the kept drafts of a screen that was drawn without their place.
-/// Chat messages stay with the chat drafts, under the rules of chat access:
-/// the chat screen shows them once it knows which chats are still allowed.
 export function unplaced(path: string): SavedDraft[] {
-  return take(d => d.path === path && d.kind !== "chat");
+  return take(d => d.path === path);
 }
 
 /// Everything that holds a reload, from every owner and every screen.
@@ -164,14 +154,15 @@ export function pending(): Pending {
 /// Keep `drafts` for the next page of this tab. `false` when the browser
 /// refused: then the page must not reload.
 export function persist(drafts: SavedDraft[]): boolean {
+  const kept = drafts.filter(valid);
   const store = storage();
   // Nothing to keep: a refusing storage does not hold the reload.
-  if (!drafts.length) { try { store?.removeItem(STORE); } catch { /* none */ } return true; }
+  if (!kept.length) { try { store?.removeItem(STORE); } catch { /* none */ } return true; }
   if (!store) return false;
   try {
     const mine = account();
     if (!mine) return false;
-    const text = JSON.stringify({account: mine, drafts});
+    const text = JSON.stringify({account: mine, drafts: kept});
     store.setItem(STORE, text);
     leaving = store.getItem(STORE) === text;
     return leaving;

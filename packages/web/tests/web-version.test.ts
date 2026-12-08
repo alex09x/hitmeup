@@ -10,12 +10,9 @@
 // The page notices new web files and reloads, or shows the bar and keeps the
 // drafts for the next page.
 import {test, expect, mock, beforeEach, afterEach} from "bun:test";
-import {uploadFile, downloadFile, MAX_FILE_BYTES} from "../assets/work/chat-files.ts";
-mock.module("../assets/work/chat-files.mjs", () => ({uploadFile, downloadFile, MAX_FILE_BYTES, MAX_FILES: 8}));
-const {composer, messageActions, keepDraftProjects, clearChatDrafts, showUnplacedChats} = await import("../assets/work/chat-actions.ts");
 const {noteVersion, newVersion, pageVersion, resetVersion} = await import("../assets/work/web-version.ts");
 const {setReloader, mayReloadFor} = await import("../assets/work/reload-guard.ts");
-const {addSource, pending, resetDrafts, savedDrafts} = await import("../assets/work/draft-store.ts");
+const {addSource, pending, persist, resetDrafts, savedDrafts} = await import("../assets/work/draft-store.ts");
 const {trackFields, holdsDraft, resetForms, settle, showUnplaced} = await import("../assets/work/form-drafts.ts");
 const {watchVersion, BAR_TEXT, BUTTON_TEXT, IDLE_MS} = await import("../assets/work/version-banner.ts");
 const {api} = await import("../assets/work/data.mjs");
@@ -47,7 +44,6 @@ class Store {
 }
 const all = (n: any): any[] => [n, ...n.children.filter((c: any) => c instanceof Element).flatMap(all)];
 const named = (root: any, label: string) => all(root).find(n => n.tagName === "button" && n.textContent === label);
-const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 let body: Element, store: Store, reloads: number, watch: any, lives: AbortController[];
 const saved = {document: globalThis.document, sessionStorage: (globalThis as any).sessionStorage, location: globalThis.location};
 
@@ -57,21 +53,20 @@ function page(account = "acct-1", version = "v1") {
   globalThis.document = {createElement: (t: string) => new Element(t), body, cookie: "", querySelector: () => null,
     getElementById: () => null, addEventListener() {}, removeEventListener() {}} as any;
   for (const life of lives) life.abort();
-  resetVersion(); resetDrafts(); resetForms(); clearChatDrafts(); clearCommentDrafts();
+  resetVersion(); resetDrafts(); resetForms(); clearCommentDrafts();
   watch?.stop(); watch = watchVersion();
 }
-function chat(text?: string) {
-  const life = new AbortController(); lives.push(life);
-  const ctx = {api: async () => ({message: {id: "m"}}), scope: "/projects/site", project: "site", user: "me", signal: life.signal};
-  const box = composer(ctx, {address: "#dev", key: "main"});
-  const area = all(box).find(n => n.tagName === "textarea");
-  if (text !== undefined) {area.value = text; area.oninput();}
-  return {box, area, ctx};
+function requestTitle(text?: string) {
+  const visit = new AbortController(); lives.push(visit);
+  const title = new Element("textarea");
+  trackFields({key: "request", label: "New Request", fields: {title}, signal: visit.signal});
+  if (text !== undefined) title.value = text;
+  return title;
 }
 beforeEach(() => {
   store = new Store(); reloads = 0; lives = [];
   (globalThis as any).sessionStorage = store;
-  globalThis.location = {pathname: "/app/p/site/chats/%23dev"} as any;
+  globalThis.location = {pathname: "/app/p/site"} as any;
   setReloader(() => {reloads++;});
   page();
 });
@@ -122,7 +117,7 @@ test("without drafts the page reloads by itself, once for one version", () => {
 });
 
 test("a draft shows the bar; the button keeps it and the next page restores it once", () => {
-  chat("half written");
+  requestTitle("half written");
   noteVersion("v2");
   expect(reloads).toBe(0);
   const bar = watch.bar();
@@ -132,60 +127,48 @@ test("a draft shows the bar; the button keeps it and the next page restores it o
   expect(store.getItem("hmu.web.drafts")).toContain("half written");
 
   page("acct-1", "v2");
-  const {area} = chat();
-  expect(area.value).toBe("half written");
+  expect(requestTitle().value).toBe("half written");
   expect(store.getItem("hmu.web.drafts")).toBeNull();
   expect(savedDrafts()).toEqual([]);
   // Nothing was sent by itself, and the draft is a draft again.
   expect(pending().dirty).toBe(true);
 });
 
-test("kept drafts stay with the account and are dropped where access is gone", () => {
-  chat("for account one");
+test("kept drafts stay with the account", () => {
+  requestTitle("for account one");
   noteVersion("v2");
   named(watch.bar(), BUTTON_TEXT).handlers.click();
   page("acct-2", "v2");
-  expect(chat().area.value).toBe("");
-
-  page();
-  chat("lost access");
-  noteVersion("v2");
-  named(watch.bar(), BUTTON_TEXT).handlers.click();
-  page("acct-1", "v2");
-  keepDraftProjects([{name: "other", principal_id: "me"}]);
-  expect(chat().area.value).toBe("");
+  expect(requestTitle().value).toBe("");
 });
 
-test("attached files, an unknown send and recovery codes hold the button with a reason", async () => {
-  const {box} = chat("with a file");
-  const input = all(box).find(n => n.tagName === "input");
-  input.files = [{name: "plan.pdf", size: 10}]; input.onchange();
-  noteVersion("v2");
-  named(watch.bar(), BUTTON_TEXT).handlers.click();
-  expect(reloads).toBe(0);
-  expect(watch.bar().textContent).toContain("#dev");
-  expect(watch.bar().textContent).toContain("Send them or remove them");
-  named(box, "Remove plan.pdf").handlers.click();
+test("legacy chat drafts are discarded on read and excluded from writes", () => {
+  const key = "hmu.web.drafts";
+  const drafts = [
+    {kind: "chat", key: "old", path: "/app/p/site/chats", label: "Message", text: "legacy draft"},
+    {kind: "edit", key: "old-edit", path: "/app/p/site/chats", label: "Message edit", text: "legacy edit"},
+    {kind: "form", key: "request", path: "/app/p/site", label: "New Request", text: "kept draft"},
+  ];
+  const serialized = JSON.stringify({account: "acct-1", drafts});
+  store.setItem(key, serialized);
+  resetDrafts();
+  expect(savedDrafts()).toEqual([drafts[2]]);
+  expect(store.getItem(key)).toBeNull();
+  expect(persist(JSON.parse(serialized).drafts)).toBe(true);
+  expect(JSON.parse(store.getItem(key)!).drafts).toEqual([drafts[2]]);
+});
 
+test("recovery codes hold the reload button with a reason", () => {
   const codes = addSource({dirty: () => true, blockers: () => ["Recovery codes are shown on the screen."], save: () => []});
+  noteVersion("v2");
   named(watch.bar(), BUTTON_TEXT).handlers.click();
   expect(reloads).toBe(0);
   expect(watch.bar().textContent).toContain("Recovery codes");
   codes();
-
-  const life = new AbortController(); lives.push(life);
-  let fail: any;
-  const ctx = {api: () => new Promise((_, reject) => {fail = reject;}), scope: "/projects/site", project: "site", user: "me", signal: life.signal};
-  const actions = messageActions(ctx, {id: "m1", from: {id: "me"}, body: "text"}, {canPost: true, canPin: true});
-  named(actions, "Pin").handlers.click();
-  fail(new Error("offline")); await tick();
-  named(watch.bar(), BUTTON_TEXT).handlers.click();
-  expect(reloads).toBe(0);
-  expect(watch.bar().textContent).toContain("unknown");
 });
 
 test("a refused browser storage keeps the page", () => {
-  chat("keep me");
+  requestTitle("keep me");
   noteVersion("v2");
   store.refuse = true;
   named(watch.bar(), BUTTON_TEXT).handlers.click();
@@ -194,24 +177,18 @@ test("a refused browser storage keeps the page", () => {
 });
 
 test("once nothing holds it, the page reloads after a pause without input", () => {
-  const {area} = chat("draft");
+  const title = requestTitle("draft");
   noteVersion("v2");
   expect(reloads).toBe(0);
-  area.value = ""; area.oninput();
+  title.value = "";
   watch.tick(Date.now() + 10);
   expect(reloads).toBe(0);
   watch.tick(Date.now() + IDLE_MS + 10);
   expect(reloads).toBe(1);
 });
 
-test("an edit and form values come back only at the same revision", () => {
+test("form values come back only at the same revision", () => {
   const life = new AbortController(); lives.push(life);
-  const ctx = {api: async () => ({}), scope: "/projects/site", project: "site", user: "me", signal: life.signal};
-  const box = messageActions(ctx, {id: "m1", from: {id: "me"}, body: "old text"}, {canPost: true});
-  named(box, "Edit").handlers.click();
-  // An open editor is a draft even without a change.
-  expect(pending().dirty).toBe(true);
-  all(box).find(n => n.tagName === "textarea").value = "new text";
   const note = new Element("textarea"), spec = new Element("textarea"); spec.value = "spec r3";
   trackFields({key: "note", label: "Return note", fields: {note}, rev: 3, signal: life.signal});
   trackFields({key: "spec", label: "Specification", fields: {spec}, rev: 3, signal: life.signal});
@@ -224,9 +201,6 @@ test("an edit and form values come back only at the same revision", () => {
 
   page("acct-1", "v2");
   const life2 = new AbortController(); lives.push(life2);
-  const ctx2 = {...ctx, signal: life2.signal};
-  const same = messageActions(ctx2, {id: "m1", from: {id: "me"}, body: "old text"}, {canPost: true});
-  expect(all(same).find(n => n.tagName === "textarea")?.value).toBe("new text");
   const fresh = new Element("textarea"), newer = new Element("textarea"); newer.value = "spec r4";
   expect(trackFields({key: "note", label: "Return note", fields: {note: fresh}, rev: 3, signal: life2.signal})).toBeNull();
   expect(fresh.value).toBe("please fix");
@@ -234,21 +208,6 @@ test("an edit and form values come back only at the same revision", () => {
   expect(newer.value).toBe("spec r4");
   expect(shown!.textContent).toContain("spec edited");
   expect(named(shown, "Copy")).toBeTruthy();
-});
-
-test("a changed message keeps the kept edit readable instead of replacing it", () => {
-  const life = new AbortController(); lives.push(life);
-  const ctx = {api: async () => ({}), scope: "/projects/site", project: "site", user: "me", signal: life.signal};
-  const box = messageActions(ctx, {id: "m2", from: {id: "me"}, body: "first"}, {canPost: true});
-  named(box, "Edit").handlers.click();
-  all(box).find(n => n.tagName === "textarea").value = "my edit";
-  noteVersion("v2");
-  named(watch.bar(), BUTTON_TEXT).handlers.click();
-  page("acct-1", "v2");
-  const life2 = new AbortController(); lives.push(life2);
-  const again = messageActions({...ctx, signal: life2.signal}, {id: "m2", from: {id: "me"}, body: "changed by another device"}, {canPost: true});
-  expect(all(again).some(n => n.tagName === "textarea")).toBe(false);
-  expect(again.textContent).toContain("my edit");
 });
 
 test("comment drafts come back at their revision for the review of drafts", () => {
@@ -317,21 +276,4 @@ test("comment drafts of other rights are dropped", () => {
   const back = visitDrafts(life(), "/projects/site/requests/r1", "reader");
   expect(back.note).toBe("");
   expect(savedDrafts()).toEqual([]);
-});
-
-test("a new direct message keeps its draft once created; other chat drafts stay readable", () => {
-  const ctx = (signal: AbortSignal) => ({api: async () => ({}), scope: "/projects/site", project: "site", user: "me", signal});
-  const write = (address: string, text: string) => {
-    const area = all(composer(ctx(life()), {address, key: "site|" + address})).find(n => n.tagName === "textarea");
-    area.value = text; area.oninput();
-  };
-  write("dm:@ann", "hello Ann"); write("#ops", "ops note"); write("#closed", "closed note");
-  noteVersion("v2"); press(); expect(reloads).toBe(1);
-  page("acct-1", "v2");
-  const signal = life();
-  const box = composer(ctx(signal), {address: "dm-1", key: "site|dm-1", former: {address: "dm:@ann", key: "site|dm:@ann"}});
-  expect(all(box).find(n => n.tagName === "textarea").value).toBe("hello Ann");
-  showUnplacedChats(ctx(signal), [{kind: "group", ref: "#ops"}, {kind: "group", ref: "#closed", may_post: false}], true);
-  expect(body.textContent).toContain("ops note");
-  expect(body.textContent).not.toContain("closed note");
 });

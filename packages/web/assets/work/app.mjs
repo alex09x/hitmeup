@@ -21,22 +21,18 @@ import {since,rereadAfterGap,refreshLimits} from "./route-text.mjs";
 import {settings} from "./settings.mjs";
 import {agent} from "./team.mjs";
 import {newProject} from "./worker-project.mjs";
-import {openChat} from "./chat.mjs";
-import {unreadCounter,markVisibleReads} from "./chat-unread.mjs";
-import {composer,messageActions,keepDraftProjects,keepDraftChats,clearChatDrafts,showUnplacedChats,keptEditIds} from "./chat-actions.mjs";
-import {downloadFile} from "./chat-files.mjs";
 import {noteVersion} from "./web-version.mjs";
 import {watchVersion} from "./version-banner.mjs";
 import {holdsDraft,showUnplaced,keepFormRoles} from "./form-drafts.mjs";
+import {keepSendProjects} from "./pending-sends.mjs";
 import {clearCommentDrafts} from "./comment-state.mjs";
 import {agentsChanged} from "./agents-api.mjs";
 
 const main=document.querySelector("#content"), connection=document.querySelector("#connection");
 let projects=[],place={view:"home"},catalogueRead=false,session,discovery,visit,reading,store;
-let root,board,chatScreen,chatRole,access,refreshMessage,verification,firstReadTimer,boardFrame,offline=false;
+let root,board,access,refreshMessage,verification,firstReadTimer,boardFrame,offline=false;
 let mustDiscover=true,replaceWanted=false,latestRead;
 const dirty=new Set(),events=new Map(),edits=new WeakSet();
-const unread=unreadCounter(api,()=>counts(store,place,unread.value));
 const focusedInput=n=>n.contains(document.activeElement)&&document.activeElement.matches("input,textarea,select");
 
 function changedBanner(){
@@ -50,14 +46,12 @@ function ctxFor(p,signal){
     waits:store.values.get(p?.name)||[],waitsKnown:store.values.has(p?.name)};
 }
 function nav(){
-  const selected=place.project||lastProject(projects);
-  unread.select(projects.find(p=>p.name===selected));
   renderNav({projects,place,navigate,redraw:nav});
-  counts(store,place,unread.value);liveStatus(board,offline);
+  counts(store,place);liveStatus(board,offline);
 }
 function endVisit(){
   reading?.abort();visit?.abort();cancelAnimationFrame(boardFrame);
-  root=null;board=null;chatScreen=null;chatRole=null;access=null;refreshMessage=null;delete main.dataset.edited;
+  root=null;board=null;access=null;refreshMessage=null;delete main.dataset.edited;
   replaceWanted=false;
   clearNotices();
 }
@@ -85,7 +79,8 @@ async function discover(){
     const different=JSON.stringify(items)!==JSON.stringify(projects);
     const picker=document.getElementById("chooser");
     if(different&&picker.open)picker.close();
-    projects=items;keepDraftProjects(items);catalogueRead=true;
+    projects=items;catalogueRead=true;
+    keepSendProjects(name=>items.some(p=>p.name===name));
     // Kept forms of a project role that is gone go too, on every screen.
     keepFormRoles(name=>items.find(p=>p.name===name)?.role);
     store.catalogue(items);
@@ -146,21 +141,6 @@ async function draw(mode){
     const ctx=ctxFor(p,signal);
     ctx.refreshing=Boolean(local);
     if(local&&place.view==="new-project"&&!replaceWanted){root.hidden=false;root.inert=false;return true;}
-    if(place.view==="chat"){
-      if(chatScreen&&chatRole!==p.role){
-        endVisit();return show("navigate");
-      }
-      if(!chatScreen){
-        chatRole=p.role;chatScreen=openChat({...ctx,chatTools:{composer,messageActions,downloadFile,keepDraftChats,showUnplacedChats,keptEditIds}});
-        root=chatScreen.root;main.replaceChildren(root);markVisibleReads(root,ctx);
-      }
-      const shown=chatScreen;
-      const committed=await shown.refresh({signal:job.signal,recheck:mode==="validate"});
-      if(signal.aborted||shown!==chatScreen)return null;
-      if(!committed)return false;
-      refreshMessage?.remove();refreshMessage=null;replaceWanted=false;verification?.remove();
-      return true;
-    }
     if(place.view==="waiting"){
       if(!root){root=drawWaiting(ctx,store);main.replaceChildren(root);window.scrollTo(0,history.state?.y||0);}
       root.hidden=false;root.inert=false;verification?.remove();
@@ -203,7 +183,7 @@ async function draw(mode){
     root.hidden=false;root.inert=false;verification?.remove();
     // Limit blocks that waited detached are checked against the clock once mounted.
     refreshLimits(root);
-    board=data;access=ctx.access;liveStatus(board,offline);counts(store,place,unread.value);
+    board=data;access=ctx.access;liveStatus(board,offline);counts(store,place);
     if(focus.isConnected&&focus!==document.body&&document.activeElement===document.body)focus.focus({preventScroll:true});
     if(held && held[0]?.isConnected && held[2]?.isConnected && selection.isCollapsed){
       const limit=n=>n.nodeType===3?n.length:n.childNodes.length;
@@ -221,7 +201,7 @@ async function draw(mode){
   }finally{if(reading===job)reading=null;}
 }
 function totals(project){
-  counts(store,place,unread.value);
+  counts(store,place);
   if(project!==place.project||place.view!=="board"||!root||!board)return;
   cancelAnimationFrame(boardFrame);
   boardFrame=requestAnimationFrame(()=>{
@@ -242,7 +222,7 @@ async function flush(){
     return;
   }
   const active=visit;
-  const [ok]=await Promise.all([place.view==="chat"?Promise.resolve(true):show("live"),checked]);
+  const [ok]=await Promise.all([show("live"),checked]);
   if(affected.some(proj=>store.errors.has(proj.name))||(!ok&&visit===active))throw Error("Work could not be refreshed.");
   if(visit!==active)return;
   for(const item of messages){
@@ -282,7 +262,6 @@ async function changed(event){
       if(again&&!await show(again))throw Error("Machines could not be refreshed.");
       return;
     }
-    if(event.type==="reset"){unread.reset();chatScreen?.recheck();}
     clearNotices();dirty.clear();events.clear();
     if(!await discover())throw Error("Project access could not be checked.");
     return;
@@ -291,16 +270,11 @@ async function changed(event){
   // The machines whose agent catalog changed: their Settings read it again.
   if(event.data?.machines?.length)agentsChanged({machines:event.data.machines});
   if(mustDiscover&&!await discover())throw Error("Project access could not be checked.");
-  const chatProjects=event.data.chat_projects||[],workProjects=event.data.projects||[];
-  const selected=unread.project,p=projects.find(p=>p.name===place.project);
+  const workProjects=event.data.projects||[];
   const jobs=[];
   // The page of the account's own machines reads again when a machine changed.
   if(event.data?.machines?.length&&root&&place.view==="settings"&&!place.project&&place.tab==="machines")
     jobs.push(show("machines").then(ok=>{if(!ok)throw Error("Machines could not be refreshed.");}));
-  if(selected&&(chatProjects.includes(selected.id)||chatProjects.includes(selected.name)))jobs.push(unread.read());
-  if(place.view==="chat"&&p&&(chatProjects.includes(p.id)||chatProjects.includes(p.name))){
-    jobs.push(show("live").then(ok=>{if(!ok)throw Error("Chats could not be refreshed.");}));
-  }
   if(workProjects.length){
     for(const id of workProjects)dirty.add(id);
     for(const item of event.data.objects||[])events.set(item.project+"/"+item.kind+"/"+item.name,item);
@@ -345,7 +319,7 @@ watchVersion();
 window.addEventListener("popstate",()=>show());
 window.addEventListener("pagehide",()=>{
   clearTimeout(firstReadTimer);dirty.clear();events.clear();
-  discovery?.abort();session.abort();store.close();unread.reset();clearChatDrafts();clearCommentDrafts();endVisit();catalogueRead=false;
+  discovery?.abort();session.abort();store.close();clearCommentDrafts();endVisit();catalogueRead=false;
   main.replaceChildren();document.getElementById("navigation").replaceChildren();
 });
 window.addEventListener("pageshow",e=>{if(e.persisted)start();});

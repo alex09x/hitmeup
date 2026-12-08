@@ -73,10 +73,13 @@ test("waiting opens the exact Ticket and project, including from a deep link",()
   assert.deepEqual(route(url),{view:"ticket",project:"lab",request:"guide",ticket:"12"});
   assert.deepEqual(route(link({project:"site",request:"guide"})),{view:"request",project:"site",request:"guide"});
   assert.equal(route("/app/p/site/r/guide/t/0").view,"missing");
-  for (const loc of [{view:"chat",project:"site"},{view:"chat",project:"site",chat:"#dev"},
-    {view:"chat",project:"site",chat:"dm:@lab/name",thread:"M12"}])assert.deepEqual(route(link(loc)),loc);
-  assert.equal(route("/app/p/site/chats/%XX").view,"missing");
   assert.deepEqual(answerBody(3,[1,0]),{round:3,choices:"1b,2a"});
+});
+
+test("legacy chat URLs open their project board",()=>{
+  for(const suffix of ["","/%23dev","/dm%3A%40lab%2Fname/thread/M12","/%XX"]){
+    assert.deepEqual(route("/app/p/site%20docs/chats"+suffix),{view:"board",project:"site docs"});
+  }
 });
 
 test("one hundred project reads stay bounded and a refused project is visible as missing coverage",async()=>{
