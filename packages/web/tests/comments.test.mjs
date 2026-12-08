@@ -231,6 +231,19 @@ test("detail renderer uses all Request comment target keys",async t=>{
   assert.deepEqual(all(root,n=>n.dataset.key?.startsWith("comment-field:")).map(n=>n.dataset.key),Object.keys(obj.comment_fields).map(k=>"comment-field:"+k));
 });
 
+test("Request and Ticket pages have no Open conversation link and title the change log History",async t=>{
+  dom(t);const base={...detail(),thread_id:"th",chat:"c1",chat_id:"c1",comment_fields:{}};
+  const request={...base,id:"r",code:"r",title:"Request",state:"shaping",spec:"Spec",shape:{status:"draft"}};
+  const ticket={...base,id:"t",name:"r#1",title:"Ticket",state:"review",text:"T",criteria:[],runs:[]};
+  for(const [obj,extra] of [[request,{}],[ticket,{ticket:"1"}]]){
+    const root=await drawDetail({...context(async()=>obj),scope:"/projects/p",request:"r",...extra,project:"p",link:()=>"/"});
+    const text=root.textContent;
+    assert.ok(!text.includes("Open conversation"));
+    assert.ok(!text.includes("Thread activity"));
+    assert.ok(all(root,n=>n.textContent==="History").length>0);
+  }
+});
+
 test("cancelling the last stale editor allows a new comment on the displayed revision",t=>{
   dom(t);const ctx=context(),old=detailComments(ctx,detail(),"/detail"),field=old.field("spec","");
   all(field,n=>n.attributes.role==="button")[0].onclick();

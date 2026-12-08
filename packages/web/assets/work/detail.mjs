@@ -103,7 +103,7 @@ function journal(obj) {
     const attribution=s?[s.agent,s.purpose,reported(s.provider),s.family||"family not recorded"].join(" · "):null;
     return el("li","",time," · "+[e.by,e.op,e.from&&e.to?e.from+" → "+e.to:null,e.note,attribution].filter(Boolean).join(" · "));
   });
-  return panel("Thread activity",rows.length?el("ul","list",...rows):line("No changes yet."));
+  return panel("History",rows.length?el("ul","list",...rows):line("No changes yet."));
 }
 function actions(ctx,obj,path){
   const box=el("div","row"),note=el("div","note");
@@ -324,8 +324,6 @@ export async function drawDetail(ctx){
     anchor("← Work board",ctx.link({project:ctx.project}),"back"),
     el("div","row",el("span","tag "+hue(ctx.request),obj.name||obj.code),el("span","chip",obj.state),el("span","chip mono","rev "+obj.rev)),
     el("h1","h1 work-title",obj.title));
-  if(obj.thread_id&&(obj.chat||obj.chat_id))root.append(anchor("Open conversation",
-    ctx.link({view:"chat",project:ctx.project,chat:obj.chat||obj.chat_id,thread:obj.thread_id}),"link"));
   if(ctx.ticket){
     root.append(anchor("Request "+ctx.request,ctx.link({project:ctx.project,request:ctx.request}),"link"));
     const id=obj.candidate||obj.accepted_candidate;
