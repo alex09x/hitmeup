@@ -20,6 +20,7 @@ import {activityBody} from "./activity-view.mjs";
 import {story} from "./run-activity.mjs";
 import {check} from "./activity-rows.mjs";
 import {addSource,dropSaved} from "./draft-store.mjs";
+import {askPanel,originPanel,threadPanel,waitBadge} from "./ask-panel.mjs";
 
 // A typed note, specification or chosen answer is a draft of this revision,
 // for the role that saw its form.
@@ -181,6 +182,8 @@ function request(ctx,r,path) {
   // The whole text as written: its line breaks kept (CRLF and a lone CR
   // become LF, which pre-wrap shows), a long word wrapped.
   if(r.text)body.append(panel("Request",el("p","bodytext work-text request-text",r.text.replace(/\r\n?/g,"\n"))));
+  const origin=originPanel(r.origin);
+  if(origin)body.append(origin,threadPanel(ctx,path+"/thread",r.thread,r.may_post===true,(name,label,fields)=>keep(ctx,r,path,name,label,fields)));
   if(r.spec)body.append(panel("Specification",comments.field("spec",r.spec,"div","work-text")));
   // A plan Run shows what its agent does, as a build Run does on its Ticket.
   if(r.shape_runs?.length)body.append(panel("Coordinator Runs",...r.shape_runs.map(s=>{
@@ -246,6 +249,10 @@ function ticket(ctx,t,path,candidate) {
   const main=el("div","detail__main"),side=el("aside","detail__side");
   side.dataset.action=t.rev;
   if(t.text)main.append(panel("Ticket",comments.field("ticket.text",t.text)));
+  const keepAsk=(name,label,fields)=>keep(ctx,t,path,name,label,fields);
+  const asked=askPanel(ctx,t,path,keepAsk);
+  if(asked)main.append(asked);
+  if(t.ask)main.append(threadPanel(ctx,path+"/ask/thread",t.thread,t.may_post===true,keepAsk));
   const rev=(t.runs||[]).find(r=>candidate&&r.purpose==="review"&&r.candidate===candidate.id&&r.verdict);
   if(candidate)main.append(evidence(candidate,comments));
   else main.append(panel("Candidate",line("No current build candidate.")));
@@ -273,6 +280,7 @@ function ticket(ctx,t,path,candidate) {
     [f.path,f.line].filter(Boolean).join(":")+" · ",comments.field("finding."+(i+1),f.text))))));
   if(t.delegation?.report)main.append(panel("Report from "+t.delegation.peer,line(t.delegation.report)));
   const act=actions(ctx,t,path);
+  if(t.actions?.withdraw_ask&&t.ask?.open)act.add("Withdraw the ask","/ask/withdraw",{},"btn btn--line");
   decisionPanel({...ctx,comments},t,candidate,act,side);
   if(t.queue_blocker)side.append(el("section","panel",el("h2","h3","Why the Queue waits"),seatNotice(ctx,t.queue_blocker)));
   if(t.runs?.length)main.append(panel("Runs",...t.runs.map(runView)));
@@ -319,11 +327,14 @@ export async function drawDetail(ctx){
   // typed reason or note is replaced, not left standing on a changed state.
   if(!ctx.ticket&&obj.may_cancel===true&&!obj.cancel_pending)ctx.access.push("may-cancel");
   if(ctx.ticket)for(const [name,on] of Object.entries(obj.actions||{}))if(on)ctx.access.push("action:"+name);
+  if(ctx.ticket)ctx.access.push("ask:"+JSON.stringify(obj.ask_projects||[]));
   ctx.access.push("comments:"+JSON.stringify([obj.comments_local,ctx.role]));
   const root=el("section","board-view",
     anchor("← Work board",ctx.link({project:ctx.project}),"back"),
     el("div","row",el("span","tag "+hue(ctx.request),obj.name||obj.code),el("span","chip",obj.state),el("span","chip mono","rev "+obj.rev)),
     el("h1","h1 work-title",obj.title));
+  const badge=ctx.ticket?waitBadge(obj.ask):null;
+  if(badge)root.children[1].append(el("span","chip",badge));
   if(ctx.ticket){
     root.append(anchor("Request "+ctx.request,ctx.link({project:ctx.project,request:ctx.request}),"link"));
     const id=obj.candidate||obj.accepted_candidate;

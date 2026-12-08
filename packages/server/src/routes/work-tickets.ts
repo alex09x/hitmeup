@@ -27,8 +27,11 @@ import {
   ulid,
 } from "@hitmeup/proto";
 import { isKind, StoreError } from "@hitmeup/store";
+import { links } from "@hitmeup/store/src/project/links.ts";
 import { replayed } from "@hitmeup/store/src/project/membership.ts";
 import { workLog, workTicketById } from "@hitmeup/store/src/project/work.ts";
+import { workOpenAsk } from "@hitmeup/store/src/project/work-ask.ts";
+import { workAskAllowed } from "@hitmeup/store/src/project/work-ask-send.ts";
 import { workPeerPart } from "@hitmeup/store/src/project/work-delegate-parts.ts";
 import { workDelegationCheck } from "@hitmeup/store/src/project/work-delegate-runner.ts";
 import { workAcceptsCandidate } from "@hitmeup/store/src/project/work-review.ts";
@@ -139,6 +142,16 @@ export function whole(ip: InProject, key: string, n: number): Json {
   );
   v.sources = sources.map(sourceShown);
   v.log = logView(ip.db, workLog(ip.db, t.id));
+  // The ask form: Backlog, Ready or Review with no Run, no open ask, a person who may edit. It goes
+  // to an actively linked project (the links list itself is admin-only).
+  const open = workOpenAsk(ip.db, t.id) !== null;
+  Object.assign(v.actions as Json, {
+    ask: post && !open && workAskAllowed(ip.db, t),
+    withdraw_ask: post && open,
+  });
+  v.ask_projects = links(ip.db)
+    .filter((l) => l.state === "active")
+    .map((l) => l.alias);
   const asked = askOfTicket(ip.db, t.id);
   v.thread = asked === null ? [] : threadOf(ip.db, asked.link_id, asked.id);
   include(ip, "ticket", t.id, v);

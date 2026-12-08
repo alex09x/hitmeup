@@ -18,7 +18,7 @@ import { ticketTx, workRequests, workTicketById } from "../src/project/work.ts";
 import { workAskById, workAskOrigin, workAsks, workOpenAsk } from "../src/project/work-ask.ts";
 import { workAskUnsent } from "../src/project/work-ask-outbox.ts";
 import { workReceiveAsk } from "../src/project/work-ask-receive.ts";
-import { workWithdrawAsk } from "../src/project/work-ask-send.ts";
+import { workAskAllowed, workWithdrawAsk } from "../src/project/work-ask-send.ts";
 import { claimGuard } from "../src/project/work-delegate.ts";
 import { workDispatchOpen } from "../src/project/work-dispatch.ts";
 import { releaseDependents } from "../src/project/work-shape.ts";
@@ -179,7 +179,7 @@ test("asking is refused for a running or done Ticket and without an active link"
   // Ready Tickets ask; running and done ones do not.
   const running = a.go(t, "running");
   const e1 = thrown(() => ask(a, running));
-  expect(rule(e1, "Backlog or Ready")).toBe(true);
+  expect(rule(e1, "while it is running")).toBe(true);
   expect(state(a, "T1")).toBe("running");
   write(a.db, (c) => c.run("UPDATE work_tickets SET state='done' WHERE id='T1'"));
   expect(
@@ -207,6 +207,46 @@ test("asking is refused for a running or done Ticket and without an active link"
   expect(intents(a)).toEqual([["T2", "build"]]);
   expect(rows(a, "SELECT count(*) AS n FROM work_asks")).toEqual([{ n: 0 }]);
   expect(rows(a, "SELECT count(*) AS n FROM work_ask_outbox")).toEqual([{ n: 0 }]);
+});
+
+test("asking is accepted only while a Ticket waits for a person", () => {
+  const { a } = pair();
+  const set = (id: string, st: string) =>
+    write(a.db, (c) => c.run("UPDATE work_tickets SET state=?2 WHERE id=?1", [id, st]));
+  const refused = (id: string, key: string) => {
+    const t = workTicketById(a.db, id);
+    if (t === null) throw new Error(`no ${id}`);
+    return thrown(() => ask(a, t, key));
+  };
+  // Queue (checking or landing), Running, Done, Cancelled and Superseded refuse.
+  for (const st of ["queue", "running", "done", "cancelled", "superseded"]) {
+    const t = a.ticket(`Q-${st}`, "site");
+    set(t.id, st);
+    expect(rule(refused(t.id, `K-${st}`), `while it is ${st}`)).toBe(true);
+    expect(state(a, t.id)).toBe(st);
+  }
+  // Review with a Run active refuses; Review waiting for a person accepts.
+  const r = a.ticket("TR", "site");
+  set("TR", "review");
+  write(a.db, (c) =>
+    c.run(
+      `INSERT INTO work_runs(id,ticket_id,purpose,fence,agent_id,session_id,device_id,mode,ticket_rev,
+         criteria_rev,repo,repo_url,base,profile,profile_rev,state,lease_until,claim_key,created_at)
+       VALUES('RUN1','TR','review',1,'${a.by(1).actor}','s','d','isolated',1,1,'r','u','b','p',1,'claimed',
+         9999999999,'ck',1)`,
+    ),
+  );
+  expect(rule(refused("TR", "KR"), "Run is on it")).toBe(true);
+  write(a.db, (c) => c.run("UPDATE work_runs SET state='done' WHERE id='RUN1'"));
+  expect(workAskAllowed(a.db, workTicketById(a.db, "TR") ?? r)).toBe(true);
+  expect(ask(a, workTicketById(a.db, "TR") ?? r, "KR").outcome).toBeNull();
+  // Backlog and Ready accept.
+  const b1 = a.ticket("TB", "site");
+  set("TB", "backlog");
+  expect(ask(a, workTicketById(a.db, "TB") ?? b1, "KB").outcome).toBeNull();
+  const rd = a.go(a.ticket("TD", "site"), "ready");
+  expect(workAskAllowed(a.db, rd)).toBe(true);
+  expect(ask(a, rd, "KD").outcome).toBeNull();
 });
 
 test("the same ask sent again is one ask, and a Ticket holds one ask at a time", () => {

@@ -13,6 +13,7 @@ import {arrive,rememberGrid,updateLanes,queueFlight} from "./motion.mjs";
 import {trackFields,showKept} from "./form-drafts.mjs";
 import {showHeld} from "./route-text.mjs";
 import {seatReasonText} from "./owner-seat.mjs";
+import {waitBadge} from "./ask-panel.mjs";
 import {limitLane,toggleLane} from "./lane-limit.mjs";
 import {trackedSend,pendingSend,forgetSend,onSends} from "./pending-sends.mjs";
 
@@ -56,6 +57,9 @@ export function stateText(t) {
     return "Linked work needs the machine owner’s consent";
   if (t.queue_blocker) return seatReasonText(t.queue_blocker);
   if (t.queue_problem) return t.queue_problem;
+  // An open ask: who it waits for and what state that Request is in.
+  const asked = waitBadge(t.ask);
+  if (asked) return asked;
   if (t.wait_reason) return t.wait_reason;
   if (t.waits === "person") return t.next_step || "Waits for a person";
   if (t.delegation && !["refused","cancelled"].includes(t.delegation.state))
