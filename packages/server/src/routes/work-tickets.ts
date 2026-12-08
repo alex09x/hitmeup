@@ -45,6 +45,7 @@ import { idemKey, opRecord, reply } from "../idem.ts";
 import { checkPost, readFloor } from "../messaging/rights.ts";
 import { type InProject, isAdmin } from "../projects.ts";
 import { type AppState, now as stNow } from "../state.ts";
+import { askOfTicket, threadOf } from "../work/ask-view.ts";
 import * as work from "../work/core.ts";
 import { admit, maintain } from "../work/queue.ts";
 import { RUNS_SHOWN, runWithProvider } from "../work/runs-view.ts";
@@ -93,7 +94,7 @@ const mayPost = (ip: InProject, chat: Parameters<typeof checkPost>[1]) => {
 };
 
 /** The Ticket as it is now, with its Runs and its journal. */
-function whole(ip: InProject, key: string, n: number): Json {
+export function whole(ip: InProject, key: string, n: number): Json {
   const [t, , chat] = work.ticket(ip, key, n);
   const v = ticketView(ip.db, t, readFloor(ip, chat));
   const post = ip.me.kind === "human" && mayPost(ip, chat);
@@ -138,6 +139,8 @@ function whole(ip: InProject, key: string, n: number): Json {
   );
   v.sources = sources.map(sourceShown);
   v.log = logView(ip.db, workLog(ip.db, t.id));
+  const asked = askOfTicket(ip.db, t.id);
+  v.thread = asked === null ? [] : threadOf(ip.db, asked.link_id, asked.id);
   include(ip, "ticket", t.id, v);
   return v;
 }

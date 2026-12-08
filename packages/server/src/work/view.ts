@@ -33,6 +33,7 @@ import type { Shape } from "@hitmeup/store/src/project/work-shape.ts";
 import type { RunSource } from "@hitmeup/store/src/project/work-sources.ts";
 import type { Chat } from "../messaging/chat.ts";
 import { rfc3339 } from "../secret.ts";
+import { askView, askWait, originView } from "./ask-view.ts";
 import { refusalView } from "./check-view.ts";
 import { named } from "./core.ts";
 import { conflictUnchecked, nextStep } from "./next-step.ts";
@@ -137,6 +138,7 @@ export function requestView(db: ProjectDb, r: Request, chat: Chat): Json {
     thread_id: r.thread_id,
     delegated: r.origin !== null,
     delegation: inbound === null ? null : delegationSummary(db, inbound),
+    origin: originView(db, r.id),
     created_by: name(db, r.created_by),
     created_at: rfc3339(r.created_at),
     updated_at: rfc3339(r.updated_at),
@@ -187,7 +189,8 @@ export function ticketView(db: ProjectDb, t: Ticket, floor: number): Json {
     queue_blocker: queueBlocker(db, t),
     purpose: t.purpose,
     waits: t.waits,
-    wait_reason: dependencyWait(t, all, floor) ?? refusalWait(db, t),
+    wait_reason: dependencyWait(t, all, floor) ?? askWait(db, t.id) ?? refusalWait(db, t),
+    ask: askView(db, t.id),
     delegation: delegated === null ? null : delegationSummary(db, delegated),
     current_refusal: currentRefusal,
     note: t.note,

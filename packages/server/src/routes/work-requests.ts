@@ -46,6 +46,7 @@ import { canRead, groupChat } from "../messaging/chat.ts";
 import { checkPost, readFloor } from "../messaging/rights.ts";
 import type { InProject } from "../projects.ts";
 import { type AppState, now as stNow } from "../state.ts";
+import { requestThread } from "../work/ask-view.ts";
 import * as work from "../work/core.ts";
 import { splitRequest } from "../work/split.ts";
 import { logView, requestView, shapeView, sourceShown, ticketView, title } from "../work/view.ts";
@@ -109,6 +110,7 @@ export function whole(ip: InProject, key: string): Json {
     run.usage = workShapeRunUsage(ip.db, s.id);
     return run;
   });
+  v.thread = requestThread(ip.db, r.id);
   v.coordinator = (r.state === "inbox" || r.state === "shaping") && workHasCoordinator(ip.db, r);
   const floor = readFloor(ip, chat);
   v.tickets = work.tickets(ip, r, chat).map((t) => ticketView(ip.db, t, floor));

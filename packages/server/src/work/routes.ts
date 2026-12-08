@@ -14,6 +14,7 @@
 
 import type { Context } from "hono";
 import * as team from "../routes/team.ts";
+import * as ask from "../routes/work-ask.ts";
 import * as board from "../routes/work-board.ts";
 import * as comments from "../routes/work-comments.ts";
 import * as delegate from "../routes/work-delegate.ts";
@@ -43,6 +44,12 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("GET", `${r}/:r/tickets/:n`, tickets.get);
   on("PATCH", `${r}/:r/tickets/:n`, tickets.edit);
   on("POST", `${r}/:r/tickets/:n/move`, tickets.moveTo);
+  on("POST", `${r}/:r/tickets/:n/ask`, ask.send);
+  on("POST", `${r}/:r/tickets/:n/ask/withdraw`, ask.withdraw);
+  on("GET", `${r}/:r/tickets/:n/ask/thread`, ask.ticketThread);
+  on("POST", `${r}/:r/tickets/:n/ask/thread`, ask.postTicketThread);
+  on("GET", `${r}/:r/thread`, ask.requestThreadGet);
+  on("POST", `${r}/:r/thread`, ask.postRequestThread);
   const p = "/projects/:p";
   on("GET", `${p}/repos`, setup.repos);
   on("PUT", `${p}/repos/:name`, setup.setRepo);
