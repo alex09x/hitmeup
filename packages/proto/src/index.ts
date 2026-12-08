@@ -17,6 +17,7 @@ export * from "./agent-check.ts";
 export * from "./agent-model.ts";
 export * from "./agent-secret.ts";
 export * from "./agent-text.ts";
+export * as ask from "./ask.ts";
 export * from "./canonical.ts";
 export * as checkReport from "./check-report.ts";
 export * from "./comments.ts";
