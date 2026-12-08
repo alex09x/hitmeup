@@ -339,6 +339,16 @@ export class Git {
   }
 
   /**
+   * The address `origin` is fetched from (url rewrites applied), never its push
+   * address: `remote.origin.pushurl` may name another repository. Undefined: no origin.
+   */
+  async originFetchUrl(mirror: string): Promise<string | undefined> {
+    const done = await this.run(cwdOf(mirror), [mirror], ["remote", "get-url", "origin"]);
+    const url = done.out.trim();
+    return done.ok() && url !== "" ? url : undefined;
+  }
+
+  /**
    * The commit of branch `base` now. A store that is the project's own
    * repository (a local path) holds it. Otherwise it is fetched from the
    * folder's `origin` (else from `url`) into the remote-tracking ref

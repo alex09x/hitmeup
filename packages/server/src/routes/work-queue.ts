@@ -32,6 +32,7 @@ import {
 import { queueBeginClaimMode, queueClaim } from "@hitmeup/store/src/project/queue-claim.ts";
 import { queueStep } from "@hitmeup/store/src/project/queue-finish.ts";
 import { queueEnroll } from "@hitmeup/store/src/project/queue-intake.ts";
+import { queueEffectiveLanding } from "@hitmeup/store/src/project/queue-landing.ts";
 import { queueProfileWaits } from "@hitmeup/store/src/project/queue-policy.ts";
 import { workRequest, workTicketById } from "@hitmeup/store/src/project/work.ts";
 import { carriesProof, workOutbound } from "@hitmeup/store/src/project/work-delegate.ts";
@@ -90,6 +91,8 @@ function handoff(ip: InProject, q: Entry): Record<string, unknown> | null {
     old: q.old,
     head: q.head,
     staging_ref: stagingRef(q),
+    // How this entry lands: its Ticket's mode, else the repository's (an optional field).
+    landing: queueEffectiveLanding(ip.db, q.id) ?? "direct",
     lease_ms: LEASE_MS,
     lease_remaining_ms: Math.max((q.until ?? 0) - queueNow(ip.db), 0),
     ...rulesBlock(ip.db),

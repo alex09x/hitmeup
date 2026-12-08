@@ -15,10 +15,8 @@
 // the remote shows; a landing the server recorded Done is observed again
 // after a restart, and its recovery ref removed.
 
-import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { files, segment } from "@hitmeup/client";
-import { delegation } from "@hitmeup/proto";
 import { agentApi, type OwnSession } from "./agent.ts";
 import type { Env } from "./env.ts";
 import type { Failure } from "./failure.ts";
@@ -27,14 +25,13 @@ import { nextWait } from "./host-reply.ts";
 import { Stop } from "./host-stop.ts";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
+import { checkBinding, cleanRecovery, readJson } from "./queue-cleanup.ts";
+import { folderNote, landingMode } from "./queue-folder.ts";
 import { config, noWord, prepareRuled, reconcile, staging } from "./queue-job.ts";
 import { forChecks, queuePolicyPath, readQueuePolicy } from "./queue-policy.ts";
 import type { RunnerConfig } from "./runner-config.ts";
-import { transport } from "./runner-git-author.ts";
-import { dropRecovery } from "./runner-git-merge.ts";
 import { runGone } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
-import { useStore } from "./runner-store.ts";
 import { Watch } from "./runner-watch.ts";
 import { noteWork } from "./worker-lanes.ts";
 import { current, policyPath } from "./worker-scope.ts";
@@ -42,16 +39,6 @@ import { current, policyPath } from "./worker-scope.ts";
 type Obj = Record<string, unknown>;
 const OBSERVATION = "observed.json";
 const name = (q: unknown) => (typeof at(q, "name") === "string" ? (at(q, "name") as string) : "?");
-
-function checkBinding(cfg: RunnerConfig, q: unknown): void {
-  const r = at(q, "repo");
-  const p = cfg.repos[String(at(r, "name") ?? "")];
-  if (p === undefined || at(r, "url") !== p.url || at(r, "base") !== p.base) {
-    throw config("The claim is for a different repository binding than the Queue policy.");
-  }
-}
-
-const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8")) as Obj;
 
 class QueueWorker {
   constructor(
@@ -152,6 +139,7 @@ class QueueWorker {
         files.createDir(dir);
         files.save(dir, `${id}.json`, JSON.stringify(record));
         await this.cleanRecoveryRefs();
+        await this.followFolder(id as number, record);
         this.say(`${name(record)}: done`);
       }
     } catch (e) {
@@ -165,37 +153,16 @@ class QueueWorker {
   }
 
   async cleanRecoveryRefs(): Promise<void> {
-    const dir = join(this.state, "cleanup");
-    let names: string[];
-    try {
-      names = readdirSync(dir).filter((n) => n.endsWith(".json"));
-    } catch {
-      return;
-    }
-    for (const n of names) {
-      try {
-        const q = readJson(join(dir, n));
-        checkBinding(this.cfg, q);
-        const s = (v: unknown) => (typeof v === "string" ? v : "");
-        const [repo, head, branch] = [s(at(at(q, "repo"), "name")), s(q.head), s(q.staging_ref)];
-        const m = /^refs\/heads\/hmu\/queue\/([^/]+)\/(.+)$/.exec(branch);
-        const ok =
-          m !== null &&
-          /^[a-z0-9]{26}$/.test(m[1] as string) &&
-          m[2] === head &&
-          (typeof q.ticket_id !== "string" || q.ticket_id.toLowerCase() === m[1]);
-        if (!delegation.sha(head) || !ok) throw new Error("The saved recovery ref is invalid.");
-        const git = transport(this.cfg.git_env);
-        // The recovery ref is a ref of the project's own store.
-        const store = await useStore(git, this.cfg, this.state, repo);
-        await dropRecovery(git, store, branch, head);
-        files.remove(dir, n);
-      } catch (e) {
-        this.say(
-          `The landed recovery ref could not be removed yet. ${line((e as Error).message, 400)}`,
-        );
-      }
-    }
+    await cleanRecovery(this.cfg, this.state, (t) => this.say(t));
+  }
+
+  /** The working folder follows the landing when it can; else the Ticket carries why not. */
+  async followFolder(id: number, record: Obj): Promise<void> {
+    const note = await folderNote(this.cfg, record);
+    if (note === undefined) return;
+    const fence = at(record.body, "fence") ?? null;
+    const body = { action: "folder_note", note, key: kept.randomHex(16), fence };
+    await this.#post(`${this.root}/${id}/step`, body);
   }
 
   /** Renew the entry's lease, unless the Queue is stopped first; whether it stopped. */
@@ -248,6 +215,10 @@ class QueueWorker {
       return false;
     }
     checkBinding(this.cfg, q);
+    // Direct push is the path this Queue has; a Ticket that lands another way waits for it.
+    const mode = landingMode(q);
+    if (mode !== "direct")
+      throw noWord(`This Queue lands by Direct push only; the landing mode here is ${mode}.`);
     const begun = performance.now();
     if (await this.#renew(q)) return false;
     const leaseMs = at(q, "lease_ms");

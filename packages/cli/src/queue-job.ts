@@ -33,6 +33,7 @@ import {
   transport,
   verifyAuthors,
 } from "./runner-git-author.ts";
+import { landingRemote } from "./runner-git-folder.ts";
 import { commonHistory, delta, queueMerge, updateBase } from "./runner-git-merge.ts";
 import { Job } from "./runner-job.ts";
 import { type KybOptions, resolveRules } from "./runner-kyb.ts";
@@ -311,7 +312,9 @@ export async function reconcile(
   }
   if (base === old) {
     await git_(git.fetchCommit(m, m, ref, head));
-    const pushed = await updateBase(git, m, url, branch, old, head);
+    // Only the base moves on the remote, with a lease on the commit that was fetched: if the
+    // remote moved since, git refuses and the read-back below sends the entry to be rebuilt.
+    const pushed = await updateBase(git, m, await landingRemote(git, m, url), branch, old, head);
     if (endAfterPush) throw fail("client.test", "ended after the base update");
     try {
       base = await git.base(m, url, branch);
