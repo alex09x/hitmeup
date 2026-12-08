@@ -39,6 +39,7 @@ export * from "./preview.ts";
 export * from "./provider.ts";
 export * as review from "./review.ts";
 export * from "./route.ts";
+export * from "./rules.ts";
 export * as shape from "./shape.ts";
 export * from "./shape-limits.ts";
 export * from "./style.ts";
