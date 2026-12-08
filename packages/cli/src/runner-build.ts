@@ -12,7 +12,8 @@
 // (crates/hmu/src/runner_run.rs, runner_delegated.rs, and the Run sides of
 // runner_shape.rs and runner_review.rs):
 // 1. the hand-off is checked against the owner's allow list again, here;
-// 2. the mirror is fetched; the agent gets a checkout of the exact base (for
+// 2. the base branch is fetched into the project's own repository (the store);
+//    the agent gets a checkout of the exact base (for
 //    a fix: of the result of the Run before);
 // 3. the owner's program runs there with the hand-off;
 // 4. the Runner takes the files it left as a commit, merges the base as it is
@@ -40,7 +41,7 @@ import {
   snapshotFix,
   writePaths,
 } from "./runner-conflict.ts";
-import { Git, mirror } from "./runner-git.ts";
+import type { Git } from "./runner-git.ts";
 import {
   checkCandidate,
   forBuild,
@@ -66,6 +67,7 @@ import {
   str,
   withPrompt,
 } from "./runner-start.ts";
+import { useStore } from "./runner-store.ts";
 import { ValidationFailure } from "./runner-validation.ts";
 
 export { checkCandidate, handoffDenied, notAllowed };
@@ -126,9 +128,11 @@ async function work(
     str(h, "repo", "name"),
   ];
   const state = job.j.state;
-  const m = mirror(state, repo);
+  let m: string;
   let fetched: string;
   try {
+    // The project's own repository is the store; the base branch is fetched into it first.
+    m = await useStore(transport(job.cfg.git_env), job.cfg, state, repo);
     fetched = await transport(job.cfg.git_env).base(m, url, branch);
   } catch (e) {
     throw new Error(`the repository could not be fetched: ${(e as Error).message}`);
@@ -264,4 +268,4 @@ async function work(
   }
 }
 
-export { Git };
+export type { Git };

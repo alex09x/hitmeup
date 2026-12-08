@@ -100,7 +100,8 @@ export async function startCommit(git: Git, m: string, h: unknown, base: string)
   const prev = str(earlier, "head_sha") || str(earlier, "head");
   if (prev === "") return base;
   try {
-    await git.fetchCommit(m, str(h, "repo", "url"), str(earlier, "ref"), prev);
+    // The result of the Run before is a ref of the store (candidates are never pushed anywhere).
+    await git.fetchCommit(m, m, str(earlier, "ref"), prev);
   } catch (e) {
     throw new Error(`the result of the Run before could not be fetched: ${(e as Error).message}`);
   }

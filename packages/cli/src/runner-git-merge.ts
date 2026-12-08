@@ -205,22 +205,10 @@ export async function reviewChanges(
   return { paths, patch: text ? patch : undefined };
 }
 
-/** Delete the recovery ref only if it still names the landed commit. */
-export async function dropRecovery(
-  git: Git,
-  mirror: string,
-  url: string,
-  branch: string,
-  head: string,
-) {
-  if ((await git.remote(mirror, url, branch)) !== head) return;
-  const e = await git.pushWithLease(
-    mirror,
-    url,
-    `--force-with-lease=${branch}:${head}`,
-    `:${branch}`,
-  );
-  if (e !== undefined) throw new Error(e.why);
+/** Delete the recovery ref of the store `mirror` only if it still names the landed commit. */
+export async function dropRecovery(git: Git, mirror: string, branch: string, head: string) {
+  if ((await git.remote(mirror, mirror, branch)) !== head) return;
+  await git.deleteRef(mirror, mirror, branch, head);
 }
 
 /** Whether `left` and `right` share any history. */

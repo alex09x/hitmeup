@@ -17,7 +17,6 @@ import { review } from "@hitmeup/proto";
 import { at } from "./json.ts";
 import { askPrompt } from "./runner-ask.ts";
 import { attach, promptAt } from "./runner-comments.ts";
-import { mirror } from "./runner-git.ts";
 import { transport } from "./runner-git-author.ts";
 import { reviewChanges } from "./runner-git-merge.ts";
 import type { Job } from "./runner-job.ts";
@@ -43,6 +42,7 @@ import {
   shapePrompt,
 } from "./runner-shape.ts";
 import { notAllowed, pinnedBase, startCommit, str, withPrompt } from "./runner-start.ts";
+import { useStore } from "./runner-store.ts";
 import { ValidationFailure } from "./runner-validation.ts";
 
 /**
@@ -96,7 +96,7 @@ export async function shapeRun(job: Job): Promise<Record<string, unknown>> {
   ];
   const profiles = at(h, "profiles") as unknown[];
   const git = transport(job.cfg.git_env);
-  const m = mirror(job.j.state, name);
+  const m = await useStore(git, job.cfg, job.j.state, name);
   const pinned = await pinnedBase(git, m, h, await git.base(m, url, branch));
   const base = await startCommit(git, m, h, pinned);
   const run = runDir(job.j.state, name, job.id);
@@ -196,10 +196,9 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
     field(cand, "ref"),
   ];
   const repo = field(at(h, "repo"), "name");
-  const m = mirror(job.j.state, repo);
   const git = transport(job.cfg.git_env);
-  await git.ensureMirror(m);
-  await git.fetchCommit(m, field(at(h, "repo"), "url"), ref, head);
+  const m = await useStore(git, job.cfg, job.j.state, repo);
+  await git.fetchCommit(m, m, ref, head);
   const run = runDir(job.j.state, repo, job.id);
   rmSync(run, { recursive: true, force: true });
   mkdirSync(run, { recursive: true });

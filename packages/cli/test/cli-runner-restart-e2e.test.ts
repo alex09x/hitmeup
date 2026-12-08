@@ -16,13 +16,11 @@
 
 import { expect, setDefaultTimeout, test } from "bun:test";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -68,13 +66,6 @@ const dropProfiles = (h: Harness) => {
   writeFileSync(file, JSON.stringify(cfg));
 };
 
-function hook(origin: string, body: string): string {
-  const path = join(origin, "hooks/pre-receive");
-  writeFileSync(path, `#!/bin/sh\n${body}\n`);
-  chmodSync(path, 0o755);
-  return path;
-}
-
 test("a pending claim refuses a changed provider policy", async () => {
   const h = await Harness.start();
   await shop(h, writer(h), pageChecks());
@@ -106,36 +97,51 @@ test("an unconfirmed push keeps the result, and recovery uses its original input
   expect(results(origin)[0]?.[1]).toBe(String(at(before, "end", "result", "head_sha")));
 });
 
-test("three explicit push refusals end the run", async () => {
+/** Make the Run's ref impossible to create in the project's repository: a ref below it. */
+function block(h: Harness, origin: string): string {
+  const [, k] = kept(h);
+  const own = String(at(k, "handoff", "run", "ref"));
+  const main = git(h.dir, ["--git-dir", origin, "rev-parse", "refs/heads/main"]);
+  git(h.dir, ["--git-dir", origin, "update-ref", `${own}/blocker`, main]);
+  return `${own}/blocker`;
+}
+
+test("three explicit refusals of the store end the run", async () => {
   const h = await Harness.start();
   const origin = await shop(h, writer(h), pageChecks());
   await crashAfter(h, "kept");
-  hook(origin, "echo 'Refused by the test remote' >&2\nexit 1");
+  const blocker = block(h, origin);
   dropProfiles(h);
   for (const n of [1, 2]) {
     expect((await pass(h))[0]).not.toBe(EXIT_OK);
-    expect(h.err.take()).toContain("The remote refused the push");
+    expect(h.err.take()).toContain("The project's repository refused the result's ref");
     expect(kept(h)[1].push_refusals).toBe(n);
     expect((await ticket(h)).state).toBe("running");
   }
   expect((await pass(h))[0]).toBe(EXIT_OK);
   const t = await ticket(h);
   expect(t.state).toBe("ready");
-  expect(String(((t.runs as Json[])[0] as Json).why)).toContain("Refused by the test remote");
-  expect(results(origin)).toEqual([]);
+  expect(String(((t.runs as Json[])[0] as Json).why)).toContain("cannot lock ref");
+  expect(results(origin).map(([ref]) => ref)).toEqual([blocker]);
 });
 
-test("a confirmed refusal survives a lost ref lookup", async () => {
+test("a confirmed refusal survives a store that is gone for a while", async () => {
   const h = await Harness.start();
   const origin = await shop(h, writer(h), pageChecks());
   await crashAfter(h, "kept");
-  const path = hook(origin, 'mv "$PWD" "$PWD-away"\nexit 1');
+  const blocker = block(h, origin);
+  dropProfiles(h);
+  expect((await pass(h))[0]).not.toBe(EXIT_OK);
+  expect(h.err.take()).toContain("refused the result's ref");
+  expect(kept(h)[1].push_refusals).toBe(1);
+  const away = join(h.dir, "away.git");
+  renameSync(origin, away);
   expect((await pass(h))[0]).not.toBe(EXIT_OK);
   expect(h.err.take()).toContain("The push is unconfirmed");
   expect(kept(h)[1].push_refusals).toBe(1);
   expect((await ticket(h)).state).toBe("running");
-  renameSync(`${origin}-away`, origin);
-  rmSync(path);
+  renameSync(away, origin);
+  git(h.dir, ["--git-dir", origin, "update-ref", "-d", blocker]);
   expect((await pass(h))[0]).toBe(EXIT_OK);
   expect(results(origin).length).toBe(1);
 });
@@ -183,19 +189,14 @@ test("a lost answer is given again, and a ref at another commit is never overwri
   const ownRef = String(at(k, "handoff", "run", "ref"));
   const head = String(at(k, "end", "result", "head_sha"));
   // The fix is on top of the result before it: two lines now.
-  const page = git(h.dir, [
-    "--git-dir",
-    join(state(h), "repos/web.git"),
-    "show",
-    `${head}:index.html`,
-  ]);
+  const page = git(h.dir, ["--git-dir", origin, "show", `${head}:index.html`]);
   expect(page).toBe("<h1>web</h1>\n<h1>web</h1>");
   // Something else put another commit on the Run's ref meanwhile.
   const other = git(h.dir, ["--git-dir", origin, "rev-parse", "refs/heads/main"]);
   git(h.dir, ["--git-dir", origin, "update-ref", ownRef, other]);
   [code, out] = await pass(h);
   expect(code).toBe(EXIT_OK);
-  expect(out).toContain("the ref of this Run is at another commit on the remote");
+  expect(out).toContain("the ref of this Run is at another commit in the project's repository");
   expect(out).toContain("it was not overwritten");
   expect(out).toContain("the Ticket is in ready");
   // Left as it was.

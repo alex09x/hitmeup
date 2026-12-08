@@ -149,8 +149,9 @@ test("one account, one worker, two projects land without per-project agent comma
     String((old.role as Json).agent_id),
     String((old.role as Json).device_id),
   );
+  // The journal is kept as it is; the Runner keeps no copy of the repository in it.
   const oldState = snapshot(journal);
-  expect(oldState.length).toBeGreaterThan(0);
+  expect(existsSync(join(journal, "repos"))).toBe(false);
   const oldHead = git(h.dir, ["--git-dir", origin, "rev-parse", "main"]);
   const second = join(h.dir, "second.git");
   git(h.dir, ["clone", "--quiet", "--bare", "--", join(h.dir, "seed"), second]);
@@ -343,20 +344,21 @@ printf '{"kind":"draft","spec":"Deliver three times.","assumptions":[],"tickets"
   expect(code).toBe(EXIT_OK);
   // The third waits for a place.
   expect(await builds(h)).toBe(2);
-  // Each in a worktree of its own, of the one clone, on the worktrees disk.
-  const clone = join(wt, "shop/web/clone");
+  // Each in a repository of its own on the worktrees disk: not a worktree of the project's
+  // repository, and no copy of that repository is kept there.
   const worked = lines(place);
   expect(worked.length).toBe(2);
   for (const w of worked) {
     const [dir, common] = w.split(" ");
     expect(String(dir).startsWith(join(wt, "shop/web/runs"))).toBe(true);
-    expect(String(common).replace(/\/$/, "")).toBe(clone);
+    expect(String(common).replace(/\/$/, "")).toBe(join(String(dir), ".git"));
   }
   expect(worked[0]).not.toBe(worked[1]);
-  // Settled: their folders and worktrees are gone, the clone stays.
+  expect(existsSync(join(wt, "shop/web/clone"))).toBe(false);
+  // Settled: their folders are gone, and the project's repository has no worktree.
   const runsDir = join(wt, "shop/web/runs");
   expect(existsSync(runsDir) ? readdirSync(runsDir) : []).toEqual([]);
-  expect(git(h.dir, ["--git-dir", clone, "worktree", "list"]).split("\n").length).toBe(1);
+  expect(git(h.dir, ["--git-dir", origin, "worktree", "list"]).split("\n").length).toBe(1);
   t = await web(h, "GET", "/v1/projects/shop/team");
   const machine = (t.machines as Json[])[0] as Json;
   expect([machine.running, machine.max, machine.blocked ?? null]).toEqual([2, 2, null]);

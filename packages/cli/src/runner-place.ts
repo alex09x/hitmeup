@@ -15,7 +15,9 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { activity } from "@hitmeup/proto";
 import { at } from "./json.ts";
-import { type Git, mirror } from "./runner-git.ts";
+import type { RunnerConfig } from "./runner-config.ts";
+import type { Git } from "./runner-git.ts";
+import { storeOf } from "./runner-store.ts";
 import { laneRoot } from "./worker-lanes.ts";
 
 /** Where a Run's activity goes: the source once, then entries. */
@@ -60,12 +62,20 @@ export const indexPath = (state: string, id: string, name: string) =>
   join(state, "index", `${id.toLowerCase()}.${name}`);
 
 /** Take away what Run `handoff` left on this machine. */
-export async function clean(git: Git, state: string, handoff: unknown): Promise<void> {
+export async function clean(
+  git: Git,
+  cfg: Pick<RunnerConfig, "repos">,
+  state: string,
+  handoff: unknown,
+): Promise<void> {
   const [id, repo] = [str(handoff, "run", "id"), str(handoff, "repo", "name")];
-  const clone = mirror(state, repo);
-  await git.drop(clone, id);
+  // The Run's hold on its commit in the store (a store that is gone holds nothing).
+  try {
+    await git.drop(storeOf(cfg, repo), id);
+  } catch {
+    // Nothing to let go of.
+  }
   const dir = runDir(state, repo, id);
-  await git.unlink(clone, dir);
   // What a program left there that cannot be removed is no fault of the
   // settled Run (Rust ignores these errors too).
   discard(dir);

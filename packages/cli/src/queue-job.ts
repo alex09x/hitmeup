@@ -23,7 +23,7 @@ import { line } from "./msgfmt.ts";
 import { notAllowed } from "./runner-build.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { conflict, refreshConflictDiffs } from "./runner-conflict.ts";
-import { type Git, mirror } from "./runner-git.ts";
+import type { Git } from "./runner-git.ts";
 import {
   checkCandidate,
   forCandidate,
@@ -38,6 +38,7 @@ import { Job } from "./runner-job.ts";
 import { type KybOptions, resolveRules } from "./runner-kyb.ts";
 import { indexPath, runDir } from "./runner-place.ts";
 import { missingNote } from "./runner-rules.ts";
+import { useStore } from "./runner-store.ts";
 
 export const config = (why: string) => fail("client.config", why);
 export const noWord = (why: string) => fail("client.transport", line(why, 800));
@@ -61,14 +62,15 @@ const git_ = async <T>(p: Promise<T>): Promise<T> => {
 export const staging = (q: unknown, head: string) =>
   `refs/heads/hmu/queue/${field(q, "ticket_id").toLowerCase()}/${head}`;
 
-async function stage(git: Git, m: string, url: string, head: string, ref: string): Promise<void> {
-  const at0 = await git_(git.remote(m, url, ref));
+/** Make the recovery ref `ref` of `head` in the store `m`; it stays on this machine. */
+async function stage(git: Git, m: string, head: string, ref: string): Promise<void> {
+  const at0 = await git_(git.remote(m, m, ref));
   if (at0 !== undefined) {
     if (at0 === head) return;
     throw config("The Queue recovery ref already names a different commit.");
   }
-  const e = await git.push(m, url, head, ref);
-  if (e !== undefined && (await git_(git.remote(m, url, ref))) !== head) throw noWord(e.why);
+  const e = await git.push(m, m, head, ref);
+  if (e !== undefined && (await git_(git.remote(m, m, ref))) !== head) throw noWord(e.why);
 }
 
 type Obj = Record<string, unknown>;
@@ -157,7 +159,6 @@ export async function prepare(
   if (why !== undefined) throw config(why);
   const repo = at(q, "repo");
   const [url, branch, name] = [field(repo, "url"), field(repo, "base"), field(repo, "name")];
-  const m = mirror(state, name);
   const w = runDir(state, name, h.run.id);
   rmSync(w, { recursive: true, force: true });
   mkdirSync(w, { recursive: true });
@@ -167,6 +168,8 @@ export async function prepare(
   } catch (e) {
     throw config((e as Error).message);
   }
+  // The candidate and the staging ref are refs of the project's own store, never of its remote.
+  const m = await git_(useStore(git, cfg, state, name));
   const old = await git_(git.base(m, url, branch));
   const source = at(q, "source");
   const [base, head, ref] = [field(source, "base"), field(source, "head"), field(source, "ref")];
@@ -176,15 +179,15 @@ export async function prepare(
   try {
     landed = await git.contains(m, head, old);
   } catch {
-    // The commit is not in the mirror (not in the base): fetch it from its ref.
-    await git_(git.fetchCommit(m, url, ref, head));
+    // The commit is not in the store (not in the base): it is at its ref.
+    await git_(git.fetchCommit(m, m, ref, head));
     landed = await git_(git.contains(m, head, old));
   }
   if (landed) {
     rmSync(w, { recursive: true, force: true });
     return { action: "contained", base: old };
   }
-  await git_(git.fetchCommit(m, url, ref, head));
+  await git_(git.fetchCommit(m, m, ref, head));
   try {
     await checkCandidate(git, m, base, head);
   } catch (e) {
@@ -250,7 +253,7 @@ export async function prepare(
   ) {
     const red = await verified();
     if (red !== undefined) return red;
-    await stage(git, m, url, next, staging(q, next));
+    await stage(git, m, next, staging(q, next));
     rmSync(w, { recursive: true, force: true });
     return {
       action: "intent",
@@ -281,7 +284,7 @@ export async function prepare(
   }
   const red = await verified();
   if (red !== undefined) return red;
-  await stage(git, m, url, next, staging(q, next));
+  await stage(git, m, next, staging(q, next));
   rmSync(w, { recursive: true, force: true });
   // A person accepted this resolution: that is its check, so a changed diff lands, not a recheck.
   if (sameDiff || accepted) return { action: "intent", old, head: next, checks };
@@ -297,8 +300,8 @@ export async function reconcile(
 ): Promise<Obj> {
   const repo = at(q, "repo");
   const [url, branch] = [field(repo, "url"), field(repo, "base")];
-  const m = mirror(state, field(repo, "name"));
   const git = transport(cfg.git_env);
+  const m = await git_(useStore(git, cfg, state, field(repo, "name")));
   const [old, head, ref] = [field(q, "old"), field(q, "head"), field(q, "staging_ref")];
   let base = await git_(git.base(m, url, branch));
   if (base === head) return { action: "observed", base, contains_head: true };
@@ -307,7 +310,7 @@ export async function reconcile(
     throw config(typeof hold === "string" ? hold : delegation.CONSENT_REQUIRED);
   }
   if (base === old) {
-    await git_(git.fetchCommit(m, url, ref, head));
+    await git_(git.fetchCommit(m, m, ref, head));
     const pushed = await updateBase(git, m, url, branch, old, head);
     if (endAfterPush) throw fail("client.test", "ended after the base update");
     try {
@@ -330,7 +333,7 @@ export async function reconcile(
     try {
       contains = await git.contains(m, head, base);
     } catch {
-      await git_(git.fetchCommit(m, url, ref, head));
+      await git_(git.fetchCommit(m, m, ref, head));
       contains = await git_(git.contains(m, head, base));
     }
   }

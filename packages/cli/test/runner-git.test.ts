@@ -21,6 +21,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -29,7 +30,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { review } from "@hitmeup/proto";
 import { Done, exec } from "../src/runner-exec.ts";
-import { Git, mirror } from "../src/runner-git.ts";
+import { Git } from "../src/runner-git.ts";
 import { forCandidate, verifyAuthors } from "../src/runner-git-author.ts";
 import { changedPaths, mergeByPath, modifyDelete, reviewChanges } from "../src/runner-git-merge.ts";
 import { handoffPrompt } from "../src/runner-prompt.ts";
@@ -58,6 +59,13 @@ async function origin(dir: string): Promise<string> {
   return to;
 }
 
+/** The project's folder, a clone of `url` in `dir`: its git directory is the store. */
+async function store(dir: string, url: string, name = "folder"): Promise<string> {
+  const folder = join(dir, name);
+  await plain(dir, ["clone", "--quiet", "--", url, folder]);
+  return join(folder, ".git");
+}
+
 const tree = (dir: string, name: string) => ({
   dir: join(dir, "work", name),
   index: join(dir, "idx", name),
@@ -76,7 +84,7 @@ describe("the Runner's git", () => {
     const d = tmp();
     const url = await origin(d);
     const g = git();
-    const m = mirror(d, "repo");
+    const m = await store(d, url);
     const base = await g.base(m, url, "main");
     const t = await g.ok(m, ["rev-parse", `${base}^{tree}`]);
     const other = forCandidate(g.pass, { name: "Other", email: "other@example.org" });
@@ -101,7 +109,7 @@ describe("the Runner's git", () => {
     const repo = await origin(d);
     const seed = join(d, "seed");
     const g = git();
-    const m = mirror(d, "inventory");
+    const m = await store(d, repo);
     const base = await g.base(m, repo, "main");
     renameSync(join(seed, "README.md"), join(seed, "new file\nwith newline.md"));
     await plain(seed, ["add", "--all"]);
@@ -120,7 +128,7 @@ describe("the Runner's git", () => {
     const repo = await origin(d);
     const seed = join(d, "seed");
     const g = git();
-    const m = mirror(d, "review");
+    const m = await store(d, repo);
     const base = await g.base(m, repo, "main");
     writeFileSync(join(seed, "page.txt"), "one line of the page\n".repeat(2000));
     await plain(seed, ["add", "--all"]);
@@ -143,19 +151,24 @@ describe("the Runner's git", () => {
     expect(readFileSync(none.paths, "utf8")).toBe(listed);
   });
 
-  test("a run works in a worktree and its result goes to its own ref once", async () => {
+  test("a run works in a folder of its own and its result goes to the store's own ref once", async () => {
     const d = tmp();
     const url = await origin(d);
     const g = git();
-    const m = mirror(join(d, "state"), "web");
+    const m = await store(d, url);
     const base = await g.base(m, url, "main");
     expect(base.length).toBe(40);
     const t = tree(d, "r1");
     await g.export(m, t, base);
     await g.scratch(t.dir);
     expect(existsSync(join(t.dir, "README.md"))).toBe(true);
-    const link = readFileSync(join(t.dir, ".git"), "utf8");
-    expect(link.startsWith("gitdir: ") && link.includes("worktrees")).toBe(true);
+    // A repository of its own, not a worktree of the store: it only reads the store's objects.
+    expect(statSync(join(t.dir, ".git")).isDirectory()).toBe(true);
+    expect(readFileSync(join(t.dir, ".git/objects/info/alternates"), "utf8")).toBe(
+      `${join(m, "objects")}\n`,
+    );
+    expect(await g.plain(t.dir, ["rev-parse", "HEAD"])).toBe(base);
+    expect(await g.plain(t.dir, ["status", "--porcelain"])).toBe("");
     expect(await g.snapshot(m, t, base, "nothing")).toBeUndefined();
     // A hook and a file monitor set up in the shared clone never run on the Runner's side.
     const mark = join(d, "ran");
@@ -169,16 +182,18 @@ describe("the Runner's git", () => {
     const head = (await g.snapshot(m, t, base, "site#1: the page")) as string;
     expect(existsSync(mark)).toBe(false);
     expect(await g.ok(m, ["ls-tree", "-r", "--name-only", head])).toBe("README.md\nindex.html");
+    // The result is a ref of the store; the remote never gets it.
     const ref = "refs/heads/hmu/site-1/r1";
-    expect(await g.remote(m, url, ref)).toBeUndefined();
+    expect(await g.remote(m, m, ref)).toBeUndefined();
     await g.keep(m, "R1", head);
-    expect(await g.push(m, url, head, ref)).toBeUndefined();
-    expect(await g.remote(m, url, ref)).toBe(head);
+    expect(await g.push(m, m, head, ref)).toBeUndefined();
+    expect(await g.remote(m, m, ref)).toBe(head);
+    expect(await g.remote(m, url, ref)).toBeUndefined();
     // A ref that is there is never moved.
     writeFileSync(join(t.dir, "more.txt"), "more\n");
     const next = (await g.snapshot(m, t, head, "more")) as string;
-    expect(await g.push(m, url, next, ref)).toBeDefined();
-    expect(await g.remote(m, url, ref)).toBe(head);
+    expect(await g.push(m, m, next, ref)).toBeDefined();
+    expect(await g.remote(m, m, ref)).toBe(head);
     expect(await g.remote(m, url, "refs/heads/main")).toBe(base);
     await g.drop(m, "R1");
   });
@@ -187,7 +202,7 @@ describe("the Runner's git", () => {
     const d = tmp();
     const url = await origin(d);
     const g = git();
-    const m = mirror(join(d, "state"), "web");
+    const m = await store(d, url);
     const base = await g.base(m, url, "main");
     const [clean, clash] = [tree(d, "w1"), tree(d, "w2")];
     await g.export(m, clean, base);
@@ -225,7 +240,8 @@ describe("the Runner's git", () => {
   test("an address is never read as an option", async () => {
     const d = tmp();
     const g = git();
-    const m = mirror(join(d, "state"), "web");
+    const m = join(d, "store.git");
+    await plain(d, ["init", "--bare", "--quiet", "--", m]);
     const mark = join(d, "ran");
     expect(g.base(m, `--upload-pack=touch ${mark}`, "main")).rejects.toThrow();
     expect(existsSync(mark)).toBe(false);

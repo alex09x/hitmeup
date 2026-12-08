@@ -24,10 +24,10 @@ import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
 import type { Runner } from "./runner.ts";
 import { checkCandidate } from "./runner-build.ts";
-import { mirror, oldMirror } from "./runner-git.ts";
 import { forCandidate, transport } from "./runner-git-author.ts";
 import { clean } from "./runner-place.ts";
 import * as kept from "./runner-state.ts";
+import { useStore } from "./runner-store.ts";
 import { Watch } from "./runner-watch.ts";
 
 type End = Record<string, unknown>;
@@ -69,8 +69,7 @@ async function publish(r: Runner, k: kept.Kept, end: End, head: string): Promise
   // The end may already be committed: ask for its exact receipt.
   if (!renewed) return end;
   const watch = new Watch(asked, r.lease(h));
-  const [url, ref, name] = [str(h, "repo", "url"), str(h, "run", "ref"), str(h, "repo", "name")];
-  const m = mirror(r.state, name);
+  const [ref, name] = [str(h, "run", "ref"), str(h, "repo", "name")];
   const failure = (why: string): End => ({ key: k.end_key, fence: kept.keptFence(k), failed: why });
   let git: ReturnType<typeof forCandidate>;
   try {
@@ -79,18 +78,25 @@ async function publish(r: Runner, k: kept.Kept, end: End, head: string): Promise
   } catch (e) {
     return failure((e as Error).message);
   }
-  // A Run kept from before the `worktrees` folder: its commit is in the role's old mirror.
-  await git.adopt(m, oldMirror(r.state, name), head);
+  // The candidate's ref is made in the project's own store, never on its remote. A Run kept from
+  // before has its commit in a mirror an earlier Runner kept: it is taken into the store first.
+  const unconfirmed = (e: string) =>
+    fail("client.transport", `The push is unconfirmed. The result is kept: ${e}`);
+  let m: string;
+  try {
+    m = await useStore(git, r.cfg, r.state, name);
+  } catch (e) {
+    // A folder that is not there (a disk not mounted) is not a verdict on the result.
+    throw unconfirmed((e as Error).message);
+  }
   try {
     await checkCandidate(git, m, str(end, "result", "base_sha"), head);
   } catch (e) {
     return failure((e as Error).message);
   }
-  const unconfirmed = (e: string) =>
-    fail("client.transport", `The push is unconfirmed. The result is kept: ${e}`);
   const remote = async () => {
     try {
-      return await git.remote(m, url, ref);
+      return await git.remote(m, m, ref);
     } catch (e) {
       throw unconfirmed((e as Error).message);
     }
@@ -100,7 +106,7 @@ async function publish(r: Runner, k: kept.Kept, end: End, head: string): Promise
     const there = await remote();
     if (there !== undefined) return { at: there };
     if (k.push_refusals >= 3) return { refused: k.last_push_refusal ?? "" };
-    const e = await git.push(m, url, head, ref);
+    const e = await git.push(m, m, head, ref);
     if (e === undefined) return { sent: true };
     if (e.refused) {
       k.push_refusals = Math.min(k.push_refusals + 1, 255);
@@ -125,7 +131,7 @@ async function publish(r: Runner, k: kept.Kept, end: End, head: string): Promise
     );
   if ("at" in outcome && outcome.at !== head) {
     return {
-      failed: `its result could not be pushed: the ref of this Run is at another commit on the remote (${outcome.at}); it was not overwritten`,
+      failed: `its result could not be stored: the ref of this Run is at another commit in the project's repository (${outcome.at}); it was not overwritten`,
       report: end.report ?? null,
     };
   }
@@ -134,10 +140,10 @@ async function publish(r: Runner, k: kept.Kept, end: End, head: string): Promise
     if (n < 3)
       throw fail(
         "client.transport",
-        `The remote refused the push (${n} of 3). The result is kept: ${outcome.refused}`,
+        `The project's repository refused the result's ref (${n} of 3). The result is kept: ${outcome.refused}`,
       );
     return {
-      failed: `the remote refused three pushes: ${outcome.refused}`,
+      failed: `the project's repository refused the result's ref three times: ${outcome.refused}`,
       report: end.report ?? null,
     };
   }
@@ -213,7 +219,7 @@ export async function settle(r: Runner, k: kept.Kept, given?: string): Promise<v
 
 /** Drop the folder and the record of `k`. */
 export async function forget(r: Runner, k: kept.Kept): Promise<void> {
-  await clean(transport(r.cfg.git_env), r.state, k.handoff);
+  await clean(transport(r.cfg.git_env), r.cfg, r.state, k.handoff);
   try {
     kept.forget(r.state, kept.keptId(k));
   } catch (e) {

@@ -35,14 +35,17 @@ export const currentLane = () => lanes.getStore()?.lane ?? 0;
 /** Tell the worker which Run or Ticket this lane works on now (undefined: none); a no-op outside the worker. */
 export const noteWork = (id: string | undefined): void => lanes.getStore()?.named?.(id);
 
-/** Where this task's project keeps its clones and Run worktrees; undefined: under the Runner's state. */
+/**
+ * Where this task's project keeps its Run folders (`<root>/<repo>/runs/<id>`); undefined: under the
+ * Runner's state. A project's repository is never kept here: the project's own folder is the store.
+ */
 export const laneRoot = () => lanes.getStore()?.root;
 
 /** The state folder of `lane` for a role whose state is `base`. */
 export const laneDir = (base: string, lane: number) =>
   lane === 0 ? base : join(base, "lanes", String(lane));
 
-/** The role's own state folder of a lane's folder (where its Git mirrors are). */
+/** The role's own state folder of a lane's folder (where its Git mirrors were, before they were retired). */
 export function laneBase(state: string): string {
   const p = dirname(state);
   return basename(p) === "lanes" ? dirname(p) : state;

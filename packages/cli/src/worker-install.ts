@@ -171,7 +171,7 @@ export const roleState = (config: string, s: InstallSlot) =>
 type Obj = Record<string, unknown>;
 
 /** The role's policy as the recipe and the grant make it. */
-export function desired(p: Policy, s: InstallSlot): Obj {
+export function desired(config: string, p: Policy, s: InstallSlot): Obj {
   eligible(p, s.grant, s.role);
   const recipe = recipeOf(p, s.role.role, s.role.recipe);
   const v = stripObsolete(JSON.parse(readFileSync(recipe.source, "utf8"))) as Obj;
@@ -188,7 +188,7 @@ export function desired(p: Policy, s: InstallSlot): Obj {
   const g = s.grant;
   const profiles = { [g.profile.name]: { rev: g.profile.rev, sha256: g.profile.sha256 } };
   // The folder and the GitHub link are recorded with the repository (never a token).
-  const link = linkOf(g.repo);
+  const link = linkOf(g.repo, config);
   if (s.role.role === "queue")
     Object.assign(v, { repo: g.repo.name, url: g.repo.url, base: g.repo.base, ...link, profiles });
   else if (s.role.role !== "chat") {
@@ -201,7 +201,7 @@ export function desired(p: Policy, s: InstallSlot): Obj {
 
 /** The whole installed file: the desired policy and the role's state folder. */
 function wanted(config: string, p: Policy, s: InstallSlot): Obj {
-  const v = desired(p, s);
+  const v = desired(config, p, s);
   if (s.role.role !== "chat" && s.role.role !== "queue") v.state_dir = roleState(config, s);
   return v;
 }

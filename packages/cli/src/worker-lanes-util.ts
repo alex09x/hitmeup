@@ -20,7 +20,6 @@ import { files } from "@hitmeup/client";
 import { parseAddress } from "./agentkey.ts";
 import type { Stop } from "./host-stop.ts";
 import { type FileLock, tryLock } from "./lock.ts";
-import { Git } from "./runner-git.ts";
 import { address, type InstallSlot } from "./worker-install.ts";
 import { checkName, type Role } from "./worker-policy.ts";
 import type { Machine } from "./worker-state.ts";
@@ -203,23 +202,23 @@ export function removeTree(dir: string): void {
 }
 
 /**
- * Sweep `root`: Run folders older than `days` go, every clone is tidied; the
- * folders removed. A folder that cannot go never stops the others: it is
- * told in the error thrown after the whole sweep.
+ * Sweep `root`: Run folders older than `days` go; the folders removed. A Run
+ * folder is a repository of its own, so nothing of it is left in a project's
+ * repository, and no project's repository is touched here. A folder that
+ * cannot go never stops the others: it is told in the error thrown after the
+ * whole sweep.
  */
 export async function sweep(
   root: string,
   days: number,
   remove: (dir: string) => void = removeTree,
 ): Promise<string[]> {
-  const git = new Git([]);
   const keep = days * 24 * 60 * 60 * 1000;
   const now = Date.now();
   const gone: string[] = [];
   const kept: string[] = [];
   for (const project of folders(root)) {
     for (const repo of folders(project)) {
-      const clone = join(repo, "clone");
       for (const run of folders(join(repo, "runs"))) {
         let old = false;
         try {
@@ -229,14 +228,12 @@ export async function sweep(
         }
         if (!old) continue;
         try {
-          await git.unlink(clone, run);
           remove(run);
           gone.push(run);
         } catch (e) {
           kept.push(`${run}: ${(e as Error).message}`);
         }
       }
-      await git.tidy(clone, days);
     }
   }
   if (kept.length > 0)

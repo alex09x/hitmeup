@@ -296,8 +296,10 @@ export class Job {
   }
 
   /**
-   * The profile's checks on commit `head`, in order, each in a clean copy;
-   * after a failure the rest are skipped. Each check also gets `more`.
+   * The profile's checks on commit `head` of the store `m`, in order, each in a
+   * clean copy (a repository of its own that reads the store's objects: a check
+   * cannot change the store's configuration, hooks or refs); after a failure
+   * the rest are skipped. Each check also gets `more`.
    */
   async checks(
     git: Git,

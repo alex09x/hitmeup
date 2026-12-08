@@ -120,7 +120,7 @@ export async function installSlots(
   for (const s of jobs) {
     try {
       const key = `${s.grant.project_id}\0${s.grant.repo.name}`;
-      if (!folders.has(key)) folders.set(key, bindFolder(s.grant.repo, signal));
+      if (!folders.has(key)) folders.set(key, bindFolder(s.grant.repo, signal, env.configDir));
       try {
         await folders.get(key);
         locks.refuse(s, undefined);

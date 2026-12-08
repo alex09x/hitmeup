@@ -30,11 +30,11 @@ import { line } from "./msgfmt.ts";
 import { config, noWord, prepareRuled, reconcile, staging } from "./queue-job.ts";
 import { forChecks, queuePolicyPath, readQueuePolicy } from "./queue-policy.ts";
 import type { RunnerConfig } from "./runner-config.ts";
-import { mirror } from "./runner-git.ts";
 import { transport } from "./runner-git-author.ts";
 import { dropRecovery } from "./runner-git-merge.ts";
 import { runGone } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
+import { useStore } from "./runner-store.ts";
 import { Watch } from "./runner-watch.ts";
 import { noteWork } from "./worker-lanes.ts";
 import { current, policyPath } from "./worker-scope.ts";
@@ -177,12 +177,7 @@ class QueueWorker {
         const q = readJson(join(dir, n));
         checkBinding(this.cfg, q);
         const s = (v: unknown) => (typeof v === "string" ? v : "");
-        const [url, repo, head, branch] = [
-          s(at(at(q, "repo"), "url")),
-          s(at(at(q, "repo"), "name")),
-          s(q.head),
-          s(q.staging_ref),
-        ];
+        const [repo, head, branch] = [s(at(at(q, "repo"), "name")), s(q.head), s(q.staging_ref)];
         const m = /^refs\/heads\/hmu\/queue\/([^/]+)\/(.+)$/.exec(branch);
         const ok =
           m !== null &&
@@ -190,13 +185,10 @@ class QueueWorker {
           m[2] === head &&
           (typeof q.ticket_id !== "string" || q.ticket_id.toLowerCase() === m[1]);
         if (!delegation.sha(head) || !ok) throw new Error("The saved recovery ref is invalid.");
-        await dropRecovery(
-          transport(this.cfg.git_env),
-          mirror(this.state, repo),
-          url,
-          branch,
-          head,
-        );
+        const git = transport(this.cfg.git_env);
+        // The recovery ref is a ref of the project's own store.
+        const store = await useStore(git, this.cfg, this.state, repo);
+        await dropRecovery(git, store, branch, head);
         files.remove(dir, n);
       } catch (e) {
         this.say(

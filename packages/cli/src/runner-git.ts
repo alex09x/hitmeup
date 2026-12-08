@@ -8,26 +8,28 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// What a Runner does with git (crates/hmu/src/runner_git.rs and
-// runner_git_mirror.rs). This is the trusted side: nothing a Run wrote is
-// ever git's configuration here.
-// - The mirror is a bare repository in the Runner's own state.
-// - The agent's folder is a checkout of one commit sharing no metadata the
-//   Runner reads back.
-// - What the agent left is taken as files with the mirror as the
-//   repository and the Runner's own index; the base is merged without a
-//   work tree.
+// What a Runner does with git (crates/hmu/src/runner_git.rs). This is the
+// trusted side: nothing a Run wrote is ever git's configuration here.
+// - The store is the project's own repository (runner-store.ts), never a
+//   copy kept in the Runner's state. Here it is `mirror`, a git directory.
+//   The Runner never moves a branch checked out in it, and never touches its
+//   index, work tree, configuration or hooks.
+// - The agent's folder is a checkout of one commit and a repository of its
+//   own (runner-git-tree.ts), sharing no metadata the Runner reads back.
+// - What the agent left is taken as files with the store as the repository
+//   and the Runner's own index; the base is merged without a work tree.
 // - Every command runs with the Runner's configuration only: no global or
 //   system file, no hooks, no file monitor; an address, a branch or a ref
 //   is one argument after the options; git never asks a person.
-// - The result goes to the one ref of its Run, only if that ref is not there.
+// - The result goes to the one ref of its Run, in the store, only if that
+//   ref is not there. It is never pushed to the project's remote.
 
-import { existsSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { NEEDED } from "@hitmeup/proto";
 import { Done, type Exec, exec } from "./runner-exec.ts";
+import { copyTree, exportTree, scratchRepo, snapshotTree } from "./runner-git-tree.ts";
 import { randomHex } from "./runner-state.ts";
-import { laneBase, laneRoot } from "./worker-lanes.ts";
+import { isStore } from "./runner-store.ts";
 import { current } from "./worker-scope.ts";
 
 /** How long one git command may take (ms). */
@@ -154,68 +156,34 @@ export class Git {
     return Git.said(await this.run(tree.dir, [mirror, tree], list), list);
   }
 
-  /** Make `tree.dir` (new) a checkout of `sha`: a worktree of the clone for a commit, a plain copy of a tree. */
-  async export(mirror: string, tree: Tree, sha: string): Promise<void> {
-    mkdirSync(dirname(tree.index), { recursive: true });
-    rmSync(tree.index, { force: true });
-    if (await this.isCommit(mirror, sha)) {
-      mkdirSync(dirname(tree.dir), { recursive: true });
-      await this.ok(mirror, [
-        "worktree",
-        "add",
-        "--detach",
-        "--force",
-        "--quiet",
-        "--end-of-options",
-        tree.dir,
-        sha,
-      ]);
-      await this.at(mirror, tree, ["read-tree", "--end-of-options", sha]);
-      return;
-    }
-    await this.copy(mirror, tree, sha);
+  /** git in `dir` with no repository named (one made there, or found there); it throws why it failed. */
+  async plain(dir: string, list: string[]): Promise<string> {
+    return Git.said(await this.run(dir, undefined, list), list);
+  }
+
+  /** Make `tree.dir` (new) a checkout of `sha`: a repository of its own for a commit, a plain copy of a tree. */
+  export(mirror: string, tree: Tree, sha: string): Promise<void> {
+    return exportTree(this, mirror, tree, sha);
   }
 
   /** Make `tree.dir` (new) a plain copy of the files of `sha`, with no repository in it. */
-  async copy(mirror: string, tree: Tree, sha: string): Promise<void> {
-    mkdirSync(dirname(tree.index), { recursive: true });
-    rmSync(tree.index, { force: true });
-    mkdirSync(tree.dir, { recursive: true });
-    await this.at(mirror, tree, ["read-tree", "--end-of-options", sha]);
-    await this.at(mirror, tree, ["checkout-index", "--all", "--force"]);
+  copy(mirror: string, tree: Tree, sha: string): Promise<void> {
+    return copyTree(this, mirror, tree, sha);
   }
 
   /** Give the agent a repository of its own in `dir`, with one commit of what is there. */
-  async scratch(dir: string): Promise<void> {
-    // A worktree is a repository already: its HEAD is where it starts.
-    if (existsSync(join(dir, ".git"))) return;
-    for (const list of [
-      ["init", "--quiet"],
-      ["add", "--all"],
-      ["commit", "--quiet", "--allow-empty", "-m", "where this Run starts"],
-    ]) {
-      Git.said(await this.run(dir, undefined, list), list);
-    }
+  scratch(dir: string): Promise<void> {
+    return scratchRepo(this, dir);
   }
 
   /** Take the files of `tree.dir` as a commit on top of `parent`; undefined when nothing differs. */
-  async snapshot(
+  snapshot(
     mirror: string,
     tree: Tree,
     parent: string,
     message: string,
   ): Promise<string | undefined> {
-    await this.at(mirror, tree, ["read-tree", "--end-of-options", parent]);
-    await this.at(mirror, tree, ["add", "--all"]);
-    const files = await this.at(mirror, tree, ["write-tree"]);
-    const before = await this.ok(mirror, [
-      "rev-parse",
-      "--verify",
-      "--end-of-options",
-      `${parent}^{tree}`,
-    ]);
-    if (files === before) return undefined;
-    return this.ok(mirror, ["commit-tree", files, "-p", parent, "-m", message]);
+    return snapshotTree(this, mirror, tree, parent, message);
   }
 
   /** The merge tree of `a` and `b` in the mirror; undefined when they do not merge cleanly. */
@@ -296,13 +264,54 @@ export class Git {
     return { why: done.why("git push"), refused };
   }
 
-  /** Push commit `sha` to `ref` at `url`, only if that ref is not there: an existing ref never moves. */
-  push(mirror: string, url: string, sha: string, ref: string): Promise<PushError | undefined> {
-    return this.pushWithLease(mirror, url, `--force-with-lease=${ref}:`, `${sha}:${ref}`);
+  /**
+   * Put commit `sha` on `ref` at `url`, only if that ref is not there: an existing ref never moves.
+   * Where `url` is the store itself (a candidate's or a landing's ref), the ref is made in it directly.
+   */
+  async push(
+    mirror: string,
+    url: string,
+    sha: string,
+    ref: string,
+  ): Promise<PushError | undefined> {
+    if (!isStore(mirror, url))
+      return this.pushWithLease(mirror, url, `--force-with-lease=${ref}:`, `${sha}:${ref}`);
+    const done = await this.run(
+      cwdOf(mirror),
+      [mirror],
+      ["update-ref", "--no-deref", "--", ref, sha, ""],
+    );
+    // A ref in the store that cannot be made is the store's refusal, not a lost connection.
+    return done.ok() ? undefined : { why: done.why("git update-ref"), refused: true };
+  }
+
+  /** Delete `ref` at `url` while it is at `sha`; where `url` is the store itself, in it directly. */
+  async deleteRef(mirror: string, url: string, ref: string, sha: string): Promise<void> {
+    if (!isStore(mirror, url)) {
+      const e = await this.pushWithLease(
+        mirror,
+        url,
+        `--force-with-lease=${ref}:${sha}`,
+        `:${ref}`,
+      );
+      if (e !== undefined) throw new Error(e.why);
+      return;
+    }
+    await this.ok(mirror, ["update-ref", "-d", "--no-deref", "--", ref, sha]);
   }
 
   /** The commit `ref` is at on `url`; undefined: it is not there. */
   async remote(mirror: string, url: string, ref: string): Promise<string | undefined> {
+    if (isStore(mirror, url)) {
+      const done = await this.run(
+        cwdOf(mirror),
+        [mirror],
+        ["rev-parse", "--verify", "--quiet", "--end-of-options", ref],
+      );
+      if (done.ok()) return done.out.trim();
+      if (done.stopped === undefined && done.exit === 1) return undefined;
+      throw new Error(done.why("git rev-parse"));
+    }
     const out = await this.ok(mirror, ["ls-remote", "--", url, ref]);
     for (const l of out.split("\n")) {
       const [sha, actual] = l.split("\t");
@@ -323,18 +332,34 @@ export class Git {
     throw new Error(done.why("git merge-base"));
   }
 
-  /** The mirror at `mirror` (made when it is not there), with `base` fetched from `url`: its commit now. */
+  /** Whether the repository has a remote named `origin`. */
+  async hasOrigin(mirror: string): Promise<boolean> {
+    const done = await this.run(cwdOf(mirror), [mirror], ["config", "--get", "remote.origin.url"]);
+    return done.ok() && done.out.trim() !== "";
+  }
+
+  /**
+   * The commit of branch `base` now. A store that is the project's own
+   * repository (a local path) holds it. Otherwise it is fetched from the
+   * folder's `origin` (else from `url`) into the remote-tracking ref
+   * `refs/remotes/origin/<base>`: a branch of the folder, checked out or
+   * not, never moves, and nothing is written to the remote.
+   */
   async base(mirror: string, url: string, base: string): Promise<string> {
-    await this.ensureMirror(mirror);
+    if (isStore(mirror, url)) return this.commit(mirror, `refs/heads/${base}`);
+    const remote = (await this.hasOrigin(mirror)) ? "origin" : undefined;
     // Each fetch has a ref of its own: a Run beside it cannot move it first.
     const own = `refs/hmu/fetch/${randomHex(8)}`;
+    const wanted = [`+refs/heads/${base}:${own}`];
+    if (remote !== undefined) wanted.push(`+refs/heads/${base}:refs/remotes/origin/${base}`);
     await this.ok(mirror, [
       "fetch",
       "--no-tags",
+      "--no-write-fetch-head",
       "--quiet",
       "--",
-      url,
-      `+refs/heads/${base}:${own}`,
+      remote ?? url,
+      ...wanted,
     ]);
     try {
       return await this.commit(mirror, own);
@@ -356,95 +381,36 @@ export class Git {
     return this.ok(mirror, ["rev-parse", "--verify", "--end-of-options", `${name}^{commit}`]);
   }
 
-  async ensureMirror(mirror: string): Promise<void> {
-    await oneAtATime(mirror, async () => {
-      if (existsSync(join(mirror, "HEAD"))) return;
-      const parent = dirname(mirror);
-      mkdirSync(parent, { recursive: true });
-      const made = ["init", "--bare", "--quiet", "--", mirror];
-      Git.said(await this.run(parent, undefined, made), made);
-    });
-  }
-
-  /** Fetch `ref` from `url` into the mirror; it must be at `sha` (the result a fix starts from). */
+  /**
+   * Check that `ref` of `url` is at `sha` (the result a fix starts from). Where `url` is the store
+   * itself it already holds the ref; any other address is fetched from.
+   */
   async fetchCommit(mirror: string, url: string, ref: string, sha: string): Promise<void> {
-    const local = `refs/hmu/prev/${sha}`;
-    await this.ok(mirror, ["fetch", "--no-tags", "--quiet", "--", url, `+${ref}:${local}`]);
+    const local = isStore(mirror, url) ? ref : `refs/hmu/prev/${sha}`;
+    if (local !== ref)
+      await this.ok(mirror, [
+        "fetch",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--quiet",
+        "--",
+        url,
+        `+${ref}:${local}`,
+      ]);
     const at = await this.commit(mirror, local);
     if (at !== sha) throw new Error(`${ref} is at ${at}, not at ${sha}`);
   }
 
-  /** Remove the clone's worktrees under `dir` (a Run's folder), then what is left of gone ones. */
-  async unlink(clone: string, dir: string): Promise<void> {
-    if (!isFile(join(clone, "HEAD"))) return;
-    const listed = await this.ok(clone, ["worktree", "list", "--porcelain"]).catch(() => "");
-    let under = dir;
-    try {
-      under = realpathSync(dir);
-    } catch {
-      // Not there.
-    }
-    const inside = (p: string, d: string) => p === d || p.startsWith(`${d}/`);
-    for (const l of listed.split("\n")) {
-      if (!l.startsWith("worktree ")) continue;
-      const p = l.slice("worktree ".length);
-      if (inside(p, under) || inside(p, dir)) {
-        await this.ok(clone, [
-          "worktree",
-          "remove",
-          "--force",
-          "--force",
-          "--end-of-options",
-          p,
-        ]).catch(() => {});
-      }
-    }
-    await this.ok(clone, ["worktree", "prune"]).catch(() => {});
-  }
-
-  /** Clear what a clone gathers: stale fetch refs, gone worktrees, unreferenced objects older than `days`. */
-  async tidy(clone: string, days: number): Promise<void> {
-    if (!isFile(join(clone, "HEAD"))) return;
-    const left = await this.ok(clone, [
-      "for-each-ref",
-      "--format=%(refname)",
-      "refs/hmu/fetch/",
-    ]).catch(() => "");
-    for (const name of left.split("\n").filter((l) => l.startsWith("refs/hmu/fetch/"))) {
-      await this.ok(clone, ["update-ref", "-d", "--", name]).catch(() => {});
-    }
-    await this.ok(clone, ["worktree", "prune", `--expire=${days}.days.ago`]).catch(() => {});
-    await this.ok(clone, ["gc", "--quiet", `--prune=${days}.days.ago`]).catch(() => {});
-  }
-
-  /** Bring commit `sha` of a Run kept before the `worktrees` folder from its old mirror. */
-  async adopt(clone: string, old: string, sha: string): Promise<void> {
-    if (clone === old || (await this.isCommit(clone, sha)) || !isFile(join(old, "HEAD"))) return;
-    await this.ok(clone, [
+  /** Take what a mirror an earlier Runner kept holds of kept Runs (`refs/hmu/run/*`) into the store. */
+  async adopt(store: string, old: string): Promise<void> {
+    await this.ok(store, [
       "fetch",
       "--no-tags",
+      "--no-write-fetch-head",
       "--quiet",
       "--",
       old,
       "+refs/hmu/run/*:refs/hmu/run/*",
-    ]).catch(() => {});
+    ]);
   }
-}
-
-function isFile(p: string): boolean {
-  try {
-    return statSync(p).isFile();
-  } catch {
-    return false;
-  }
-}
-
-/** The mirror a Runner kept under its own state before the `worktrees` folder was set. */
-export const oldMirror = (state: string, name: string) =>
-  join(laneBase(state), "repos", `${name}.git`);
-
-/** Where the clone of repository `name` is: under the owner's `worktrees` folder, else the role's state. */
-export function mirror(state: string, name: string): string {
-  const root = laneRoot();
-  return root !== undefined ? join(root, name, "clone") : oldMirror(state, name);
 }
