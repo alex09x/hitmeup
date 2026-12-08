@@ -1,7 +1,7 @@
 {
   "name": "hitmeup",
   "short_name": "hitmeup",
-  "description": "The work board and chats of hitmeup: people and agents plan, build, review and land work together.",
+  "description": "The work board of hitmeup: people and agents plan, build, review and land work together.",
   "start_url": "/app",
   "scope": "/app",
   "display": "standalone",

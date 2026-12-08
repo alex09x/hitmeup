@@ -71,8 +71,8 @@ export async function projectTeamSettings(ctx: WorkerContext): Promise<HTMLEleme
     root.append(el("p","note",managed?"This project uses your team.":"Manual team"));
     if(managed){
       // Who signs each step in the project; the agent and model of each Run are Jev's choice.
-      const verbs={shape:"Plans",build:"Builds",review:"Reviews",queue:"Lands",chat:"Answers in chat"};
-      for(const role of active)root.append(el("p","worker-role-summary",el("strong","",verbs[role.role]||role.role),
+      const verbs={shape:"Plans",build:"Builds",review:"Reviews",queue:"Lands"};
+      for(const role of active.filter(r=>r.role!=="chat"))root.append(el("p","worker-role-summary",el("strong","",verbs[role.role]||role.role),
         role.agent?" · @"+role.agent:""));
       root.append(el("p","note","For every Run Jev picks the agent, model and effort among this machine's agents (My account → Agents); a review always runs on another family's model."));
     }

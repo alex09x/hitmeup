@@ -12,7 +12,7 @@ import {routeText,offersText,machineText,showLimits,showHeld} from "./route-text
 import {trackFields,showKept} from "./form-drafts.mjs";
 import {seatNotice} from "./owner-seat.mjs";
 
-const roles=[["coordinator","Plans"],["builder","Builds"],["reviewer","Reviews"],["queue","Lands"],["chat","Answers in chat"]];
+const roles=[["coordinator","Plans"],["builder","Builds"],["reviewer","Reviews"],["queue","Lands"]];
 export function reported(p){return p?.tool&&p?.model?p.tool+" · "+p.model:"Not reported";}
 function destination(ctx,obj){
   if(!obj?.request)return null;
@@ -79,7 +79,7 @@ function addAgent(ctx){
   const [device,repo,profile,family]=fields;
   const commands=el("pre","work-text mono"),note=el("p","note","Enroll on the target machine. A project admin grants the role and approves the device. Enter the enrollment's device ID and project bindings for the remaining commands. Write the local policy before starting the worker.");
   function update(){
-    for(const f of fields)f.hidden=method.value==="chat"||(method.value==="queue"&&(f===profile||f===family));
+    for(const f of fields)f.hidden=method.value==="queue"&&(f===profile||f===family);
     commands.textContent=name.value.trim()?localCommands(ctx.project,name.value.trim(),method.value,repo.value.trim(),profile.value.trim(),device.value.trim(),family.value.trim()):"";
   }
   name.oninput=method.onchange=update;
@@ -119,7 +119,7 @@ export async function team(ctx){
     const rows=data.seats.filter(s=>s.role===role).sort((a,b)=>Number(!!a.unenrolled)-Number(!!b.unenrolled));
     const card=el("section","panel team-role",el("h2","h3",role==="queue"&&rows.length===1?"Lands on "+rows[0].branch:label));
     card.dataset.key=role;
-    if(!rows.length)card.append(el("p","note",role==="chat"?"No chat agent has reported here.":"No seat for this role."));
+    if(!rows.length)card.append(el("p","note","No seat for this role."));
     for(const s of rows)card.append(seat(ctx,s));
     root.append(card);
   }

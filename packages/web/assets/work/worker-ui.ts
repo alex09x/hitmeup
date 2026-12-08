@@ -16,7 +16,7 @@ export interface WorkerContext {
   /** New project › Prepare: how often and how long its answer is looked for (tests shorten them). */
   prepareOptions?: {pollMs?: number; limitMs?: number};
 }
-export const roles = ["shape", "build", "review", "queue", "chat"];
+export const roles = ["shape", "build", "review", "queue"];
 export function message(e: any) { return e?.status === 403 ? "Insufficient rights. Ask an administrator." : e?.message || "Request failed. Try again."; }
 export function status() {
   const n = el("p", "note"); n.setAttribute("role", "status"); n.setAttribute("aria-live", "polite"); return n;
