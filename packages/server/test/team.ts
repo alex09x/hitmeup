@@ -11,7 +11,7 @@
 // Calls with bearer tokens and a project with two people
 // (hitmeup-server tests/projects.rs helpers and tests/common/team.rs).
 
-import { accountById } from "@hitmeup/store/src/server/accounts.ts";
+import { accountById, accountByUsername } from "@hitmeup/store/src/server/accounts.ts";
 import { type TestServer, testServer } from "./support.ts";
 
 export type Json = Record<string, unknown> & { items?: Record<string, unknown>[] };
@@ -35,9 +35,9 @@ export async function ok(r: Promise<Response>): Promise<Json> {
   return text === "" ? {} : (JSON.parse(text) as Json);
 }
 
-/** A token on a new account `name`, and the account id. */
+/** A token on the account `name` (made when the server has none: a second project on a server reuses its people), and the account id. */
 export function login(srv: TestServer, name: string): [string, string] {
-  const a = srv.createAccount(name);
+  const a = accountByUsername(srv.db, name) ?? srv.createAccount(name);
   return [srv.cliToken(a.id), a.id];
 }
 
