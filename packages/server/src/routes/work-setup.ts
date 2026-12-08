@@ -51,6 +51,7 @@ import { rfc3339 } from "../secret.ts";
 import { type AppState, now as stNow } from "../state.ts";
 import { line, ticket } from "../work/core.ts";
 import { admit, maintain, reviewRoster } from "../work/queue.ts";
+import { linkView } from "../work/repo-link-view.ts";
 import { short } from "../work/runs-core.ts";
 import { findAgent } from "./agent-views.ts";
 import { inProjectAs } from "./reading.ts";
@@ -62,7 +63,7 @@ const ARGS_MAX = 32;
 const TIMEOUT = 900;
 
 /** Only a person who owns or administers the project sets these. */
-function admin(ip: InProject): void {
+export function admin(ip: InProject): void {
   if (ip.me.kind !== "human" || !isAdmin(ip.me)) {
     throw ApiError.scopeForbidden().withHint(
       "Only a person who owns or administers the project sets repositories, check profiles and Runners.",
@@ -92,12 +93,18 @@ export function argument(raw: string, what: string, max: number): string {
   return s;
 }
 
-const repoView = (r: Repo) => ({
+/**
+ * A binding as the API shows it: with its GitHub link and landing mode when it
+ * has them. The working folder is a path on the owner's machine, shown to the
+ * people who may set it (the owner and the admins) and to no one else.
+ */
+const repoView = (ip: InProject, r: Repo) => ({
   name: r.name,
   url: r.url,
   base: r.base,
   set_at: rfc3339(r.set_at),
   author: r.author,
+  ...linkView(ip.db, r.name, ip.me.kind === "human" && isAdmin(ip.me)),
 });
 
 export function profileView(p: Profile): Record<string, unknown> {
@@ -143,7 +150,7 @@ export async function setRepo(c: Context, st: AppState): Promise<Response> {
   const r = workSetRepo(ip.db, n, url, base, req.author ?? null, ip.me.id, now);
   maintain(ip.project.id, "admit Queue", () => admit(ip.project, ip.db, st.msgLimits, now));
   notify(st.hub, ip.project.id);
-  return c.json(repoView(r));
+  return c.json(repoView(ip, r));
 }
 
 /** `PUT /v1/projects/{p}/repos/{name}/author`: the owner sets the Git author of a binding. */
@@ -165,13 +172,13 @@ export async function setAuthor(c: Context, st: AppState): Promise<Response> {
     stNow(st),
   );
   notify(st.hub, ip.project.id);
-  return c.json(repoView(repo));
+  return c.json(repoView(ip, repo));
 }
 
 /** `GET /v1/projects/{p}/repos`. */
 export async function repos(c: Context, st: AppState): Promise<Response> {
   const ip = inProjectAs(c, st);
-  return c.json({ items: workRepos(ip.db).map(repoView) });
+  return c.json({ items: workRepos(ip.db).map((r) => repoView(ip, r)) });
 }
 
 const ProfileReq = z.object({
@@ -239,7 +246,7 @@ export async function profile(c: Context, st: AppState): Promise<Response> {
   const p = workProfile(ip.db, n, null);
   if (p === null) throw ApiError.addressNotFound(`profile ${n}`);
   const r = workRepo(ip.db, p.repo);
-  return c.json({ ...profileView(p), repo_binding: r === null ? null : repoView(r) });
+  return c.json({ ...profileView(p), repo_binding: r === null ? null : repoView(ip, r) });
 }
 
 const RunnerReq = z.object({ family: z.string().nullish() });

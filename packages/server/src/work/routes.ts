@@ -21,6 +21,7 @@ import * as coordinate from "../routes/work-coordinate.ts";
 import * as delegate from "../routes/work-delegate.ts";
 import * as fixRounds from "../routes/work-fix-rounds.ts";
 import * as queue from "../routes/work-queue.ts";
+import * as repoLink from "../routes/work-repo-link.ts";
 import * as requests from "../routes/work-requests.ts";
 import * as rules from "../routes/work-rules.ts";
 import * as runEnd from "../routes/work-run-end.ts";
@@ -57,6 +58,7 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("GET", `${p}/repos`, setup.repos);
   on("PUT", `${p}/repos/:name`, setup.setRepo);
   on("PUT", `${p}/repos/:name/author`, setup.setAuthor);
+  on("PUT", `${p}/repos/:name/link`, repoLink.setLink);
   on("GET", `${p}/fix-rounds`, fixRounds.get);
   on("PUT", `${p}/fix-rounds`, fixRounds.set);
   on("GET", `${p}/profiles`, setup.profiles);

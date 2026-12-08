@@ -22,7 +22,6 @@ import { createHash } from "node:crypto";
 import {
   ApiError,
   canonicalJson,
-  DEFAULT_LANDING,
   GitAuthor,
   parseName,
   type RepoLink,
@@ -32,7 +31,6 @@ import {
 import { agentOwner } from "@hitmeup/store/src/project/agents.ts";
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
 import { listPrincipals, principal } from "@hitmeup/store/src/project/principals.ts";
-import { workRepoLink } from "@hitmeup/store/src/project/work-repo-link.ts";
 import { workRepos } from "@hitmeup/store/src/project/work-setup.ts";
 import {
   provisionWorkerTeam,
@@ -56,6 +54,7 @@ import { isAdmin, resolve, resolveMember } from "../projects.ts";
 import { argument, name, profileView, validateChecks } from "../routes/work-setup.ts";
 import { hash } from "../secret.ts";
 import { type AppState, now as stNow } from "../state.ts";
+import { linkView } from "../work/repo-link-view.ts";
 import { type WorkerCaller, workerCaller, workerLive } from "./auth.ts";
 import { BODY_MAX } from "./machines.ts";
 
@@ -72,23 +71,6 @@ const WIRE: Record<WorkerRole, string> = {
   queue: "queue",
   "chat-host": "chat",
 };
-
-/**
- * The GitHub fields of a repository binding: none for a binding that has no
- * link, no folder and the default mode, so its shape is what it was. The
- * folder is a path on the owner's machine: it is shown (`withFolder`) only to
- * the owner of that machine, a subset of those who see the repository URL.
- */
-function linkView(db: ProjectDb, name: string, withFolder: boolean): Json {
-  const l = workRepoLink(db, name);
-  const folder = withFolder ? l?.folder : null;
-  if (l === null || (l.github === null && folder === null && l.landing === DEFAULT_LANDING)) {
-    return {};
-  }
-  return withFolder
-    ? { github: l.github, folder: l.folder, landing: l.landing }
-    : { github: l.github, landing: l.landing };
-}
 
 /** The link fields a save names; none when it names none (the binding keeps its own). */
 function link(r: RepoLink): { link?: RepoLink } {

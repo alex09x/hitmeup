@@ -18,9 +18,11 @@
 // A change names the revision it was decided on (`if_rev`).
 
 import {
+  ApiError,
   CRITERIA_MAX,
   CRITERION_MAX,
   canonicalJson,
+  LandingMode,
   work as proto,
   TEXT_MAX,
   TITLE_MAX,
@@ -288,6 +290,8 @@ const MoveReq = z.object({
     .string()
     .nullish()
     .transform((v) => v ?? null),
+  /** The landing mode a person chooses for this Ticket, as acceptance itself. */
+  landing: LandingMode.nullish(),
 });
 
 /** `POST /v1/projects/{p}/requests/{r}/tickets/{n}/move`. */
@@ -308,6 +312,17 @@ export async function moveTo(c: Context, st: AppState): Promise<Response> {
   const who = work.mover(ip);
   const why = proto.ticketMove(from.data, to.data, who);
   if (why !== undefined) throw work.refused(why);
+  // Only a person chooses how a Ticket lands, and only as acceptance itself.
+  const landing = req.landing ?? null;
+  if (landing !== null) {
+    if (to.data !== "accepted")
+      throw invalid("A landing mode is chosen when a Ticket is accepted.");
+    if (who !== "person") {
+      throw ApiError.scopeForbidden().withHint(
+        "Only a person chooses the landing mode of a Ticket.",
+      );
+    }
+  }
   const name = proto.ticketName(t.code, t.n);
   let body = `${name}: ${stateTitle(t.state)} → ${stateTitle(to.data)}`;
   // A person who sets it to Running holds it.
@@ -326,6 +341,7 @@ export async function moveTo(c: Context, st: AppState): Promise<Response> {
     holder,
     note,
     body_chars: st.msgLimits.bodyChars,
+    ...(landing === null ? {} : { landing }),
   };
   try {
     workMoveTicket(ip.db, t.id, req.if_rev, m, work.by(ip, now), post);

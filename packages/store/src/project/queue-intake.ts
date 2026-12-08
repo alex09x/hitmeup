@@ -181,8 +181,9 @@ export function queueAdmit(
       const r = roster(tx, db.projectId, t, b, by.now);
       if (!("agent" in r) || r.agent !== by.actor) return false;
       tx.query(
-        `INSERT INTO work_queue(ticket_id,accepted_rev,candidate_id,repo,url,branch,phase,current_rev)
-                VALUES (?1,?2,?3,?4,?5,?6,'waiting',?2+1)`,
+        `INSERT INTO work_queue(ticket_id,accepted_rev,candidate_id,repo,url,branch,phase,current_rev,landing)
+                VALUES (?1,?2,?3,?4,?5,?6,'waiting',?2+1,
+                        (SELECT landing FROM work_ticket_landing WHERE ticket_id=?1))`,
       ).run(id, rev, buildId, b.repo, b.repo_url, b.base);
       tx.query(
         "UPDATE work_tickets SET state='queue', waits=NULL, rev=rev+1, updated_at=?2 WHERE id=?1",

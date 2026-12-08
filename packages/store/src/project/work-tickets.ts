@@ -24,6 +24,7 @@
 //   branch holds decides it.
 
 import type { Database } from "bun:sqlite";
+import type { LandingMode } from "@hitmeup/proto";
 import { write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { lookup, type Once, type OpRecord, record } from "../ops.ts";
@@ -85,6 +86,12 @@ export interface TicketMove {
   holder: string | null;
   note: string | null;
   body_chars: number;
+  /**
+   * The landing mode a person chose at acceptance (a move to Accepted); null
+   * or left out: the project's mode applies. The caller has checked that a
+   * person chose it.
+   */
+  landing?: LandingMode | null;
 }
 
 const notFound = () => new StoreError({ kind: "not_found" });
@@ -284,6 +291,17 @@ export function moveTicketTx(
                                    WHEN ?2='accepted' THEN 0 ELSE queue_hold END,
                    failed_runs=CASE WHEN ?2='ready' THEN 0 ELSE failed_runs END WHERE id=?1`,
   ).run(t.id, m.to, purpose, accepted, m.waits, holder, m.note, by.now, returning ? 1 : 0, from);
+  // A person's choice at acceptance replaces the one before; a Ticket the Queue
+  // sent back and a person accepts again keeps its choice unless they make another.
+  if (m.to === "accepted" && (m.landing !== undefined || from !== "queue")) {
+    if (m.landing == null) tx.query("DELETE FROM work_ticket_landing WHERE ticket_id=?1").run(t.id);
+    else {
+      tx.query(
+        `INSERT INTO work_ticket_landing(ticket_id,landing) VALUES (?1,?2)
+           ON CONFLICT(ticket_id) DO UPDATE SET landing=excluded.landing`,
+      ).run(t.id, m.landing);
+    }
+  }
   // The intent to hand it out lives while it is Ready (open) or held through
   // a claim: any move here ends the one before.
   retireTx(tx, t.id, by.now);
