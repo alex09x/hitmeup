@@ -32,6 +32,7 @@ import {
 import { isKind, StoreError } from "@hitmeup/store";
 import type { Post, Request } from "@hitmeup/store/src/project/work.ts";
 import { workRequest } from "@hitmeup/store/src/project/work.ts";
+import { workAskOrigin } from "@hitmeup/store/src/project/work-ask.ts";
 import { workCommentHandoff } from "@hitmeup/store/src/project/work-comments.ts";
 import { workInbound } from "@hitmeup/store/src/project/work-delegate.ts";
 import { workKeepRoute } from "@hitmeup/store/src/project/work-run-route.ts";
@@ -65,7 +66,7 @@ import { bounded, by, cut, NOTE_MAX, request, rule, seen } from "../work/core.ts
 import { shapeData } from "../work/delegation.ts";
 import { maintain } from "../work/queue.ts";
 import { sha } from "../work/runs-core.ts";
-import { expire, optionalPost, post, questionText } from "../work/shape.ts";
+import { expire, optionalPost, post, questionText, threadQuestions } from "../work/shape.ts";
 import { idle } from "../work/source.ts";
 import { name as shownName } from "../work/view.ts";
 import { inProjectAs } from "./reading.ts";
@@ -106,6 +107,7 @@ function handoff(ip: InProject, snap: ClaimedShape, now: number) {
       answers: parse(s.answers),
       feedback: s.feedback,
       returns: s.returns,
+      reply: s.reply,
       previous_refusal: s.why,
       previous_plan: parse(s.plan),
     },
@@ -297,6 +299,15 @@ export async function end(c: Context, st: AppState): Promise<Response> {
               lines: result.questions.map((q, i) =>
                 questionText(r.code, i + 1, q, limits.bodyChars),
               ),
+              ...(workAskOrigin(ip.db, r.id) === null
+                ? {}
+                : {
+                    thread: {
+                      text: threadQuestions(result.questions),
+                      author: shownName(ip.db, ip.me.id) ?? ip.me.name,
+                      project: ip.project.name,
+                    },
+                  }),
             }
           : {
               kind: "draft",

@@ -42,12 +42,14 @@ export interface Shape {
   why: string | null;
   failed: number;
   returns: number;
+  /** The asking project's words that answered the planner's questions in the ask thread. */
+  reply: string | null;
 }
 
 export function getShape(c: Database, id: string): Shape | null {
   return c
     .query<Shape, [string]>(
-      `SELECT status,round,questions,answers,plan,feedback,why,failed,returns
+      `SELECT status,round,questions,answers,plan,feedback,why,failed,returns,reply
          FROM work_shapes WHERE request_id=?1`,
     )
     .get(id);

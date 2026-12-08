@@ -11,11 +11,11 @@
 // How a Shape Run ends, and what a person does with its outcome
 // (hitmeup-store project/work_shape/outcome.rs and activity.rs): questions
 // or a draft, a failure counted up to MAX_FAILURES, a person's answers, a
-// returned draft (up to MAX_RETURNS), the lease's expiry, and the activity
-// the shaping device reports.
+// returned draft (up to MAX_RETURNS) and the lease's expiry. The activity the
+// shaping device reports is work-shape-activity.ts.
 
 import type { Database } from "bun:sqlite";
-import { type Answer, type activity, delegation, ulid, type usage } from "@hitmeup/proto";
+import { type Answer, delegation, ulid } from "@hitmeup/proto";
 import { write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { sameBytes } from "../ops.ts";
@@ -28,17 +28,21 @@ import { postPlannerTx } from "./work-ask-thread.ts";
 import { finish, validateReturn } from "./work-comment-outcomes.ts";
 import { blocked, manualRecovery, pending } from "./work-comments.ts";
 import { inbound, openingCommit } from "./work-delegate.ts";
-import { activityEvent, keepTx, SHAPES } from "./work-run-activity.ts";
 import { lineTx } from "./work-run-end.ts";
-import { routeTx } from "./work-run-route.ts";
-import { keepUsageTx, SHAPES as USAGE_SHAPES } from "./work-run-usage.ts";
 import { rule } from "./work-sender.ts";
 import { getShape, human, lineOf, MAX_FAILURES, MAX_RETURNS, record } from "./work-shape.ts";
 import { findShapeRun, liveShape, sameDevice } from "./work-shape-attempts.ts";
 import { journal } from "./work-sources.ts";
 
 export type ShapeEnd =
-  | { kind: "questions"; base: string; questions: string; lines: readonly string[] }
+  | {
+      kind: "questions";
+      base: string;
+      questions: string;
+      lines: readonly string[];
+      /** Set for a Request that came by an ask: the questions go to its thread, as this planner message. */
+      thread?: { text: string; author: string; project: string };
+    }
   | { kind: "draft"; base: string; spec: string; plan: string }
   | { kind: "answer"; text: string; author: string; project: string }
   | { kind: "failed"; why: string }
@@ -182,20 +186,40 @@ export function workShapeEnd(
         }
       }
       let invalid: string | null = null;
+      const origin = originOf(tx, r.id);
       if (end.kind === "questions") {
-        if (shape.round > 0 || (shape.returns > 0 && !pending(tx, r.id))) {
+        if (origin !== null) {
+          if (end.thread === undefined)
+            invalid = "The questions of an ask Request go to its thread.";
+        } else if (shape.round > 0 || (shape.returns > 0 && !pending(tx, r.id))) {
           invalid =
             "Only one round of questions is allowed. Put any remaining unknowns in Assumptions.";
         }
       } else if (end.kind === "draft") invalid = profileError(tx, end.plan, run.profiles);
       else if (end.kind === "answer") {
-        if (originOf(tx, r.id) === null) invalid = NO_ORIGIN;
+        if (origin === null) invalid = NO_ORIGIN;
       } else invalid = end.why;
       let status: string;
       let why: string | null = null;
       if (invalid !== null) {
         status = shapeFailed(db, tx, r, by, reply.post, reply.max, invalid);
         why = invalid;
+      } else if (end.kind === "questions" && origin !== null && end.thread !== undefined) {
+        postPlannerTx(
+          tx,
+          origin,
+          {
+            id: ulid(),
+            author: end.thread.author,
+            author_project: end.thread.project,
+            text: end.thread.text,
+          },
+          by.now,
+        );
+        tx.query(
+          "UPDATE work_shapes SET status='asking',round=round+1,questions=NULL,reply=NULL,failed=0,why=NULL WHERE request_id=?1",
+        ).run(r.id);
+        status = "asking";
       } else if (end.kind === "questions") {
         tx.query(
           "UPDATE work_shapes SET status='questions',round=1,questions=?2,failed=0,why=NULL WHERE request_id=?1",
@@ -211,17 +235,17 @@ export function workShapeEnd(
           end.spec,
         );
         tx.query(
-          "UPDATE work_shapes SET status='draft',plan=?2,failed=0,why=NULL WHERE request_id=?1",
+          "UPDATE work_shapes SET status='draft',plan=?2,reply=NULL,failed=0,why=NULL WHERE request_id=?1",
         ).run(r.id, end.plan);
         status = "draft";
       } else if (end.kind === "answer") {
         status = answered(db, tx, r, by, reply, end);
       } else throw new Error("unreachable: a failed end is invalid");
       if (invalid === null && status !== "answered") {
-        const body =
-          status === "questions"
-            ? `${r.code}: Question round 1 waits for a person.`
-            : `${r.code}: Spec revision ${r.spec_rev + 1} and its draft Ticket plan wait for approval.`;
+        let body = `${r.code}: Spec revision ${r.spec_rev + 1} and its draft Ticket plan wait for approval.`;
+        if (status === "asking")
+          body = `${r.code}: The planner asked its questions in the ask thread and waits for the reply.`;
+        else if (status === "questions") body = `${r.code}: Question round 1 waits for a person.`;
         const line = reply.post === null ? null : lineTx(db, tx, reply.post, body, reply.max);
         record(tx, r, "shaping", by, "shape_finished", null, line);
       }
@@ -365,32 +389,4 @@ export function returnShapeTx(
   ).run(id, note);
   const line = lineTx(db, tx, post, null, [...post.msg.body].length);
   record(tx, r, "shaping", by, "shape_return", note, line);
-}
-
-/** Keep what the device of live Shape Run `id` (fence `fence`) reports. */
-export function workShapeReportActivity(
-  db: ProjectDb,
-  id: string,
-  fence: number,
-  sessionId: string,
-  asked: By,
-  source: string | null,
-  route: string | null,
-  entries: readonly activity.Entry[],
-  used: usage.Usage | null = null,
-): void {
-  write(db, (c) =>
-    immediate(c, (tx) => {
-      const by: By = { ...asked, now: clock(db) };
-      const run = findShapeRun(tx, id);
-      if (run === null) throw gone();
-      const r = liveShape(tx, db, run, fence, by, sessionId);
-      keepTx(tx, SHAPES, id, source, entries);
-      routeTx(tx, id, route);
-      if (used !== null) keepUsageTx(tx, USAGE_SHAPES, id, used);
-      if (entries.length > 0 || source !== null || route !== null || used !== null) {
-        activityEvent(tx, "request", r.id, r.chat_id, r.state, r.rev, by.now);
-      }
-    }),
-  );
 }

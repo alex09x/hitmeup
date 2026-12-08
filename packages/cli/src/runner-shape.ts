@@ -74,7 +74,8 @@ export function shapePrompt(
     p +=
       "This Request came from another project. When it needs no work in this repository (a question you can answer, or a request you decline with a reason), answer it instead of planning: " +
       '{"kind":"answer","text":"The answer, in plain words"}. ' +
-      "The answer ends the Request with no Tickets and goes to the other project and into the thread. Answer only when no work is needed.\n";
+      "The answer ends the Request with no Tickets and goes to the other project and into the thread. Answer only when no work is needed.\n" +
+      "The questions of this Request go to the other project, not to a person here: they are written into the ask thread, and no person of this project answers them. Ask what you need in the questions form above, even when you asked before. When shape.reply in the data file is set, it is the other project's answer to your last questions; read it with the whole ask thread, then plan, answer or ask again.\n";
   }
   if (previousRefusal !== undefined)
     p += `The previous attempt ended with this status or diagnostic: ${JSON.stringify(previousRefusal)}\n`;

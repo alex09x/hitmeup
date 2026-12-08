@@ -23,6 +23,7 @@ import type { ProjectDb } from "./index.ts";
 import { type By, requestTx, ticketTx } from "./work.ts";
 import { type AskOrigin, getAsk, originOf, originOfAsk } from "./work-ask.ts";
 import { enqueueAsk } from "./work-ask-outbox.ts";
+import { replyToPlannerTx } from "./work-ask-reply.ts";
 import { rule, senderTx } from "./work-sender.ts";
 
 /** One message of a thread. */
@@ -224,6 +225,7 @@ export function workReceiveAskMessage(
       if (seen === null && !o.undeliverable) {
         enqueueAsk(tx, link, ask, "in", { kind: "ack", id: made.id, position: made.position }, now);
       }
+      if (seen === null) replyToPlannerTx(tx, o, made.text, now);
       return { message: made, changed: seen === null };
     }),
   );

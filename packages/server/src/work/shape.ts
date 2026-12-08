@@ -38,6 +38,19 @@ export function questionText(code: string, n: number, q: shape.Question, max: nu
   return cut(text, room) + more;
 }
 
+/** The questions of a round as one message of an ask thread. */
+export function threadQuestions(qs: readonly shape.Question[]): string {
+  return qs
+    .map((q, i) => {
+      let text = `${i + 1}. ${q.text}`;
+      q.options.forEach((opt, j) => {
+        text += `\n   ${String.fromCharCode(97 + j)}) ${opt}${j + 1 === q.recommended ? " (recommended)" : ""}`;
+      });
+      return text;
+    })
+    .join("\n");
+}
+
 /** A line in Request `r`'s thread. */
 export const post = (
   ip: InProject,

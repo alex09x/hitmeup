@@ -37,7 +37,7 @@ import type { End } from "@hitmeup/store/src/project/work-run-route.ts";
 import { workEndAgain } from "@hitmeup/store/src/project/work-run-route.ts";
 import { type Run, runRole, workRun } from "@hitmeup/store/src/project/work-runs.ts";
 import { workProfile } from "@hitmeup/store/src/project/work-setup.ts";
-import { workShapeReportActivity } from "@hitmeup/store/src/project/work-shape-outcome.ts";
+import { workShapeReportActivity } from "@hitmeup/store/src/project/work-shape-activity.ts";
 import type { Context } from "hono";
 import { z } from "zod";
 import { jsonBody } from "../body.ts";
