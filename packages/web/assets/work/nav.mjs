@@ -61,7 +61,7 @@ function projectSelector(trigger) {
       if(p.display_name && p.display_name!==p.name)name.append(el("small","",p.display_name));
       // What the project is about, as its owner said it (or Prepare made it).
       if(p.description){const about=el("small","prow__about",p.description);about.setAttribute("title",p.description);name.append(about);}
-      const open=button("","prow__main",()=>{dialog.close();latest.navigate(place.view==="chat"?{view:"chat",project:p.name}:place.view==="settings"||place.view==="agent"?{view:"settings",project:p.name,tab:place.tab}:{project:p.name});});
+      const open=button("","prow__main",()=>{dialog.close();latest.navigate(place.view==="settings"||place.view==="agent"?{view:"settings",project:p.name,tab:place.tab}:{project:p.name});});
       open.append(badge(p),name);
       const star=button(pins.includes(p.name)?"★":"☆","prow__star",()=>{
         const on=pins.includes(p.name);
@@ -109,34 +109,36 @@ export function renderNav(state) {
     const path=document.createElementNS(icon.namespaceURI,"path");
     let shape="M4 13l2.5-8h11L20 13v6H4z M4 13h4.5l1 2.5h5l1-2.5H20";
     if(loc.view==="settings")shape="M3 7h5m4 0h9M8 4h4v6H8zM3 17h11m4 0h3m-7-3h4v6h-4z";
-    else if(loc.view==="chat")shape="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9l-5 4v-4H4a1 1 0 0 1-1-1V6a2 2 0 0 1 2-2Z";
     else if(loc.project)shape="M3 4h18v16H3z M9 4v16 M15 4v16";
     path.setAttribute("d",shape);
     icon.append(path);a.append(icon,label);
-    for(const [view,key] of [["waiting","workCount"],["chat","chatCount"]])if(loc.view===view){
-      const old=mounted.querySelector(view==="waiting"?"[data-work-count]":"[data-chat-count]");
-      const count=el("span","nav__n",old?.textContent||"…");count.dataset[key]="";a.append(count);
+    if(loc.view==="waiting"){
+      const old=mounted.querySelector("[data-work-count]");
+      const count=el("span","nav__n",old?.textContent||"…");count.dataset.workCount="";a.append(count);
       const label=old?.parentElement.getAttribute("aria-label");if(label)a.setAttribute("aria-label",label);
     }
     if(on&&link(loc)===link(place))a.setAttribute("aria-current","page");
     return a;
   };
+  // Pinned projects first, then the rest; each group by name.
+  const pins=memory("pins"),byName=(a,b)=>a.name.localeCompare(b.name);
+  const ordered=[...projects.filter(x=>pins.includes(x.name)).sort(byName),...projects.filter(x=>!pins.includes(x.name)).sort(byName)];
+  const rows=ordered.map(x=>{
+    const copy=el("span","switchp__copy nav__hide",el("b","",x.name));
+    if(x.display_name&&x.display_name!==x.name)copy.append(el("small","",x.display_name));
+    const row=anchor("",link({project:x.name}),"nav__proj");
+    row.append(badge(x),copy);
+    row.setAttribute("aria-label",x.name);
+    if(place.project===x.name)row.setAttribute("aria-current",link(place)===link({project:x.name})?"page":"true");
+    return row;
+  });
   rail.replaceChildren(brand(),el("div","nav__label","Workspace"),
-    nav("For you",{view:"waiting"},place.view==="waiting"),el("div","nav__label","Current project"));
-  if(p){
-    const pick=button("","switchp nav__hide",e=>projectSelector(e.currentTarget));
-    pick.setAttribute("aria-label","Switch project, current project "+p.name);
-    pick.append(badge(p),el("span","switchp__copy",el("b","",p.name),el("small","",p.display_name||"Current project")));
-    rail.append(pick,nav("Board",{project:p.name},["board","ticket","request"].includes(place.view)),nav("Chats",{view:"chat",project:p.name},place.view==="chat"));
-  }
-  const pinned=memory("pins").map(name=>projects.find(p=>p.name===name)).filter(Boolean).slice(0,3);
-  if(pinned.length)rail.append(el("div","nav__label","Pinned"));
-  for(const pin of pinned)rail.append(anchor(pin.name,link({project:pin.name}),"nav__pin nav__hide"));
-  rail.append(button("All projects · "+projects.length,"nav__pin nav__hide",e=>projectSelector(e.currentTarget)),
+    nav("For you",{view:"waiting"},place.view==="waiting"),el("div","nav__label","Projects"),
+    el("div","nav__projects",...rows),anchor("New project",link({view:"new-project"}),"nav__pin nav__hide"),
     el("div","nav__grow"),nav("Settings",p?{project:p.name,view:"settings",tab:"team"}:{view:"settings",tab:"appearance"},["settings","agent"].includes(place.view)),anchor("Account","/","nav__me nav__hide"));
   sync(mounted,rail);
   const where=document.getElementById("breadcrumb");
-  const label=place.ticket?place.request+"#"+place.ticket:place.request||place.agent||({"new-project":"New project",waiting:"For you",board:"Board",chat:"Chats",settings:"Settings"})[place.view]||"Workspace";
+  const label=place.ticket?place.request+"#"+place.ticket:place.request||place.agent||({"new-project":"New project",waiting:"For you",board:"Board",settings:"Settings"})[place.view]||"Workspace";
   const next=where.cloneNode(false);
   next.append(place.project||"Workspace",el("span","top__slash","/"),el("b","",label));
   sync(where,next);

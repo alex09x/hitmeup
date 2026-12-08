@@ -306,15 +306,18 @@ textarea.field { box-sizing: border-box; height: 36px; min-height: 36px; padding
 .nav__n { margin-left: auto; font: 500 12px var(--mono); color: var(--tint); }
 .nav__grow { flex: 1; }
 .nav__me { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 12px 10px 2px; border-top: 1px solid var(--line); }
-.switchp { display: flex; align-items: center; gap: 10px; width: 100%; margin-bottom: 6px; padding: 9px; border-radius: 8px; border: 1px solid var(--line2); background: var(--surface); }
-.switchp > svg { margin-left: auto; color: var(--muted); }
+.nav__projects { display: flex; flex-direction: column; gap: 2px; }
+.nav__proj { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 11px; border-radius: 7px; color: var(--text); }
+.nav__proj:hover { background: color-mix(in srgb, var(--text) 6%, var(--chrome)); }
+.nav__proj[aria-current] { background: color-mix(in srgb, var(--tint) 16%, var(--chrome)); }
+.nav__proj[aria-current] b { color: var(--tint); }
 .switchp__copy { min-width: 0; display: flex; flex-direction: column; }
 .switchp__copy b { font-weight: 600; line-height: 1.25; }
 .switchp__copy small { font-size: 11.5px; color: var(--muted); }
 /* A project's description in All projects: one line, the rest on hover. */
 .switchp__copy .prow__about { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pav { flex: none; min-width: 30px; height: 30px; padding: 0 4px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; font: 600 13px var(--mono); letter-spacing: -.04em; background: color-mix(in srgb, var(--hue) 16%, var(--surface)); color: var(--hue); }
-.nav__pin .pav { min-width: 24px; height: 24px; font-size: 11px; border-radius: 6px; }
+.nav__proj .pav, .nav__pin .pav { min-width: 24px; height: 24px; font-size: 11px; border-radius: 6px; }
 .pill { height: 30px; padding: 0 12px; border-radius: 15px; border: 1px solid var(--line2); background: var(--surface); color: var(--soft); font-size: 13.5px; }
 .pill--on { border-color: var(--tint); background: color-mix(in srgb, var(--tint) 12%, var(--surface)); color: var(--tint); font-weight: 500; }
 .jump__head { padding: 16px 18px 10px; font-size: 19px; letter-spacing: -.02em; }
@@ -345,6 +348,8 @@ textarea.field { box-sizing: border-box; height: 36px; min-height: 36px; padding
   .shell { grid-template-columns: 1fr; }
   .nav { position: fixed; top: auto; bottom: 0; left: 0; right: 0; z-index: 10; height: auto; flex-direction: row; gap: 0; padding: 4px 4px 6px; border-right: 0; border-top: 1px solid var(--line); overflow: visible; }
   .nav .brand, .nav .nav__label, .nav__hide { display: none; }
+  .nav__projects { flex: 2; flex-direction: row; overflow-x: auto; }
+  .nav__proj { flex: none; width: auto; padding: 6px; }
   .nav__b { flex: 1; flex-direction: column; gap: 2px; padding: 6px 2px; font-size: 10.5px; line-height: 13px; }
   .nav__b .nav__n { position: absolute; margin: -5px 0 0 40px; font-size: 10px; }
   .toasts { right: 12px; bottom: 72px; }
