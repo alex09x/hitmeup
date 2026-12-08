@@ -31,6 +31,7 @@ import { profileView } from "../routes/work-setup.ts";
 import { rfc3339 } from "../secret.ts";
 import { askOfRequest, askOfTicket } from "./ask-handoff.ts";
 import { runData } from "./delegation.ts";
+import { rulesBlock } from "./rules.ts";
 import { conflicted, evidence, LEASE_MS, resultRef } from "./runs-core.ts";
 import { failedChecks, reviewChecks, runWithProvider } from "./runs-view.ts";
 import { ticketView } from "./view.ts";
@@ -154,5 +155,6 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
     request: requestBrief(req),
     repo: { name: r.repo, url: r.repo_url, base: r.base },
     profile: profileView(profile),
+    ...rulesBlock(ip.db),
   };
 }

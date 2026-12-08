@@ -34,6 +34,7 @@ import { notify } from "../hub.ts";
 import type { InProject } from "../projects.ts";
 import { type AppState, now as stNow } from "../state.ts";
 import { by, cut } from "../work/core.ts";
+import { rulesBlock } from "../work/rules.ts";
 import { name as shownName } from "../work/view.ts";
 import { inProjectAs } from "./reading.ts";
 
@@ -52,8 +53,8 @@ const message = (m: ClaimedAskJob["thread"][number]): Json => ({
   id: m.id,
 });
 
-/** What the coordinator is told: the question, the Ticket, the Request it belongs to and the thread. */
-export function handoff(c: ClaimedAskJob, now: number): Json {
+/** What the coordinator is told: the question, the Ticket, the Request it belongs to, the thread and the rules of the project. */
+export function handoff(ip: InProject, c: ClaimedAskJob, now: number): Json {
   const { job, question, ask, ticket, request, thread } = c;
   return {
     job: {
@@ -80,6 +81,7 @@ export function handoff(c: ClaimedAskJob, now: number): Json {
     },
     ask: { title: ask.title, text: ask.text, peer_request: ask.peer_request },
     thread: thread.map(message),
+    ...rulesBlock(ip.db),
   };
 }
 
@@ -90,7 +92,7 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
   if (!ip.me.roles.includes(ROLE)) throw ApiError.scopeForbidden();
   const now = stNow(st);
   const made = workAskJobClaim(ip.db, ip.me.id, now);
-  return c.json(made === null ? { job: null } : handoff(made, now));
+  return c.json(made === null ? { job: null } : handoff(ip, made, now));
 }
 
 const Renew = z.object({

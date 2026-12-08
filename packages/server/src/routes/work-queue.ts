@@ -47,6 +47,7 @@ import { type InProject, isAdmin } from "../projects.ts";
 import { type AppState, now as stNow } from "../state.ts";
 import { ticket } from "../work/core.ts";
 import { admit, maintain, post } from "../work/queue.ts";
+import { rulesBlock } from "../work/rules.ts";
 import { acceptedByPerson, evidence } from "../work/runs-core.ts";
 import { findAgent } from "./agent-views.ts";
 import { inProjectAs, intParam } from "./reading.ts";
@@ -91,6 +92,7 @@ function handoff(ip: InProject, q: Entry): Record<string, unknown> | null {
     staging_ref: stagingRef(q),
     lease_ms: LEASE_MS,
     lease_remaining_ms: Math.max((q.until ?? 0) - queueNow(ip.db), 0),
+    ...rulesBlock(ip.db),
   };
   if (intent(q)) {
     if (workGitAuthor(ip.db, q.candidate) === null)

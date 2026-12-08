@@ -63,6 +63,8 @@ test("B's question starts one job in A; the coordinator's reply reaches B", asyn
   expect((h.ticket as Json).name).toBe("site#1");
   expect(((h.request as Json).code as string).length).toBeGreaterThan(0);
   expect((h.thread as Json[]).map((m) => m.text)).toEqual([Q1_TEXT]);
+  // A has no rules: the hand-off has no rules block.
+  expect(h.rules).toBeUndefined();
   const job = h.job as Json;
   // While it runs, no second job is handed out for the question.
   expect((await ok(post(a, coordinator, "/ask-jobs/claim", {}))).job).toBeNull();

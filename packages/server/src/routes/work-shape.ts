@@ -65,6 +65,7 @@ import { askOfRequest } from "../work/ask-handoff.ts";
 import { bounded, by, cut, NOTE_MAX, request, rule, seen } from "../work/core.ts";
 import { shapeData } from "../work/delegation.ts";
 import { maintain } from "../work/queue.ts";
+import { rulesBlock } from "../work/rules.ts";
 import { sha } from "../work/runs-core.ts";
 import { expire, optionalPost, post, questionText, threadQuestions } from "../work/shape.ts";
 import { idle } from "../work/source.ts";
@@ -111,6 +112,7 @@ function handoff(ip: InProject, snap: ClaimedShape, now: number) {
       previous_refusal: s.why,
       previous_plan: parse(s.plan),
     },
+    ...rulesBlock(ip.db),
   };
 }
 
