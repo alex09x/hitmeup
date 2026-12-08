@@ -15,6 +15,7 @@ import type { Env } from "./env.ts";
 import * as w from "./worker-cmd.ts";
 import { workerDrain } from "./worker-drain-cmd.ts";
 import { workerServiceCommands } from "./worker-service.ts";
+import { workerWorkspaceCommands } from "./worker-workspaces-cmd.ts";
 
 const many = (v: string, all: string[] = []) => [...all, v];
 
@@ -129,4 +130,5 @@ export function workerCommands(root: Command, env: Env): void {
       workerDrain(env, { wait: o.wait, timeout: o.timeout }),
     );
   workerServiceCommands(worker, env);
+  workerWorkspaceCommands(worker, env);
 }

@@ -31,6 +31,14 @@ import type { RunOut } from "./host-reply.ts";
 import type { Stop } from "./host-stop.ts";
 import { chatRun, workFolder } from "./worker-chat.ts";
 import { nameOfSource, readRepo, scrub } from "./worker-intake-git.ts";
+import {
+  type GithubOptions,
+  githubFor,
+  githubPlace,
+  originRepo,
+  suggestLanding,
+} from "./worker-intake-github.ts";
+import { workspaceFolders } from "./worker-workspaces.ts";
 
 /** How long the agent may take (s). */
 const AGENT_S = 180;
@@ -92,24 +100,42 @@ function checked(r: IntakeResult): IntakeResult {
     : { ok: false, why: "The machine's answer was malformed; prepare again." };
 }
 
+/** What an intake may be given besides the agent: the workspace folders to search, and GitHub's addresses (tests). */
+export type IntakeOptions = GithubOptions & { folders?: string[] | undefined };
+
 /** The intake of `source`: read here, described by the agent `run` gives. */
 export async function intake(
   source: string,
   run: Run,
   signal?: AbortSignal,
+  opts: IntakeOptions = {},
 ): Promise<IntakeResult> {
   // Its folder made inside: a machine that cannot make one still answers why.
   let work: ReturnType<typeof workFolder> | undefined;
   try {
     work = workFolder();
-    const read = await readRepo(source, work.dir, signal);
+    const repo = originRepo(source);
+    const where = repo ? await githubPlace(source, repo, opts, signal) : undefined;
+    const from = where?.read ?? source;
+    const read = await readRepo(from, work.dir, signal);
     if (typeof read === "string") return checked({ ok: false, why: read });
     const answer: IntakeAnswer = {
       name: cut(nameOfSource(source), INTAKE_NAME_MAX),
       description: "",
       base: read.base,
       note: null,
+      ...where?.fields,
     };
+    if (repo && read.base !== null) {
+      try {
+        answer.landing = await suggestLanding(githubFor(repo, opts), read.base);
+      } catch (e) {
+        return checked({
+          ok: false,
+          why: `The rules of ${read.base} on GitHub could not be read: ${scrub((e as Error).message)}`,
+        });
+      }
+    }
     let said: RunOut;
     try {
       said = await run(PROMPT, read.clone);
@@ -129,6 +155,15 @@ export async function intake(
   } finally {
     // A whole checkout goes without holding the worker's loop.
     if (work !== undefined) await rm(work.dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** The machine's workspace folders; the default ones when the setting cannot be read. */
+function safeFolders(config: string): string[] | undefined {
+  try {
+    return workspaceFolders(config);
+  } catch {
+    return undefined;
   }
 }
 
@@ -225,7 +260,9 @@ export async function serveIntakes(
       );
     let result: IntakeResult;
     try {
-      result = await intake(taken.source, run, ended.signal);
+      result = await intake(taken.source, run, ended.signal, {
+        folders: safeFolders(config),
+      });
     } finally {
       off?.();
     }

@@ -15,6 +15,7 @@
 // config signs the commits).
 
 import { z } from "zod";
+import { LandingMode } from "./repo-link.ts";
 
 /** The longest a project's display name and description may be (as POST /v1/projects takes them). */
 export const INTAKE_NAME_MAX = 64;
@@ -52,6 +53,18 @@ export const IntakeAnswer = z
     base: z.string().max(100).nullable(),
     /** Why the name or the description is only what the files gave (the agent did not answer), if so. */
     note: z.string().max(500).nullable(),
+    // Only a GitHub link adds these (a plain path or address answers without them).
+    /** The folder of the clone found, or the proposed one to clone into; null when none is proposed. */
+    folder: z.string().max(1024).nullable().optional(),
+    /** `existing`: the folder is a clone found; `will_clone`: it is proposed and made when the project is created. */
+    clone: z.enum(["existing", "will_clone"]).nullable().optional(),
+    /** The other clones or worktrees of the repository found, for the owner to choose from. */
+    others: z.array(z.string().max(1024)).max(50).optional(),
+    /** The landing mode the base branch's rules suggest, with a short reason. */
+    landing: z
+      .strictObject({ mode: LandingMode, reason: z.string().max(300) })
+      .nullable()
+      .optional(),
   })
   .transform(({ author: _dropped, ...rest }) => rest);
 export type IntakeAnswer = z.output<typeof IntakeAnswer>;
