@@ -54,11 +54,19 @@ test("recording the same offer twice makes one Request in Inbox", () => {
   };
   const first = workReceiveAsk(b.db, offer, b.by(500), lineIn("P1", "O1", "O1", 500));
   expect([first.state, first.title, first.origin]).toEqual(["inbox", "Need an API", null]);
+  expect(first.code).toBe("need");
   // The same ask again (a network retry), with another line id: the same Request.
   const again = workReceiveAsk(b.db, offer, b.by(501), lineIn("P1", "O2", "O2", 501));
   expect(again.id).toBe(first.id);
   expect(workRequests(b.db, []).map((r) => r.id)).toEqual([first.id]);
   expect(rows(b, "SELECT count(*) AS n FROM work_ask_origins")).toEqual([{ n: 1 }]);
+  const second = workReceiveAsk(
+    b.db,
+    { ...offer, id: "K2" },
+    b.by(502),
+    lineIn("P1", "O3", "O3", 502),
+  );
+  expect(second.code).toBe("need2");
   // Named for who asked: the project, its Ticket (name and title) and the person.
   const o = workAskOrigin(b.db, first.id);
   expect([o?.origin_project, o?.origin_ticket, o?.origin_title, o?.asker]).toEqual([
@@ -85,7 +93,7 @@ test("recording the same offer twice makes one Request in Inbox", () => {
     ),
   );
   expect(rule(dead, "not active")).toBe(true);
-  expect(workRequests(b.db, [])).toHaveLength(1);
+  expect(workRequests(b.db, [])).toHaveLength(2);
 });
 
 test("an open ask holds its Ticket out of Ready and cannot be claimed", () => {

@@ -30,7 +30,6 @@ export const NAME_MAX = 120;
 /** The longest idempotency key of a send. */
 export const KEY_MAX = 128;
 /** The note B's Request gets when A withdraws the ask. */
-export const WITHDRAWN_NOTE = "withdrawn by project A";
 
 const int = z.number().int();
 const pos = int.positive();

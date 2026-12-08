@@ -74,7 +74,7 @@ async function withdrawn(a: Team, b: Team, code: string) {
   expect(unsent(a)).toBe(0);
   const request = (await ok(call(b.srv, "GET", path(b, `/requests/${code}`), b.alex))) as Json;
   expect(request.state).toBe("cancelled");
-  expect(JSON.stringify(request.log)).toContain("withdrawn by project A");
+  expect(JSON.stringify(request.log)).toContain("withdrawn by project shop");
 }
 
 test("a withdrawal cancels the Request although a later member outranks its writer", async () => {

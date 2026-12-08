@@ -53,7 +53,7 @@ test("withdrawal: B's Request is cancelled with the note, A's wait ends, and a r
   await passes([a, b]);
   const request = await get(b, b.alex, `/requests/${code}`);
   expect(request.state).toBe("cancelled");
-  expect(JSON.stringify(request.log)).toContain("withdrawn by project A");
+  expect(JSON.stringify(request.log)).toContain("withdrawn by project shop");
   expect(unsent(a) + unsent(b)).toBe(0);
   // B's later words do not reopen what A ended.
   tell(b, (sent.ask as Json).id, { outcome: "cancelled", data: JSON.stringify({ note: "x" }) });

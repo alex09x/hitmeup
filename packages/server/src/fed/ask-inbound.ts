@@ -203,7 +203,9 @@ export function applyAsk(
     case "withdraw": {
       const o = workAskOriginOfAsk(db, link.id, wire.ask);
       if (o === null) return no("This ask is not known here.");
-      return done(cancelWithdrawn(st, project, db, o.request_id, now));
+      return done(
+        cancelWithdrawn(st, project, db, o.request_id, now, link.alias || link.peer_name),
+      );
     }
     case "withdrawn":
       // The asking project already knows it took the ask back.

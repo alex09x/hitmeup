@@ -14,7 +14,7 @@
 // project the peer's update moves the ask.
 
 import type { Database } from "bun:sqlite";
-import { ulid } from "@hitmeup/proto";
+import { work as proto, ulid } from "@hitmeup/proto";
 import { read, write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { immediate } from "../tx.ts";
@@ -88,7 +88,13 @@ export function workReceiveAsk(db: ProjectDb, o: AskOffer, by: By, post: Post): 
       const chat = post.msg.chat_id;
       senderTx(tx, db.projectId, chat, by, null);
       const id = ulid();
-      const code = `a${id.slice(15).toLowerCase()}`;
+      const base = proto.codeFrom(o.title);
+      let code = base;
+      for (let n = 2; n < 1000; n++) {
+        if (requestTx(tx, code) === null) break;
+        const tail = String(n);
+        code = `${base.slice(0, Math.min(base.length, 12 - tail.length))}${tail}`;
+      }
       const seq = writeTx(db, tx, post.msg, [], post.recipients, post.limits);
       tx.query(
         `INSERT INTO work_requests(id,code,title,text,state,chat_id,thread_id,

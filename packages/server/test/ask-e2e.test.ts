@@ -200,7 +200,7 @@ test("withdrawn from A: A is free at once and B's Request is cancelled with the 
   await passes([a, b]);
   const request = await get(b, b.alex, `/requests/${code}`);
   expect(request.state).toBe("cancelled");
-  expect(JSON.stringify(request.log)).toContain("withdrawn by project A");
+  expect(JSON.stringify(request.log)).toContain("withdrawn by project shop");
   expect(unsent(a) + unsent(b)).toBe(0);
   // B's cancelled word does not change what A ended.
   expect(((await get(a, a.alex, T1)).ask as Json).outcome).toBe("withdrawn");

@@ -120,7 +120,7 @@ test("A takes the ask back: B's Request is cancelled with the note", async () =>
   await passes([a, b]);
   const request = await get(b, b.alex, `/requests/${code}`);
   expect(request.state).toBe("cancelled");
-  expect(JSON.stringify(request.log)).toContain("withdrawn by project A");
+  expect(JSON.stringify(request.log)).toContain("withdrawn by project shop");
   expect(unsent(a)).toBe(0);
   stop(a, b);
 });
@@ -145,7 +145,7 @@ test("a peer that is away: the operation waits in the outbox, outlives a restart
   later(60_000, a, b);
   await passes([a, b]);
   expect(unsent(a)).toBe(0);
-  expect(await inboxCode(b)).toMatch(/^a/);
+  expect(await inboxCode(b)).toBe("need");
   expect((await get(a, a.alex, T1)).ask).toMatchObject({ state: "inbox", open: true });
   stop(a, b);
 });
@@ -250,7 +250,7 @@ test("an offer sent again whose Request exists gets its acknowledgement before a
   expect(unsent(a)).toBe(0);
   expect(count(b, "SELECT count(*) AS n FROM work_requests")).toBe(1);
   expect((await get(a, a.alex, T1)).ask).toMatchObject({ open: true, state: "inbox" });
-  expect(code).toMatch(/^a/);
+  expect(code).toBe("need");
   stop(a, b);
 });
 

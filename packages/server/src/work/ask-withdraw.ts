@@ -9,12 +9,12 @@
  */
 
 // The asking project takes its ask back: the Request it made here is
-// cancelled with the note "withdrawn by project A", as a person here would
+// cancelled with a note naming the asking project, as a person here would
 // cancel it (the open Tickets end with it, each with a line in its thread).
 // A Request that is already over, or already being cancelled, stays as it is,
 // so the same word twice cancels once.
 
-import { ApiError, work as proto, ask as wire } from "@hitmeup/proto";
+import { ApiError, work as proto } from "@hitmeup/proto";
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
 import { type Post, workRequest, workTickets } from "@hitmeup/store/src/project/work.ts";
 import { workAskActorOn } from "@hitmeup/store/src/project/work-ask-target.ts";
@@ -35,6 +35,7 @@ export function cancelWithdrawn(
   db: ProjectDb,
   id: string,
   now: number,
+  name: string,
 ): boolean {
   const r = workRequest(db, id);
   if (r === null || r.state === "done" || r.state === "cancelled" || r.cancel_pending) {
@@ -42,7 +43,7 @@ export function cancelWithdrawn(
   }
   const actor = workAskActorOn(db, r);
   if (actor === null) throw later("nobody may write in its group");
-  const note = wire.WITHDRAWN_NOTE;
+  const note = `withdrawn by project ${name}`;
   const body = `${r.code}: ${title(r.state)} → ${title("cancelled")}. ${note}`;
   const post = lineAs(st, project, db, actor, r.chat_id, r.thread_id, body, now);
   if (post === null) throw later("its group does not take the line");
