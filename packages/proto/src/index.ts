@@ -37,6 +37,7 @@ export * from "./origin.ts";
 export * from "./owner-seat.ts";
 export * from "./preview.ts";
 export * from "./provider.ts";
+export * from "./repo-link.ts";
 export * as review from "./review.ts";
 export * from "./route.ts";
 export * from "./rules.ts";

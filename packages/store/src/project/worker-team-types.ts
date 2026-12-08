@@ -11,7 +11,7 @@
 // The shapes of a worker team (hitmeup-store project/worker_team.rs): the
 // five roles, the recipe of each, and what provisioning takes and gives.
 
-import { type GitAuthor, ulid } from "@hitmeup/proto";
+import { type GitAuthor, type RepoLink, ulid } from "@hitmeup/proto";
 import { StoreError } from "../error.ts";
 import type { Profile, Repo } from "./work-setup.ts";
 
@@ -49,6 +49,8 @@ export interface WorkerTeamInput {
   repo: string;
   repo_url: string;
   author: GitAuthor | null;
+  /** The GitHub link, folder and landing mode to set on the binding; left out: they stay as they are. */
+  link?: RepoLink;
   base: string;
   profile: string;
   /** Exact existing revision, or latest; new profiles start at revision 1. */

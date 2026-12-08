@@ -19,10 +19,20 @@
 //   grants or the work visible to its roles change.
 
 import { createHash } from "node:crypto";
-import { ApiError, canonicalJson, GitAuthor, parseName, type WorkerReport } from "@hitmeup/proto";
+import {
+  ApiError,
+  canonicalJson,
+  DEFAULT_LANDING,
+  GitAuthor,
+  parseName,
+  type RepoLink,
+  RepoLinkFields,
+  type WorkerReport,
+} from "@hitmeup/proto";
 import { agentOwner } from "@hitmeup/store/src/project/agents.ts";
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
 import { listPrincipals, principal } from "@hitmeup/store/src/project/principals.ts";
+import { workRepoLink } from "@hitmeup/store/src/project/work-repo-link.ts";
 import { workRepos } from "@hitmeup/store/src/project/work-setup.ts";
 import {
   provisionWorkerTeam,
@@ -63,6 +73,29 @@ const WIRE: Record<WorkerRole, string> = {
   "chat-host": "chat",
 };
 
+/**
+ * The GitHub fields of a repository binding: none for a binding that has no
+ * link, no folder and the default mode, so its shape is what it was. The
+ * folder is a path on the owner's machine: it is shown (`withFolder`) only to
+ * the owner of that machine, a subset of those who see the repository URL.
+ */
+function linkView(db: ProjectDb, name: string, withFolder: boolean): Json {
+  const l = workRepoLink(db, name);
+  const folder = withFolder ? l?.folder : null;
+  if (l === null || (l.github === null && folder === null && l.landing === DEFAULT_LANDING)) {
+    return {};
+  }
+  return withFolder
+    ? { github: l.github, folder: l.folder, landing: l.landing }
+    : { github: l.github, landing: l.landing };
+}
+
+/** The link fields a save names; none when it names none (the binding keeps its own). */
+function link(r: RepoLink): { link?: RepoLink } {
+  if (r.github === undefined && r.folder === undefined && r.landing === undefined) return {};
+  return { link: { github: r.github, folder: r.folder, landing: r.landing } };
+}
+
 function view(
   db: ProjectDb,
   t: WorkerTeamRead,
@@ -90,6 +123,7 @@ function view(
   });
   const repo: Json = { name: t.team.repo.name, base: t.team.repo.base };
   let profile: Json = { name: t.team.profile.name, rev: t.team.profile.rev };
+  Object.assign(repo, linkView(db, t.team.repo.name, devices));
   if (devices) {
     Object.assign(repo, { url: t.team.repo.url, author: t.team.repo.author });
     profile = profileView(t.team.profile);
@@ -108,6 +142,7 @@ const Setup = z.strictObject({
   worker_id: z.string(),
   group: z.string().nullish(),
   repo: z.strictObject({
+    ...RepoLinkFields,
     author: GitAuthor.nullish(),
     name: z.string(),
     url: z.string(),
@@ -206,6 +241,7 @@ export async function set(c: Context, st: AppState): Promise<Response> {
       repo: repoName,
       repo_url: url,
       author: req.repo.author ?? null,
+      ...link(req.repo),
       base,
       profile: profileName,
       profile_rev: rev,
@@ -229,11 +265,15 @@ export function show(c: Context, st: AppState): Response {
   const ip = resolve(st.db, st.projects, who.account_id, c.req.param("p") ?? "");
   if (ip.project.state !== "active" || ip.me.paused_at !== null) throw ApiError.scopeForbidden();
   const items: Json[] = [];
+  // The repositories bound to a machine of this caller: only for those is a folder theirs to see.
+  const mine = new Set<string>();
   for (const t of workerTeams(ip.db, null, null)) {
     const w = worker(st.db, t.worker_id);
     if (w === null || w.revoked_at !== null || w.account_id !== t.owner_account_id) continue;
     // Device identifiers belong only to this machine's actual account owner.
-    items.push(view(ip.db, t, w.account_id === who.account_id && isAdmin(ip.me), w.report));
+    const owns = w.account_id === who.account_id && isAdmin(ip.me);
+    if (owns) mine.add(t.team.repo.name);
+    items.push(view(ip.db, t, owns, w.report));
   }
   const out: Json = {
     ...(items[0] ?? {
@@ -252,6 +292,7 @@ export function show(c: Context, st: AppState): Response {
       url: r.url,
       base: r.base,
       author: r.author,
+      ...linkView(ip.db, r.name, mine.has(r.name)),
     }));
     out.available_principals = listPrincipals(ip.db)
       .filter((p) => p.kind === "agent" && p.removed_at === null)

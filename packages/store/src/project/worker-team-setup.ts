@@ -17,6 +17,7 @@
 import type { Database } from "bun:sqlite";
 import { StoreError } from "../error.ts";
 import { setting } from "./work-git-authors.ts";
+import { applyRepoLinkTx } from "./work-repo-link.ts";
 import {
   adminTx,
   type Profile,
@@ -84,6 +85,7 @@ export function binding(c: Database, i: WorkerTeamInput, now: number): [Repo, Pr
       ).run(i.repo, author?.name ?? null, author?.email ?? null, i.actor, now);
     }
     repo = { ...old, author };
+    if (i.link !== undefined) applyRepoLinkTx(c, i.repo, i.link, i.actor, now);
   } else {
     const duplicate = c
       .query<{ x: number }, [string, string]>(
@@ -98,6 +100,7 @@ export function binding(c: Database, i: WorkerTeamInput, now: number): [Repo, Pr
     const made = repoTx(c, i.repo);
     if (made === null) throw new StoreError({ kind: "not_found" });
     repo = made;
+    if (i.link !== undefined) applyRepoLinkTx(c, i.repo, i.link, i.actor, now);
   }
   const existing =
     i.profile_rev === null
