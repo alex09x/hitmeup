@@ -83,6 +83,14 @@ test("the Candidate's Checks are the same cards, with no one-line list", () => {
   expect(node.querySelector(".list")).toBeNull();
 });
 
+test("the Candidate's Changes show short commit IDs", () => {
+  const node = evidence({head_sha: "a".repeat(40), base_sha: "b".repeat(40)}, comments);
+  const rows = node.querySelectorAll(".facts div");
+  const changes = Array.from(rows).find((row: any) => row.querySelector("dt")?.textContent === "Changes") as any;
+  expect(changes.querySelector("dd").textContent).toBe("git diff bbbbbbb aaaaaaa");
+  expect(changes.textContent).not.toContain("[object HTMLElement]");
+});
+
 test("a skipped check with no output renders as a card", () => {
   const node = evidence({facts: {checks: [{argv: PASS, skipped: true}]}}, comments);
   const found = cards(node);

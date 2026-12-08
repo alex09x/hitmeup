@@ -239,7 +239,7 @@ function request(ctx,r,path) {
 }
 export function evidence(run,comments) {
   const checks=run.facts?.checks||[];
-  return panel("Candidate",facts([["Commit",commitId(run.head_sha)],["Base",commitId(run.base_sha)],["Changes",run.head_sha&&run.base_sha?"git diff "+commitId(run.base_sha)+" "+commitId(run.head_sha):null],["Ref",run.ref],
+  return panel("Candidate",facts([["Commit",commitId(run.head_sha)],["Base",commitId(run.base_sha)],["Changes",run.head_sha&&run.base_sha?"git diff "+commitId(run.base_sha).textContent+" "+commitId(run.head_sha).textContent:null],["Ref",run.ref],
     ["Profile",run.profile?run.profile+" · rev "+run.profile_rev:null],["Builder",run.by],["Family",run.family],["Tool and model · reported by the machine",reported(run.provider)]]),
     el("h3","h3","Checks"),checks.length?checkCards(checks):line("No check results were reported."),
     el("h3","h3","Builder’s report"),comments.field("report",run.report||"No report was submitted.","div","bodytext","",true));
