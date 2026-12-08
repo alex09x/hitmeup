@@ -22,12 +22,13 @@ import {
   workRunBefore,
 } from "@hitmeup/store/src/project/work-run-assignment.ts";
 import { workRunRoute } from "@hitmeup/store/src/project/work-run-route.ts";
-import { type Run, workRun } from "@hitmeup/store/src/project/work-runs.ts";
+import { type Run, workRun, workRunsOf } from "@hitmeup/store/src/project/work-runs.ts";
 import { workProfile } from "@hitmeup/store/src/project/work-setup.ts";
 import { workSource } from "@hitmeup/store/src/project/work-sources.ts";
 import type { InProject } from "../projects.ts";
 import { profileView } from "../routes/work-setup.ts";
 import { rfc3339 } from "../secret.ts";
+import { askOfRequest, askOfTicket } from "./ask-handoff.ts";
 import { runData } from "./delegation.ts";
 import { conflicted, evidence, LEASE_MS, resultRef } from "./runs-core.ts";
 import { failedChecks, reviewChecks, runWithProvider } from "./runs-view.ts";
@@ -108,7 +109,18 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
       feedback = null;
     }
   }
+  // An asked Request tells its origin and thread; a Ticket whose ask ended, the outcome and thread.
+  // When both apply, the incoming one is `ask` and the ended outgoing one `ask_out`.
+  const incoming = askOfRequest(ip.db, req.id);
+  const outgoing = askOfTicket(
+    ip.db,
+    t.id,
+    workRunsOf(ip.db, t.id, 2).find((x) => x.id !== r.id)?.created_at ?? 0,
+  );
+  const ask = incoming ?? outgoing;
   return {
+    ...(ask === null ? {} : { ask }),
+    ...(incoming !== null && outgoing !== null ? { ask_out: outgoing } : {}),
     author: workGitAuthor(ip.db, r.id),
     run: {
       id: r.id,

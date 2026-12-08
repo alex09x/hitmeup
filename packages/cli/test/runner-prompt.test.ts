@@ -51,6 +51,43 @@ describe("the work text after a failed check", () => {
     expect(p.indexOf("The last Run of this Ticket")).toBeLessThan(p.indexOf("# The Request"));
   });
 
+  test("a Request asked by another project tells its origin and every message in order", () => {
+    const thread = [
+      { position: 1, author: "bob", author_project: "shop-b", text: "which API?" },
+      { position: 2, author: "alex", author_project: "shop-a", text: "the v1 one" },
+    ];
+    const ask = {
+      direction: "in",
+      origin: { project: "shop-a", ticket: "site#1", title: "The page", asked_by: "Alex" },
+      thread,
+    };
+    const p = handoffPrompt("shop/builder", handoff({ ask }), "/r/report.md");
+    expect(p).toContain("Project: shop-a\nIts Ticket: site#1: The page\nAsked by: Alex");
+    expect(p.indexOf("1. bob (shop-b): which API?")).toBeLessThan(
+      p.indexOf("2. alex (shop-a): the v1 one"),
+    );
+    expect(p.indexOf("# Rules of this run")).toBeGreaterThan(p.indexOf("the v1 one"));
+    const done = { direction: "out", outcome: "done", commits: [{ title: "Add x", sha: "1f2e" }] };
+    const q = handoffPrompt("shop/builder", handoff({ ask: { ...done, thread } }), "/r/report.md");
+    expect(q).toContain("the ask ended (done)");
+    expect(q).toContain("- Add x (1f2e)");
+    expect(q).toContain("2. alex (shop-a): the v1 one");
+    const gone = { direction: "out", outcome: "cancelled", note: "no time", thread: [] };
+    expect(handoffPrompt("shop/builder", handoff({ ask: gone }), "/r/report.md")).toContain(
+      "Last note: no time",
+    );
+    expect(handoffPrompt("shop/builder", handoff({}), "/r/report.md")).not.toContain("# This ");
+    // Both at once: the incoming ask and the ended outgoing one.
+    const both = handoffPrompt(
+      "shop/builder",
+      handoff({ ask, ask_out: { ...done, thread: [thread[1]] } }),
+      "/r/report.md",
+    );
+    expect(both).toContain("# This Request was asked for by another project");
+    expect(both).toContain("# This Ticket asked another project, and the ask ended (done)");
+    expect(both).toContain("- Add x (1f2e)");
+  });
+
   test("a first Run, and a hand-off with no failed check, say nothing of it", () => {
     for (const more of [{}, { last_failed: null }, { last_failed: { run: "R1", checks: [] } }]) {
       expect(handoffPrompt("shop/builder", handoff(more), "/r/report.md")).not.toContain(

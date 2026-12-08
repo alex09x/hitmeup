@@ -60,6 +60,7 @@ import { notify } from "../hub.ts";
 import { checkPost } from "../messaging/rights.ts";
 import type { InProject } from "../projects.ts";
 import { type AppState, now as stNow } from "../state.ts";
+import { askOfRequest } from "../work/ask-handoff.ts";
 import { bounded, by, cut, NOTE_MAX, request, rule, seen } from "../work/core.ts";
 import { shapeData } from "../work/delegation.ts";
 import { maintain } from "../work/queue.ts";
@@ -83,7 +84,9 @@ function handoff(ip: InProject, snap: ClaimedShape, now: number) {
   const found = seen(ip, r);
   if (found === null) throw ApiError.addressNotFound("the Shape Run's Request");
   checkPost(ip, found[1]);
+  const ask = askOfRequest(ip.db, r.id);
   return {
+    ...(ask === null ? {} : { ask }),
     comments: workCommentHandoff(ip.db, run.id),
     run: {
       id: run.id,

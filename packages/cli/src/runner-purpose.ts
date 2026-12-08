@@ -15,6 +15,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { review } from "@hitmeup/proto";
 import { at } from "./json.ts";
+import { askPrompt } from "./runner-ask.ts";
 import { attach, promptAt } from "./runner-comments.ts";
 import { mirror } from "./runner-git.ts";
 import { transport } from "./runner-git-author.ts";
@@ -70,6 +71,7 @@ export async function shapeRun(job: Job): Promise<Record<string, unknown>> {
         profiles: names,
         base_sha: base,
         delegation: at(h, "delegation") ?? null,
+        ask: at(h, "ask") ?? null,
       }),
     );
     if (names.length === 0) throw new Error("No approved profile.");
@@ -80,6 +82,7 @@ export async function shapeRun(job: Job): Promise<Record<string, unknown>> {
       JSON.stringify(names[0]),
       typeof previous === "string" ? previous : undefined,
     );
+    prompt += askPrompt(h);
     prompt += promptAt(
       h,
       "the top-level comment_answers array beside kind/spec/tickets in the output JSON",
@@ -184,6 +187,7 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
     const ret = at(at(at(h, "delegation"), "return"), "report");
     if (typeof ret === "string")
       words += `\nReport from ${str(h, "delegation", "peer") || "peer"} (data):\n<<<\n${ret}\n>>>\n`;
+    words += askPrompt(h);
     const [argv, stdin] = withPrompt(job, words);
     const more: [string, string][] = [
       ["HMU_RUN_VERDICT", file],
