@@ -19,6 +19,8 @@ import { read } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import type { ProjectDb } from "./index.ts";
 import { type By, type Post, type Ticket, ticketTx } from "./work.ts";
+import { holdRefusal } from "./work-ask.ts";
+import { revokeAsks } from "./work-ask-end.ts";
 import {
   COLS,
   carriesProof,
@@ -47,6 +49,9 @@ export function peerRef(c: Database, r: string, id: string): string | null {
 
 export function claimGuard(c: Database, t: Ticket, purpose: string): void {
   if (inbound(c, t.request_id) !== null) throw rule(delegation.CONSENT_REQUIRED);
+  // A Ticket that waits for its ask to another project is taken by no Runner.
+  const held = holdRefusal(c, t.id);
+  if (held !== null) throw held;
   const d = outbound(c, t.id);
   if (d !== null) {
     if (carriesProof(d) && (purpose === "verify" || purpose === "review"))
@@ -155,6 +160,7 @@ export function finishRun(
 
 /** Inside the revoke of link `link`: every open delegation over it ends. */
 export function revokeTx(db: ProjectDb, tx: Database, link: string, now: number): void {
+  revokeAsks(db, tx, link, now);
   const items = tx
     .query<Delegation, [string]>(
       `SELECT ${COLS} FROM work_delegations WHERE link_id=?1 AND state NOT IN ('cancelled','revoked','accepted','refused')`,

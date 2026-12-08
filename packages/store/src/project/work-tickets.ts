@@ -41,6 +41,8 @@ import {
   type Ticket,
   ticketTx,
 } from "./work.ts";
+import { holdRefusal } from "./work-ask.ts";
+import { withdrawOfTicket } from "./work-ask-end.ts";
 import { setBlocksTx } from "./work-blocks.ts";
 import { blocked, pending } from "./work-comments.ts";
 import {
@@ -218,6 +220,13 @@ export function moveTicketTx(
     throw rule("Settle the open comment or return it with feedback first.");
   }
   moveGuard(tx, t, m.to);
+  // An open ask holds the Ticket in Backlog as an open blocker does; a Ticket
+  // that ends takes its ask back with it.
+  if (m.to === "ready" || m.to === "running") {
+    const held = holdRefusal(tx, t.id);
+    if (held !== null) throw held;
+  }
+  if (m.to === "cancelled" || m.to === "superseded") withdrawOfTicket(db, tx, t.id, by);
   originMove(tx, t, m.to, by);
   if (m.to === "cancelled") cancelPeer(tx, t.request_id, t.id, by.now);
   if (m.to === "accepted" && inbound(tx, t.request_id) !== null) {

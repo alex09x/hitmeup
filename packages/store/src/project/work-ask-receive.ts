@@ -1,0 +1,115 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// What a peer's ask sends here (the signed delivery is the server's; these
+// are the rules of the data). At the asked project an offer becomes a
+// Request in Inbox, once: the link and the ask id name it. At the asking
+// project the peer's update moves the ask.
+
+import { ulid } from "@hitmeup/proto";
+import { write } from "../conn.ts";
+import { StoreError } from "../error.ts";
+import { immediate } from "../tx.ts";
+import type { ProjectDb } from "./index.ts";
+import { writeTx } from "./messages.ts";
+import { type By, changedTx, logTx, type Post, type Request, requestTx } from "./work.ts";
+import { originOfAsk } from "./work-ask.ts";
+import { type AskUpdate, applyAskUpdate } from "./work-ask-end.ts";
+import { linkActive } from "./work-delegate.ts";
+import { rule, senderTx } from "./work-sender.ts";
+
+/** An offer of the peer: the ask as the asking project tells it. */
+export interface AskOffer {
+  /** The link here to the asking project. */
+  link: string;
+  /** The ask's id, made by the asking project. */
+  id: string;
+  /** The asking project's name as it is shown here. */
+  origin_project: string;
+  /** The Ticket that asks: its name (`code#n`) and title. */
+  ticket_name: string;
+  ticket_title: string;
+  title: string;
+  text: string;
+  /** The display name of the person who asked. */
+  asker: string;
+}
+
+const notFound = () => new StoreError({ kind: "not_found" });
+
+/**
+ * Record offer `o`: a new Request in Inbox of the group of `post`, written
+ * by `by` (a local person who may write there), with its first line `post`.
+ * The same offer again (the same link and ask id) makes nothing and answers
+ * with the Request made then.
+ */
+export function workReceiveAsk(db: ProjectDb, o: AskOffer, by: By, post: Post): Request {
+  return write(db, (c) =>
+    immediate(c, (tx) => {
+      const old = originOfAsk(tx, o.link, o.id);
+      if (old !== null) {
+        const r = requestTx(tx, old.request_id);
+        if (r === null) throw notFound();
+        if (
+          r.title !== o.title ||
+          r.text !== o.text ||
+          old.origin_ticket !== o.ticket_name ||
+          old.origin_title !== o.ticket_title
+        ) {
+          throw new StoreError({ kind: "idempotency_key_reused" });
+        }
+        return r;
+      }
+      if (!linkActive(tx, o.link)) throw rule("The link of this ask is not active.");
+      if (o.title.trim() === "" || o.text.trim() === "")
+        throw rule("An ask needs a title and words.");
+      const chat = post.msg.chat_id;
+      senderTx(tx, db.projectId, chat, by, null);
+      const id = ulid();
+      const code = `a${id.slice(15).toLowerCase()}`;
+      const seq = writeTx(db, tx, post.msg, [], post.recipients, post.limits);
+      tx.query(
+        `INSERT INTO work_requests(id,code,title,text,state,chat_id,thread_id,
+                created_by,created_at,updated_at,created_seq)
+                VALUES(?1,?2,?3,?4,'inbox',?5,?6,?7,?8,?8,?9)`,
+      ).run(id, code, o.title, o.text, chat, post.msg.id, by.actor, by.now, seq);
+      tx.query(
+        `INSERT INTO work_ask_origins(request_id,link_id,ask_id,origin_project,origin_ticket,
+                origin_title,asker,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)`,
+      ).run(id, o.link, o.id, o.origin_project, o.ticket_name, o.ticket_title, o.asker, by.now);
+      logTx(
+        tx,
+        "request",
+        id,
+        1,
+        "ask_offer",
+        by.actor,
+        [null, "inbox"],
+        null,
+        post.msg.id,
+        by.now,
+      );
+      changedTx(tx, "request", id, chat, "inbox", 1, by.now);
+      const made = requestTx(tx, id);
+      if (made === null) throw notFound();
+      return made;
+    }),
+  );
+}
+
+/** The peer tells ask `u.id` its Request's state or its end; whether the ask changed. */
+export function workReceiveAskUpdate(
+  db: ProjectDb,
+  u: AskUpdate,
+  post: Post | null,
+  now: number,
+): boolean {
+  return write(db, (c) => immediate(c, (tx) => applyAskUpdate(db, tx, u, post, now)));
+}

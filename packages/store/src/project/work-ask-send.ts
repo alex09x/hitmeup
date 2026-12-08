@@ -1,0 +1,163 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// Sending an ask and taking it back. A Ticket of Backlog or Ready asks a
+// linked project; it then waits in Backlog (no intent, no claim) until the
+// ask ends. The ask is made once: the same id over the same link is the same
+// ask, however often the command is repeated.
+
+import type { Database } from "bun:sqlite";
+import { write } from "../conn.ts";
+import { StoreError } from "../error.ts";
+import { immediate } from "../tx.ts";
+import type { ProjectDb } from "./index.ts";
+import { atRev, type By, changedTx, logTx, type Post, requestTx, ticketTx } from "./work.ts";
+import { type Ask, getAsk, holdName, openAsk } from "./work-ask.ts";
+import { withdrawTx } from "./work-ask-end.ts";
+import { enqueueAsk } from "./work-ask-outbox.ts";
+import { inbound, linkActive, outActive, outbound } from "./work-delegate.ts";
+import { retireTx } from "./work-dispatch.ts";
+import { lineTx } from "./work-run-end.ts";
+import { rule, senderTx } from "./work-sender.ts";
+
+/** An ask to send. */
+export interface NewAsk {
+  /** Made by the caller once per ask: a repeat of the command carries the same one. */
+  id: string;
+  /** The link to the asked project. */
+  link: string;
+  /** The Ticket's revision the caller read. */
+  revision: number;
+  title: string;
+  text: string;
+}
+
+const notFound = () => new StoreError({ kind: "not_found" });
+
+/** The ask `a.id` again, when it is the same ask of Ticket `ticket`. */
+function sameAsk(tx: Database, ticket: string, a: NewAsk): Ask | null {
+  const old = getAsk(tx, a.link, a.id);
+  if (old === null) return null;
+  if (old.ticket_id !== ticket || old.title !== a.title || old.text !== a.text) {
+    throw new StoreError({ kind: "idempotency_key_reused" });
+  }
+  return old;
+}
+
+/**
+ * Ticket `ticket` asks the project over `a.link`. The same ask again (the
+ * same id, link, Ticket and words) answers with the ask made then and
+ * changes nothing. A Ticket asks from Backlog or Ready, never while it runs
+ * or after it is done, and only over an active link; one ask at a time.
+ */
+export function workSendAsk(db: ProjectDb, ticket: string, a: NewAsk, by: By, post: Post): Ask {
+  return write(db, (c) =>
+    immediate(c, (tx) => {
+      const t = ticketTx(tx, ticket);
+      if (t === null) throw notFound();
+      senderTx(tx, db.projectId, t.chat_id, by, t.request_seq);
+      const again = sameAsk(tx, t.id, a);
+      if (again !== null) return again;
+      atRev(t.rev, a.revision);
+      if (t.title.trim() === "" || a.title.trim() === "" || a.text.trim() === "")
+        throw rule("An ask needs a title and words.");
+      if (t.state !== "backlog" && t.state !== "ready") {
+        throw rule(`A Ticket asks another project from Backlog or Ready; this one is ${t.state}.`);
+      }
+      const r = requestTx(tx, t.request_id);
+      if (r === null) throw notFound();
+      if ((r.state !== "shaping" && r.state !== "building") || r.cancel_pending) {
+        throw rule(
+          `A Ticket asks while its Request is in Shaping or Building; ${r.code} is in ${r.state}.`,
+        );
+      }
+      const out = outbound(tx, t.id);
+      if (inbound(tx, t.request_id) !== null || (out !== null && outActive(out))) {
+        throw rule("A delegated Ticket does not ask another project.");
+      }
+      if (openAsk(tx, t.id) !== null) {
+        throw rule("This Ticket waits for an ask already. Withdraw it or wait for its end.");
+      }
+      if (!linkActive(tx, a.link)) throw rule("Only a project with an active link can be asked.");
+      const name = tx
+        .query<{ name: string }, [string]>("SELECT name FROM principals WHERE id=?1")
+        .get(by.actor)?.name;
+      if (name === undefined) throw notFound();
+      tx.query(
+        `INSERT INTO work_asks(link_id,id,ticket_id,title,text,asker,asker_name,created_at,updated_at)
+          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8)`,
+      ).run(a.link, a.id, t.id, a.title, a.text, by.actor, name, by.now);
+      // It waits in Backlog like a Ticket with an open blocker: no intent is left to claim.
+      // A wait for a person (the failed-run limit) stays: the ask's end does not lift it.
+      retireTx(tx, t.id, by.now);
+      tx.query("UPDATE work_tickets SET state='backlog', rev=rev+1, updated_at=?2 WHERE id=?1").run(
+        t.id,
+        by.now,
+      );
+      enqueueAsk(
+        tx,
+        a.link,
+        a.id,
+        "out",
+        {
+          kind: "offer",
+          title: a.title,
+          text: a.text,
+          asker: name,
+          ticket_name: `${t.code}#${t.n}`,
+          ticket_title: t.title,
+        },
+        by.now,
+      );
+      const made = getAsk(tx, a.link, a.id);
+      if (made === null) throw notFound();
+      const line = lineTx(db, tx, post, null, [...post.msg.body].length);
+      const why = `Asked ${holdName(tx, made)}: ${a.title}`;
+      logTx(
+        tx,
+        "ticket",
+        t.id,
+        t.rev + 1,
+        "ask",
+        by.actor,
+        [t.state, "backlog"],
+        why,
+        line,
+        by.now,
+      );
+      changedTx(tx, "ticket", t.id, t.chat_id, "backlog", t.rev + 1, by.now);
+      return made;
+    }),
+  );
+}
+
+/** Ticket `ticket` takes its open ask back: the Request over there is cancelled, and the Ticket is Ready when nothing else holds it. */
+export function workWithdrawAsk(
+  db: ProjectDb,
+  ticket: string,
+  revision: number,
+  by: By,
+  post: Post,
+): Ask {
+  return write(db, (c) =>
+    immediate(c, (tx) => {
+      const t = ticketTx(tx, ticket);
+      if (t === null) throw notFound();
+      senderTx(tx, db.projectId, t.chat_id, by, t.request_seq);
+      atRev(t.rev, revision);
+      const a = openAsk(tx, t.id);
+      if (a === null) throw rule("This Ticket has no open ask.");
+      withdrawTx(db, tx, a, by, post, true);
+      const out = getAsk(tx, a.link_id, a.id);
+      if (out === null) throw notFound();
+      return out;
+    }),
+  );
+}

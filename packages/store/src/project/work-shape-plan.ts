@@ -191,7 +191,8 @@ export function releaseDependents(
           AND (?3 IS NULL OR r.id<>?3)
           AND (?2<>'done' OR (r.state='building' AND s.ticket_id IS NOT NULL AND NOT EXISTS(
                SELECT 1 FROM work_blocks k JOIN work_tickets p ON p.id=k.blocked_by
-               WHERE k.ticket_id=t.id AND p.state<>'done')))`,
+               WHERE k.ticket_id=t.id AND p.state<>'done')
+               AND NOT EXISTS(SELECT 1 FROM work_asks a WHERE a.ticket_id=t.id AND a.outcome IS NULL)))`,
     )
     .all(blocker.id, ended, cancelRequest);
   for (const { id } of ids) {

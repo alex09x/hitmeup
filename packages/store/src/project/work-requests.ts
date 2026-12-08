@@ -38,6 +38,7 @@ import {
   requestTx,
   ticketTx,
 } from "./work.ts";
+import { withdrawOfTicket } from "./work-ask-end.ts";
 import { cancelPeer, originMove, peerWriting } from "./work-delegate.ts";
 import { retireTx } from "./work-dispatch.ts";
 import { rule, senderTx } from "./work-sender.ts";
@@ -113,6 +114,7 @@ function cancelTicketsTx(
     const blocker = ticketTx(tx, id);
     if (blocker === null) throw notFound();
     originMove(tx, blocker, "cancelled", by);
+    withdrawOfTicket(db, tx, id, by);
     releaseDependents(db, tx, blocker, by, post, lines.body_chars, "cancelled", r.id);
   }
   return (
