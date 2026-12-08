@@ -13,6 +13,7 @@ import {team} from "./team.mjs";
 import {security} from "./security.mjs";
 import {machineSettings,projectTeamSettings} from "./worker-settings.mjs";
 import {repositoryAuthors} from "./repository-author.mjs";
+import {repoLinks} from "./repo-link.mjs";
 import {agentsSettings} from "./agents.mjs";
 const tabs={team:"Team",people:"People",appearance:"Appearance",security:"Security",machines:"Machines and team",agents:"Agents"};
 export async function settings(ctx){
@@ -32,8 +33,8 @@ export async function settings(ctx){
   if(ctx.tab==="machines")root.append(await machineSettings(ctx));
   if(ctx.tab==="agents")root.append(await agentsSettings(ctx));
   if(ctx.tab==="team"){
-    const [configuration,seats,authors]=await Promise.all([projectTeamSettings(ctx),team(ctx),repositoryAuthors(ctx)]);
-    root.append(configuration,authors,seats);
+    const [configuration,seats,authors,links]=await Promise.all([projectTeamSettings(ctx),team(ctx),repositoryAuthors(ctx),repoLinks(ctx)]);
+    root.append(configuration,links,authors,seats);
   }
   if(ctx.tab==="people"){
     const {items}=await ctx.api(ctx.scope+"/members",{signal:ctx.readSignal});

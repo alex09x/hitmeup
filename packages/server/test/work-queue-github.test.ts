@@ -60,6 +60,7 @@ test("an entry waits on GitHub with its PR number, link and branch", async () =>
     branch_url: BRANCH,
     why: null,
     folder_note: null,
+    landing: "direct",
   });
   const words = await thread(t, t.alex, view.thread_id);
   expect(words.some((l) => l.includes(PR))).toBe(true);

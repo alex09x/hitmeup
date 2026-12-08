@@ -21,6 +21,7 @@ import { StoreError } from "../error.ts";
 import type { ProjectDb } from "./index.ts";
 import { type Entry, intent } from "./queue.ts";
 import { type Applied, before, finishTicket, red } from "./queue-finish.ts";
+import { queueEffectiveLandingTx } from "./queue-landing.ts";
 import type { Ticket } from "./work.ts";
 
 export type GithubStep =
@@ -189,6 +190,7 @@ function githubView(c: Database, ticketId: string): Record<string, unknown> | nu
   const r = c
     .query<
       {
+        id: number;
         gh_state: string | null;
         pr_number: number | null;
         pr_url: string | null;
@@ -199,7 +201,7 @@ function githubView(c: Database, ticketId: string): Record<string, unknown> | nu
       },
       [string]
     >(
-      `SELECT gh_state,pr_number,pr_url,gh_branch,gh_branch_url,gh_why,folder_note FROM work_queue
+      `SELECT id,gh_state,pr_number,pr_url,gh_branch,gh_branch_url,gh_why,folder_note FROM work_queue
         WHERE ticket_id=?1 AND (gh_state IS NOT NULL OR folder_note IS NOT NULL)
         ORDER BY id DESC LIMIT 1`,
     )
@@ -213,5 +215,7 @@ function githubView(c: Database, ticketId: string): Record<string, unknown> | nu
     branch_url: r.gh_branch_url,
     why: r.gh_why,
     folder_note: r.folder_note,
+    // How the entry lands (its own mode, else the repository's): tells a wait for checks from a wait for a person.
+    landing: queueEffectiveLandingTx(c, r.id),
   };
 }

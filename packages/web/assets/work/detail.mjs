@@ -13,6 +13,7 @@ import {detailComments} from "./comments.mjs";
 import {markdownView} from "./report-view.mjs";
 import {cancelControl} from "./cancel.mjs";
 import {decisionPanel} from "./decision.mjs";
+import {githubPanel} from "./landing.mjs";
 import {seatNotice} from "./owner-seat.mjs";
 import {routeText,routeShort,activityLines,usageText,since} from "./route-text.mjs";
 import {trackFields,showKept} from "./form-drafts.mjs";
@@ -244,7 +245,17 @@ export function evidence(run,comments) {
     el("h3","h3","Checks"),checks.length?checkCards(checks):line("No check results were reported."),
     el("h3","h3","Builder’s report"),comments.field("report",run.report||"No report was submitted.","div","bodytext","",true));
 }
-function ticket(ctx,t,path,candidate) {
+// The repository binding a Ticket lands in (its GitHub link and the project's
+// landing mode), read only where the Ticket can be accepted; null when the
+// read fails or the profile names none.
+async function landingLink(ctx,t){
+  if(!t.actions?.accept||!t.profile)return null;
+  try{
+    const p=await ctx.api(ctx.scope+"/profiles/"+enc(t.profile),{signal:ctx.readSignal||ctx.signal});
+    return p?.repo_binding||null;
+  }catch{return null;}
+}
+function ticket(ctx,t,path,candidate,link=null) {
   const comments=detailComments(ctx,t,path);
   const main=el("div","detail__main"),side=el("aside","detail__side");
   side.dataset.action=t.rev;
@@ -281,7 +292,9 @@ function ticket(ctx,t,path,candidate) {
   if(t.delegation?.report)main.append(panel("Report from "+t.delegation.peer,line(t.delegation.report)));
   const act=actions(ctx,t,path);
   if(t.actions?.withdraw_ask&&t.ask?.open)act.add("Withdraw the ask","/ask/withdraw",{},"btn btn--line");
-  decisionPanel({...ctx,comments},t,candidate,act,side);
+  const onGithub=githubPanel(t);
+  if(onGithub)side.append(onGithub);
+  decisionPanel({...ctx,comments},t,candidate,act,side,{link,path});
   if(t.queue_blocker)side.append(el("section","panel",el("h2","h3","Why the Queue waits"),seatNotice(ctx,t.queue_blocker)));
   if(t.runs?.length)main.append(panel("Runs",...t.runs.map(runView)));
   main.append(comments.earlier(),journal(t));
@@ -340,7 +353,7 @@ export async function drawDetail(ctx){
     const id=obj.candidate||obj.accepted_candidate;
     let candidate=id&&(obj.runs||[]).find(r=>r.id===id);
     if(id&&!candidate)candidate=await ctx.api(ctx.scope+"/runs/"+enc(id),{signal:ctx.readSignal||ctx.signal});
-    root.append(ticket(ctx,obj,path,candidate));
+    root.append(ticket(ctx,obj,path,candidate,await landingLink(ctx,obj)));
   } else root.append(request(ctx,obj,path));
   return root;
 }

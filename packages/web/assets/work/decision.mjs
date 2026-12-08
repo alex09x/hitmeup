@@ -9,6 +9,7 @@
  */
 import {el} from "./ui.mjs";
 import {seatReasonText} from "./owner-seat.mjs";
+import {acceptControl} from "./landing.mjs";
 
 const commitId=sha=>sha?String(sha).slice(0,12):"unknown";
 
@@ -46,9 +47,15 @@ export function whatToCheck(t,candidate){
 
 // The Your decision panel: what happened, what to check, which button, and
 // the buttons. Every state that waits for a person gets at least one.
-export function decisionPanel(ctx,t,candidate,act,side){
+// `more`: the repository binding of the Ticket (`link`) and the Ticket's path.
+// With a GitHub link the accept control offers the landing modes.
+export function decisionPanel(ctx,t,candidate,act,side,more={}){
   const a=t.actions||{};
-  if(a.accept)act.add(candidate?"Accept candidate":"Accept manual Ticket","/move",{to:"accepted"});
+  if(a.accept){
+    const label=candidate?"Accept candidate":"Accept manual Ticket";
+    if(more.link?.github&&more.path)act.box.append(acceptControl(label,more.link.landing,body=>act.send(more.path+"/move",body,"POST")));
+    else act.add(label,"/move",{to:"accepted"});
+  }
   if(a.return_local&&!t.comments_local)act.withNote("Return for a fix","/move",{to:"ready"});
   if(a.return_peer)act.withNote("Return to "+t.delegation.peer,"/delegations/return",{ticket:t.name},ctx.scope);
   if(a.resume)act.add("Resume at this revision","/move",{to:"ready"});
