@@ -177,3 +177,20 @@ describe("ask API bodies and views", () => {
     expect(accepts(ask.OriginView, { ...origin, members: ["x"] })).toBe(false);
   });
 });
+
+describe("the ask a Run ends with", () => {
+  test("is the shape of a person's ask without the key, under the same limits", () => {
+    const run = ask.RunAsk.parse({ project: " beta ", title: " Add a page ", text: " Please. " });
+    expect(run).toEqual({ project: "beta", title: "Add a page", text: "Please." });
+    expect(ask.RunAsk.parse({ project: "beta", title: "t" }).text).toBe("");
+    // A project and a title are needed; no other field is taken.
+    expect(accepts(ask.RunAsk, { title: "t" })).toBe(false);
+    expect(accepts(ask.RunAsk, { project: "beta", title: " " })).toBe(false);
+    expect(accepts(ask.RunAsk, { project: "beta", title: "t", idempotency_key: "k" })).toBe(false);
+    // The limits and the error texts are those of the send body.
+    const long = { project: "beta", title: "x".repeat(TITLE_MAX + 1) };
+    expect(errorOf(ask.RunAsk, long)).toEqual(String(errorOf(ask.SendBody, long)));
+    const big = { project: "beta", title: "t", text: "x".repeat(TEXT_MAX + 1) };
+    expect(errorOf(ask.RunAsk, big)).toEqual(String(errorOf(ask.SendBody, big)));
+  });
+});

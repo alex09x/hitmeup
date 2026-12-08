@@ -20,6 +20,7 @@ import { StoreError } from "../error.ts";
 import { sameBytes } from "../ops.ts";
 import type { ProjectDb } from "./index.ts";
 import type { By, Post } from "./work.ts";
+import type { RunAskEnd } from "./work-run-ask.ts";
 import { deviceTx, type Run } from "./work-runs.ts";
 
 /** A review's verdict, as an outcome. */
@@ -40,6 +41,8 @@ export type End =
     }
   /** It has none. */
   | { kind: "failed"; why: string }
+  /** It asks a linked project instead of changing anything (work-run-ask.ts). */
+  | RunAskEnd
   | {
       kind: "review";
       candidate: string;

@@ -183,6 +183,15 @@ export const SendBody = z.strictObject({
 });
 export type SendBody = z.infer<typeof SendBody>;
 
+/**
+ * The result of a build or fix Run that ends with an ask instead of a change
+ * (`ask` of the Run's end): the linked project, and the title and text of a
+ * human ask, under the same limits. The ask's id is the Run's, so a repeated
+ * end is the same ask.
+ */
+export const RunAsk = z.strictObject({ project: name, title, text: body.default("") });
+export type RunAsk = z.infer<typeof RunAsk>;
+
 /** `POST .../tickets/{n}/ask/withdraw`: no body to speak of. */
 export const WithdrawBody = z.strictObject({});
 

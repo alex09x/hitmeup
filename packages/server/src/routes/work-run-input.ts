@@ -14,6 +14,7 @@
 
 import {
   Answer,
+  ask,
   canonicalJson,
   GitAuthorShape,
   Provider,
@@ -72,6 +73,8 @@ export const EndReq = z.object({
   key: z.string(),
   result: ResultReq.nullish(),
   failed: z.string().nullish(),
+  /** A build or fix that asks a linked project instead of changing anything. */
+  ask: ask.RunAsk.nullish(),
   report: z.string().nullish(),
   review: review.ReviewEnd.nullish(),
   /** How the machine chose the model (display data). */
@@ -105,8 +108,10 @@ export function endReceipt(r: EndReq): Uint8Array {
     const bad = routeError(r.route);
     if (bad !== undefined) throw invalid(bad);
   }
-  const given = [r.result, r.failed, r.review].filter((x) => x !== undefined && x !== null).length;
-  if (given !== 1) throw invalid("Give one of `result`, `review` or `failed`.");
+  const given = [r.result, r.failed, r.review, r.ask].filter(
+    (x) => x !== undefined && x !== null,
+  ).length;
+  if (given !== 1) throw invalid("Give one of `result`, `review`, `ask` or `failed`.");
   const w: Record<string, unknown> = {
     fence: r.fence,
     key: r.key,
@@ -127,6 +132,7 @@ export function endReceipt(r: EndReq): Uint8Array {
     if (r.result.author !== undefined && r.result.author !== null) res.author = r.result.author;
     w.result = res;
   }
+  if (r.ask !== undefined && r.ask !== null) w.ask = r.ask;
   if (r.review !== undefined && r.review !== null) w.review = r.review;
   if (r.route !== undefined && r.route !== null) w.route = r.route;
   return receipt(r.key, w);

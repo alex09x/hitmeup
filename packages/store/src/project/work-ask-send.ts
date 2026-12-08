@@ -18,7 +18,16 @@ import { read, write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { immediate } from "../tx.ts";
 import type { ProjectDb } from "./index.ts";
-import { atRev, type By, changedTx, logTx, type Post, requestTx, ticketTx } from "./work.ts";
+import {
+  atRev,
+  type By,
+  changedTx,
+  logTx,
+  type Post,
+  requestTx,
+  type Ticket,
+  ticketTx,
+} from "./work.ts";
 import { type Ask, getAsk, holdName, openAsk } from "./work-ask.ts";
 import { withdrawTx } from "./work-ask-end.ts";
 import { enqueueAsk } from "./work-ask-outbox.ts";
@@ -99,73 +108,80 @@ export function workSendAsk(db: ProjectDb, ticket: string, a: NewAsk, by: By, po
       const t = ticketTx(tx, ticket);
       if (t === null) throw notFound();
       senderTx(tx, db.projectId, t.chat_id, by, t.request_seq);
-      const again = sameAsk(tx, t.id, a);
-      if (again !== null) return again;
-      atRev(t.rev, a.revision);
-      if (t.title.trim() === "" || a.title.trim() === "" || a.text.trim() === "")
-        throw rule("An ask needs a title and words.");
-      if (!ASKS_FROM.has(t.state)) {
-        throw rule(`A Ticket does not ask another project while it is ${t.state}.`);
-      }
-      if (runLive(tx, t.id)) {
-        throw rule("A Ticket does not ask another project while a Run is on it.");
-      }
-      const blocked = askBlockTx(tx, t);
-      if (blocked !== null) throw rule(blocked);
-      if (openAsk(tx, t.id) !== null) {
-        throw rule("This Ticket waits for an ask already. Withdraw it or wait for its end.");
-      }
-      if (!linkActive(tx, a.link)) throw rule("Only a project with an active link can be asked.");
-      const name = tx
-        .query<{ name: string }, [string]>("SELECT name FROM principals WHERE id=?1")
-        .get(by.actor)?.name;
-      if (name === undefined) throw notFound();
-      tx.query(
-        `INSERT INTO work_asks(link_id,id,ticket_id,title,text,asker,asker_name,created_at,updated_at)
-          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8)`,
-      ).run(a.link, a.id, t.id, a.title, a.text, by.actor, name, by.now);
-      // It waits in Backlog like a Ticket with an open blocker: no intent is left to claim.
-      // A wait for a person (the failed-run limit) stays: the ask's end does not lift it.
-      retireTx(tx, t.id, by.now);
-      tx.query("UPDATE work_tickets SET state='backlog', rev=rev+1, updated_at=?2 WHERE id=?1").run(
-        t.id,
-        by.now,
-      );
-      enqueueAsk(
-        tx,
-        a.link,
-        a.id,
-        "out",
-        {
-          kind: "offer",
-          title: a.title,
-          text: a.text,
-          asker: name,
-          ticket_name: `${t.code}#${t.n}`,
-          ticket_title: t.title,
-        },
-        by.now,
-      );
-      const made = getAsk(tx, a.link, a.id);
-      if (made === null) throw notFound();
-      const line = lineTx(db, tx, post, null, [...post.msg.body].length);
-      const why = `Asked ${holdName(tx, made)}: ${a.title}`;
-      logTx(
-        tx,
-        "ticket",
-        t.id,
-        t.rev + 1,
-        "ask",
-        by.actor,
-        [t.state, "backlog"],
-        why,
-        line,
-        by.now,
-      );
-      changedTx(tx, "ticket", t.id, t.chat_id, "backlog", t.rev + 1, by.now);
-      return made;
+      return sendAskTx(db, tx, t, a, by, post, false);
     }),
   );
+}
+
+/**
+ * The rules and the writes of an ask of Ticket `t`, in the caller's
+ * transaction (who may send it is checked there). `fromRun`: the ask is the
+ * end of the Ticket's own Run, which still holds the Ticket (Running); that
+ * Run is retired here, and the Ticket's revision is the one the Run read.
+ */
+export function sendAskTx(
+  db: ProjectDb,
+  tx: Database,
+  t: Ticket,
+  a: NewAsk,
+  by: By,
+  post: Post,
+  fromRun: boolean,
+): Ask {
+  const again = sameAsk(tx, t.id, a);
+  if (again !== null) return again;
+  if (!fromRun) atRev(t.rev, a.revision);
+  if (t.title.trim() === "" || a.title.trim() === "" || a.text.trim() === "")
+    throw rule("An ask needs a title and words.");
+  if (!fromRun && !ASKS_FROM.has(t.state)) {
+    throw rule(`A Ticket does not ask another project while it is ${t.state}.`);
+  }
+  if (!fromRun && runLive(tx, t.id)) {
+    throw rule("A Ticket does not ask another project while a Run is on it.");
+  }
+  const blocked = askBlockTx(tx, t);
+  if (blocked !== null) throw rule(blocked);
+  if (openAsk(tx, t.id) !== null) {
+    throw rule("This Ticket waits for an ask already. Withdraw it or wait for its end.");
+  }
+  if (!linkActive(tx, a.link)) throw rule("Only a project with an active link can be asked.");
+  const name = tx
+    .query<{ name: string }, [string]>("SELECT name FROM principals WHERE id=?1")
+    .get(by.actor)?.name;
+  if (name === undefined) throw notFound();
+  tx.query(
+    `INSERT INTO work_asks(link_id,id,ticket_id,title,text,asker,asker_name,created_at,updated_at)
+          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8)`,
+  ).run(a.link, a.id, t.id, a.title, a.text, by.actor, name, by.now);
+  // It waits in Backlog like a Ticket with an open blocker: no intent is left to claim.
+  // A wait for a person (the failed-run limit) stays: the ask's end does not lift it.
+  retireTx(tx, t.id, by.now);
+  tx.query("UPDATE work_tickets SET state='backlog', rev=rev+1, updated_at=?2 WHERE id=?1").run(
+    t.id,
+    by.now,
+  );
+  enqueueAsk(
+    tx,
+    a.link,
+    a.id,
+    "out",
+    {
+      kind: "offer",
+      title: a.title,
+      text: a.text,
+      asker: name,
+      ticket_name: `${t.code}#${t.n}`,
+      ticket_title: t.title,
+    },
+    by.now,
+  );
+  const made = getAsk(tx, a.link, a.id);
+  if (made === null) throw notFound();
+  const line = lineTx(db, tx, post, null, [...post.msg.body].length);
+  const why = `Asked ${holdName(tx, made)}: ${a.title}`;
+  logTx(tx, "ticket", t.id, t.rev + 1, "ask", by.actor, [t.state, "backlog"], why, line, by.now);
+  changedTx(tx, "ticket", t.id, t.chat_id, "backlog", t.rev + 1, by.now);
+  return made;
 }
 
 /** Ticket `ticket` takes its open ask back: the Request over there is cancelled, and the Ticket is Ready when nothing else holds it. */

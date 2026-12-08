@@ -23,7 +23,9 @@
 //   not work on the Ticket any more ends the Run there.
 // - end: the Runner's facts and the agent's report. Green: the Ticket goes
 //   to Review. Not green, or failed: back to Ready for another try, counted;
-//   after MAX_FAILED in a row it waits for a person. The end has a key, and
+//   after MAX_FAILED in a row it waits for a person. Ask (work-run-ask.ts):
+//   the Run asks a linked project; the Ticket waits for the ask, and the end
+//   counts as no failure and uses no fix round. The end has a key, and
 //   what it did is kept with the Run: a repeat answers as the first did.
 
 import type { Database } from "bun:sqlite";
@@ -39,6 +41,7 @@ import { finish as finishComments } from "./work-comment-outcomes.ts";
 import { finishRun, liveGuard, verifyHead } from "./work-delegate.ts";
 import { pinBuilt } from "./work-git-authors.ts";
 import { finishReview } from "./work-review.ts";
+import { endRunAskTx } from "./work-run-ask.ts";
 import { retireRunTx } from "./work-run-retire.ts";
 import { type End, type EndLines, endAgain, routeTx, type Said } from "./work-run-route.ts";
 import { deviceTx, type Run, runRole, runTicketState, runTx } from "./work-runs.ts";
@@ -178,13 +181,15 @@ export function workEndRun(
   id: string,
   fence: number,
   said: Said,
-  end: End,
+  given: End,
   asked: By,
-  lines: EndLines,
+  givenLines: EndLines,
 ): Once<Run> {
   let late = false;
   const out = write(db, (c) =>
     immediate(c, (tx): Once<Run> | null => {
+      let end = given;
+      let lines = givenLines;
       const by: By = { ...asked, now: clock(db) };
       const run = runTx(tx, id);
       if (run === null || run.agent_id !== by.actor) throw new StoreError({ kind: "not_found" });
@@ -194,17 +199,23 @@ export function workEndRun(
       if (run.fence !== fence || deviceTx(tx, by.actor, said.session_id, by.now) !== run.device_id)
         throw gone();
       const review = run.purpose === "review";
-      if ((review && end.kind === "result") || (!review && end.kind === "review")) {
+      if (
+        (review && (end.kind === "result" || end.kind === "ask")) ||
+        (!review && end.kind === "review")
+      ) {
         throw rule("This payload does not match the Run's purpose.");
       }
-      if (end.kind !== "failed" && ![end.base_sha, end.head_sha].every((s) => delegation.sha(s))) {
+      if (
+        (end.kind === "result" || end.kind === "review") &&
+        ![end.base_sha, end.head_sha].every((s) => delegation.sha(s))
+      ) {
         throw new StoreError({
           kind: "invalid",
           message: "A result needs full base and head commit ids.",
         });
       }
       const green = end.kind === "result" && end.green;
-      const why = end.kind === "failed" ? end.why : null;
+      let why = end.kind === "failed" ? end.why : null;
       const facts = end.kind === "result" ? end.facts : null;
       const { base, head, ref } = shas(end);
       const live = liveTx(tx, id, by.now);
@@ -225,6 +236,30 @@ export function workEndRun(
       const t = live.ticket;
       const as: By = { ...by, role: runRole(run) };
       senderTx(tx, db.projectId, t.chat_id, as, t.request_seq);
+      if (end.kind === "ask") {
+        if (said.answers.length > 0) {
+          throw new StoreError({
+            kind: "invalid",
+            message: "Only a completed build answers the comments.",
+          });
+        }
+        const refused =
+          lines.post === null
+            ? "The thread of this Ticket cannot be written, so the ask cannot be made."
+            : endRunAskTx(db, tx, t, run, end, said, as, lines.post);
+        if (refused === null) {
+          const done = runTx(tx, id);
+          if (done === null) throw new StoreError({ kind: "not_found" });
+          return { done };
+        }
+        // An ask that cannot be made is a failed Run that says why (and counts as one).
+        why = refused;
+        end = { kind: "failed", why };
+        if (lines.post !== null) {
+          const body = `${t.code}#${t.n}: Running → Ready. Run ${id.slice(0, 8)} failed: ${refused}`;
+          lines = { ...lines, post: { ...lines.post, msg: { ...lines.post.msg, body } } };
+        }
+      }
       if (base !== null && head !== null) verifyHead(tx, run, t, base, head);
       // A build of a repository without an author: the identity it committed with is the candidate's.
       if (end.kind === "result") pinBuilt(tx, id, end.author);
