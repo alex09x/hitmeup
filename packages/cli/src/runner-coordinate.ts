@@ -19,6 +19,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ClientError } from "@hitmeup/client";
+import { BODY_CHARS } from "@hitmeup/proto";
 import { at, list } from "./json.ts";
 import { line } from "./msgfmt.ts";
 import { choose, RefusedError } from "./route.ts";
@@ -28,10 +29,13 @@ import { Job } from "./runner-job.ts";
 import { resolveRules } from "./runner-kyb.ts";
 import { discard } from "./runner-place.ts";
 import { closeDir, openDir, readNamed } from "./runner-report.ts";
+import { missingNote, reportWithRules, rulesSection, runRulesLast } from "./runner-rules.ts";
 import { str, withPrompt } from "./runner-start.ts";
 
 /** The most the reply file may hold (bytes). */
 export const REPLY_BYTES = 64 * 1024;
+/** The most characters of a failed job's reason the server keeps (routes/work-coordinate.ts). */
+export const FAILED_CHARS = 300;
 
 /** How often a claim is renewed when the server did not say (ms). */
 const RENEW_MS = 3 * 60_000;
@@ -70,8 +74,27 @@ export function coordinatePrompt(h: unknown, replyFile: string): string {
     `Criteria: ${JSON.stringify(at(ticket, "criteria") ?? [])}\n>>>\n\n` +
     `# The Request of this project it belongs to\n<<<\n${line(text(request, "code"), 40)}: ${line(text(request, "title"), 200)}\n${text(request, "text")}\n` +
     `${text(request, "spec") === "" ? "" : `Spec:\n${text(request, "spec")}\n`}>>>\n\n` +
-    `# The thread between the two projects, in order\n<<<\n${msgs.join("\n")}\n>>>\n`
+    `# The thread between the two projects, in order\n<<<\n${msgs.join("\n")}\n>>>\n` +
+    // This project's rules are instructions, outside the fences; the run's rules come last.
+    rulesSection(h) +
+    runRulesLast(
+      h,
+      `- Do not change any file except the reply file. Write only the words of your reply into ${replyFile}, then stop.\n`,
+    )
   );
+}
+
+/**
+ * The end the server records for a job of hand-off `h` (its rules resolved,
+ * or undefined before that): the reply, or why it failed. It names each
+ * missing KYB entry of the rules and why, first, so that survives any cut.
+ */
+export function jobEnd(
+  h: unknown,
+  end: { reply: string } | { failed: string },
+): { reply: string } | { failed: string } {
+  if ("reply" in end) return { reply: reportWithRules(h, end.reply, BODY_CHARS) ?? end.reply };
+  return { failed: reportWithRules(h, end.failed, FAILED_CHARS) ?? end.failed };
 }
 
 /** The reply a Coordinator left in `file`'s folder; throws why there is none. */
@@ -131,9 +154,11 @@ export async function coordinatePass(r: Runner): Promise<boolean> {
       }
     }
   };
+  // Set once the rules are resolved: the job's recorded end names each missing KYB entry and why.
+  let ruled: unknown;
   const failed = (why: string) => {
     r.say(`coordinator job ${message}: ${why}`);
-    return end({ failed: why });
+    return end(jobEnd(ruled, { failed: why }));
   };
   let chosen: Awaited<ReturnType<typeof choose>>;
   try {
@@ -176,7 +201,10 @@ export async function coordinatePass(r: Runner): Promise<boolean> {
     const dir = join(scope, "tree");
     mkdirSync(dir, { recursive: true });
     const replyFile = join(scope, "reply.txt");
-    const [argv, stdin] = withPrompt(j, coordinatePrompt(h, replyFile));
+    ruled = handoff;
+    const missing = missingNote(handoff);
+    if (missing !== undefined) r.say(`coordinator job ${message}: ${missing.trimEnd()}`);
+    const [argv, stdin] = withPrompt(j, coordinatePrompt(handoff, replyFile));
     let ran: Awaited<ReturnType<Job["agent"]>>;
     try {
       ran = await j.agent(argv, dir, stdin, r.cfg.timeout_s * 1000, [
@@ -198,8 +226,9 @@ export async function coordinatePass(r: Runner): Promise<boolean> {
       return true;
     }
     r.say(`coordinator job ${message}: replied`);
-    // Kept until the server takes it: the reply file goes only after that.
-    if (await end({ reply })) discard(scope);
+    // Kept until the server takes it: the reply file goes only after that. The
+    // recorded reply names each missing KYB entry of the rules and why, first.
+    if (await end(jobEnd(handoff, { reply }))) discard(scope);
     return true;
   } finally {
     clearInterval(renew);

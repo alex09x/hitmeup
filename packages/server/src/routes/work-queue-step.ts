@@ -61,6 +61,12 @@ const link = z
   .max(500)
   .regex(/^https:\/\/[^\s]+$/, "Give an https link.");
 
+/** The most characters of the Queue's note on the missing KYB entries of the rules the server keeps. */
+const RULES_MISSING_MAX = 4000;
+
+/** The KYB entries of the project's rules the Queue could not fetch, each with its reason. */
+const rulesMissing = z.string().nullish();
+
 export const Action = z.discriminatedUnion("action", [
   z.object({ action: z.literal("renew") }),
   z.object({
@@ -70,6 +76,7 @@ export const Action = z.discriminatedUnion("action", [
     checks: z.array(CheckReq),
     /** The candidate Run whose own checks of this very commit the Queue lands on; then it ran none. */
     checked_by: z.string().nullish(),
+    rules_missing: rulesMissing,
   }),
   z.object({
     action: z.literal("recheck"),
@@ -77,6 +84,7 @@ export const Action = z.discriminatedUnion("action", [
     head: z.string(),
     checks: z.array(CheckReq),
     conflicts: review.ConflictEvidence.default(() => []),
+    rules_missing: rulesMissing,
   }),
   z.object({
     action: z.literal("red"),
@@ -86,6 +94,7 @@ export const Action = z.discriminatedUnion("action", [
     checks: z.array(CheckReq).default(() => []),
     /** The base the candidate did not merge with, and the conflicted files. */
     conflicts: review.ConflictEvidence.default(() => []),
+    rules_missing: rulesMissing,
   }),
   z.object({ action: z.literal("unknown"), why: z.string().nullish() }),
   z.object({ action: z.literal("refused"), base: z.string(), why: z.string() }),
@@ -114,6 +123,32 @@ export const Action = z.discriminatedUnion("action", [
 ]);
 export type Action = z.infer<typeof Action>;
 
+/** The note on missing KYB entries of action `a`, as kept: one bounded text, or undefined. */
+const missingOf = (a: { rules_missing?: string | null | undefined }) => {
+  const t = a.rules_missing?.trim() ?? "";
+  return t === "" ? undefined : cut(t, RULES_MISSING_MAX);
+};
+
+/** `w` with the note on missing KYB entries of `a` (only when there is one: Rust has no such field). */
+function withMissing(
+  w: Record<string, unknown>,
+  a: { rules_missing?: string | null | undefined },
+): Record<string, unknown> {
+  const m = missingOf(a);
+  if (m !== undefined) w.rules_missing = m;
+  return w;
+}
+
+/** Facts JSON `facts` with the note on missing KYB entries of `a`, when there is one. */
+function factsWithMissing(
+  facts: string | null,
+  a: { rules_missing?: string | null | undefined },
+): string | null {
+  const m = missingOf(a);
+  if (m === undefined) return facts;
+  return JSON.stringify({ ...(facts === null ? {} : JSON.parse(facts)), rules_missing: m });
+}
+
 /** The action as Rust serializes it (for the retry key's digest). */
 export function wireAction(a: Action): Record<string, unknown> {
   switch (a.action) {
@@ -125,7 +160,7 @@ export function wireAction(a: Action): Record<string, unknown> {
         checks: a.checks.map(wireCheck),
       };
       if (a.checked_by !== undefined && a.checked_by !== null) w.checked_by = a.checked_by;
-      return w;
+      return withMissing(w, a);
     }
     case "recheck": {
       const w: Record<string, unknown> = {
@@ -135,14 +170,14 @@ export function wireAction(a: Action): Record<string, unknown> {
         checks: a.checks.map(wireCheck),
       };
       if (a.conflicts === null || a.conflicts.length > 0) w.conflicts = a.conflicts;
-      return w;
+      return withMissing(w, a);
     }
     case "red": {
       const w: Record<string, unknown> = { action: a.action, why: a.why };
       if (a.manual) w.manual = true;
       if (a.checks.length > 0) w.checks = a.checks.map(wireCheck);
       if (a.conflicts === null || a.conflicts.length > 0) w.conflicts = a.conflicts;
-      return w;
+      return withMissing(w, a);
     }
     case "unknown":
       return a.why === undefined || a.why === null
@@ -241,7 +276,8 @@ export function prepare(ip: InProject, q: Entry, a: Action): Step {
         kind: "red",
         why: bounded(a.why, 2000, "why", false),
         manual: a.manual,
-        facts: keep ? factsOf(checks, a.conflicts, null) : null,
+        // The KYB entries of the rules that were missing stay with the refusal too.
+        facts: factsWithMissing(keep ? factsOf(checks, a.conflicts, null) : null, a),
       };
     }
     case "refused":
@@ -288,6 +324,8 @@ export function prepare(ip: InProject, q: Entry, a: Action): Step {
       }
       let facts = factsOf(checks, conflicts, reviewId !== null ? c : null);
       if (by !== null) facts = JSON.stringify({ ...JSON.parse(facts), checked_by: by });
+      // The KYB entries of the rules the Queue could not fetch, each with its reason.
+      facts = factsWithMissing(facts, a) ?? facts;
       return reviewId === null
         ? { kind: "intent", old, head, checks: facts }
         : { kind: "recheck", id: reviewId, old, head, facts };

@@ -11,6 +11,8 @@
 // What a Run checks and reads before it starts: the owner's allow list, the
 // hand-off's fields, the commit it starts from.
 
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { delegation, work as workProto } from "@hitmeup/proto";
 import { at } from "./json.ts";
 import type { RunnerConfig } from "./runner-config.ts";
@@ -108,9 +110,29 @@ export async function startCommit(git: Git, m: string, h: unknown, base: string)
   return prev;
 }
 
-/** The prompt as the last argument, or on standard input. */
+/**
+ * The most bytes of a prompt given whole as one argument. Linux takes at most
+ * 128 KiB in one argument (32 pages of 4 KiB), and the command line and the
+ * environment share one limit, so a longer prompt goes in a file.
+ */
+export const ARG_PROMPT_MAX = 96 * 1024;
+
+/** The name of the file a prompt too long for one argument is written to. */
+export const PROMPT_FILE = "prompt.md";
+
+/** The argument that stands for a prompt written to `file`. */
+export const longPrompt = (file: string) =>
+  `Your instructions are too long for one argument. They are in the file ${file}. Read that whole file first and do what it says: it is your prompt, word for word.`;
+
+/**
+ * The prompt as the last argument, or on standard input. A prompt too long
+ * for one argument (the KYB entries of the project's rules can make it so) is
+ * written whole to a file of the Run, and the argument names that file.
+ */
 export function withPrompt(job: Job, prompt: string): [string[], string | undefined] {
-  return job.cfg.prompt === "arg"
-    ? [[...job.j.argv, prompt], undefined]
-    : [[...job.j.argv], prompt];
+  if (job.cfg.prompt !== "arg") return [[...job.j.argv], prompt];
+  if (Buffer.byteLength(prompt) <= ARG_PROMPT_MAX) return [[...job.j.argv, prompt], undefined];
+  const file = join(job.fresh("prompt"), PROMPT_FILE);
+  writeFileSync(file, prompt);
+  return [[...job.j.argv, longPrompt(file)], undefined];
 }

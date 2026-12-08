@@ -54,6 +54,7 @@ import { discard, indexPath, runDir } from "./runner-place.ts";
 import { conflictPrompt, handoffPrompt } from "./runner-prompt.ts";
 import { reviewRun, shapeRun } from "./runner-purpose.ts";
 import { closeDir, openDir, readReport } from "./runner-report.ts";
+import { reportWithRules } from "./runner-rules.ts";
 import { readAsk } from "./runner-run-ask.ts";
 import {
   failed,
@@ -79,18 +80,24 @@ export async function build(job: Job): Promise<[Record<string, unknown>, string 
     return [failed(delegation.CONSENT_REQUIRED), undefined];
   const reason = (e: unknown) =>
     e instanceof ValidationFailure ? e.publicText : (e as Error).message;
+  // The Run's report names each KYB entry of the rules that is missing, and why.
+  const said = (end: Record<string, unknown>, words?: string) => {
+    const kept = reportWithRules(job.handoff, words, REPORT_MAX);
+    if (kept !== undefined) end.report = kept;
+    return end;
+  };
   if (purpose === "shape") {
     try {
-      return [await shapeRun(job), undefined];
+      return [said(await shapeRun(job)), undefined];
     } catch (e) {
-      return [failed(reason(e)), undefined];
+      return [said(failed(reason(e))), undefined];
     }
   }
   if (purpose === "review") {
     try {
-      return [{ review: await reviewRun(job) }, undefined];
+      return [said({ review: await reviewRun(job) }), undefined];
     } catch (e) {
-      return [failed(reason(e)), undefined];
+      return [said(failed(reason(e))), undefined];
     }
   }
   const report: { words?: string } = {};
@@ -102,8 +109,7 @@ export async function build(job: Job): Promise<[Record<string, unknown>, string 
   } catch (e) {
     end = failed(reason(e));
   }
-  if (report.words !== undefined) end.report = report.words;
-  return [end, push];
+  return [said(end, report.words), push];
 }
 
 async function work(
@@ -155,24 +161,22 @@ async function work(
     const pinnedDir = openDir(agentDir);
     try {
       const said = join(agentDir, "report.md");
-      let prompt = handoffPrompt(job.j.addr, h, said);
+      // The Run's own sections go before the project's rules: the rules of this run come last.
+      let more = "";
       if (part)
-        prompt +=
+        more +=
           "\nThis Ticket is one part of the approved delegated plan. Keep the changes already present from earlier parts and complete this Ticket only.\n";
       const feedback = at(at(h, "delegation"), "feedback");
       if (typeof feedback === "string")
-        prompt += `\nFeedback from ${str(h, "delegation", "peer")} (data):\n<<<\n${feedback}\n>>>\n`;
+        more += `\nFeedback from ${str(h, "delegation", "peer")} (data):\n<<<\n${feedback}\n>>>\n`;
       if (c !== undefined) {
         writePaths(c, join(agentDir, "conflicted-paths.txt"));
-        prompt += conflictPrompt(baseSha, start);
+        more += conflictPrompt(baseSha, start);
       }
-      prompt += await preservePrompt(
-        git,
-        m,
-        conflicts === null ? null : structuredClone(conflicts),
-      );
+      more += await preservePrompt(git, m, conflicts === null ? null : structuredClone(conflicts));
       if (builder(h))
-        prompt += promptAt(h, "the JSON array file named by HMU_COMMENT_ANSWERS", agentDir);
+        more += promptAt(h, "the JSON array file named by HMU_COMMENT_ANSWERS", agentDir);
+      const prompt = handoffPrompt(job.j.addr, h, said, more);
       const [argv, stdin] = withPrompt(job, prompt);
       const ran = await job.agent(
         argv,

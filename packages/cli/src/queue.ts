@@ -27,7 +27,7 @@ import { nextWait } from "./host-reply.ts";
 import { Stop } from "./host-stop.ts";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
-import { config, noWord, prepare, reconcile, staging } from "./queue-job.ts";
+import { config, noWord, prepareRuled, reconcile, staging } from "./queue-job.ts";
 import { forChecks, queuePolicyPath, readQueuePolicy } from "./queue-policy.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { mirror } from "./runner-git.ts";
@@ -267,7 +267,10 @@ class QueueWorker {
     });
     const landing: Obj = { ...q };
     if (q.phase === "checking") {
-      const prepared = prepare(this.state, this.cfg, this.addr, q, cut).then((v) => ({ done: v }));
+      const said = (t: string) => this.say(`${name(q)}: ${t}`);
+      const prepared = prepareRuled(this.state, this.cfg, this.addr, q, cut, said).then((v) => ({
+        done: v,
+      }));
       let body: Obj | undefined;
       while (body === undefined) {
         const r = await Promise.race([

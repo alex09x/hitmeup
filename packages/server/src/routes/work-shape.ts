@@ -238,11 +238,20 @@ const Done = z.object({
   failed: z.string().nullish(),
   /** How the machine chose the model (display data). */
   route: RouteShape.nullish(),
+  /** The Run's report from its machine: each KYB entry of the rules that is missing, and why. */
+  report: z.string().nullish(),
 });
+
+/** The longest report kept with a Shape Run (characters), as for a Run. */
+const REPORT_MAX = 8000;
 
 /** `POST /v1/projects/{p}/shape-runs/{id}/end`. */
 export async function end(c: Context, st: AppState): Promise<Response> {
-  const req = await jsonBody(c, Done, SHAPE_BYTES + ANSWERS_BYTES + st.msgLimits.envelopeBytes);
+  const req = await jsonBody(
+    c,
+    Done,
+    SHAPE_BYTES + ANSWERS_BYTES + 4 * REPORT_MAX + st.msgLimits.envelopeBytes,
+  );
   const wire: Record<string, unknown> = {
     fence: req.fence,
     key: req.key,
@@ -251,6 +260,9 @@ export async function end(c: Context, st: AppState): Promise<Response> {
   };
   if (req.comment_answers.length > 0) wire.comment_answers = req.comment_answers;
   if (req.route !== undefined && req.route !== null) wire.route = req.route;
+  const trimmed = req.report?.trim() ?? "";
+  // Only a report that is there is part of the receipt: an end without one keeps its old digest.
+  if (trimmed !== "") wire.report = trimmed;
   const digest = receipt(req.key, wire);
   const hasShape = req.shape !== undefined && req.shape !== null;
   if (hasShape === (req.failed !== undefined && req.failed !== null))
@@ -276,6 +288,7 @@ export async function end(c: Context, st: AppState): Promise<Response> {
     session: session(ip),
     post: optionalPost(ip, r, limits, now),
     max: limits.bodyChars,
+    report: trimmed === "" ? null : cut(trimmed, REPORT_MAX),
   };
   let outcome: ShapeEnd;
   if (req.shape !== undefined && req.shape !== null) {

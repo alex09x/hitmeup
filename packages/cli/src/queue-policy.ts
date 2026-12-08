@@ -28,6 +28,12 @@ export const QueuePolicy = z.strictObject({
   folder: z.string().optional(),
   profiles: z.record(z.string(), ProfileAllow),
   git_env: z.array(z.string()).default(() => []),
+  /** The program and fixed arguments that fetch a KYB entry of the rules; the key is added last. */
+  kyb_command: z
+    .array(z.string())
+    .min(1)
+    .refine((argv) => argv[0] !== "", "program must not be empty")
+    .optional(),
 });
 export type QueuePolicy = z.infer<typeof QueuePolicy>;
 
@@ -71,7 +77,7 @@ export const forChecks = (p: QueuePolicy): RunnerConfig => ({
   protocol: "plain",
   session_options: {},
   git_env: p.git_env,
-  kyb_command: [...KYB_COMMAND],
+  kyb_command: [...(p.kyb_command ?? KYB_COMMAND)],
   timeout_s: 0,
   max_output_bytes: 1024 * 1024,
   repos: {

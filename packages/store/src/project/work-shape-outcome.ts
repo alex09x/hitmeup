@@ -56,6 +56,7 @@ export interface ShapeReply {
   session: string;
   post: Post | null;
   max: number;
+  report?: string | null; // From the machine: missing KYB entries and why; kept in the outcome, posted.
 }
 
 const gone = () => new StoreError({ kind: "run_gone" });
@@ -266,13 +267,18 @@ export function workShapeEnd(
           message: "Only a terminal draft gives comment answers.",
         });
       }
+      const report = reply.report ?? undefined;
+      if (report !== undefined && reply.post !== null)
+        lineTx(
+          db,
+          tx,
+          lineOf(reply.post, r.thread_id),
+          `${r.code}: Run report: ${report}`,
+          reply.max,
+        );
       journal(tx, r.id, r.rev + 1, id);
-      const json =
-        tx
-          .query<{ j: string }, [string, number, string | null, string]>(
-            "SELECT json_object('request_state',?4,'shape',?1,'rev',?2,'why',?3) AS j",
-          )
-          .get(status, r.rev + 1, why, status === "answered" ? "done" : "shaping")?.j ?? "";
+      const request_state = status === "answered" ? "done" : "shaping";
+      const json = JSON.stringify({ request_state, shape: status, rev: r.rev + 1, why, report });
       tx.query(
         "UPDATE work_shape_runs SET state=?2,base_sha=?3,end_key=?4,end_digest=?5,outcome=?6 WHERE id=?1",
       ).run(id, state, base, reply.key, reply.digest, json);

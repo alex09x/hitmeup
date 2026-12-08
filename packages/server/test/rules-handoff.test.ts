@@ -16,11 +16,11 @@
 import { expect, test } from "bun:test";
 import { passes, post as postAt, sendAsk } from "./ask-fed.ts";
 import { agentsOfB, device, onePair, shapeClaim } from "./ask-one.ts";
-import { go, send, site } from "./board.ts";
+import { go, send, site, thread } from "./board.ts";
 import { accepted, queueDevice, take } from "./queue.ts";
 import { build, reviewSetup } from "./review.ts";
 import { allowed, claim, ready, runner, tokenOf, webProfile } from "./runs.ts";
-import { ask, coordinator, report } from "./shape.ts";
+import { ask, coordinator, draft, finish, report } from "./shape.ts";
 import { type Json, ok, type Team, team } from "./team.ts";
 
 const FIRST = { base: 0, text: "Run bun test.", keys: ["prod-code-release-runbook"] };
@@ -84,6 +84,37 @@ test("a Shape Run carries the rules, and none before there are any", async () =>
   const q = await ok(ask(t, c, "shape1", list));
   expect((q.run as Json).id).toBe((none.run as Json).id);
   expect(q.rules).toEqual(block(FIRST, 1));
+});
+
+test("a Shape Run's end keeps the report that names a missing KYB entry and why", async () => {
+  const t = await team();
+  const r = await site(t);
+  const list = allowed(await webProfile(t));
+  const c = await coordinator(t, "planner", 1);
+  await save(t, FIRST);
+  const h = await ok(ask(t, c, "shape1", list));
+  const said =
+    "KYB entries named by the project's rules that are missing from this Run:\n- prod-code-release-runbook: kyb get exited with status 1: entry not found";
+  const end = await ok(finish(t, c, h, "end1", { ...draft(), report: said }));
+  expect(end.shape).toBe("draft");
+  expect(end.report).toBe(said);
+  const lines = await thread(t, t.alex, r.thread_id);
+  const line = lines.find((b) => b.includes("Run report:"));
+  expect(line).toContain("prod-code-release-runbook");
+  expect(line).toContain("entry not found");
+  // The same end again is answered as then, with its report.
+  expect((await ok(finish(t, c, h, "end1", { ...draft(), report: said }))).report).toBe(said);
+});
+
+test("a Shape Run's end without a report is as before", async () => {
+  const t = await team();
+  await site(t);
+  const list = allowed(await webProfile(t));
+  const c = await coordinator(t, "planner", 1);
+  const h = await ok(ask(t, c, "shape1", list));
+  const end = await ok(finish(t, c, h, "end1", draft()));
+  expect(end.shape).toBe("draft");
+  expect("report" in end).toBe(false);
 });
 
 test("a Queue entry carries the rules, and none without them", async () => {

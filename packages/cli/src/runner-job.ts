@@ -295,12 +295,16 @@ export class Job {
     return done.withOutput(feed.lastMessage ?? "");
   }
 
-  /** The profile's checks on commit `head`, in order, each in a clean copy; after a failure the rest are skipped. */
+  /**
+   * The profile's checks on commit `head`, in order, each in a clean copy;
+   * after a failure the rest are skipped. Each check also gets `more`.
+   */
   async checks(
     git: Git,
     m: string,
     base: string,
     head: string,
+    more: [string, string][] = [],
   ): Promise<Record<string, unknown>[]> {
     const p = at(this.handoff, "profile");
     const t = at(p, "timeout_s");
@@ -329,6 +333,7 @@ export class Job {
         ["HMU_CHECK_CHANGED_PATHS", resolve(paths)],
         ["HMU_CHECK_BASE", base],
         ["HMU_CHECK_HEAD", head],
+        ...more,
       ];
       const [entry, done] = await this.#watched(argv, dir, timeoutMs, inputs);
       discard(scope);
