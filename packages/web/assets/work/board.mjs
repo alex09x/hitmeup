@@ -10,7 +10,7 @@
 import {el, anchor, hue, errorBox,commitId} from "./ui.mjs";
 import {sync} from "./reconcile.mjs";
 import {arrive,rememberGrid,updateLanes,queueFlight} from "./motion.mjs";
-import {trackFields,showKept,settle} from "./form-drafts.mjs";
+import {trackFields,showKept} from "./form-drafts.mjs";
 import {showHeld} from "./route-text.mjs";
 import {seatReasonText} from "./owner-seat.mjs";
 import {limitLane,toggleLane} from "./lane-limit.mjs";
@@ -19,7 +19,6 @@ import {trackedSend,pendingSend,forgetSend,onSends} from "./pending-sends.mjs";
 const reqCols = ["inbox","shaping","building","done"];
 const ticketCols = ["backlog","ready","running","review","done"];
 const endStates = ["done","cancelled","superseded"];
-const chosenGroups=new WeakSet();
 // «Show cancelled»: a view choice of the open page, per project; every
 // draw reads it, so the board's live repaints keep it.
 const showCancelled=new Map();
@@ -27,7 +26,12 @@ const showCancelled=new Map();
 // a toggle mounted before a stream update redraws with the current snapshot.
 const snapshots=new WeakMap();
 export function setShowCancelled(project,on){showCancelled.set(project,on===true);}
-const NEED_GROUP="A local group is needed for the Request thread.";
+const NEED_GROUP="A local group is needed to send a Request.";
+// The group a new Request goes to: the first group with a planner other than
+// «all», then any group with a planner, then the first group.
+export function defaultGroup(groups,planners){
+  return groups.find(name=>name!=="all"&&planners.includes(name))||groups.find(name=>planners.includes(name))||groups[0]||"";
+}
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 
 function lanes(states, cards, empty, project, kind) {
@@ -132,13 +136,8 @@ function composer(ctx, groups, planners, hints) {
     e.preventDefault();
     if(form.dataset.sending!=="true")form.requestSubmit();
   });
-  const select = el("select","field group-select");
-  select.required=true;
-  select.addEventListener("change",()=>chosenGroups.add(select));
-  select.setAttribute("aria-label","Group for the Request thread");
-  for (const name of groups)select.add(new Option("#"+name+(planners.includes(name)?"":" · no planner"),"#"+name));
-  const planned=groups.find(name=>name!=="all"&&planners.includes(name))||groups.find(name=>planners.includes(name));
-  if(planned)select.value="#"+planned;
+  // Chosen when the form is drawn; a refresh of the board moves it.
+  const group=defaultGroup(groups,planners);
   const submit = el("button","btn btn--primary","Add a Request");
   submit.type = "submit";
   const note = el("div","note");
@@ -146,7 +145,8 @@ function composer(ctx, groups, planners, hints) {
     submit.disabled = true;
     note.textContent = NEED_GROUP;
   }
-  form.append(input,select,submit);
+  form.dataset.group=group?"#"+group:"";
+  form.append(input,submit);
   // The send of a new Request outlives the board: leaving does not cut it
   // off, and while it runs or its result is unknown it holds the reload
   // until it is settled (see pending-sends).
@@ -157,7 +157,7 @@ function composer(ctx, groups, planners, hints) {
     if(ctx.signal.aborted)return;
     const busy=pendingSend(sendId)?.busy===true;
     if(busy)form.dataset.sending="true";else delete form.dataset.sending;
-    input.disabled=select.disabled=busy;submit.disabled=busy||select.options.length===0;
+    input.disabled=busy;submit.disabled=busy||!form.dataset.group;
   }
   // A board read draws a fresh composer to compare with: only a form with a
   // send of its own to show follows the sends.
@@ -168,7 +168,7 @@ function composer(ctx, groups, planners, hints) {
   if(pendingSend(sendId)?.unknown)note.replaceChildren(reasons.unknown);
   form.addEventListener("submit",async e => {
     e.preventDefault();
-    const title = input.value.trim(), chat = select.value;
+    const title = input.value.trim(), chat = form.dataset.group||"";
     if (!title || !chat || submit.disabled || pendingSend(sendId)?.busy) return;
     follow();
     try {
@@ -179,17 +179,14 @@ function composer(ctx, groups, planners, hints) {
       if (ctx.signal.aborted) return;
       // The error stays visible even if a refresh took the last group away.
       note.replaceChildren(errorBox(e));
-      if(!select.options.length)note.append(el("p","",NEED_GROUP));
+      if(!form.dataset.group)note.append(el("p","",NEED_GROUP));
     }
   });
   // Another text is another Request: the unknown send is given up.
   input.addEventListener("input",()=>forgetSend(sendId,data=>data.title===input.value.trim()));
-  // The new Request and its chosen group are a draft: the group goes with the
-  // text even when it was the default, so a newer default never takes it.
   const kept=trackFields({key:sendId,label:"New Request in "+ctx.project,
-    fields:{title:input,group:select},always:["group"],signal:ctx.signal,
-    onRestore:values=>{
-      if("group" in values)chosenGroups.add(select);
+    fields:{title:input},signal:ctx.signal,
+    onRestore:()=>{
       (globalThis.requestAnimationFrame||setTimeout)(()=>{if(input.isConnected)grow(input);});
     }});
   if(kept)showKept(kept);
@@ -264,11 +261,9 @@ export function updateBoard(root,fresh,oldData,data,ctx){
   const oldBoxes=new Map([...root.querySelectorAll(".card")].map(c=>[c,c.getBoundingClientRect()]));
   const ticketBoxes=new Map([...root.querySelectorAll("[data-ticket]")].map(c=>[c,c.getBoundingClientRect()]));
   const draft=root.querySelector(".compose textarea");
-  const pendingDraft=draft.value,draftHeight=draft.style.height;
-  const select=root.querySelector("select"),selected=select.value;
+  const draftHeight=draft.style.height;
   const oldForm=root.querySelector("form");
   const newForm=fresh.querySelector("form");
-  const defaultGroup=newForm.querySelector("select").value;
   const wrapper=oldForm.parentElement;
   const sending=oldForm.dataset.sending==="true";
   const shown=wrapper.querySelector(".error");
@@ -280,13 +275,11 @@ export function updateBoard(root,fresh,oldData,data,ctx){
   if(savedError&&note.isConnected){
     const template=note.cloneNode(false);
     template.append(savedError);
-    if(!select.options.length)template.append(el("p","",NEED_GROUP));
+    if(!newForm.dataset.group)template.append(el("p","",NEED_GROUP));
     sync(note,template);
   }
-  if(pendingDraft||chosenGroups.has(select))select.value=[...select.options].some(o=>o.value===selected)?selected:"";
-  // A default the board chose by itself is no draft: the untouched form
-  // must not hold an automatic reload.
-  else{select.value=defaultGroup;settle(select);}
+  // The group follows the fresh board data.
+  oldForm.dataset.group=newForm.dataset.group;
   if(sending){
     oldForm.dataset.sending="true";
     for(const field of oldForm.elements)field.disabled=true;

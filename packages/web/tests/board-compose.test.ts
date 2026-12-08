@@ -123,16 +123,38 @@ test("a failed send keeps the text in the field and shows the error",async()=>{
   expect(calls[1].key).not.toBe(calls[0].key);
 });
 
-test("an error that comes after the last group is gone is still shown",async()=>{
-  let fail:any;
-  const {root,field}=board(()=>new Promise((_,reject)=>fail=reject));
-  field.value="Keep me";key(field);
-  // A refresh took the last group away while the send was on its way.
-  root.querySelector("select").options=[];
-  fail(Object.assign(new Error("The Request could not be created."),{status:400}));await tick();
-  expect(field.value).toBe("Keep me");
-  expect(root.querySelector(".error").textContent).toBe("The Request could not be created.");
-  expect(root.querySelector(".compose").parent.textContent).toContain("A local group is needed");
+test("the form has no group select",()=>{
+  const {root}=board(async()=>({}));
+  expect(root.querySelector("select")).toBeNull();
+});
+
+test("the default group is the first planner group other than all, then any planner group, then the first group",async()=>{
+  const sent=async(groups:string[],planners:string[])=>{
+    const calls:any[]=[];
+    const life=new AbortController();
+    const ctx={project:"site",scope:"/projects/site",waits:[],link:()=>"#",signal:life.signal,api:async(p:string,o:any)=>{calls.push(o);return {code:"x"};},go:()=>{}};
+    const root=drawBoard(ctx,{requests:[],planner_places:planners,work_group_hints:[]},groups);
+    body.append(root);
+    const field=root.querySelector(".compose textarea");
+    field.value="Do it";key(field);await tick();
+    life.abort();
+    return calls[0].body;
+  };
+  expect(await sent(["all","dev","ops"],["all","ops"])).toEqual({title:"Do it",chat:"#ops"});
+  expect(await sent(["dev","all"],["all"])).toEqual({title:"Do it",chat:"#all"});
+  expect(await sent(["dev","ops"],[])).toEqual({title:"Do it",chat:"#dev"});
+  expect(await sent(["all","dev"],[])).toEqual({title:"Do it",chat:"#all"});
+});
+
+test("with no groups the submit is disabled and the message does not name a thread",()=>{
+  const life=new AbortController();
+  const ctx={project:"site",scope:"/projects/site",waits:[],link:()=>"#",signal:life.signal,api:async()=>({}),go:()=>{}};
+  const root=drawBoard(ctx,{requests:[],planner_places:[],work_group_hints:[]},[]);
+  const submit=root.querySelector(".compose button");
+  expect(submit.disabled).toBe(true);
+  const text=root.querySelector(".compose").parent.textContent;
+  expect(text).toContain("A local group is needed");
+  expect(text.toLowerCase()).not.toContain("thread");
 });
 
 test("a send left on its way or with an unknown result holds the reload after the board is gone",async()=>{

@@ -59,7 +59,6 @@ body { margin: 0; }
 .hm .error { color: var(--danger); }
 .hm .compose { flex-wrap:wrap; }
 .hm .compose textarea.field { min-width: min(14em,100%); display:block; padding:8px 12px; border-radius:8px; font:400 14px/18px var(--sans); max-height:40vh; overflow-y:auto; overflow-wrap:anywhere; white-space:pre-wrap; }
-.hm .compose .group-select { max-width: 15em; flex: 0 1 auto; }
 .board-view { display: flex; flex-direction: column; gap:14px; }
 .conn:empty {display:none}
 .conn { padding:6px 16px; color:var(--soft); background:var(--chrome); border-bottom:1px solid var(--line); font-size:14px; }

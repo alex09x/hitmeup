@@ -122,32 +122,18 @@ test("comment drafts of a left screen hold the reload", () => {
   expect(visitDrafts(back.signal, "/projects/site/requests/r1", "writer").note).toBe("Note on r1");
 });
 
-test("a new Request keeps the group it was written in, also a default one", () => {
-  const select = (value: string, options: string[]) => {
-    const s = new Element("select"); s.options = options.map(v => ({value: v})); s.value = value; return s;
-  };
-  const title = new Element("textarea"), group = select("#dev", ["#dev"]);
-  trackFields({key: "request", label: "New Request", fields: {title, group}, always: ["group"], signal: life().signal});
+test("a new Request keeps only its text; the group is the default of the board", () => {
+  const title = new Element("textarea");
+  trackFields({key: "request", label: "New Request", fields: {title}, signal: life().signal});
   title.value = "Fix the login";
   noteVersion("v2"); press(); expect(reloads).toBe(1);
   page("v2");
-  // Another group is the default now: the kept text goes back with its own.
-  const title2 = new Element("textarea"), group2 = select("#ops", ["#ops", "#dev"]);
+  const title2 = new Element("textarea");
   let restored: any = null;
-  trackFields({key: "request", label: "New Request", fields: {title: title2, group: group2}, always: ["group"],
+  trackFields({key: "request", label: "New Request", fields: {title: title2},
     signal: life().signal, onRestore: values => {restored = values;}});
   expect(title2.value).toBe("Fix the login");
-  expect(group2.value).toBe("#dev");
-  expect(restored).toEqual({title: "Fix the login", group: "#dev"});
-
-  // When its group is gone, nothing goes in: the text is shown for copying.
-  noteVersion("v3"); press(); expect(reloads).toBe(2);
-  page("v3");
-  const title3 = new Element("textarea"), group3 = select("#ops", ["#ops"]);
-  const note = trackFields({key: "request", label: "New Request", fields: {title: title3, group: group3}, always: ["group"], signal: life().signal});
-  expect(title3.value).toBe("");
-  expect(group3.value).toBe("#ops");
-  expect(note!.textContent).toContain("Fix the login");
+  expect(restored).toEqual({title: "Fix the login"});
 });
 
 const request = (rev: number, mayPost = true) => ({id: "r", code: "r", name: "r", title: "Request", state: "shaping", rev,

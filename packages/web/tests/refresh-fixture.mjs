@@ -22,7 +22,8 @@ export async function verify(){
     api:()=>new Promise((_,reject)=>fail=reject),go:()=>{throw Error("unexpected navigation");}};
   const empty={requests:[],planner_places:[],work_group_hints:[]};
   const root=drawBoard(ctx,empty,["all"]);document.body.append(root);
-  const input=root.querySelector(".compose textarea"),form=root.querySelector("form"),select=root.querySelector("select");
+  const input=root.querySelector(".compose textarea"),form=root.querySelector("form");
+  check(!root.querySelector("select"),"no group select");
   check(input&&!input.hasAttribute("maxlength"),"composer is a textarea without a length limit");
   input.value="Keep draft\n"+"line\n".repeat(6);input.dispatchEvent(new Event("input"));
   const grown=input.style.height;
@@ -32,9 +33,9 @@ export async function verify(){
   updateBoard(root,drawBoard(ctx,fresh,["dev"]),empty,fresh,ctx);
   check(input.isConnected&&input.value.startsWith("Keep draft\n")&&input.disabled,"pending draft and controls");
   check(input.style.height===grown,"refresh keeps the draft height");
-  check(select.options.length===1&&select.options[0].value==="#dev","pending options refresh");
+  check(form.dataset.group==="#dev","pending group refreshes");
   fail(Error("Submission failed"));await tick();
-  check(!input.disabled&&!select.disabled,"failed submission enables current controls");
+  check(!input.disabled,"failed submission enables current controls");
   check(root.textContent.includes("Submission failed"),"submission error visible");
   updateBoard(root,drawBoard(ctx,fresh,["dev"]),fresh,fresh,ctx);
   check(root.textContent.includes("Submission failed"),"refresh preserves error");
@@ -47,7 +48,7 @@ export async function verify(){
 
   const planned=drawBoard(ctx,empty,["all"]);document.body.append(planned);
   updateBoard(planned,drawBoard(ctx,fresh,["all","dev"]),empty,fresh,ctx);
-  check(planned.querySelector("select").value==="#dev","new preferred planner option");planned.remove();
+  check(planned.querySelector("form").dataset.group==="#dev","new preferred planner group");planned.remove();
 
   history.replaceState({selection:"site/job#1"},"");
   let notify,reads=0;
