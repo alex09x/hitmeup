@@ -22,6 +22,7 @@ import * as delegate from "../routes/work-delegate.ts";
 import * as fixRounds from "../routes/work-fix-rounds.ts";
 import * as queue from "../routes/work-queue.ts";
 import * as requests from "../routes/work-requests.ts";
+import * as rules from "../routes/work-rules.ts";
 import * as runEnd from "../routes/work-run-end.ts";
 import * as runs from "../routes/work-runs.ts";
 import * as setup from "../routes/work-setup.ts";
@@ -61,6 +62,9 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("GET", `${p}/profiles`, setup.profiles);
   on("PUT", `${p}/profiles/:name`, setup.setProfile);
   on("GET", `${p}/profiles/:name`, setup.profile);
+  on("GET", `${p}/rules`, rules.get);
+  on("PUT", `${p}/rules`, rules.save);
+  on("GET", `${p}/rules/revisions`, rules.revisions);
   on("GET", `${p}/runners`, setup.runners);
   on("PUT", `${p}/runners/:agent/:device`, setup.allowRunner);
   on("DELETE", `${p}/runners/:agent/:device`, setup.revokeRunner);

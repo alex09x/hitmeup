@@ -12,7 +12,8 @@
 // (crates/hitmeup-client/src/work.rs). A change names the revision it was
 // decided on (`if_rev`); the server answers `work.stale` for an older one.
 
-import type { shape } from "@hitmeup/proto";
+import type { SaveRulesRequest, shape } from "@hitmeup/proto";
+import type { z } from "zod";
 import { patchJson, postJson, putJson } from "./admin.ts";
 import type { Client } from "./client.ts";
 import { getJson, json } from "./messaging.ts";
@@ -106,3 +107,19 @@ export const requestThread = (c: Client, p: string, code: string) =>
 /** One more message of the thread of the ask a Request came in by: `{body, message?}`. */
 export const requestThreadPost = (c: Client, p: string, code: string, body: unknown) =>
   postJson(c, `${request(p, code)}/thread`, body);
+
+const rulesPath = (p: string) => `/v1/projects/${segment(p)}/rules`;
+
+/** The project's rules now: `{revision, text, keys, author, at}`; revision 0 with no text when none were saved. */
+export const rulesGet = (c: Client, p: string) => getJson(c, rulesPath(p));
+
+/**
+ * Save the rules (an owner or admin). `base` is the revision the editor saw
+ * (0 for none); `work.stale` when it is not the current one. The answer is
+ * the revision saved; the same text and keys again answer with the current one.
+ */
+export const rulesSave = (c: Client, p: string, body: z.input<typeof SaveRulesRequest>) =>
+  putJson(c, rulesPath(p), body);
+
+/** The history of the rules, newest first, each revision with its author and time: `{current, revisions}`. */
+export const rulesRevisions = (c: Client, p: string) => getJson(c, `${rulesPath(p)}/revisions`);
