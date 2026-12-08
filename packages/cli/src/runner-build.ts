@@ -54,6 +54,7 @@ import { discard, indexPath, runDir } from "./runner-place.ts";
 import { conflictPrompt, handoffPrompt } from "./runner-prompt.ts";
 import { reviewRun, shapeRun } from "./runner-purpose.ts";
 import { closeDir, openDir, readReport } from "./runner-report.ts";
+import { readAsk } from "./runner-run-ask.ts";
 import {
   failed,
   handoffDenied,
@@ -97,7 +98,7 @@ export async function build(job: Job): Promise<[Record<string, unknown>, string 
   let push: string | undefined;
   try {
     const [result, head] = await work(job, report);
-    [end, push] = [resultEnd(result), head];
+    [end, push] = [result.ask === undefined ? resultEnd(result) : { ask: result.ask }, head];
   } catch (e) {
     end = failed(reason(e));
   }
@@ -108,7 +109,7 @@ export async function build(job: Job): Promise<[Record<string, unknown>, string 
 async function work(
   job: Job,
   report: { words?: string },
-): Promise<[Record<string, unknown>, string]> {
+): Promise<[Record<string, unknown>, string | undefined]> {
   const h = job.handoff;
   const denied = notAllowed(job.cfg, h);
   if (denied !== undefined) throw new Error(`this Runner did not take the Run: ${denied}`);
@@ -191,6 +192,9 @@ async function work(
       const kept = [...words.trim()].slice(0, REPORT_MAX).join("");
       if (kept !== "") report.words = kept;
       if (!ran.ok()) throw new Error(ran.why("the agent's program"));
+      // An ask instead of a change: the Run ends with it, and nothing is taken from the folder.
+      const asked = readAsk(h, pinnedDir);
+      if (asked !== undefined) return [{ ask: asked }, undefined];
       const answers = readAnswers(h, pinnedDir);
       // The folder is still the one that was made, not a link elsewhere.
       let real = false;

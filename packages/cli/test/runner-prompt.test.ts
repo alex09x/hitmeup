@@ -13,6 +13,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { handoffPrompt } from "../src/runner-prompt.ts";
+import { checkAsk } from "../src/runner-run-ask.ts";
 
 const handoff = (more: Record<string, unknown>) => ({
   ticket: { name: "web#2", title: "The page", text: "make it", criteria: [] },
@@ -86,6 +87,33 @@ describe("the work text after a failed check", () => {
     expect(both).toContain("# This Request was asked for by another project");
     expect(both).toContain("# This Ticket asked another project, and the ask ended (done)");
     expect(both).toContain("- Add x (1f2e)");
+  });
+
+  test("the hand-off lists the linked projects, and has no ask section without them", () => {
+    const p = handoffPrompt(
+      "shop/builder",
+      handoff({ linked_projects: ["ops", "site-b"] }),
+      "/r/report.md",
+    );
+    expect(p).toContain("can take an ask: ops, site-b.");
+    expect(p).toContain("/r/ask.json");
+    expect(p.indexOf("can take an ask")).toBeLessThan(p.indexOf("# Rules of this run"));
+    for (const more of [{}, { linked_projects: [] }]) {
+      expect(handoffPrompt("shop/builder", handoff(more), "/r/report.md")).not.toContain(
+        "can take an ask",
+      );
+    }
+  });
+
+  test("an ask result is checked: project, title, and a linked project", () => {
+    const ok = checkAsk({ project: "ops", title: " T ", text: "x" }, ["ops"]);
+    expect(ok).toEqual({ project: "ops", title: "T", text: "x" });
+    expect(checkAsk({ project: "ops", title: "T" }, ["ops"]).text).toBe("");
+    expect(() => checkAsk({ title: "T" }, ["ops"])).toThrow("names no project");
+    expect(() => checkAsk({ project: "ops" }, ["ops"])).toThrow("no title");
+    expect(() => checkAsk({ project: "x", title: "T" }, ["ops"])).toThrow("not a linked project");
+    expect(() => checkAsk({ project: "x", title: "T" }, [])).toThrow("this project has none");
+    expect(() => checkAsk([], ["ops"])).toThrow("JSON object");
   });
 
   test("a first Run, and a hand-off with no failed check, say nothing of it", () => {

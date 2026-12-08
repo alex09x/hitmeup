@@ -15,6 +15,7 @@
 import { at, list } from "./json.ts";
 import { arg, line } from "./msgfmt.ts";
 import { askPrompt } from "./runner-ask.ts";
+import { askRules } from "./runner-run-ask.ts";
 
 export const conflictPrompt = (base: string, candidate: string) =>
   `\n# Resolve a conflict with the current base\nThis folder holds Git's merge of current base ${base} and candidate ${candidate}. Git's complete list of conflicted paths is in ../conflicted-paths.txt. Resolve the conflict marks and keep the intended changes from both sides. Read the original copies in ../base and ../candidate, including for binary files or deletions. Make your changes in this working folder. The Runner will commit with both parents.\n`;
@@ -64,6 +65,7 @@ export function handoffPrompt(addr: string, h: unknown, report: string): string 
   const spec = typeof s === "string" && s.trim() !== "" ? s.trim() : text(r, "text");
   out += `\n# The Request it is a part of (${line(text(r, "code"), 20)}: ${line(text(r, "title"), 200)})\n<<<\n${spec}\n>>>\n`;
   out += askPrompt(h);
+  out += askRules(h, report);
   const checks = list(at(h, "profile"), "checks").map(
     (c) =>
       `- ${(Array.isArray(c) ? c : [])

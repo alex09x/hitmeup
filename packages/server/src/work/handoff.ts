@@ -12,6 +12,7 @@
 // (hitmeup-server work/runs.rs).
 
 import { review } from "@hitmeup/proto";
+import { links } from "@hitmeup/store/src/project/links.ts";
 import type { Request, Ticket } from "@hitmeup/store/src/project/work.ts";
 import { workRequest, workTicketById } from "@hitmeup/store/src/project/work.ts";
 import { workCommentHandoff } from "@hitmeup/store/src/project/work-comments.ts";
@@ -118,7 +119,15 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
     workRunsOf(ip.db, t.id, 2).find((x) => x.id !== r.id)?.created_at ?? 0,
   );
   const ask = incoming ?? outgoing;
+  // A build or fix may end with an ask to a linked project: the names it can use (none: no key).
+  const linked =
+    r.purpose === "build" || r.purpose === "fix"
+      ? links(ip.db)
+          .filter((l) => l.state === "active")
+          .map((l) => l.alias)
+      : [];
   return {
+    ...(linked.length === 0 ? {} : { linked_projects: linked }),
     ...(ask === null ? {} : { ask }),
     ...(incoming !== null && outgoing !== null ? { ask_out: outgoing } : {}),
     author: workGitAuthor(ip.db, r.id),
