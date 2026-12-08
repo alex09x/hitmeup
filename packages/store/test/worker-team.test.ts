@@ -267,6 +267,7 @@ test("the team migration preserves existing project rows", () => {
         DROP TABLE worker_team_grants; DROP TABLE worker_team_roles;
         DROP TABLE worker_teams; DROP TABLE worker_team_workers;
         DROP TABLE link_revoke_outbox;
+        DROP TABLE project_rules_revisions; DROP TABLE project_rules;
         DROP TABLE work_ask_chains; DROP TABLE work_ask_jobs; DROP TABLE work_ask_outbox; DROP TABLE work_ask_messages;
         DROP TABLE work_ask_origins; DROP TABLE work_asks;
         ALTER TABLE work_shapes DROP COLUMN reply;
