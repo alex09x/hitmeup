@@ -107,7 +107,12 @@ describe("the work text after a failed check", () => {
 
   test("an ask result is checked: project, title, and a linked project", () => {
     const ok = checkAsk({ project: "ops", title: " T ", text: "x" }, ["ops"]);
-    expect(ok).toEqual({ project: "ops", title: "T", text: "x" });
+    expect(ok).toEqual({ project: "ops", title: "T", text: "x", previous: null });
+    const ref = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    expect(checkAsk({ project: "ops", title: "T", previous: ref }, ["ops"]).previous).toBe(ref);
+    expect(() => checkAsk({ project: "ops", title: "T", previous: "no" }, ["ops"])).toThrow(
+      "not valid",
+    );
     expect(checkAsk({ project: "ops", title: "T" }, ["ops"]).text).toBe("");
     expect(() => checkAsk({ title: "T" }, ["ops"])).toThrow("names no project");
     expect(() => checkAsk({ project: "ops" }, ["ops"])).toThrow("no title");

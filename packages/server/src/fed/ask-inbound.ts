@@ -98,6 +98,7 @@ function offer(
     title: ev.title,
     text: ev.text,
     asker: ev.asked_by,
+    previous: ev.previous ?? null,
   };
   // An offer that was taken is answered with its Request before a group or a
   // writer is chosen: the answer got lost, and this project may have changed.

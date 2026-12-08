@@ -63,6 +63,7 @@ export function askShown(db: ProjectDb, a: Ask): Json {
     commits,
     note: typeof d.note === "string" ? d.note : null,
     answer: a.outcome === "answered" && typeof d.text === "string" ? d.text : null,
+    previous: a.previous_ask,
   };
 }
 

@@ -22,6 +22,7 @@ import type { ProjectDb } from "./index.ts";
 import { writeTx } from "./messages.ts";
 import { type By, changedTx, logTx, type Post, type Request, requestTx } from "./work.ts";
 import { originOfAsk } from "./work-ask.ts";
+import { checkPreviousReceived, copyThreadTx } from "./work-ask-chain.ts";
 import { type AskUpdate, applyAskUpdate } from "./work-ask-end.ts";
 import { linkActive } from "./work-delegate.ts";
 import { rule, senderTx } from "./work-sender.ts";
@@ -41,6 +42,8 @@ export interface AskOffer {
   text: string;
   /** The display name of the person who asked. */
   asker: string;
+  /** The earlier ask over this link that this one objects to. */
+  previous?: string | null;
 }
 
 const notFound = () => new StoreError({ kind: "not_found" });
@@ -55,7 +58,8 @@ function receivedTx(tx: Database, o: AskOffer): Request | null {
     r.title !== o.title ||
     r.text !== o.text ||
     old.origin_ticket !== o.ticket_name ||
-    old.origin_title !== o.ticket_title
+    old.origin_title !== o.ticket_title ||
+    old.previous_ask !== (o.previous ?? null)
   ) {
     throw new StoreError({ kind: "idempotency_key_reused" });
   }
@@ -85,6 +89,8 @@ export function workReceiveAsk(db: ProjectDb, o: AskOffer, by: By, post: Post): 
       if (!linkActive(tx, o.link)) throw rule("The link of this ask is not active.");
       if (o.title.trim() === "" || o.text.trim() === "")
         throw rule("An ask needs a title and words.");
+      const previous = o.previous ?? null;
+      if (previous !== null) checkPreviousReceived(tx, o.link, previous);
       const chat = post.msg.chat_id;
       senderTx(tx, db.projectId, chat, by, null);
       const id = ulid();
@@ -103,8 +109,20 @@ export function workReceiveAsk(db: ProjectDb, o: AskOffer, by: By, post: Post): 
       ).run(id, code, o.title, o.text, chat, post.msg.id, by.actor, by.now, seq);
       tx.query(
         `INSERT INTO work_ask_origins(request_id,link_id,ask_id,origin_project,origin_ticket,
-                origin_title,asker,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)`,
-      ).run(id, o.link, o.id, o.origin_project, o.ticket_name, o.ticket_title, o.asker, by.now);
+                origin_title,asker,created_at,previous_ask) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)`,
+      ).run(
+        id,
+        o.link,
+        o.id,
+        o.origin_project,
+        o.ticket_name,
+        o.ticket_title,
+        o.asker,
+        by.now,
+        previous,
+      );
+      // The thread of the new ask starts with the old one: the planner reads the whole history.
+      if (previous !== null) copyThreadTx(tx, o.link, previous, o.id);
       logTx(
         tx,
         "request",

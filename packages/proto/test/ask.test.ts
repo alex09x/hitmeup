@@ -160,7 +160,13 @@ describe("ask acknowledgements", () => {
 describe("ask API bodies and views", () => {
   test("send: project, title and text, with an optional idempotency key", () => {
     const sent = ask.SendBody.parse({ project: " beta ", title: " Add a page " });
-    expect(sent).toEqual({ project: "beta", title: "Add a page", text: "", idempotency_key: null });
+    expect(sent).toEqual({
+      project: "beta",
+      title: "Add a page",
+      text: "",
+      idempotency_key: null,
+      previous: null,
+    });
     expect(accepts(ask.SendBody, { project: "beta", title: "t", idempotency_key: "k-1" })).toBe(
       true,
     );
@@ -211,7 +217,7 @@ describe("ask API bodies and views", () => {
 describe("the ask a Run ends with", () => {
   test("is the shape of a person's ask without the key, under the same limits", () => {
     const run = ask.RunAsk.parse({ project: " beta ", title: " Add a page ", text: " Please. " });
-    expect(run).toEqual({ project: "beta", title: "Add a page", text: "Please." });
+    expect(run).toEqual({ project: "beta", title: "Add a page", text: "Please.", previous: null });
     expect(ask.RunAsk.parse({ project: "beta", title: "t" }).text).toBe("");
     // A project and a title are needed; no other field is taken.
     expect(accepts(ask.RunAsk, { title: "t" })).toBe(false);
@@ -222,5 +228,35 @@ describe("the ask a Run ends with", () => {
     expect(errorOf(ask.RunAsk, long)).toEqual(String(errorOf(ask.SendBody, long)));
     const big = { project: "beta", title: "t", text: "x".repeat(TEXT_MAX + 1) };
     expect(errorOf(ask.RunAsk, big)).toEqual(String(errorOf(ask.SendBody, big)));
+  });
+});
+
+describe("an objection refers to the previous ask", () => {
+  const offer = events.offer as Record<string, unknown>;
+
+  test("the offer carries it as an id; without one the key is absent, so old peers still parse", () => {
+    const ref = ulid();
+    const made = ask.Envelope.parse(envelope({ ...offer, previous: ref }));
+    expect(made.event).toMatchObject({ kind: "offer", previous: ref });
+    const plain = ask.Envelope.parse(envelope(offer));
+    expect(Object.keys(plain.event)).not.toContain("previous");
+    expect(accepts(ask.Envelope, envelope({ ...offer, previous: "nope" }))).toBe(false);
+    expect(accepts(ask.Envelope, envelope({ ...offer, previous: null }))).toBe(false);
+  });
+
+  test("the send body and the Run's ask take it, null when absent", () => {
+    const ref = ulid();
+    expect(ask.SendBody.parse({ project: "b", title: "t", previous: ref }).previous).toBe(ref);
+    expect(ask.SendBody.parse({ project: "b", title: "t" }).previous).toBeNull();
+    expect(ask.RunAsk.parse({ project: "b", title: "t", previous: ref }).previous).toBe(ref);
+    expect(ask.RunAsk.parse({ project: "b", title: "t" }).previous).toBeNull();
+    expect(accepts(ask.SendBody, { project: "b", title: "t", previous: "x" })).toBe(false);
+    expect(errorOf(ask.RunAsk, { project: "b", title: "t", previous: "x" })).toBe(
+      "Give a valid id.",
+    );
+  });
+
+  test("the chain has a limit", () => {
+    expect(ask.CHAIN_MAX).toBeGreaterThan(1);
   });
 });

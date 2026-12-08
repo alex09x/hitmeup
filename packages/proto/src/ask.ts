@@ -34,7 +34,11 @@ export const KEY_MAX = 128;
  * check fails with this text. The sender then tells the end in words it knows.
  */
 export const OLD_PEER_REFUSAL = "This is not a signed ask envelope.";
-/** The note B's Request gets when A withdraws the ask. */
+/**
+ * The most asks one chain holds (the first ask and the objections that refer
+ * back to it). An ask that would make the chain longer is refused.
+ */
+export const CHAIN_MAX = 10;
 
 const int = z.number().int();
 const pos = int.positive();
@@ -91,6 +95,8 @@ const name = boundedText("name", NAME_MAX, false);
 const id = z.string().refine(isUlid, "Give a valid id.");
 const sha = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "Give a full commit id.");
 const maybe = <T extends z.ZodType>(t: T) => t.nullable().default(null);
+/** The id of the previous ask of a chain; none is null. */
+const previous = id.nullish().transform((v) => v ?? null);
 
 /** A Ticket as the other project sees it: its name and title, nothing else. */
 export const TicketRef = z.strictObject({ name, title });
@@ -112,6 +118,10 @@ export const Event = z.discriminatedUnion("kind", [
     ticket: TicketRef,
     asked_by: name,
     project_name: name,
+    // The ask this one objects to (same Ticket, same project). Absent, not
+    // null, when there is none: a peer from before it refuses an unknown key,
+    // so an ordinary offer must stay as it was.
+    previous: id.optional(),
   }),
   // Both ways: one message of the thread. A -> B has no `pos`; B gives the
   // position and sends it back (to A) with it.
@@ -188,6 +198,8 @@ export const SendBody = z.strictObject({
     .max(KEY_MAX, `\`idempotency_key\` is longer than ${KEY_MAX} characters.`)
     .nullish()
     .transform((v) => v ?? null),
+  /** The ask to the same project this one objects to: its thread comes first. */
+  previous,
 });
 export type SendBody = z.infer<typeof SendBody>;
 
@@ -197,7 +209,12 @@ export type SendBody = z.infer<typeof SendBody>;
  * human ask, under the same limits. The ask's id is the Run's, so a repeated
  * end is the same ask.
  */
-export const RunAsk = z.strictObject({ project: name, title, text: body.default("") });
+export const RunAsk = z.strictObject({
+  project: name,
+  title,
+  text: body.default(""),
+  previous,
+});
 export type RunAsk = z.infer<typeof RunAsk>;
 
 /** `POST .../tickets/{n}/ask/withdraw`: no body to speak of. */
@@ -238,6 +255,8 @@ export const AskView = z.strictObject({
   note: maybe(z.string()),
   /** The text of B's planner when the outcome is `answered`. */
   answer: maybe(z.string()),
+  /** The ask this one objects to. */
+  previous: maybe(id),
 });
 export type AskView = z.infer<typeof AskView>;
 

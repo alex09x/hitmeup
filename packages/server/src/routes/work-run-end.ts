@@ -169,7 +169,7 @@ export async function end(c: Context, st: AppState): Promise<Response> {
     const a = req.ask;
     what = `Run ${run8}: asked ${a.project}: ${cut(a.title, 200)}`;
     body = `${name}: Running → Backlog. ${what}`;
-    e = { kind: "ask", project: a.project, title: a.title, text: a.text };
+    e = { kind: "ask", project: a.project, title: a.title, text: a.text, previous: a.previous };
   } else {
     const why = req.failed ?? "";
     what = `Run ${run8} failed: ${cut(why.trim(), 160)}`;

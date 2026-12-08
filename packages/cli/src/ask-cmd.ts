@@ -37,13 +37,23 @@ export interface AskOpts {
   title: string;
   file?: string;
   key?: string;
+  /** The earlier ask to the same project that this one objects to. */
+  previous?: string;
   ifRev?: number;
 }
 
 /** The key a repeat of the same command makes again. */
 function sameAsk(p: string, name: string, o: AskOpts, text: string): string {
   const h = createHash("sha256");
-  for (const part of [p, name, o.to, o.title, text]) h.update(`${part}\0`);
+  for (const part of [
+    p,
+    name,
+    o.to,
+    o.title,
+    text,
+    ...(o.previous === undefined ? [] : [o.previous]),
+  ])
+    h.update(`${part}\0`);
   return `cli-${h.digest("hex").slice(0, 40)}`;
 }
 
@@ -100,6 +110,7 @@ export async function ticketAsk(env: Env, s: Scope, name: string, words: string[
     idempotency_key: o.key ?? sameAsk(p, name, { ...o, to }, text),
   };
   if (o.ifRev !== undefined) body.if_rev = o.ifRev;
+  if (o.previous !== undefined) body.previous = o.previous;
   const v = await call(api.ticketAsk(s.client, p, code, n, body));
   let ask = at(v, "ask");
   // The Request code comes back from B once the offer is delivered: wait a

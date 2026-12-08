@@ -35,6 +35,7 @@ import { notify } from "../hub.ts";
 import { type AppState, now } from "../state.ts";
 import { ownerAnswer } from "./answers.ts";
 import { askerLine } from "./ask-line.ts";
+import { plainOffer } from "./ask-old-peer.ts";
 import { wireOf } from "./ask-wire.ts";
 import { current } from "./keys.ts";
 import { Failed, postSigned } from "./net.ts";
@@ -130,6 +131,7 @@ async function deliver(
     );
   };
   let event = w.event;
+  let history: proto.Event[] = [];
   let posted: Awaited<ReturnType<typeof send>>;
   try {
     posted = await send(event);
@@ -137,15 +139,34 @@ async function deliver(
     // A peer from before `answered` refuses the envelope itself: the end is
     // told in the words it knows (a cancel whose note is the answer), so the
     // link and the entries behind it are not stuck.
-    if (
-      !(e instanceof Failed) ||
-      event.kind !== "answered" ||
-      !e.why.includes(proto.OLD_PEER_REFUSAL)
-    ) {
+    if (!(e instanceof Failed) || !e.why.includes(proto.OLD_PEER_REFUSAL)) throw e;
+    if (event.kind === "answered") {
+      event = { kind: "cancelled", note: oldPeerNote(event.text) };
+    } else if (event.kind === "offer" && event.previous !== undefined) {
+      // A peer from before the objection does not know `previous`: the earlier
+      // messages go in the text of an ordinary ask, so it still sees the history.
+      const plain = plainOffer(db, item.link, item.ask, event);
+      event = plain.offer;
+      history = plain.messages;
+    } else {
       throw e;
     }
-    event = { kind: "cancelled", note: oldPeerNote(event.text) };
     posted = await send(event);
+  }
+  // Messages that did not fit the text of the plain offer follow it in order;
+  // a failure leaves the entry in the outbox, and a repeat changes nothing.
+  for (const m of history) {
+    const r = await send(m);
+    let a: Record<string, unknown>;
+    try {
+      a = ownerAnswer(r, link.peer_keys);
+    } catch (e) {
+      throw new Failed(why(e));
+    }
+    const k = proto.Ack.safeParse(a);
+    if (!k.success || k.data.ask !== item.ask || k.data.outcome === "refused") {
+      throw new Failed("The peer did not take the earlier messages of this ask.");
+    }
   }
   let answer: Record<string, unknown>;
   try {

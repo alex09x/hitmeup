@@ -120,6 +120,7 @@ export function pump(from: Board, to: Board, toLink: string, now: number): strin
             title: String(ev.title),
             text: String(ev.text),
             asker: String(ev.asker),
+            previous: typeof ev.previous === "string" ? ev.previous : null,
           },
           to.by(now),
           lineIn("P1", `RL${n}`, `RL${n}`, now),

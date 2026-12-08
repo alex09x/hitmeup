@@ -48,6 +48,8 @@ export function wireOf(db: ProjectDb, item: AskOutbox, project: string): Wire {
         ticket: { name: e.ticket_name, title: e.ticket_title },
         asked_by: e.asker,
         project_name: project,
+        // Only when there is one: a peer from before it refuses an unknown key.
+        ...(typeof e.previous === "string" ? { previous: e.previous } : {}),
       };
       break;
     case "message":

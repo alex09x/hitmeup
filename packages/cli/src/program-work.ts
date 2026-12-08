@@ -212,6 +212,7 @@ export function workCommands(root: Command, env: Env, run: Scoped, context: () =
     .requiredOption("--title <title>", "the title of the Request it gets")
     .option("--file <file>", "the text of the ask, from a file")
     .option("--key <key>", "idempotency key; the same key is the same ask")
+    .option("--previous <ask>", "the id of the earlier ask to the same project this one objects to")
     .option("--if-rev <n>", "only if the Ticket is still at this revision", int)
     .action(
       run((s, name: string, words: string[], o: ask.AskOpts) =>

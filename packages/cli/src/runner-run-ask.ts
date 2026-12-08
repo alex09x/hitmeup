@@ -76,6 +76,7 @@ export function askRules(h: unknown, report: string): string {
   if (names.length === 0) return "";
   return (
     `\n# Asking another project\nProjects linked to this one that can take an ask: ${names.join(", ")}.\n` +
-    `If this Ticket cannot be done without something from one of them, do not change anything: write the file ${askFile(report)} with JSON {"project": NAME, "title": SHORT TITLE, "text": WHAT YOU NEED AND WHY}, then stop. The Ticket then waits for their answer, and your next Run gets it with the thread. Use it only for that; otherwise do the Ticket.\n`
+    `If this Ticket cannot be done without something from one of them, do not change anything: write the file ${askFile(report)} with JSON {"project": NAME, "title": SHORT TITLE, "text": WHAT YOU NEED AND WHY}, then stop. The Ticket then waits for their answer, and your next Run gets it with the thread. Use it only for that; otherwise do the Ticket.\n` +
+    `If you do not agree with their answer to an earlier ask of this Ticket, ask the same project again and add "previous": THE ask ID OF THAT EARLIER ASK (its \`ask\` in the hand-off); the new thread then starts with the old one.\n`
   );
 }

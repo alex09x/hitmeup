@@ -109,7 +109,14 @@ export async function send(c: Context, st: AppState): Promise<Response> {
     workSendAsk(
       ip.db,
       t.id,
-      { id, link: l.id, revision: req.if_rev ?? t.rev, title: req.title, text: req.text },
+      {
+        id,
+        link: l.id,
+        revision: req.if_rev ?? t.rev,
+        title: req.title,
+        text: req.text,
+        previous: req.previous,
+      },
       work.by(ip, now),
       post,
     ),

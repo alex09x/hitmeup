@@ -14,7 +14,13 @@
 // Tickets without an ask get no `ask` key at all.
 
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
-import { type Ask, workAskOrigin, workAsks } from "@hitmeup/store/src/project/work-ask.ts";
+import { workRequest } from "@hitmeup/store/src/project/work.ts";
+import {
+  type Ask,
+  workAskChain,
+  workAskOrigin,
+  workAsks,
+} from "@hitmeup/store/src/project/work-ask.ts";
 import {
   type AskMessage,
   workAskThread,
@@ -46,7 +52,7 @@ function parsed(v: string | null): Json {
 export function askOfRequest(db: ProjectDb, request: string): Json | null {
   const o = workAskOrigin(db, request);
   if (o === null) return null;
-  return {
+  const out: Json = {
     direction: "in",
     origin: {
       project: o.origin_project,
@@ -56,6 +62,20 @@ export function askOfRequest(db: ProjectDb, request: string): Json | null {
     },
     thread: workAskThreadOfRequest(db, request).map(message),
   };
+  // An objection: the asks it refers back to, oldest first, with how each one ended here.
+  const chain = workAskChain(db, o.link_id, o.ask_id);
+  if (chain.length > 0) {
+    out.chain = chain.map((p) => {
+      const r = workRequest(db, p.request_id);
+      return {
+        ask: p.ask_id,
+        title: r?.title ?? p.origin_title,
+        request: r?.code ?? null,
+        state: r?.state ?? null,
+      };
+    });
+  }
+  return out;
 }
 
 /**
@@ -78,6 +98,9 @@ function outgoing(db: ProjectDb, a: Ask): Json {
   const data = parsed(a.outcome_data);
   const out: Json = {
     direction: "out",
+    // The id an objection names in `previous`.
+    ask: a.id,
+    previous: a.previous_ask,
     outcome: a.outcome,
     request: a.peer_request,
     title: a.title,

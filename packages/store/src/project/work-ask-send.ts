@@ -29,6 +29,7 @@ import {
   ticketTx,
 } from "./work.ts";
 import { type Ask, getAsk, holdName, openAsk } from "./work-ask.ts";
+import { checkPreviousSent, copyThreadTx } from "./work-ask-chain.ts";
 import { withdrawTx } from "./work-ask-end.ts";
 import { enqueueAsk } from "./work-ask-outbox.ts";
 import { inbound, linkActive, outActive, outbound } from "./work-delegate.ts";
@@ -46,6 +47,8 @@ export interface NewAsk {
   revision: number;
   title: string;
   text: string;
+  /** The earlier ask of this Ticket to the same project that this one objects to. */
+  previous?: string | null;
 }
 
 const notFound = () => new StoreError({ kind: "not_found" });
@@ -54,7 +57,12 @@ const notFound = () => new StoreError({ kind: "not_found" });
 function sameAsk(tx: Database, ticket: string, a: NewAsk): Ask | null {
   const old = getAsk(tx, a.link, a.id);
   if (old === null) return null;
-  if (old.ticket_id !== ticket || old.title !== a.title || old.text !== a.text) {
+  if (
+    old.ticket_id !== ticket ||
+    old.title !== a.title ||
+    old.text !== a.text ||
+    old.previous_ask !== (a.previous ?? null)
+  ) {
     throw new StoreError({ kind: "idempotency_key_reused" });
   }
   return old;
@@ -149,10 +157,14 @@ export function sendAskTx(
     .query<{ name: string }, [string]>("SELECT name FROM principals WHERE id=?1")
     .get(by.actor)?.name;
   if (name === undefined) throw notFound();
+  const previous = a.previous ?? null;
+  if (previous !== null) checkPreviousSent(tx, a.link, t.id, previous);
   tx.query(
-    `INSERT INTO work_asks(link_id,id,ticket_id,title,text,asker,asker_name,created_at,updated_at)
-          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8)`,
-  ).run(a.link, a.id, t.id, a.title, a.text, by.actor, name, by.now);
+    `INSERT INTO work_asks(link_id,id,ticket_id,title,text,asker,asker_name,created_at,updated_at,
+            previous_ask) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8,?9)`,
+  ).run(a.link, a.id, t.id, a.title, a.text, by.actor, name, by.now, previous);
+  // The new thread starts with the old one, so both sides read the whole history.
+  if (previous !== null) copyThreadTx(tx, a.link, previous, a.id);
   // It waits in Backlog like a Ticket with an open blocker: no intent is left to claim.
   // A wait for a person (the failed-run limit) stays: the ask's end does not lift it.
   retireTx(tx, t.id, by.now);
@@ -172,6 +184,7 @@ export function sendAskTx(
       asker: name,
       ticket_name: `${t.code}#${t.n}`,
       ticket_title: t.title,
+      ...(previous === null ? {} : { previous }),
     },
     by.now,
   );

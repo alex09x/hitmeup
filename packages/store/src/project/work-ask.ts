@@ -40,6 +40,8 @@ export interface Ask {
   outcome_data: string | null;
   created_at: number;
   updated_at: number;
+  /** The ask to the same project this one objects to; null for the first of a chain. */
+  previous_ask: string | null;
 }
 
 /** Where a Request came in by an ask. */
@@ -54,13 +56,31 @@ export interface AskOrigin {
   /** The link ended: the answer has nowhere to go. */
   undeliverable: boolean;
   created_at: number;
+  /** The ask (over the same link) this one objects to; null for the first of a chain. */
+  previous_ask: string | null;
 }
 
+/** The asks received over `link` before ask `ask` of the same chain, oldest first (not `ask` itself). */
+export function originChain(c: Database, link: string, ask: string): AskOrigin[] {
+  const out: AskOrigin[] = [];
+  let at = originOfAsk(c, link, ask)?.previous_ask ?? null;
+  while (at !== null && out.length < 1000) {
+    const o = originOfAsk(c, link, at);
+    if (o === null) break;
+    out.unshift(o);
+    at = o.previous_ask;
+  }
+  return out;
+}
+
+export const workAskChain = (db: ProjectDb, link: string, ask: string) =>
+  read(db, (c) => originChain(c, link, ask));
+
 export const ASK_COLS = `link_id, id, ticket_id, title, text, asker, asker_name, peer_request,
-  peer_state, outcome, outcome_data, created_at, updated_at`;
+  peer_state, outcome, outcome_data, created_at, updated_at, previous_ask`;
 
 const ORIGIN_COLS = `request_id, link_id, ask_id, origin_project, origin_ticket, origin_title,
-  asker, undeliverable, created_at`;
+  asker, undeliverable, created_at, previous_ask`;
 
 type OriginRow = Omit<AskOrigin, "undeliverable"> & { undeliverable: number };
 

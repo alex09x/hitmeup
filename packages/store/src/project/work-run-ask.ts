@@ -32,6 +32,8 @@ export interface RunAskEnd {
   project: string;
   title: string;
   text: string;
+  /** The earlier ask to the same project this one objects to. */
+  previous?: string | null;
 }
 
 /** Why a project cannot be asked when it has no link. */
@@ -58,7 +60,14 @@ export function endRunAskTx(
   if (link === null) return noLink(end.project);
   tx.run("SAVEPOINT run_ask");
   try {
-    const ask = { id: run.id, link: link.id, revision: t.rev, title: end.title, text: end.text };
+    const ask = {
+      id: run.id,
+      link: link.id,
+      revision: t.rev,
+      title: end.title,
+      text: end.text,
+      previous: end.previous ?? null,
+    };
     sendAskTx(db, tx, t, ask, by, post, true);
   } catch (e) {
     tx.run("ROLLBACK TO run_ask; RELEASE run_ask");
