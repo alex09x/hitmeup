@@ -8,7 +8,7 @@
  */
 import {el, button, message, status, field, select, workers, approved} from "./worker-ui.mjs";
 import type {WorkerContext} from "./worker-ui.ts";
-import {prepare} from "./worker-intake.mjs";
+import {prepare, isGitHubLink, LANDING_MODES, landingText} from "./worker-intake.mjs";
 
 import {trackFields,showKept} from "./form-drafts.mjs";
 import {addSource} from "./draft-store.mjs";
@@ -52,7 +52,10 @@ export function slugOf(typed: string): string {
 
 export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
   const root = el("section", "board-view", el("h1", "h1", "New project")), form = el("form", "panel worker-project-form"), note = status();
-  const name = field("Project name"), repo = field("Repository (GitHub URL or local path, optional)");
+  const name = field("Project name"), repo = field("GitHub repository");
+  const folder = field("Folder on the machine");
+  repo.input.placeholder = "https://github.com/owner/name (a local path or git address also works)";
+  const folderNote = el("p", "note");
   const description = el("textarea", "field") as HTMLTextAreaElement;
   description.setAttribute("aria-label", "Description"); description.rows = 3;
   description.placeholder = "What the project is about, in a sentence or two";
@@ -66,7 +69,10 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
   // One machine is picked without asking; with several, the owner chooses (the choice is shown only then).
   if (list.length === 1) machine.input.value = list[0].id;
   machine.node.hidden = list.length < 2;
-  const advanced = el("details", "worker-advanced", el("summary", "h3", "Project options"), base.node, group.node, machine.node);
+  // How an accepted Ticket lands; used for a GitHub repository only.
+  const landing = select("Landing mode", LANDING_MODES.map(m => [m, landingText(m)]));
+  landing.input.value = "direct";
+  const advanced = el("details", "worker-advanced", el("summary", "h3", "Project options"), base.node, group.node, machine.node, landing.node);
   // Prepare: the machine reads the repository and fills Name, Description and the base branch, all
   // still editable. No Git author: the machine's git config signs the commits.
   const prep = button("Prepare", "btn btn--line", async () => {
@@ -78,7 +84,7 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
     const wasDisabled = submit.disabled;
     prep.disabled = true; submit.disabled = true; note.textContent = "Reading the repository on your machine…";
     // What the owner types while it reads stays: only a field left as it was is filled.
-    const before = {name: name.input.value, description: description.value, base: base.input.value};
+    const before = {name: name.input.value, description: description.value, base: base.input.value, folder: folder.input.value, landing: landing.input.value};
     try {
       const r = await prepare(ctx, on, source, ctx.prepareOptions);
       // Another repository or machine chosen meanwhile: this answer is not theirs.
@@ -89,7 +95,19 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
       // An empty description (none made) leaves the one there as it is.
       if (a.description && description.value === before.description) description.value = a.description;
       if (a.base && !base.input.disabled && base.input.value === before.base) base.input.value = a.base;
-      note.textContent = a.note ?? "Prepared. Check the fields, then create the project.";
+      const said: string[] = [];
+      // A GitHub link also answers the folder (a clone found, or one proposed) and a landing mode.
+      if (a.folder && folder.input.value === before.folder) {
+        folder.input.value = a.folder;
+        said.push(a.clone === "existing" ? "Found an existing clone: " + a.folder + "." : "No clone found. " + a.folder + " is proposed; the machine clones the repository there when the project is created.");
+        if (a.others?.length) said.push("Other clones: " + a.others.join(", ") + ".");
+      }
+      if (a.landing && landing.input.value === before.landing) {
+        landing.input.value = a.landing.mode;
+        said.push("Landing mode: " + landingText(a.landing.mode) + " (" + a.landing.reason + ").");
+      }
+      folderNote.textContent = said.join(" ");
+      note.textContent = a.note ?? (said.join(" ") + " Prepared. Check the fields, then create the project.").trim();
     } catch (e) { note.textContent = message(e); }
     finally { prep.disabled = false; submit.disabled = wasDisabled; }
   });
@@ -103,7 +121,7 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
   function lock(created: {id: string; name: string}) {
     root.dataset.projectId = created.id;
     if (!name.input.value.trim()) name.input.value = created.name;
-    for (const f of [name, base, group, machine]) f.input.disabled = true;
+    for (const f of [name, base, group, machine, landing]) f.input.disabled = true;
     description.disabled = true;
   }
   async function create() {
@@ -115,6 +133,11 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
     submit.disabled = true;
     try {
       pending = url ? {worker_id: machine.input.value, group: group.input.value.trim(), repo: {name: "work", url, base: base.input.value.trim()}} : null;
+      // A GitHub link sends its folder and landing mode; any other address works as before.
+      if (pending && isGitHubLink(url)) {
+        const dir = folder.input.value.trim();
+        Object.assign(pending.repo, {github: url, ...(dir ? {folder: dir} : {}), ...(landing.input.value ? {landing: landing.input.value} : {})});
+      }
       if (!state.created) {
         if (state.attempt?.name !== slug) state.attempt = {name: slug, key: crypto.randomUUID()};
         let result: any;
@@ -138,14 +161,14 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
   }
   form.addEventListener("submit", (event: Event) => {event.preventDefault(); submit.click();});
   // As the owner shaped it: Name and Description, or a repository that fills them (Prepare).
-  form.append(name.node, descriptionNode, repo.node, el("div", "row", prep), advanced,
+  form.append(name.node, descriptionNode, repo.node, folder.node, folderNote, el("div", "row", prep), advanced,
     el("p", "note", "With a repository, your machine's agents plan, build and review in it; nothing lands in the base branch until you accept it."), submit, note);
   root.append(form);
   // Typed fields are a draft. They come back when the form is opened again,
   // also after leaving it for another screen.
-  const fields: Record<string, any> = {name: name.input, description, repo: repo.input, machine: machine.input, base: base.input, group: group.input};
+  const fields: Record<string, any> = {name: name.input, description, repo: repo.input, folder: folder.input, landing: landing.input, machine: machine.input, base: base.input, group: group.input};
   const kept = trackFields({key: "new-project", label: "New project", fields, signal: ctx.signal,
-    onRestore: values => { if (Object.keys(values).some(k => ["base", "group", "machine"].includes(k))) (advanced as any).open = true; }});
+    onRestore: values => { if (Object.keys(values).some(k => ["base", "group", "machine", "landing"].includes(k))) (advanced as any).open = true; }});
   if (kept) showKept(kept);
   // A creation left unfinished on an earlier visit goes on here.
   if (state.created) {

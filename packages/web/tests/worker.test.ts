@@ -90,7 +90,7 @@ test("new project retries team setup without creating a second project", async (
     if (fail) {fail = false; throw new Error("offline");} return {};
   }});
   // No name: nothing is sent.
-  input(root, "Repository (GitHub URL or local path, optional)").value = "/work/repo";
+  input(root, "GitHub repository").value = "/work/repo";
   await button(root,"Create project").click();
   expect(calls.some(([path])=>path==="/projects")).toBe(false);
   // Only a name, a description and the repository: no machine choice (one), no template, no Git author.
@@ -118,7 +118,7 @@ test("Prepare: the machine reads the repository and fills every field, all still
     if (p === "/projects") return {id: "pid", name: "web-shop"};
     return {};
   }} as any);
-  input(root, "Repository (GitHub URL or local path, optional)").value = "https://github.com/a/web-shop";
+  input(root, "GitHub repository").value = "https://github.com/a/web-shop";
   await button(root, "Prepare").click();
   expect(calls[1]).toMatchObject(["/me/workers/w%2F1/intakes", {method: "POST", body: {source: "https://github.com/a/web-shop"}}]);
   expect(input(root, "Project name").value).toBe("Web Shop");
@@ -145,7 +145,7 @@ test("Prepare says what the machine could not read or make, and needs a reposito
   }} as any);
   await button(root, "Prepare").click();
   expect(root.textContent).toContain("Enter the repository");
-  input(root, "Repository (GitHub URL or local path, optional)").value = "/srv/x";
+  input(root, "GitHub repository").value = "/srv/x";
   await button(root, "Prepare").click();
   expect(root.textContent).toContain("/srv/x is not a Git repository.");
   result = {ok: true, answer: {name: "x", description: "", base: null, note: "The description was not made: the agent answered no JSON object."}};
@@ -159,12 +159,12 @@ test("Prepare says what the machine could not read or make, and needs a reposito
     if (p.endsWith("/intakes")) return {id: "k", state: "waiting", result: null};
     return {id: "k", state: "waiting", result: null};
   }} as any);
-  input(silent, "Repository (GitHub URL or local path, optional)").value = "/srv/x";
+  input(silent, "GitHub repository").value = "/srv/x";
   await button(silent, "Prepare").click();
   expect(silent.textContent).toContain("The machine did not answer in time.");
   expect(button(silent, "Prepare").disabled).toBe(false);
   const none = await newProject({api: async () => ({items: []})});
-  input(none, "Repository (GitHub URL or local path, optional)").value = "/srv/x";
+  input(none, "GitHub repository").value = "/srv/x";
   await button(none, "Prepare").click();
   expect(none.textContent).toContain("No machine of yours is approved");
 });
@@ -194,7 +194,7 @@ test("an unanswered project POST holds the page's reload until an answer settles
     if (p === "/projects") { if (!answer) throw new Error("offline"); return {id: "x", name: "demo"}; }
     return {};
   }});
-  input(root, "Project name").value = "demo"; input(root, "Repository (GitHub URL or local path, optional)").value = "/work/repo";
+  input(root, "Project name").value = "demo"; input(root, "GitHub repository").value = "/work/repo";
   await button(root, "Create project").click();
   expect(pending().blockers.join(" ")).toContain("Whether project demo was created is unknown");
   answer = true; await button(root, "Create project").click();
@@ -209,7 +209,7 @@ test("a project created without its team holds every reload after its form is go
   };
   const visit = new AbortController();
   const root = await newProject({api, signal: visit.signal} as any);
-  input(root, "Project name").value = "demo"; input(root, "Repository (GitHub URL or local path, optional)").value = "/work/repo";
+  input(root, "Project name").value = "demo"; input(root, "GitHub repository").value = "/work/repo";
   await button(root, "Create project").click();
   // The person goes to the board: the form is gone, the hold is not.
   visit.abort();
@@ -222,4 +222,86 @@ test("a project created without its team holds every reload after its form is go
   expect(calls.at(-1)).toMatchObject(["/projects/demo/worker-team", {method: "PUT", body: {worker_id: "w/1"}}]);
   expect(calls.at(-1)[1].body.template).toBeUndefined();
   expect(pending().blockers).toEqual([]);
+});
+const GH = "https://github.com/a/web-shop";
+const github = (answer: any, hold?: () => Promise<void>) => {
+  const calls: any[] = [];
+  const api = async (p: string, o: any = {}) => {
+    calls.push([p, o]);
+    if (p === "/me/workers") return {items: [worker]};
+    if (p === "/me/workers/w%2F1/intakes") return {id: "k1", state: "waiting", result: null};
+    if (p === "/me/workers/w%2F1/intakes/k1") { await hold?.(); return {id: "k1", state: "done", result: {ok: true, answer}}; }
+    if (p === "/projects") return {id: "pid", name: "web-shop"};
+    return {};
+  };
+  return {calls, api};
+};
+const base = {name: "Web Shop", description: "A shop.", base: "main", note: null};
+test("GitHub: Prepare fills the folder (a clone found or one to clone into) and the suggested landing mode", async () => {
+  resetCreation();
+  const found = github({...base, folder: "/Users/o/Documents/workspace/web-shop", clone: "existing", landing: {mode: "pr_green", reason: "main requires checks"}});
+  const root = await newProject({prepareOptions: {pollMs: 1}, api: found.api} as any);
+  expect(input(root, "Landing mode").value).toBe("direct");
+  input(root, "GitHub repository").value = GH;
+  await button(root, "Prepare").click();
+  expect(input(root, "Folder on the machine").value).toBe("/Users/o/Documents/workspace/web-shop");
+  expect(root.textContent).toContain("Found an existing clone");
+  expect(input(root, "Landing mode").value).toBe("pr_green");
+  expect(root.textContent).toContain("main requires checks");
+  resetCreation();
+  const none = github({...base, folder: "/Users/o/Documents/workspace/web-shop", clone: "will_clone", landing: {mode: "direct", reason: "no rules"}});
+  const second = await newProject({prepareOptions: {pollMs: 1}, api: none.api} as any);
+  input(second, "GitHub repository").value = GH;
+  await button(second, "Prepare").click();
+  expect(second.textContent).toContain("No clone found");
+  expect(second.textContent).toContain("clones the repository there");
+  // Both stay editable.
+  expect(input(second, "Folder on the machine").disabled).toBe(false);
+});
+test("GitHub: what the owner changed while Prepare read is not overwritten", async () => {
+  resetCreation();
+  let root: any;
+  const r = github({...base, folder: "/srv/found", clone: "existing", landing: {mode: "pr_green", reason: "checks"}}, async () => {
+    input(root, "Folder on the machine").value = "/mine"; input(root, "Landing mode").value = "branch";
+  });
+  root = await newProject({prepareOptions: {pollMs: 1}, api: r.api} as any);
+  input(root, "GitHub repository").value = GH;
+  await button(root, "Prepare").click();
+  expect(input(root, "Folder on the machine").value).toBe("/mine");
+  expect(input(root, "Landing mode").value).toBe("branch");
+});
+test("GitHub: Create sends the link, folder and landing mode; a local path sends none of them", async () => {
+  resetCreation();
+  const r = github(base);
+  const root = await newProject({api: r.api} as any);
+  input(root, "Project name").value = "Web shop"; input(root, "GitHub repository").value = GH;
+  input(root, "Folder on the machine").value = "~/Documents/workspace/web-shop"; input(root, "Landing mode").value = "pr_person";
+  await button(root, "Create project").click();
+  expect(r.calls.at(-1)).toMatchObject(["/projects/web-shop/worker-team", {method: "PUT", body: {repo: {
+    name: "work", url: GH, base: "main", github: GH, folder: "~/Documents/workspace/web-shop", landing: "pr_person"}}}]);
+  resetCreation();
+  const l = github(base);
+  const local = await newProject({api: l.api} as any);
+  input(local, "Project name").value = "Web shop"; input(local, "GitHub repository").value = "/work/repo";
+  input(local, "Folder on the machine").value = "/ignored"; input(local, "Landing mode").value = "branch";
+  await button(local, "Create project").click();
+  expect(l.calls.at(-1)[1].body.repo).toEqual({name: "work", url: "/work/repo", base: "main"});
+  resetCreation();
+  const o = github(base);
+  const other = await newProject({api: o.api} as any);
+  input(other, "Project name").value = "Web shop"; input(other, "GitHub repository").value = "https://gitlab.com/a/b";
+  await button(other, "Create project").click();
+  expect(o.calls.at(-1)[1].body.repo).toEqual({name: "work", url: "https://gitlab.com/a/b", base: "main"});
+});
+test("GitHub: the folder and the landing mode are kept in the draft and come back", async () => {
+  resetForms(); resetCreation();
+  const visit = new AbortController();
+  const root = await newProject({api: github(base).api, signal: visit.signal} as any);
+  input(root, "GitHub repository").value = GH;
+  input(root, "Folder on the machine").value = "/Users/o/work/shop"; input(root, "Landing mode").value = "pr_green";
+  visit.abort();
+  const again = await newProject({api: github(base).api, signal: new AbortController().signal} as any);
+  expect(input(again, "GitHub repository").value).toBe(GH);
+  expect(input(again, "Folder on the machine").value).toBe("/Users/o/work/shop");
+  expect(input(again, "Landing mode").value).toBe("pr_green");
 });

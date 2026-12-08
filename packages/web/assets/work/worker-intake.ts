@@ -17,7 +17,17 @@ import type {WorkerContext} from "./worker-ui.ts";
 export interface IntakeAnswer {
   name: string; description: string; base: string | null;
   note: string | null;
+  /** A GitHub link only: the folder of a clone found or proposed, how it is meant, the others, the suggested landing. */
+  folder?: string | null; clone?: "existing" | "will_clone" | null; others?: string[];
+  landing?: {mode: string; reason: string} | null;
 }
+/// Landing modes by wire name, as the project settings call them.
+export const LANDING_MODES = ["direct", "pr_green", "pr_person", "branch"] as const;
+const LANDING_TEXT: Record<string, string> = {direct: "Direct push", pr_green: "PR, land on green checks", pr_person: "PR, merged by a person", branch: "Branch only"};
+export const landingText = (mode: string): string => LANDING_TEXT[mode] ?? mode;
+/// Whether `s` is a GitHub repository link (https://github.com/<owner>/<name>), the form the server takes.
+export const isGitHubLink = (s: string): boolean =>
+  /^https:\/\/github\.com\/[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}?(?:\.git)?\/?$/i.test(s.trim());
 export type IntakeResult = {ok: true; answer: IntakeAnswer} | {ok: false; why: string};
 
 /// How often the answer is looked for (ms), and for how long at most.
