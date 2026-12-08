@@ -20,6 +20,7 @@ import { read } from "../conn.ts";
 import { isKind, StoreError } from "../error.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
 import { type By, changedTx, logTx, type Post, type Request, requestTx } from "./work.ts";
+import { askStateTx } from "./work-ask-answer.ts";
 import { senderTx } from "./work-sender.ts";
 import { runnerTx } from "./work-setup.ts";
 import { authorizedPlace } from "./work-shape-attempts.ts";
@@ -147,6 +148,7 @@ export function record(
   );
   logTx(c, "request", r.id, r.rev + 1, op, by.actor, [r.state, state], note, line, by.now);
   changedTx(c, "request", r.id, r.chat_id, state, r.rev + 1, by.now);
+  if (state !== r.state) askStateTx(c, r.id, state, by.now);
 }
 
 /** A new line from `template`, as a reply in thread `thread`. */

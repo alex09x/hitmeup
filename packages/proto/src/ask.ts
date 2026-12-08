@@ -27,8 +27,6 @@ import { RequestState } from "./work.ts";
 export const NOTE_MAX = 500;
 /** The longest display name of a person or a project, in characters. */
 export const NAME_MAX = 120;
-/** The most landed commits an outcome lists (one per Ticket of the Request). */
-export const COMMITS_MAX = 100;
 /** The longest idempotency key of a send. */
 export const KEY_MAX = 128;
 /** The note B's Request gets when A withdraws the ask. */
@@ -125,7 +123,7 @@ export const Event = z.discriminatedUnion("kind", [
   // B -> A: the outcome.
   z.strictObject({
     kind: z.literal("done"),
-    commits: z.array(Commit).max(COMMITS_MAX),
+    commits: z.array(Commit),
   }),
   z.strictObject({ kind: z.literal("cancelled"), note: maybe(note) }),
   z.strictObject({ kind: z.literal("withdrawn") }),

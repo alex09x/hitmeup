@@ -35,6 +35,7 @@ import {
 } from "./queue.ts";
 import { capability } from "./queue-policy.ts";
 import { type By, changedTx, logTx, type Post, requestTx, type Ticket, ticketTx } from "./work.ts";
+import { askStateTx } from "./work-ask-answer.ts";
 import { needsConsent } from "./work-delegate.ts";
 import { openTx } from "./work-dispatch.ts";
 import { limitTx } from "./work-fix-rounds.ts";
@@ -206,6 +207,7 @@ function requestLine(
     by.now,
   );
   changedTx(tx, "request", r.id, r.chat_id, to, r.rev + 1, by.now);
+  if (to !== r.state) askStateTx(tx, r.id, to, by.now);
 }
 
 function apply(

@@ -38,6 +38,7 @@ import {
   requestTx,
   ticketTx,
 } from "./work.ts";
+import { askStateTx } from "./work-ask-answer.ts";
 import { withdrawOfTicket } from "./work-ask-end.ts";
 import { cancelPeer, originMove, peerWriting } from "./work-delegate.ts";
 import { retireTx } from "./work-dispatch.ts";
@@ -287,6 +288,7 @@ export function workMoveRequest(
       const op = waits ? "cancel_pending" : "moved";
       logTx(tx, "request", r.id, r.rev + 1, op, by.actor, [r.state, state], note, msg.id, by.now);
       changedTx(tx, "request", r.id, r.chat_id, state, r.rev + 1, by.now);
+      if (state !== r.state) askStateTx(tx, r.id, state, by.now);
       const out = requestTx(tx, r.id);
       if (out === null) throw notFound();
       return out;
