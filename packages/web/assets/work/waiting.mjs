@@ -11,6 +11,7 @@ import {el,button,anchor,hue,errorBox,commitId} from "./ui.mjs";
 import {itemLocation} from "./data.mjs";
 import {sync} from "./reconcile.mjs";
 import {authorForm} from "./repository-author.mjs";
+import {stopPanel} from "./stop-panel.mjs";
 
 export function drawWaiting(ctx, store) {
   const {values:index,errors:failed}=store;
@@ -39,6 +40,11 @@ export function drawWaiting(ctx, store) {
       const box=aside.children[1];
       if(!same || box.firstChild?.dataset.repoAuthor!==item.repo_author.name)
         box.replaceChildren(authorForm(ctx,project,item.repo_author));
+      return;
+    }
+    if(item.stop){
+      const box=aside.children[1];
+      if(!same||!box.firstChild)box.replaceChildren(stopPanel(ctx,project,item,loc));
       return;
     }
     const scope="/projects/"+encodeURIComponent(project)+"/requests/"+encodeURIComponent(loc.request);

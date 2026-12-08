@@ -39,6 +39,12 @@ export const OLD_PEER_REFUSAL = "This is not a signed ask envelope.";
  * back to it). An ask that would make the chain longer is refused.
  */
 export const CHAIN_MAX = 10;
+/**
+ * The rounds of one chain (a question of B's planner and A's answer, or an
+ * answer without work and a new ask on the same topic) after which the
+ * conversation stops and a person decides.
+ */
+export const ROUNDS_MAX = 3;
 
 const int = z.number().int();
 const pos = int.positive();
@@ -149,6 +155,10 @@ export const Event = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("answered"), text: message }),
   // A -> B: A takes the ask back.
   z.strictObject({ kind: z.literal("withdraw") }),
+  // A -> B: the round limit stopped the conversation and a person of A ordered B
+  // to do the work: B's planner plans, with no more questions or answers.
+  // A peer that does not know this kind refuses the envelope (see `OLD_PEER_REFUSAL`).
+  z.strictObject({ kind: z.literal("order") }),
 ]);
 export type Event = z.infer<typeof Event>;
 
@@ -219,6 +229,14 @@ export const RunAsk = z.strictObject({
   previous,
 });
 export type RunAsk = z.infer<typeof RunAsk>;
+
+/** What a person of A decides when the round limit stopped a chain. */
+export const Decision = z.enum(["accept", "work"]);
+export type Decision = z.infer<typeof Decision>;
+
+/** `POST .../tickets/{n}/ask/decide`: accept B's answer, or order B to do the work. */
+export const DecideBody = z.strictObject({ decision: Decision });
+export type DecideBody = z.infer<typeof DecideBody>;
 
 /** `POST .../tickets/{n}/ask/withdraw`: no body to speak of. */
 export const WithdrawBody = z.strictObject({});

@@ -151,6 +151,35 @@ export async function ticketWithdraw(env: Env, s: Scope, name: string, ifRev?: n
   show(env, s, v, `${name} withdrew its ask to ${who}; it is in ${str(v, "state")}\n`);
 }
 
+/** Decide the ask of Ticket `name` that stopped at the round limit: `accept` the answer, or order the `work`. */
+export async function ticketDecide(
+  env: Env,
+  s: Scope,
+  name: string,
+  decision: string,
+  ifRev?: number,
+) {
+  if (decision !== "accept" && decision !== "work") {
+    throw fail(
+      "client.usage",
+      "decide `accept` (take the answer of the other project) or `work` (order it)",
+    );
+  }
+  const [code, n] = ops.named(name);
+  const body: Record<string, unknown> = { decision };
+  if (ifRev !== undefined) body.if_rev = ifRev;
+  const v = await call(api.ticketAskDecide(s.client, project(s, env), code, n, body));
+  const who = maybeStr(at(v, "ask"), "project") ?? "the project";
+  show(
+    env,
+    s,
+    v,
+    decision === "accept"
+      ? `${name} accepted the answer of ${who}; it is in ${str(v, "state")}\n`
+      : `${name} ordered ${who} to do the work; it waits for it\n`,
+  );
+}
+
 /** The text of a message from words or --file; it must not be empty. */
 function message(words: string[], file?: string): string {
   if (words.length > 0 && file !== undefined) {

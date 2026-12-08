@@ -226,6 +226,17 @@ export function workCommands(root: Command, env: Env, run: Scoped, context: () =
     .action(
       run((s, name: string, o: { ifRev?: number }) => ask.ticketWithdraw(env, s, name, o.ifRev)),
     );
+  ticket
+    .command("decide <name> <decision>")
+    .description(
+      "decide an ask that stopped at the round limit: `accept` the answer of the other project, or order the `work`",
+    )
+    .option("--if-rev <n>", "only if the Ticket is still at this revision", int)
+    .action(
+      run((s, name: string, decision: string, o: { ifRev?: number }) =>
+        ask.ticketDecide(env, s, name, decision, o.ifRev),
+      ),
+    );
   const ticketThread = ticket
     .command("thread")
     .description("the thread of a Ticket's ask, shared with the other project");

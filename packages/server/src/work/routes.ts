@@ -47,6 +47,7 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("POST", `${r}/:r/tickets/:n/move`, tickets.moveTo);
   on("POST", `${r}/:r/tickets/:n/ask`, ask.send);
   on("POST", `${r}/:r/tickets/:n/ask/withdraw`, ask.withdraw);
+  on("POST", `${r}/:r/tickets/:n/ask/decide`, ask.decide);
   on("GET", `${r}/:r/tickets/:n/ask/thread`, ask.ticketThread);
   on("POST", `${r}/:r/tickets/:n/ask/thread`, ask.postTicketThread);
   on("GET", `${r}/:r/thread`, ask.requestThreadGet);

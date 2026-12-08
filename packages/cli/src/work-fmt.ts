@@ -14,7 +14,7 @@
 import { work } from "@hitmeup/proto";
 import { at, type Json, list, maybeStr, shown, str } from "./json.ts";
 import { line, pad, terminalText } from "./msgfmt.ts";
-import { askText, originText, threadBlock } from "./work-fmt-ask.ts";
+import { askText, originText, stopText, threadBlock } from "./work-fmt-ask.ts";
 import { blockerMark, blockerText } from "./work-fmt-blocker.ts";
 import { checks, conflicts, refusal } from "./work-fmt-checks.ts";
 import { activity, delegationMarks, questions, route, shapeText } from "./work-fmt-parts.ts";
@@ -245,7 +245,7 @@ export function waiting(v: Json): string {
       const open = list(w, "open")
         .map((c) => `  ${line(`not met ${s(c, "id")}: ${s(c, "reason")}`, 200)}\n`)
         .join("");
-      return `${s(w, "name")}  ${s(w, "title")}\n  ${s(w, "why")}\n${open}${questions(at(w, "shape"))}${run}`;
+      return `${s(w, "name")}  ${s(w, "title")}\n  ${s(w, "why")}\n${open}${questions(at(w, "shape"))}${stopText(at(w, "stop"))}${run}`;
     })
     .join("");
 }

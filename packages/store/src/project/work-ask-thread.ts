@@ -25,6 +25,7 @@ import { type AskOrigin, getAsk, originOf, originOfAsk } from "./work-ask.ts";
 import { cancelJobsTx, startJobTx } from "./work-ask-job-state.ts";
 import { enqueueAsk } from "./work-ask-outbox.ts";
 import { replyToPlannerTx } from "./work-ask-reply.ts";
+import { noteQuestionTx, noteReplyTx, refuseIfReachedTx } from "./work-ask-rounds.ts";
 import { rule, senderTx } from "./work-sender.ts";
 
 /** One message of a thread. */
@@ -142,6 +143,8 @@ export function postTicketSideTx(
   if (own.outcome !== null) throw rule("This ask ended: its thread is closed.");
   const made = keep(tx, link, ask, { ...m, position: null, created_at: by.now });
   enqueueAsk(tx, link, ask, "out", wire(made), by.now);
+  // A word of this side after a question of the peer's planner closes a round.
+  noteReplyTx(tx, link, ask, made.text, by.now);
   return made;
 }
 
@@ -204,6 +207,7 @@ export function postPlannerTx(
     position: next(tx, o.link_id, o.ask_id),
     created_at: now,
   });
+  if (m.question === true) noteQuestionTx(tx, o.link_id, o.ask_id, made.text);
   if (!o.undeliverable) {
     const event = m.question === true ? { ...wire(made), question: true } : wire(made);
     enqueueAsk(tx, o.link_id, o.ask_id, "in", event, now);
@@ -236,6 +240,8 @@ export function workReceiveAskMessage(
       if (getAsk(tx, link, ask) !== null) {
         if (m.position === null) throw rule("The asked project numbers its messages.");
         const old = message(tx, link, ask, m.id);
+        // After the limit no new question of the peer's planner is accepted.
+        if (old === null && m.question === true) refuseIfReachedTx(tx, link, ask);
         const numbered = old !== null && old.position === null;
         if (numbered) {
           tx.query(
@@ -245,7 +251,10 @@ export function workReceiveAskMessage(
         const kept = keep(tx, link, ask, m);
         // A new question of the peer's planner in an open ask is one for the coordinator here;
         // any other message of the peer (a human's word, an answer) starts nothing.
-        if (old === null && m.question === true) startJobTx(tx, link, ask, kept.id, now);
+        if (old === null && m.question === true) {
+          noteQuestionTx(tx, link, ask, kept.text);
+          startJobTx(tx, link, ask, kept.id, now);
+        }
         return { message: kept, changed: old === null || numbered };
       }
       const o = originOfAsk(tx, link, ask);
@@ -255,7 +264,11 @@ export function workReceiveAskMessage(
       if (seen === null && !o.undeliverable) {
         enqueueAsk(tx, link, ask, "in", { kind: "ack", id: made.id, position: made.position }, now);
       }
-      if (seen === null) replyToPlannerTx(tx, o, made.text, now);
+      if (seen === null) {
+        // The same word closes the round here as it did where it was written.
+        noteReplyTx(tx, link, ask, made.text, now);
+        replyToPlannerTx(tx, o, made.text, now);
+      }
       return { message: made, changed: seen === null };
     }),
   );

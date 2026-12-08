@@ -63,6 +63,29 @@ export function originText(origin: unknown): string {
   return out;
 }
 
+/**
+ * A conversation that stopped at the round limit (`stop` of a waiting item): the
+ * rounds, the thread, what each side proposes and what is to decide.
+ */
+export function stopText(stop: unknown): string {
+  if (stop === null || stop === undefined) return "";
+  const rounds = `${shown(at(stop, "rounds"))} of ${shown(at(stop, "rounds_max"))} rounds`;
+  let out = `  Stopped after ${rounds}: no plan and no agreement.\n`;
+  for (const l of threadText(list(stop, "thread")).split("\n")) {
+    if (l !== "") out += `    ${l}\n`;
+  }
+  for (const side of ["asking", "asked"]) {
+    const p = at(at(stop, "positions"), side);
+    out += `  ${line(maybeStr(p, "project") ?? "?", 120)} proposes: ${line(maybeStr(p, "text") ?? "", 1000)}\n`;
+  }
+  const decide = list(stop, "decide");
+  out +=
+    decide.length > 0
+      ? "  To decide: accept the answer of the asked project, or order it to do the work.\n"
+      : "  To decide: the asking project accepts the answer or orders the work.\n";
+  return out;
+}
+
 /** A thread under a heading, indented, for a Ticket or Request page. */
 export const threadBlock = (heading: string, messages: readonly Json[]): string =>
   `${heading}:\n${threadText(messages)

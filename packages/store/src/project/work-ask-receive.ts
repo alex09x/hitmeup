@@ -24,6 +24,7 @@ import { type By, changedTx, logTx, type Post, type Request, requestTx } from ".
 import { originOfAsk } from "./work-ask.ts";
 import { checkPreviousReceived, copyThreadTx } from "./work-ask-chain.ts";
 import { type AskUpdate, applyAskUpdate } from "./work-ask-end.ts";
+import { noteObjectionTx } from "./work-ask-rounds.ts";
 import { linkActive } from "./work-delegate.ts";
 import { rule, senderTx } from "./work-sender.ts";
 
@@ -122,7 +123,11 @@ export function workReceiveAsk(db: ProjectDb, o: AskOffer, by: By, post: Post): 
         previous,
       );
       // The thread of the new ask starts with the old one: the planner reads the whole history.
-      if (previous !== null) copyThreadTx(tx, o.link, previous, o.id);
+      if (previous !== null) {
+        copyThreadTx(tx, o.link, previous, o.id);
+        // The same objection closes the same round here as it did where it was sent.
+        noteObjectionTx(tx, o.link, o.id, o.text, by.now);
+      }
       logTx(
         tx,
         "request",

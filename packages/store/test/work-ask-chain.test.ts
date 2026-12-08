@@ -124,7 +124,8 @@ test("a chain longer than the limit is refused", () => {
   const { a, t } = firstRound();
   for (let i = 2; i <= proto.CHAIN_MAX; i++) {
     ask(a, t, `K${i}`, { previous: `K${i - 1}` });
-    tell(a, LA, `K${i}`, { outcome: "answered", data: '{"text":"No."}' }, 720 + i);
+    // Ended with no answer: the round limit counts answers without work, not the length of the chain.
+    tell(a, LA, `K${i}`, { outcome: "cancelled", data: '{"note":"No."}' }, 720 + i);
   }
   expect(() => ask(a, t, "KX", { previous: `K${proto.CHAIN_MAX}` })).toThrow("too long");
   expect(workAskById(a.db, LA, "KX")).toBeNull();

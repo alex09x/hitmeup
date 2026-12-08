@@ -87,6 +87,10 @@ export const ticketAsk = (c: Client, p: string, code: string, n: number, body: u
 export const ticketAskWithdraw = (c: Client, p: string, code: string, n: number, body: unknown) =>
   postJson(c, `${ticket(p, code, n)}/ask/withdraw`, body);
 
+/** Decide the Ticket's ask that stopped at the round limit: `{decision: "accept" | "work", if_rev?}`. */
+export const ticketAskDecide = (c: Client, p: string, code: string, n: number, body: unknown) =>
+  postJson(c, `${ticket(p, code, n)}/ask/decide`, body);
+
 /** The thread of the Ticket's ask, in thread order. */
 export const ticketThread = (c: Client, p: string, code: string, n: number) =>
   getJson(c, `${ticket(p, code, n)}/ask/thread`);

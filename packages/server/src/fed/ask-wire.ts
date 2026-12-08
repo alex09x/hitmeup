@@ -96,6 +96,9 @@ export function wireOf(db: ProjectDb, item: AskOutbox, project: string): Wire {
     case "withdraw":
       raw = { kind: "withdraw" };
       break;
+    case "order":
+      raw = { kind: "order" };
+      break;
     default:
       throw new Error(`The ask outbox entry ${item.seq} has no known kind.`);
   }

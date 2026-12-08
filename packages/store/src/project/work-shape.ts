@@ -20,7 +20,9 @@ import { read } from "../conn.ts";
 import { isKind, StoreError } from "../error.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
 import { type By, changedTx, logTx, type Post, type Request, requestTx } from "./work.ts";
+import { originOf } from "./work-ask.ts";
 import { askStateTx } from "./work-ask-answer.ts";
+import { undecidedTx } from "./work-ask-rounds.ts";
 import { senderTx } from "./work-sender.ts";
 import { runnerTx } from "./work-setup.ts";
 import { authorizedPlace } from "./work-shape-attempts.ts";
@@ -74,7 +76,13 @@ export function workShapePending(db: ProjectDb): Request[] {
                   OR (r.state='shaping' AND s.status='ready')) ORDER BY r.updated_at,r.id`,
       )
       .all()
-      .flatMap(({ id }) => requestTx(c, id) ?? []),
+      .flatMap(({ id }) => {
+        const r = requestTx(c, id);
+        if (r === null) return [];
+        // A conversation stopped at the round limit waits for a person: its planner does not run.
+        const o = originOf(c, id);
+        return o !== null && undecidedTx(c, o.link_id, o.ask_id) !== null ? [] : [r];
+      }),
   );
 }
 

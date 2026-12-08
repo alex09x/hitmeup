@@ -49,6 +49,7 @@ import {
   type Waits,
   waits,
 } from "./work-board-parts.ts";
+import { stopOfRequest, stopOfTicket } from "./work-board-stop.ts";
 
 const mayPost = (ip: InProject, chat: Chat) => {
   try {
@@ -125,6 +126,10 @@ function delegationWait(ip: InProject, chat: Chat, hmu: string, t: Ticket): Wait
 /** What one Ticket waits for a person with, if anything. */
 function ticketWait(ip: InProject, r: Request, chat: Chat, hmu: string, t: Ticket): Waits | null {
   const n = proto.ticketName(t.code, t.n);
+  if (!r.cancel_pending) {
+    const stopped = stopOfTicket(ip, hmu, t);
+    if (stopped !== null) return stopped;
+  }
   const ready = t.state === "ready" || t.state === "review";
   if (ready && workCommentsBlocked(ip.db, t.id)) {
     const why = "A comment was not done. Settle it or return it with feedback.";
@@ -177,6 +182,9 @@ function requestWaits(
     return out;
   }
   if (incoming?.state === "returned") return out;
+  // A conversation that stopped at the round limit waits for a decision; nothing else waits on this Request.
+  const stopped = stopOfRequest(ip, hmu, r);
+  if (stopped !== null) return [stopped];
   const shape = shapeView(workShape(ip.db, r.id));
   const manualSpec = shape?.status === "manual" && (shape.why ?? null) === null && r.spec !== null;
   if (r.state === "shaping" && workCommentsBlocked(ip.db, r.id)) {

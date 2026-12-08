@@ -32,6 +32,7 @@ import { type Ask, getAsk, holdName, openAsk } from "./work-ask.ts";
 import { checkPreviousSent, copyThreadTx } from "./work-ask-chain.ts";
 import { withdrawTx } from "./work-ask-end.ts";
 import { enqueueAsk } from "./work-ask-outbox.ts";
+import { noteObjectionTx } from "./work-ask-rounds.ts";
 import { inbound, linkActive, outActive, outbound } from "./work-delegate.ts";
 import { retireTx } from "./work-dispatch.ts";
 import { lineTx } from "./work-run-end.ts";
@@ -164,7 +165,11 @@ export function sendAskTx(
             previous_ask) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8,?9)`,
   ).run(a.link, a.id, t.id, a.title, a.text, by.actor, name, by.now, previous);
   // The new thread starts with the old one, so both sides read the whole history.
-  if (previous !== null) copyThreadTx(tx, a.link, previous, a.id);
+  if (previous !== null) {
+    copyThreadTx(tx, a.link, previous, a.id);
+    // An objection after an answer without work closes a round of the chain.
+    noteObjectionTx(tx, a.link, a.id, a.text, by.now);
+  }
   // It waits in Backlog like a Ticket with an open blocker: no intent is left to claim.
   // A wait for a person (the failed-run limit) stays: the ask's end does not lift it.
   retireTx(tx, t.id, by.now);

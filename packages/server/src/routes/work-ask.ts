@@ -21,6 +21,7 @@ import { ApiError, ask as proto, ulid } from "@hitmeup/proto";
 import { isKind } from "@hitmeup/store";
 import { activeLinkBy, type Link } from "@hitmeup/store/src/project/links.ts";
 import { workAskById, workAskOrigin } from "@hitmeup/store/src/project/work-ask.ts";
+import { workDecideAsk } from "@hitmeup/store/src/project/work-ask-decide.ts";
 import { workSendAsk, workWithdrawAsk } from "@hitmeup/store/src/project/work-ask-send.ts";
 import { workPostAsk } from "@hitmeup/store/src/project/work-ask-thread.ts";
 import type { Context } from "hono";
@@ -146,6 +147,25 @@ export async function withdraw(c: Context, st: AppState): Promise<Response> {
     now,
   );
   mapped(() => workWithdrawAsk(ip.db, t.id, req.if_rev ?? t.rev, work.by(ip, now), post));
+  notify(st.hub, ip.project.id);
+  return c.json(whole(ip, t.request_id, t.n));
+}
+
+const DecideReq = proto.DecideBody.extend({ if_rev: rev });
+
+/** `POST /v1/projects/{p}/requests/{r}/tickets/{n}/ask/decide`: accept B's answer, or order B to do the work. */
+export async function decide(c: Context, st: AppState): Promise<Response> {
+  const req = await jsonBody(c, DecideReq);
+  const ip = inProjectAs(c, st);
+  const now = stNow(st);
+  const [t, , chat] = work.ticket(ip, c.req.param("r") ?? "", number(c));
+  work.shapes(ip);
+  const said =
+    req.decision === "accept" ? "Accepted the answer of the other project" : "Ordered the work";
+  const post = work.line(ip, chat, t.thread_id, `${t.code}#${t.n}: ${said}.`, st.msgLimits, now);
+  mapped(() =>
+    workDecideAsk(ip.db, t.id, req.decision, req.if_rev ?? t.rev, work.by(ip, now), post),
+  );
   notify(st.hub, ip.project.id);
   return c.json(whole(ip, t.request_id, t.n));
 }

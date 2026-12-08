@@ -19,6 +19,7 @@ import type { ProjectDb } from "./index.ts";
 import { type By, changedTx, logTx, type Post, requestTx, type Ticket, ticketTx } from "./work.ts";
 import { type Ask, getAsk, holdName, openAsk } from "./work-ask.ts";
 import { dropAskOutbox, enqueueAsk } from "./work-ask-outbox.ts";
+import { noteAnswerTx, refuseIfReachedTx } from "./work-ask-rounds.ts";
 import { hasEndedBlocker } from "./work-blocks.ts";
 import { openTx } from "./work-dispatch.ts";
 import { lineTx } from "./work-run-end.ts";
@@ -145,6 +146,18 @@ export function revokeAsks(db: ProjectDb, tx: Database, link: string, now: numbe
   dropAskOutbox(tx, link, null, null, now);
 }
 
+/** The `text` of the JSON data of an `answered` end; empty when it has none. */
+export function answerText(data: string | null): string {
+  if (data === null) return "";
+  try {
+    const v: unknown = JSON.parse(data);
+    const t = (v as { text?: unknown } | null)?.text;
+    return typeof t === "string" ? t : "";
+  } catch {
+    return "";
+  }
+}
+
 /** What the asked project tells the asking one: its Request's code and state, and how it ended. */
 export interface AskUpdate {
   link: string;
@@ -172,6 +185,8 @@ export function applyAskUpdate(
   const a = getAsk(tx, u.link, u.id);
   if (a === null || a.outcome !== null) return false;
   if (u.outcome !== null && !["done", "cancelled", "answered"].includes(u.outcome)) return false;
+  // After the round limit no answer without work is accepted on the chain.
+  if (u.outcome === "answered") refuseIfReachedTx(tx, a.link_id, a.id);
   if (u.op !== undefined && u.op !== null) {
     // Written in the transaction of the state itself.
     const seen = tx
@@ -194,6 +209,7 @@ export function applyAskUpdate(
       "UPDATE work_asks SET peer_request=?3, peer_state=?4, updated_at=?5 WHERE link_id=?1 AND id=?2",
     ).run(a.link_id, a.id, request, state, now);
   }
+  if (u.outcome === "answered") noteAnswerTx(tx, a.link_id, a.id, answerText(u.data));
   if (u.outcome !== null) {
     const seen = { ...a, peer_request: request, peer_state: state };
     endAskTx(db, tx, seen, u.outcome, u.data, { actor: a.asker, role: null, now }, post, true);

@@ -21,6 +21,7 @@ import { isKind, StoreError } from "@hitmeup/store";
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
 import type { Link } from "@hitmeup/store/src/project/links.ts";
 import { workAskById, workAskOriginOfAsk } from "@hitmeup/store/src/project/work-ask.ts";
+import { workReceiveAskOrder } from "@hitmeup/store/src/project/work-ask-decide.ts";
 import {
   workReceiveAsk,
   workReceiveAskUpdate,
@@ -211,6 +212,12 @@ export function applyAsk(
         cancelWithdrawn(st, project, db, o.request_id, now, link.alias || link.peer_name),
       );
     }
+    case "order":
+      try {
+        return done(workReceiveAskOrder(db, link.id, wire.ask, now));
+      } catch (e) {
+        return refusedBy(e);
+      }
     case "withdrawn":
       // The asking project already knows it took the ask back.
       return done(false);

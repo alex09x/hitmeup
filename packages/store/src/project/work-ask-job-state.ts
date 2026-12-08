@@ -15,6 +15,7 @@
 
 import type { Database } from "bun:sqlite";
 import { getAsk } from "./work-ask.ts";
+import { reachedTx } from "./work-ask-rounds.ts";
 
 /** How long a claim of a job holds (ms). */
 export const JOB_LEASE_MS = 10 * 60_000;
@@ -51,6 +52,8 @@ export function startJobTx(
 ): boolean {
   const own = getAsk(tx, link, ask);
   if (own === null || own.outcome !== null) return false;
+  // At the round limit the conversation stopped: no new coordinator job.
+  if (reachedTx(tx, link, ask)) return false;
   return (
     tx
       .query(

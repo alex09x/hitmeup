@@ -24,6 +24,7 @@ import { now as clock, type ProjectDb } from "./index.ts";
 import { atRev, type By, type Post, type Request, requestTx } from "./work.ts";
 import { originOf } from "./work-ask.ts";
 import { askAnsweredTx } from "./work-ask-answer.ts";
+import { noteAnswerTx, reachedTx, STOPPED } from "./work-ask-rounds.ts";
 import { postPlannerTx } from "./work-ask-thread.ts";
 import { finish, validateReturn } from "./work-comment-outcomes.ts";
 import { blocked, manualRecovery, pending } from "./work-comments.ts";
@@ -109,6 +110,7 @@ function answered(
     { id: ulid(), author: end.author, author_project: end.project, text: end.text },
     by.now,
   );
+  noteAnswerTx(tx, o.link_id, o.ask_id, end.text);
   tx.query("UPDATE work_shapes SET status='answered',failed=0,why=NULL WHERE request_id=?1").run(
     r.id,
   );
@@ -187,7 +189,11 @@ export function workShapeEnd(
       }
       let invalid: string | null = null;
       const origin = originOf(tx, r.id);
-      if (end.kind === "questions") {
+      const talks = end.kind === "questions" || end.kind === "answer";
+      // At the round limit (and once the work is ordered) the planner plans: no question, no answer.
+      if (talks && origin !== null && reachedTx(tx, origin.link_id, origin.ask_id)) {
+        invalid = STOPPED;
+      } else if (end.kind === "questions") {
         if (origin !== null) {
           if (end.thread === undefined)
             invalid = "The questions of an ask Request go to its thread.";

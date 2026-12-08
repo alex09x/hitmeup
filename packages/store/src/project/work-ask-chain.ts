@@ -17,6 +17,7 @@
 
 import type { Database } from "bun:sqlite";
 import { ask as proto } from "@hitmeup/proto";
+import { refuseIfReachedTx } from "./work-ask-rounds.ts";
 import { rule } from "./work-sender.ts";
 
 /** Why the asking side refuses reference `previous` of a new ask of `ticket` over `link`; throws a work rule. Returns the chain length of the new ask. */
@@ -44,6 +45,8 @@ export function checkPreviousSent(
     );
   }
   if (prev.ticket_id !== ticket) throw rule("The previous ask belongs to another Ticket.");
+  // A chain that hit the round limit takes no new ask: a person decides.
+  refuseIfReachedTx(tx, link, previous);
   let n = 2;
   for (let p = prev.previous_ask; p !== null && n <= 1000; p = at(link, p)?.previous_ask ?? null) {
     n += 1;
@@ -63,6 +66,7 @@ export function checkPreviousReceived(tx: Database, link: string, previous: stri
   if (prev === null) {
     throw rule("The ask refers to an ask this project did not receive from your project.");
   }
+  refuseIfReachedTx(tx, link, previous);
   let n = 2;
   for (let p = prev.previous_ask; p !== null && n <= 1000; p = at(p)?.previous_ask ?? null) n += 1;
   return limit(n);

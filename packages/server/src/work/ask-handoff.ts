@@ -21,6 +21,7 @@ import {
   workAskOrigin,
   workAsks,
 } from "@hitmeup/store/src/project/work-ask.ts";
+import { workAskRounds } from "@hitmeup/store/src/project/work-ask-rounds.ts";
 import {
   type AskMessage,
   workAskThread,
@@ -62,6 +63,12 @@ export function askOfRequest(db: ProjectDb, request: string): Json | null {
     },
     thread: workAskThreadOfRequest(db, request).map(message),
   };
+  // The rounds of the conversation; once the work is ordered the planner plans, with no question and no answer.
+  const rounds = workAskRounds(db, o.link_id, o.ask_id);
+  if (rounds !== null) {
+    out.rounds = rounds.rounds;
+    if (rounds.decision === "work") out.must_plan = true;
+  }
   // An objection: the asks it refers back to, oldest first, with how each one ended here.
   const chain = workAskChain(db, o.link_id, o.ask_id);
   if (chain.length > 0) {
