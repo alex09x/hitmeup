@@ -71,8 +71,10 @@ function machineReport(
   lanes: Lanes,
   blocked: string | undefined,
   c: Cached | undefined,
+  refused: { project_id: string; repo: string; why: string }[] = [],
 ) {
   const r = policyReport(p);
+  if (refused.length > 0) r.refused = refused;
   addLimits(r, config, c, p, Date.now());
   const running = lanes.agentLanes();
   r.running = running;
@@ -137,7 +139,7 @@ export async function pass(
   const managed = catalog !== undefined && active(catalog) ? catalog : undefined;
   try {
     await c.call("PUT", "/v1/worker/report", {
-      body: machineReport(config, p, limits, lanes, blocked, managed),
+      body: machineReport(config, p, limits, lanes, blocked, managed, locks.refusals()),
     });
   } catch (e) {
     throw api(e);
@@ -178,7 +180,20 @@ export async function pass(
       if (gone.length > 0) env.out(`swept ${gone.length} Run folders older than ${days} days\n`);
     });
   }
-  jobs = installSlots(env, m, p, locks, jobs);
+  try {
+    jobs = await installSlots(env, m, p, locks, jobs);
+  } finally {
+    // A folder the machine refused is told to the server, so its owner reads why there.
+    if (locks.refusalsChanged()) {
+      await c
+        .call("PUT", "/v1/worker/report", {
+          body: machineReport(config, p, limits, lanes, blocked, managed, locks.refusals()),
+        })
+        .catch((e) => {
+          throw api(e);
+        });
+    }
+  }
   if (blocked !== lanes.said) {
     if (blocked !== undefined) env.out(`nothing taken: ${blocked}\n`);
     lanes.said = blocked;
@@ -232,7 +247,7 @@ export async function pass(
   if (started > 0) {
     await c
       .call("PUT", "/v1/worker/report", {
-        body: machineReport(config, p, limits, lanes, blocked, managed),
+        body: machineReport(config, p, limits, lanes, blocked, managed, locks.refusals()),
       })
       .catch((e) => {
         throw api(e);

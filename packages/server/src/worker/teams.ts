@@ -83,6 +83,7 @@ function view(
   t: WorkerTeamRead,
   devices: boolean,
   report: WorkerReport | null,
+  project?: string,
 ): Json {
   const roles = t.team.grants.map((g) => {
     const agent = principal(db, g.agent_id);
@@ -108,6 +109,11 @@ function view(
   Object.assign(repo, linkView(db, t.team.repo.name, devices));
   if (devices) {
     Object.assign(repo, { url: t.team.repo.url, author: t.team.repo.author });
+    // The machine refused the working folder: its owner reads why beside the team.
+    const refused = report?.refused?.find(
+      (r) => r.project_id === project && r.repo === t.team.repo.name,
+    );
+    if (refused !== undefined) repo.refused = refused.why;
     profile = profileView(t.team.profile);
   }
   return {
@@ -237,7 +243,7 @@ export async function set(c: Context, st: AppState): Promise<Response> {
   notify(st.hub, ip.project.id);
   const t = workerTeams(ip.db, who.account_id, w.id).find((x) => x.team.repo.name === repoName);
   if (t === undefined) throw new Error("Missing provisioned team");
-  return c.json(view(ip.db, t, true, report));
+  return c.json(view(ip.db, t, true, report, ip.project.id));
 }
 
 /** `GET /v1/projects/{p}/worker-team`. */
@@ -255,7 +261,7 @@ export function show(c: Context, st: AppState): Response {
     // Device identifiers belong only to this machine's actual account owner.
     const owns = w.account_id === who.account_id && isAdmin(ip.me);
     if (owns) mine.add(t.team.repo.name);
-    items.push(view(ip.db, t, owns, w.report));
+    items.push(view(ip.db, t, owns, w.report, ip.project.id));
   }
   const out: Json = {
     ...(items[0] ?? {

@@ -138,6 +138,16 @@ export const Limit = z.strictObject({
     .default(() => []),
 });
 
+/**
+ * A team's working folder this machine refused to bind (no Rust counterpart):
+ * the reason, in a line, for the owner to read beside the team.
+ */
+export const Refusal = z.strictObject({
+  project_id: labelSchema,
+  repo: labelSchema,
+  why: line(300),
+});
+
 /** Bounded metadata a machine publishes. */
 export const WorkerReport = z.strictObject({
   recipes: z.array(Recipe).max(64),
@@ -150,6 +160,8 @@ export const WorkerReport = z.strictObject({
   blocked: line(200).optional(),
   /** The weekly limits of the providers its recipes use. */
   limits: z.array(Limit).max(8).optional(),
+  /** The folders of GitHub projects this machine refused to bind, with the reasons. */
+  refused: z.array(Refusal).max(64).optional(),
 });
 
 export type Price = z.infer<typeof Price>;

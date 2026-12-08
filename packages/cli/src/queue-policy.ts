@@ -23,6 +23,9 @@ export const QueuePolicy = z.strictObject({
   repo: z.string(),
   url: z.string(),
   base: z.string(),
+  // A GitHub project: the link, and the working folder that is the project's repository.
+  github: z.string().optional(),
+  folder: z.string().optional(),
   profiles: z.record(z.string(), ProfileAllow),
   git_env: z.array(z.string()).default(() => []),
 });
@@ -71,6 +74,13 @@ export const forChecks = (p: QueuePolicy): RunnerConfig => ({
   kyb_command: [...KYB_COMMAND],
   timeout_s: 0,
   max_output_bytes: 1024 * 1024,
-  repos: { [p.repo]: { url: p.url, base: p.base } },
+  repos: {
+    [p.repo]: {
+      url: p.url,
+      base: p.base,
+      ...(p.github !== undefined ? { github: p.github } : {}),
+      ...(p.folder !== undefined ? { folder: p.folder } : {}),
+    },
+  },
   profiles: p.profiles,
 });

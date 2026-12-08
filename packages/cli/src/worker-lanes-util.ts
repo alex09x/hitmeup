@@ -94,6 +94,8 @@ export const nativeLease = (config: string, addr: string, kind: string) =>
 export class Managed implements Disposable {
   readonly #held = new Map<string, FileLock>();
   readonly #reported = new Map<string, string>();
+  readonly #refused = new Map<string, { project_id: string; repo: string; why: string }>();
+  #refusedSaid = "[]";
 
   /** Release every lease: the worker ends (a process that goes on, as a test's, must not keep them). */
   [Symbol.dispose](): void {
@@ -122,8 +124,31 @@ export class Managed implements Disposable {
         this.#held.delete(k);
       }
     }
+    for (const [k, r] of this.#refused)
+      if (!jobs.some((s) => s.grant.project_id === r.project_id && s.grant.repo.name === r.repo))
+        this.#refused.delete(k);
     for (const a of this.#reported.keys())
       if (!jobs.some((s) => address(s) === a)) this.#reported.delete(a);
+  }
+
+  /** The grant's repository folder was refused (`why`) or is bound again (none). */
+  refuse(s: InstallSlot, why: string | undefined): void {
+    const k = `${s.grant.project_id}\0${s.grant.repo.name}`;
+    if (why === undefined) this.#refused.delete(k);
+    else this.#refused.set(k, { project_id: s.grant.project_id, repo: s.grant.repo.name, why });
+  }
+
+  /** The refused folders, for the machine's report. */
+  refusals(): { project_id: string; repo: string; why: string }[] {
+    return [...this.#refused.values()];
+  }
+
+  /** Whether the refusals changed since the last time this was asked and said yes. */
+  refusalsChanged(): boolean {
+    const now = JSON.stringify(this.refusals());
+    if (now === this.#refusedSaid) return false;
+    this.#refusedSaid = now;
+    return true;
   }
 
   /** Whether the state of `addr` changed and is to be said: a new reason, or available again. */

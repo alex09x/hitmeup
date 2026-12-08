@@ -26,6 +26,7 @@ import { serveRunner } from "./runner.ts";
 import { local } from "./worker-auth.ts";
 import { activeCatalog, still } from "./worker-catalog.ts";
 import { chatRun } from "./worker-chat.ts";
+import { BindingRefused, bindFolder, oneLine } from "./worker-folder.ts";
 import {
   address,
   type Grant,
@@ -103,18 +104,30 @@ export function eligibleSlots(config: string, p: Policy, latest: Grant[]): Insta
 }
 
 /** Lock and install each role; one that cannot be is said once and left out. */
-export function installSlots(
+export async function installSlots(
   env: Env,
   m: Machine,
   p: Policy,
   locks: Managed,
   jobs: InstallSlot[],
-): InstallSlot[] {
+  signal?: AbortSignal,
+): Promise<InstallSlot[]> {
   const installed = installedSlots(env.configDir);
   const ready: InstallSlot[] = [];
   let failure: Failure | undefined;
+  // The roles of one grant share a folder: bound once, or refused once.
+  const folders = new Map<string, Promise<void>>();
   for (const s of jobs) {
     try {
+      const key = `${s.grant.project_id}\0${s.grant.repo.name}`;
+      if (!folders.has(key)) folders.set(key, bindFolder(s.grant.repo, signal));
+      try {
+        await folders.get(key);
+        locks.refuse(s, undefined);
+      } catch (e) {
+        if (e instanceof BindingRefused) locks.refuse(s, oneLine(e.message));
+        throw e;
+      }
       locks.acquire(env.configDir, s);
       installRole(env.configDir, m, p, s);
     } catch (e) {

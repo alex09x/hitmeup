@@ -30,7 +30,13 @@ import { z } from "zod";
 import { lock } from "./lock.ts";
 import { current, stripObsolete } from "./worker-scope.ts";
 
-export const RepoAllow = z.strictObject({ url: z.string(), base: z.string() });
+export const RepoAllow = z.strictObject({
+  url: z.string(),
+  base: z.string(),
+  // A GitHub project: the link, and the working folder that is the project's repository.
+  github: z.string().optional(),
+  folder: z.string().optional(),
+});
 export type RepoAllow = z.infer<typeof RepoAllow>;
 export const ProfileAllow = z.strictObject({ rev: z.number().int(), sha256: z.string() });
 export type ProfileAllow = z.infer<typeof ProfileAllow>;

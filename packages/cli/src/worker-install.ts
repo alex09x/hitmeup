@@ -39,6 +39,7 @@ import {
   runnerConfigPath,
   runnerStateDir,
 } from "./runner-config.ts";
+import { linkOf } from "./worker-folder.ts";
 import { laneDir } from "./worker-lanes.ts";
 import {
   allowRepo,
@@ -52,7 +53,15 @@ import { checkLegacy } from "./worker-refresh.ts";
 import { stripObsolete } from "./worker-scope.ts";
 import { type Binding, bind, type Machine, protectedPath, stateDir } from "./worker-state.ts";
 
-export const Repo = z.object({ name: z.string(), url: z.string(), base: z.string() });
+export const Repo = z.object({
+  name: z.string(),
+  url: z.string(),
+  base: z.string(),
+  // A GitHub project: its link, the working folder on this machine and the landing mode.
+  github: z.string().nullish(),
+  folder: z.string().nullish(),
+  landing: z.string().nullish(),
+});
 export const Profile = z.object({
   name: z.string(),
   repo: z.string(),
@@ -178,10 +187,12 @@ export function desired(p: Policy, s: InstallSlot): Obj {
   v.agent_id = s.role.agent_id;
   const g = s.grant;
   const profiles = { [g.profile.name]: { rev: g.profile.rev, sha256: g.profile.sha256 } };
+  // The folder and the GitHub link are recorded with the repository (never a token).
+  const link = linkOf(g.repo);
   if (s.role.role === "queue")
-    Object.assign(v, { repo: g.repo.name, url: g.repo.url, base: g.repo.base, profiles });
+    Object.assign(v, { repo: g.repo.name, url: g.repo.url, base: g.repo.base, ...link, profiles });
   else if (s.role.role !== "chat") {
-    v.repos = { [g.repo.name]: { url: g.repo.url, base: g.repo.base } };
+    v.repos = { [g.repo.name]: { url: g.repo.url, base: g.repo.base, ...link } };
     v.profiles = profiles;
     if (recipe.address !== address(s)) delete v.state_dir;
   }
@@ -214,6 +225,24 @@ const sortJson = (v: unknown): string =>
       : x,
   );
 
+/** `v` without the GitHub link and folder of its repository (top level, and in `repos`). */
+function unlinked(v: Obj): Obj {
+  const { github: _g, folder: _f, ...rest } = v;
+  const repos = rest.repos;
+  if (repos === null || typeof repos !== "object") return rest;
+  rest.repos = Object.fromEntries(
+    Object.entries(repos as Record<string, Obj>).map(([n, r]) => {
+      const { github: _a, folder: _b, ...kept } = r;
+      return [n, kept];
+    }),
+  );
+  return rest;
+}
+
+/** The same policy, or one that differs only in the GitHub link and folder of its repository. */
+const sameBinding = (current: Obj, want: Obj) =>
+  same(current, want) || same(unlinked(stripObsolete(current) as Obj), unlinked(want));
+
 const withoutCatalogFields = (v: Obj) => {
   const { command: _c, provider: _p, ...rest } = v;
   return rest;
@@ -237,7 +266,7 @@ export function switchTemplate(config: string, p: Policy, s: InstallSlot): void 
   const existing = JSON.parse(readFileSync(path, "utf8")) as Obj;
   const rest = withoutCatalogFields(existing);
   if (v.profiles !== undefined) rest.profiles = v.profiles;
-  if (!same(rest, v)) throw new Error(differs(path, s));
+  if (!sameBinding(rest, v)) throw new Error(differs(path, s));
   keepProfiles(s.role.role, existing, v);
   if (!same(existing, v)) save(path, v);
 }
@@ -269,7 +298,7 @@ export function install(config: string, m: Machine, p: Policy, s: InstallSlot): 
     keepProfiles(s.role.role, existing, v);
     if (!same(existing, v)) {
       // Written before the catalog: the same role, in the old shape.
-      if (!same(withoutCatalogFields(existing), v)) throw new Error(differs(path, s));
+      if (!sameBinding(withoutCatalogFields(existing), v)) throw new Error(differs(path, s));
       save(path, v);
     }
   } else {
