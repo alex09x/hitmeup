@@ -32,7 +32,7 @@ import type { Project } from "@hitmeup/store/src/server/projects.ts";
 import type { AppState } from "../state.ts";
 import { cancelWithdrawn } from "../work/ask-withdraw.ts";
 import { cut } from "../work/core.ts";
-import { askerLine, lineAs } from "./ask-line.ts";
+import { askerLine, lineOrWhy } from "./ask-line.ts";
 
 /** How an operation went, as the signed answer says it. */
 export interface Applied {
@@ -69,6 +69,13 @@ function refusedBy(e: unknown): Applied {
     return no("This ask or message id was used for another.");
   if (e instanceof StoreError && e.detail.kind === "work_rule") return no(e.detail.message);
   if (isKind(e, "not_found")) return no("This ask is not known here.");
+  // Never applicable here, however often it is sent again.
+  if (e instanceof StoreError && e.detail.kind === "fanout_exceeded") {
+    return no(
+      `The opening line of this ask reaches more people than this project's group allows (limit ${e.detail.limit}).`,
+    );
+  }
+  if (e instanceof StoreError && e.detail.kind === "invalid") return no(e.detail.message);
   throw e;
 }
 
@@ -104,7 +111,7 @@ function offer(
   // ends refused with the reason, it does not wait.
   const target = workAskTarget(db);
   if (target === null) return no("This project has no person who can receive an ask.");
-  const line = lineAs(
+  const line = lineOrWhy(
     st,
     project,
     db,
@@ -114,7 +121,7 @@ function offer(
     `Request from ${ev.project_name}: ${cut(ev.title, 200)}`,
     now,
   );
-  if (line === null) return no("This project's group does not take the ask.");
+  if (typeof line === "string") return no(`This project's group does not take the ask: ${line}`);
   try {
     const r = workReceiveAsk(db, offered, { actor: target.actor, role: null, now }, line);
     return done(true, { request: { id: r.id, code: r.code } });

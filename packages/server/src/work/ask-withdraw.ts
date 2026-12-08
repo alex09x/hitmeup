@@ -17,7 +17,7 @@
 import { ApiError, work as proto, ask as wire } from "@hitmeup/proto";
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
 import { type Post, workRequest, workTickets } from "@hitmeup/store/src/project/work.ts";
-import { workAskActor } from "@hitmeup/store/src/project/work-ask-target.ts";
+import { workAskActorOn } from "@hitmeup/store/src/project/work-ask-target.ts";
 import { workMoveRequest } from "@hitmeup/store/src/project/work-requests.ts";
 import type { Project } from "@hitmeup/store/src/server/projects.ts";
 import { lineAs } from "../fed/ask-line.ts";
@@ -40,7 +40,7 @@ export function cancelWithdrawn(
   if (r === null || r.state === "done" || r.state === "cancelled" || r.cancel_pending) {
     return false;
   }
-  const actor = workAskActor(db, r.chat_id);
+  const actor = workAskActorOn(db, r);
   if (actor === null) throw later("nobody may write in its group");
   const note = wire.WITHDRAWN_NOTE;
   const body = `${r.code}: ${title(r.state)} → ${title("cancelled")}. ${note}`;

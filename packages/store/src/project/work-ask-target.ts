@@ -31,27 +31,50 @@ export interface AskTarget {
  * a seat there, the owner first. The built-in group (`chat` is the project's
  * id) has no seats: every active human is in it.
  */
-export function askActorTx(c: Database, projectId: string, chat: string): string | null {
-  const order = "ORDER BY p.role='owner' DESC, p.role='admin' DESC, p.created_at, p.id LIMIT 1";
+export function askActorTx(
+  c: Database,
+  projectId: string,
+  chat: string,
+  on?: { made: number; prefer: string },
+): string | null {
+  // On an existing item: its own writer first when still allowed, and in a
+  // from_join group only a seat that began before the item was made (an
+  // audit-enabled person sees all of the history, as senderTx allows).
+  const prefer = on?.prefer ?? "";
+  const made = on?.made ?? Number.MAX_SAFE_INTEGER;
+  const order =
+    "ORDER BY p.id=?2 DESC, p.role='owner' DESC, p.role='admin' DESC, p.created_at, p.id LIMIT 1";
   const live = "p.kind='human' AND p.removed_at IS NULL AND p.paused_at IS NULL";
   if (chat === projectId) {
     return (
       c
-        .query<{ id: string }, []>(`SELECT p.id AS id FROM principals p WHERE ${live} ${order}`)
-        .get()?.id ?? null
+        .query<{ id: string }, [string, string]>(
+          `SELECT p.id AS id FROM principals p WHERE ${live} AND ?1=?1 ${order}`,
+        )
+        .get(chat, prefer)?.id ?? null
     );
   }
   return (
     c
-      .query<{ id: string }, [string]>(
+      .query<{ id: string }, [string, string, number]>(
         `SELECT p.id AS id FROM principals p
            JOIN group_members m ON m.principal_id=p.id AND m.group_id=?1 AND m.left_at IS NULL
                 AND m.role IN ('admin','member')
-          WHERE ${live} ${order}`,
+           JOIN groups g ON g.id=m.group_id
+          WHERE ${live} AND (g.history <> 'from_join' OR p.audit <> 0 OR m.joined_seq < ?3) ${order}`,
       )
-      .get(chat)?.id ?? null
+      .get(chat, prefer, made)?.id ?? null
   );
 }
+
+/** The person who may act on Request `r` for an ask: its own writer when still allowed, else one who sees it. */
+export const workAskActorOn = (
+  db: ProjectDb,
+  r: { chat_id: string; created_by: string; created_seq: number },
+) =>
+  read(db, (c) =>
+    askActorTx(c, db.projectId, r.chat_id, { made: r.created_seq, prefer: r.created_by }),
+  );
 
 /**
  * The group and the person an incoming ask is made as; null when this project

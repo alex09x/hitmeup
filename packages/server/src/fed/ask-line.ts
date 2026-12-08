@@ -23,6 +23,27 @@ import type { AppState } from "../state.ts";
 import { line } from "../work/core.ts";
 import { asAgent } from "../work/runs-view.ts";
 
+/** A line `body` as `actor` into group `chatId` (in `thread`, or a new one); the words of the refusal when they may not write there now. */
+export function lineOrWhy(
+  st: AppState,
+  project: Project,
+  db: ProjectDb,
+  actor: string,
+  chatId: string,
+  thread: string | null,
+  body: string,
+  now: number,
+): Post | string {
+  const ip = asAgent(project, db, actor);
+  if (ip === null) return "The person who would write it may not write now.";
+  try {
+    return line(ip, chatBy(ip, "group", chatId), thread, body, st.msgLimits, now);
+  } catch (e) {
+    if (e instanceof ApiError) return e.message;
+    throw e;
+  }
+}
+
 /** A line `body` as `actor` into group `chatId` (in `thread`, or a new one); null when they may not write there now. */
 export function lineAs(
   st: AppState,
@@ -34,14 +55,8 @@ export function lineAs(
   body: string,
   now: number,
 ): Post | null {
-  const ip = asAgent(project, db, actor);
-  if (ip === null) return null;
-  try {
-    return line(ip, chatBy(ip, "group", chatId), thread, body, st.msgLimits, now);
-  } catch (e) {
-    if (e instanceof ApiError) return null;
-    throw e;
-  }
+  const r = lineOrWhy(st, project, db, actor, chatId, thread, body, now);
+  return typeof r === "string" ? null : r;
 }
 
 /** A line in the thread of the Ticket that asked `a`, as the person who asked; null when they may not write there. */
