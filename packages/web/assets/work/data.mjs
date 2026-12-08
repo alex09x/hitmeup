@@ -27,7 +27,7 @@ export function route(path) {
   if (parts[0] === "p" && parts[1]) {
     const project = parts[1];
     if (parts.length === 2) return {view:"board",project};
-    if(parts.length===4&&parts[2]==="settings"&&["team","people"].includes(parts[3]))
+    if(parts.length===4&&parts[2]==="settings"&&["team","rules","people"].includes(parts[3]))
       return {view:"settings",project,tab:parts[3]};
     if(parts.length===4&&parts[2]==="agent")return {view:"agent",project,agent:parts[3]};
     if (parts[2] === "r" && parts[3]) {
@@ -46,7 +46,7 @@ export function link({view,project,request,ticket,tab,agent}) {
   if(view==="settings"&&!project)return "/app/account/"+(["security","machines","agents"].includes(tab)?tab:"appearance");
   if (!project) return "/app";
   let path = "/app/p/" + enc(project);
-  if(view==="settings")return path+"/settings/"+(tab==="people"?"people":"team");
+  if(view==="settings")return path+"/settings/"+(["people","rules"].includes(tab)?tab:"team");
   if(view==="agent"&&agent)return path+"/agent/"+enc(agent);
   if (request) path += "/r/" + enc(request);
   if (request && ticket) path += "/t/" + enc(ticket);

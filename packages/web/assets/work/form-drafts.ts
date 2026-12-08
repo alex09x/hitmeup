@@ -165,10 +165,12 @@ export function trackFields(form: FormDraft): HTMLElement | null {
 
 /// The form changed `control` by itself, as a board choosing a new default
 /// group after a live update: its value is the new unchanged state.
-export function settle(control: Control): void {
+/// With `value`, the unchanged state is that value instead of what the control
+/// shows now: a save settles what it sent, and a later edit stays a draft.
+export function settle(control: Control, value?: string): void {
   for (const t of tracked)
     for (const [name, f] of Object.entries(t.fields))
-      if (f === control || (Array.isArray(f) && f.includes(control))) t.initial[name] = read(f);
+      if (f === control || (Array.isArray(f) && f.includes(control))) t.initial[name] = value ?? read(f);
 }
 
 const reasons: Record<string, string> = {

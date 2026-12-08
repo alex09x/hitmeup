@@ -14,7 +14,7 @@
 import {plugin} from "bun";
 import {resolve} from "node:path";
 
-const shared = ["web-version", "reload-guard", "draft-store", "form-drafts", "version-banner", "route-text", "pending-sends", "agents-api", "agents-editor", "agents-card", "agents-forms", "agents", "run-activity", "run-overview"];
+const shared = ["web-version", "reload-guard", "draft-store", "form-drafts", "version-banner", "route-text", "pending-sends", "agents-api", "agents-editor", "agents-card", "agents-forms", "agents", "run-activity", "run-overview", "worker-ui", "rules", "rules-parts"];
 const source = resolve(import.meta.dir, "../assets/work");
 plugin({name: "web-shared-modules", setup(build) {
   build.onResolve({filter: new RegExp("(^|/)(" + shared.join("|") + ")\\.mjs$")}, args => {

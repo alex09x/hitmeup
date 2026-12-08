@@ -15,7 +15,8 @@ import {machineSettings,projectTeamSettings} from "./worker-settings.mjs";
 import {repositoryAuthors} from "./repository-author.mjs";
 import {repoLinks} from "./repo-link.mjs";
 import {agentsSettings} from "./agents.mjs";
-const tabs={team:"Team",people:"People",appearance:"Appearance",security:"Security",machines:"Machines and team",agents:"Agents"};
+import {rulesSettings} from "./rules.mjs";
+const tabs={team:"Team",rules:"Rules",people:"People",appearance:"Appearance",security:"Security",machines:"Machines and team",agents:"Agents"};
 export async function settings(ctx){
   const personal=!ctx.project;
   const root=el("section","board-view",el("h1","h1","Settings")),scopes=el("nav","row"),nav=el("nav","tabs");
@@ -23,7 +24,7 @@ export async function settings(ctx){
   const project=ctx.project||ctx.lastProject;
   if(project)scopes.append(anchor("Project · "+project,ctx.link({project,view:"settings",tab:"team"}),"pill"+(personal?"":" pill--on")));
   scopes.append(anchor("My account",ctx.link({view:"settings",tab:"appearance"}),"pill"+(personal?" pill--on":"")));
-  for(const t of personal?["machines","agents","appearance","security"]:["team","people"]){
+  for(const t of personal?["machines","agents","appearance","security"]:["team","rules","people"]){
     const a=anchor(tabs[t],ctx.link({view:"settings",project:ctx.project,tab:t}),"tab"+(ctx.tab===t?" tab--on":""));
     if(ctx.tab===t)a.setAttribute("aria-current","page");nav.append(a);
   }
@@ -36,6 +37,7 @@ export async function settings(ctx){
     const [configuration,seats,authors,links]=await Promise.all([projectTeamSettings(ctx),team(ctx),repositoryAuthors(ctx),repoLinks(ctx)]);
     root.append(configuration,links,authors,seats);
   }
+  if(ctx.tab==="rules")root.append(await rulesSettings(ctx));
   if(ctx.tab==="people"){
     const {items}=await ctx.api(ctx.scope+"/members",{signal:ctx.readSignal});
     const panel=el("section","panel",el("h2","h3","People"));
