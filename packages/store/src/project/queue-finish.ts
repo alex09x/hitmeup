@@ -33,9 +33,10 @@ import {
   report,
   stagingRef,
 } from "./queue.ts";
+import { type GithubStep, githubApply, githubUnheld, isGithub } from "./queue-github.ts";
 import { capability } from "./queue-policy.ts";
-import { type By, changedTx, logTx, type Post, requestTx, type Ticket, ticketTx } from "./work.ts";
-import { askStateTx } from "./work-ask-answer.ts";
+import { requestLine } from "./queue-request-line.ts";
+import { type By, type Post, requestTx, type Ticket, ticketTx } from "./work.ts";
 import { needsConsent } from "./work-delegate.ts";
 import { openTx } from "./work-dispatch.ts";
 import { limitTx } from "./work-fix-rounds.ts";
@@ -55,7 +56,8 @@ export type Step =
   | { kind: "unknown"; why: string | null }
   | { kind: "refused"; base: string; why: string }
   | { kind: "contained"; base: string }
-  | { kind: "observed"; base: string; contains_head: boolean };
+  | { kind: "observed"; base: string; contains_head: boolean }
+  | GithubStep;
 
 export interface Lines {
   ticket: Post | null;
@@ -64,12 +66,12 @@ export interface Lines {
 }
 
 /** What a step did: the Ticket's state, the entry's phase, and the note for the thread. */
-type Applied = [state: string, phase: string, note: string | null];
+export type Applied = [state: string, phase: string, note: string | null];
 
 const gone = () => new StoreError({ kind: "run_gone" });
 const notFound = () => new StoreError({ kind: "not_found" });
 
-function held(q: Entry, device: string, fence: number, now: number): void {
+export function held(q: Entry, device: string, fence: number, now: number): void {
   const ok =
     q.device === device &&
     q.fence === fence &&
@@ -80,7 +82,7 @@ function held(q: Entry, device: string, fence: number, now: number): void {
 }
 
 /** Before a landing intent: the entry still matches its Ticket, Request and repository binding. */
-function before(c: Database, q: Entry, t: Ticket): void {
+export function before(c: Database, q: Entry, t: Ticket): void {
   if (intent(q)) throw landing();
   const r = requestTx(c, t.request_id);
   if (r === null) throw notFound();
@@ -119,12 +121,15 @@ export function queueStep(
       const endpoint = `queue:step:${id}`;
       const saved = lookup(tx, keyRecord(key, device, endpoint, ""), now);
       if (saved !== null) return saved.response;
-      held(q, device, fence, now);
+      // A GitHub report already made changes nothing, and a note on a landed entry has no
+      // lease to hold: neither moves the Ticket again (the Queue repeats after a restart).
+      const quiet = isGithub(step) && githubUnheld(tx, q, step, device, fence);
+      if (!quiet) held(q, device, fence, now);
       const t = ticketTx(tx, q.ticket);
       if (t === null) throw notFound();
-      if (t.state !== "queue") throw gone();
+      if (!quiet && t.state !== "queue") throw gone();
       const by: By = { actor: caller.agent, role: null, now };
-      if (!intent(q)) {
+      if (!(quiet && step.kind !== "folder_note") && !intent(q)) {
         senderTx(tx, db.projectId, t.chat_id, by, Math.min(t.request_seq, t.created_seq));
         const candidate = runTx(tx, q.candidate);
         if (candidate === null || capability(tx, device, candidate) !== true) throw gone();
@@ -140,7 +145,7 @@ export function queueStep(
           report(tx, updated, by, "queue_paused", state, line);
         } else report(tx, t, by, "queue_step", state, line);
       }
-      if (state === "done" || state === "cancelled") {
+      if (!quiet && (state === "done" || state === "cancelled")) {
         releaseDependents(db, tx, t, by, lines.ticket, lines.max, state, null);
         requestLine(db, tx, t, by, lines, state === "done");
       }
@@ -155,59 +160,6 @@ export function queueStep(
       return reply;
     }),
   );
-}
-
-/**
- * The Request of a Ticket that left the queue settles when it has no open
- * Ticket left. A cancel waiting for the last landing is made. A Request in
- * Building is done when that last Ticket `landed` (owner, 2026-12-05: it
- * closes by itself, a person does not close it by hand); when that Ticket was
- * cancelled, nothing new landed, so it stays in Building and says so.
- */
-function requestLine(
-  db: ProjectDb,
-  tx: Database,
-  t: Ticket,
-  by: By,
-  lines: Lines,
-  landed: boolean,
-): void {
-  const r = requestTx(tx, t.request_id);
-  if (r === null) throw notFound();
-  const open = tx
-    .query<{ x: number }, [string]>(
-      `SELECT EXISTS(SELECT 1 FROM work_tickets
-            WHERE request_id=?1 AND state NOT IN ('done','cancelled','superseded')) AS x`,
-    )
-    .get(r.id)?.x;
-  if (open === 1) return;
-  if (!r.cancel_pending && r.state !== "building") return;
-  let [to, body] = landed
-    ? ["done", "The last open Ticket landed. The Request is done."]
-    : [r.state, "The last open Ticket was cancelled. Close the Request, or add a Ticket."];
-  if (r.cancel_pending)
-    [to, body] = [
-      "cancelled",
-      "The last landing was resolved. The Request is cancelled. Landed Tickets keep their result.",
-    ];
-  tx.query(
-    "UPDATE work_requests SET state=?2,cancel_pending=0,rev=rev+1,updated_at=?3 WHERE id=?1",
-  ).run(r.id, to, by.now);
-  const line = lines.request === null ? null : lineTx(db, tx, lines.request, body, lines.max);
-  logTx(
-    tx,
-    "request",
-    r.id,
-    r.rev + 1,
-    "queue_settled",
-    by.actor,
-    [r.state, to],
-    body,
-    line,
-    by.now,
-  );
-  changedTx(tx, "request", r.id, r.chat_id, to, r.rev + 1, by.now);
-  if (to !== r.state) askStateTx(tx, r.id, to, by.now);
 }
 
 function apply(
@@ -260,11 +212,16 @@ function apply(
       return red(c, q, t, step.why, step.manual, step.facts, now);
     case "recheck":
       return recheck(c, project, q, t, step, now);
+    default:
+      return githubApply(c, q, t, step, now);
   }
 }
 
-/** The Queue refused the candidate; `facts` (its failed checks, its conflict) stay with the entry. */
-function red(
+/**
+ * The Queue refused the candidate; `facts` (its failed checks, its conflict) stay with the
+ * entry. `begun`: its landing intent is already recorded (a GitHub landing refused later).
+ */
+export function red(
   c: Database,
   q: Entry,
   t: Ticket,
@@ -272,8 +229,9 @@ function red(
   asked: boolean,
   facts: string | null,
   now: number,
+  begun = false,
 ): Applied {
-  before(c, q, t);
+  if (!begun) before(c, q, t);
   const build = runTx(c, q.candidate);
   if (build === null) throw notFound();
   const baseConflict = why === "The candidate conflicts with the current base.";
@@ -385,7 +343,7 @@ function observed(
   return ["queue", "waiting", "The base moved. The Queue will rebuild and check the candidate."];
 }
 
-function finishTicket(c: Database, t: Ticket, state: string, now: number): void {
+export function finishTicket(c: Database, t: Ticket, state: string, now: number): void {
   c.query("UPDATE work_tickets SET state=?2,waits=NULL,rev=rev+1,updated_at=?3 WHERE id=?1").run(
     t.id,
     state,

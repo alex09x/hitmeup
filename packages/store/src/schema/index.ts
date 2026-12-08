@@ -108,6 +108,7 @@ import project090 from "./project/v090.sql" with { type: "text" };
 import project091 from "./project/v091.sql" with { type: "text" };
 import project092 from "./project/v092.sql" with { type: "text" };
 import project093 from "./project/v093.sql" with { type: "text" };
+import project094 from "./project/v094.sql" with { type: "text" };
 import server001 from "./server/v001.sql" with { type: "text" };
 import server002 from "./server/v002.sql" with { type: "text" };
 import server003 from "./server/v003.sql" with { type: "text" };
@@ -222,6 +223,7 @@ export const PROJECT: readonly Migration[] = [
   [91, project091],
   [92, project092],
   [93, project093],
+  [94, project094],
 ];
 
 export const BLOBS: readonly Migration[] = [[1, blobs001]];

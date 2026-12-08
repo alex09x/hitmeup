@@ -55,6 +55,12 @@ export const wireCheck = (c: z.infer<typeof CheckReq>) => {
 /** The most characters of a check's output the Queue keeps when it refuses a candidate. */
 const RED_TAIL = 16 * 1024;
 
+/** A link the Queue reports: https, one token, short. */
+const link = z
+  .string()
+  .max(500)
+  .regex(/^https:\/\/[^\s]+$/, "Give an https link.");
+
 export const Action = z.discriminatedUnion("action", [
   z.object({ action: z.literal("renew") }),
   z.object({
@@ -85,6 +91,26 @@ export const Action = z.discriminatedUnion("action", [
   z.object({ action: z.literal("refused"), base: z.string(), why: z.string() }),
   z.object({ action: z.literal("contained"), base: z.string() }),
   z.object({ action: z.literal("observed"), base: z.string(), contains_head: z.boolean() }),
+  // GitHub landing: a PR waits, it merged, it came back, the branch alone was pushed, the folder note.
+  z.object({
+    action: z.literal("github_waiting"),
+    pr_number: z.number().int().min(1),
+    pr_url: link,
+    branch: z.string().min(1).max(200),
+    branch_url: link.nullish(),
+  }),
+  z.object({ action: z.literal("github_merged"), base: z.string() }),
+  z.object({
+    action: z.literal("github_returned"),
+    reason: z.enum(["closed", "checks", "conflict"]),
+    why: z.string(),
+  }),
+  z.object({
+    action: z.literal("github_branch"),
+    branch: z.string().min(1).max(200),
+    branch_url: link,
+  }),
+  z.object({ action: z.literal("folder_note"), note: z.string().min(1) }),
 ]);
 export type Action = z.infer<typeof Action>;
 
@@ -224,6 +250,22 @@ export function prepare(ip: InProject, q: Entry, a: Action): Step {
       return { kind: "contained", base: sha(a.base, "base") };
     case "observed":
       return { kind: "observed", base: sha(a.base, "base"), contains_head: a.contains_head };
+    case "github_waiting":
+      return {
+        kind: "gh_waiting",
+        branch: a.branch,
+        branch_url: a.branch_url ?? null,
+        pr_number: a.pr_number,
+        pr_url: a.pr_url,
+      };
+    case "github_merged":
+      return { kind: "gh_merged", base: sha(a.base, "base") };
+    case "github_returned":
+      return { kind: "gh_returned", reason: a.reason, why: remoteWords(a.why) };
+    case "github_branch":
+      return { kind: "gh_branch", branch: a.branch, branch_url: a.branch_url };
+    case "folder_note":
+      return { kind: "folder_note", note: remoteWords(a.note) };
     default: {
       const c = workRun(ip.db, q.candidate);
       const p = c === null ? null : workProfile(ip.db, c.profile, c.profile_rev);

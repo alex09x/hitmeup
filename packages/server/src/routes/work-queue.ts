@@ -225,10 +225,11 @@ export async function step(c: Context, st: AppState): Promise<Response> {
   const r = t === null ? null : workRequest(ip.db, t.request_id);
   if (t === null || r === null) throw new StoreError({ kind: "not_found" });
   const ticketLine = req.action === "renew" ? null : post(ip, t, t.thread_id, limits, now);
-  const requestLine =
-    req.action === "observed" || req.action === "contained"
-      ? post(ip, t, r.thread_id, limits, now)
-      : null;
+  const requestLine = ["observed", "contained", "github_merged", "github_branch"].includes(
+    req.action,
+  )
+    ? post(ip, t, r.thread_id, limits, now)
+    : null;
   const prepared = prepare(ip, q, req);
   const v = queueStep(ip.db, id, req.fence, who, { key: req.key, digest }, prepared, {
     ticket: ticketLine,

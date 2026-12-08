@@ -255,6 +255,10 @@ test("the team migration preserves existing project rows", () => {
   closeProject(db);
   sql(db, (c) =>
     c.run(`DROP TABLE work_ticket_landing;
+        ALTER TABLE work_queue DROP COLUMN gh_state; ALTER TABLE work_queue DROP COLUMN pr_number;
+        ALTER TABLE work_queue DROP COLUMN pr_url; ALTER TABLE work_queue DROP COLUMN gh_branch;
+        ALTER TABLE work_queue DROP COLUMN gh_branch_url; ALTER TABLE work_queue DROP COLUMN gh_why;
+        ALTER TABLE work_queue DROP COLUMN folder_note;
         ALTER TABLE work_queue DROP COLUMN landing;
         ALTER TABLE work_repos DROP COLUMN github; ALTER TABLE work_repos DROP COLUMN folder;
         ALTER TABLE work_repos DROP COLUMN landing;

@@ -17,6 +17,7 @@ import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
 import { links } from "@hitmeup/store/src/project/links.ts";
 import { principal } from "@hitmeup/store/src/project/principals.ts";
 import { queueAttention, queueBlocker, queueProblem } from "@hitmeup/store/src/project/queue.ts";
+import { queueGithub } from "@hitmeup/store/src/project/queue-github.ts";
 import { shown } from "@hitmeup/store/src/project/remote-names.ts";
 import type { LogEntry, Request, Ticket } from "@hitmeup/store/src/project/work.ts";
 import { workBlockers } from "@hitmeup/store/src/project/work.ts";
@@ -167,6 +168,7 @@ export function ticketView(db: ProjectDb, t: Ticket, floor: number): Json {
     criteria = JSON.parse(t.criteria);
   } catch {}
   const queue = queueAttention(db, t);
+  const github = queueGithub(db, t.id);
   const max = workMaxFixRounds(db);
   return {
     id: t.id,
@@ -183,6 +185,8 @@ export function ticketView(db: ProjectDb, t: Ticket, floor: number): Json {
     state: t.state,
     queue,
     queue_problem: queueProblem(db, t.id),
+    // The PR, the Ticket's branch and the folder note the Queue reported; absent when none.
+    ...(github === null ? {} : { github }),
     // The checks the Queue's own run failed and the files it could not merge; null when none.
     queue_refusal: refusalView(db, t),
     // Why no Queue device may act: the owner, the group and the fix; null when that is not what it waits for.
