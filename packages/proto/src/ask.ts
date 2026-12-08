@@ -29,6 +29,11 @@ export const NOTE_MAX = 500;
 export const NAME_MAX = 120;
 /** The longest idempotency key of a send. */
 export const KEY_MAX = 128;
+/**
+ * What a peer that does not know an event kind answers: its signed-envelope
+ * check fails with this text. The sender then tells the end in words it knows.
+ */
+export const OLD_PEER_REFUSAL = "This is not a signed ask envelope.";
 /** The note B's Request gets when A withdraws the ask. */
 
 const int = z.number().int();
@@ -94,7 +99,7 @@ export const Commit = z.strictObject({ title, sha });
 /** Who wrote a thread message: the person and the project they write from. */
 export const Author = z.strictObject({ name, project: name });
 
-export const Outcome = z.enum(["done", "cancelled", "withdrawn", "link_revoked"]);
+export const Outcome = z.enum(["done", "cancelled", "withdrawn", "link_revoked", "answered"]);
 export type Outcome = z.infer<typeof Outcome>;
 
 /** One federated operation of an ask, as the `event` of an envelope. */
@@ -126,6 +131,9 @@ export const Event = z.discriminatedUnion("kind", [
   }),
   z.strictObject({ kind: z.literal("cancelled"), note: maybe(note) }),
   z.strictObject({ kind: z.literal("withdrawn") }),
+  // B -> A: B's planner answered the ask without work; the text is the answer.
+  // A peer that does not know this kind refuses the envelope (see `OLD_PEER_REFUSAL`).
+  z.strictObject({ kind: z.literal("answered"), text: message }),
   // A -> B: A takes the ask back.
   z.strictObject({ kind: z.literal("withdraw") }),
 ]);
@@ -228,6 +236,8 @@ export const AskView = z.strictObject({
   outcome: maybe(Outcome),
   commits: z.array(Commit).default([]),
   note: maybe(z.string()),
+  /** The text of B's planner when the outcome is `answered`. */
+  answer: maybe(z.string()),
 });
 export type AskView = z.infer<typeof AskView>;
 

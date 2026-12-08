@@ -18,6 +18,7 @@ import { line } from "./msgfmt.ts";
 const OUTCOME: Record<string, string> = {
   done: "done",
   cancelled: "cancelled",
+  answered: "answered",
   withdrawn: "withdrawn",
   link_revoked: "link revoked",
 };
@@ -42,6 +43,8 @@ export function askText(ask: unknown): string {
   }
   const note = maybeStr(ask, "note");
   if (note !== undefined) out += `  last note: ${line(note, 500)}\n`;
+  const answer = maybeStr(ask, "answer");
+  if (answer !== undefined) out += `  answer: ${line(answer, 4000)}\n`;
   return out;
 }
 

@@ -33,7 +33,7 @@ import { parseRunnerConfig } from "../src/runner-config.ts";
 import { Git } from "../src/runner-git.ts";
 import { Job } from "../src/runner-job.ts";
 import { openDir } from "../src/runner-report.ts";
-import { parseResult, publicRefusal, recordRefusal } from "../src/runner-shape.ts";
+import { parseResult, publicRefusal, recordRefusal, shapePrompt } from "../src/runner-shape.ts";
 import { parseStrict } from "../src/runner-strict-json.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "hmu-run-"));
@@ -436,6 +436,33 @@ describe("the Coordinator's result", () => {
         expect(e.publicText).toContain("c1");
       }
     }
+  });
+
+  test("an answer without work is taken only for a Request that came from another project", () => {
+    const raw = JSON.stringify({ kind: "answer", text: "Use the v2 route." });
+    const asked = { ask: { direction: "in", thread: [] } };
+    expect(parseResult(asked, raw)[0]).toEqual({ kind: "answer", text: "Use the v2 route." });
+    for (const h of [{}, { ask: { direction: "out" } }]) {
+      try {
+        parseResult(h, raw);
+        throw new Error("accepted");
+      } catch (e: any) {
+        expect(e.publicText).toBe(
+          "Only a Request that came from another project can be answered without work.",
+        );
+      }
+    }
+    try {
+      parseResult(asked, JSON.stringify({ kind: "answer", text: "ok", extra: 1 }));
+      throw new Error("accepted");
+    } catch (e: any) {
+      expect(e.publicText).toContain("unknown field");
+    }
+  });
+
+  test("the prompt offers an answer only to a Request that came from another project", () => {
+    expect(shapePrompt("d", "r", '"web"')).not.toContain('"kind":"answer"');
+    expect(shapePrompt("d", "r", '"web"', undefined, true)).toContain('"kind":"answer"');
   });
 
   test("malformed JSON reports only a position and a category; duplicate keys are refused", () => {

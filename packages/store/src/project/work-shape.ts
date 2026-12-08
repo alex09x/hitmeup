@@ -140,6 +140,8 @@ export function record(
   op: string,
   note: string | null,
   line: string | null,
+  /** False when the caller tells the asking project itself (an answer without work). */
+  tell = true,
 ): void {
   c.query("UPDATE work_requests SET state=?2,rev=rev+1,updated_at=?3 WHERE id=?1").run(
     r.id,
@@ -148,7 +150,7 @@ export function record(
   );
   logTx(c, "request", r.id, r.rev + 1, op, by.actor, [r.state, state], note, line, by.now);
   changedTx(c, "request", r.id, r.chat_id, state, r.rev + 1, by.now);
-  if (state !== r.state) askStateTx(c, r.id, state, by.now);
+  if (tell && state !== r.state) askStateTx(c, r.id, state, by.now);
 }
 
 /** A new line from `template`, as a reply in thread `thread`. */

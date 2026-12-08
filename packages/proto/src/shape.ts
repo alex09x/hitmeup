@@ -41,6 +41,8 @@ export const PlanTicket = z.strictObject({
 });
 export const ShapeResultShape = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("questions"), questions: z.array(Question) }),
+  // A Request that came from another project may be answered without work.
+  z.strictObject({ kind: z.literal("answer"), text: z.string() }),
   z.strictObject({
     kind: z.literal("draft"),
     spec: z.string(),
@@ -87,6 +89,7 @@ function wire(r: ShapeResult): unknown {
       })),
     };
   }
+  if (r.kind === "answer") return { kind: r.kind, text: r.text };
   return {
     kind: r.kind,
     spec: r.spec,
@@ -119,6 +122,10 @@ export function shapeResultError(r: ShapeResult): string | undefined {
       );
     if (bad) {
       return "Give up to six questions with two to five short options and one recommendation each.";
+    }
+  } else if (r.kind === "answer") {
+    if (!limits(r.text, TEXT_MAX, false)) {
+      return "Give an answer of one to 16000 characters.";
     }
   } else {
     if (

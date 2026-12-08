@@ -131,7 +131,7 @@ function fault(value: unknown, kind: Kind, path: string): string | undefined {
 export function shapeError(value: unknown, privateText: string): ValidationFailure {
   const kind = isObject(value) ? value.kind : undefined;
   // An unknown kind: only `kind` is checked, which names the two it may be.
-  let schema: Kind = { object: [["kind", { choice: ["draft", "questions"] }, true]] };
+  let schema: Kind = { object: [["kind", { choice: ["draft", "questions", "answer"] }, true]] };
   if (kind === "draft") {
     schema = {
       object: [
@@ -139,6 +139,13 @@ export function shapeError(value: unknown, privateText: string): ValidationFailu
         ["spec", "str", true],
         ["assumptions", { array: "str" }, false],
         ["tickets", { array: TICKET }, true],
+      ],
+    };
+  } else if (kind === "answer") {
+    schema = {
+      object: [
+        ["kind", { choice: ["answer"] }, true],
+        ["text", "str", true],
       ],
     };
   } else if (kind === "questions") {

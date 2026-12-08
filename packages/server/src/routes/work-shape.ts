@@ -67,6 +67,7 @@ import { maintain } from "../work/queue.ts";
 import { sha } from "../work/runs-core.ts";
 import { expire, optionalPost, post, questionText } from "../work/shape.ts";
 import { idle } from "../work/source.ts";
+import { name as shownName } from "../work/view.ts";
 import { inProjectAs } from "./reading.ts";
 import { whole } from "./work-requests.ts";
 import { ClaimReq, claimReceipt, receipt } from "./work-run-input.ts";
@@ -278,7 +279,14 @@ export async function end(c: Context, st: AppState): Promise<Response> {
     const why = protoShape.shapeResultError(result);
     if (why !== undefined)
       outcome = result.kind === "draft" ? { kind: "rejected", why } : { kind: "failed", why };
-    else {
+    else if (result.kind === "answer") {
+      outcome = {
+        kind: "answer",
+        text: result.text.trim(),
+        author: shownName(ip.db, ip.me.id) ?? ip.me.name,
+        project: ip.project.name,
+      };
+    } else {
       const base = sha(req.shape.base_sha, "base_sha");
       outcome =
         result.kind === "questions"

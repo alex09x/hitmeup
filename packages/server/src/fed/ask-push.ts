@@ -42,6 +42,12 @@ import { Failed, postSigned } from "./net.ts";
 /** How many times one pass looks for entries made due by the ones it just sent. */
 const ROUNDS = 16;
 
+/** The note an old peer gets for an answer: it fits the note limit. */
+function oldPeerNote(text: string): string {
+  const note = `Answered without work: ${text.trim()}`;
+  return [...note].slice(0, proto.NOTE_MAX).join("");
+}
+
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Deliver what is due in `db`'s ask outbox. */
@@ -101,26 +107,46 @@ async function deliver(
   if (link === undefined) throw new Failed("The link of this ask ended.");
   const remote = link.peer_link_id;
   if (remote === null) throw new Failed("The peer has no link instance.");
-  const env = proto.Envelope.safeParse({
-    from: db.projectId,
-    to: link.peer_project_id,
-    link: remote,
-    op: item.seq,
-    ask: item.ask,
-    event: w.event,
-  });
-  if (!env.success) throw new Failed(`The ask operation is not valid: ${env.error.message}`);
   const [keyId, seed] = current(db, t);
-  const posted = await postSigned(
-    st.egress,
-    link.peer_url,
-    link.peer_project_id,
-    "asks",
-    env.data,
-    keyId,
-    seed,
-    t,
-  );
+  const send = (event: proto.Event) => {
+    const env = proto.Envelope.safeParse({
+      from: db.projectId,
+      to: link.peer_project_id,
+      link: remote,
+      op: item.seq,
+      ask: item.ask,
+      event,
+    });
+    if (!env.success) throw new Failed(`The ask operation is not valid: ${env.error.message}`);
+    return postSigned(
+      st.egress,
+      link.peer_url,
+      link.peer_project_id,
+      "asks",
+      env.data,
+      keyId,
+      seed,
+      t,
+    );
+  };
+  let event = w.event;
+  let posted: Awaited<ReturnType<typeof send>>;
+  try {
+    posted = await send(event);
+  } catch (e) {
+    // A peer from before `answered` refuses the envelope itself: the end is
+    // told in the words it knows (a cancel whose note is the answer), so the
+    // link and the entries behind it are not stuck.
+    if (
+      !(e instanceof Failed) ||
+      event.kind !== "answered" ||
+      !e.why.includes(proto.OLD_PEER_REFUSAL)
+    ) {
+      throw e;
+    }
+    event = { kind: "cancelled", note: oldPeerNote(event.text) };
+    posted = await send(event);
+  }
   let answer: Record<string, unknown>;
   try {
     answer = ownerAnswer(posted, link.peer_keys);
@@ -137,7 +163,7 @@ async function deliver(
   ) {
     throw new Failed("The peer did not acknowledge this ask operation.");
   }
-  apply(st, project, db, item, w.event, ack.data);
+  apply(st, project, db, item, event, ack.data);
   workAskSent(db, item.seq, now(st));
   notify(st.hub, db.projectId);
 }

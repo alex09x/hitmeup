@@ -21,7 +21,7 @@ import { StoreError } from "../error.ts";
 import { immediate } from "../tx.ts";
 import type { ProjectDb } from "./index.ts";
 import { type By, requestTx, ticketTx } from "./work.ts";
-import { getAsk, originOf, originOfAsk } from "./work-ask.ts";
+import { type AskOrigin, getAsk, originOf, originOfAsk } from "./work-ask.ts";
 import { enqueueAsk } from "./work-ask-outbox.ts";
 import { rule, senderTx } from "./work-sender.ts";
 
@@ -163,6 +163,25 @@ export function workPostAsk(
       return made;
     }),
   );
+}
+
+/**
+ * The planner of the asked project writes `m` into the thread of the ask
+ * Request `o` came in by, inside `tx`: numbered at once and queued for the peer.
+ */
+export function postPlannerTx(
+  tx: Database,
+  o: AskOrigin,
+  m: NewAskMessage,
+  now: number,
+): AskMessage {
+  const made = keep(tx, o.link_id, o.ask_id, {
+    ...m,
+    position: next(tx, o.link_id, o.ask_id),
+    created_at: now,
+  });
+  if (!o.undeliverable) enqueueAsk(tx, o.link_id, o.ask_id, "in", wire(made), now);
+  return made;
 }
 
 /** What a message of the peer did here. */

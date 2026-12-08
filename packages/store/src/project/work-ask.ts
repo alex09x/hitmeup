@@ -34,9 +34,9 @@ export interface Ask {
   /** The peer's Request code and its state as last received. */
   peer_request: string | null;
   peer_state: string | null;
-  /** `done`, `cancelled`, `withdrawn` or `revoked` (the link), once it ended. */
+  /** `done`, `cancelled`, `answered`, `withdrawn` or `revoked` (the link), once it ended. */
   outcome: string | null;
-  /** JSON: the landed commits of `done`, the last note of `cancelled`. */
+  /** JSON: the landed commits of `done`, the last note of `cancelled`, the `text` of `answered`. */
   outcome_data: string | null;
   created_at: number;
   updated_at: number;

@@ -15,13 +15,16 @@
 // the shaping device reports.
 
 import type { Database } from "bun:sqlite";
-import { type Answer, type activity, delegation, type usage } from "@hitmeup/proto";
+import { type Answer, type activity, delegation, ulid, type usage } from "@hitmeup/proto";
 import { write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { sameBytes } from "../ops.ts";
 import { immediate } from "../tx.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
 import { atRev, type By, type Post, type Request, requestTx } from "./work.ts";
+import { originOf } from "./work-ask.ts";
+import { askAnsweredTx } from "./work-ask-answer.ts";
+import { postPlannerTx } from "./work-ask-thread.ts";
 import { finish, validateReturn } from "./work-comment-outcomes.ts";
 import { blocked, manualRecovery, pending } from "./work-comments.ts";
 import { inbound, openingCommit } from "./work-delegate.ts";
@@ -37,6 +40,7 @@ import { journal } from "./work-sources.ts";
 export type ShapeEnd =
   | { kind: "questions"; base: string; questions: string; lines: readonly string[] }
   | { kind: "draft"; base: string; spec: string; plan: string }
+  | { kind: "answer"; text: string; author: string; project: string }
   | { kind: "failed"; why: string }
   | { kind: "rejected"; why: string };
 
@@ -76,6 +80,43 @@ function profileError(c: Database, plan: string, profiles: string): string | nul
     ? null
     : `Plan Ticket ${row.n} profile '${row.profile}' is outside the approved profile list.`;
 }
+
+/** Why a planner cannot answer a Request without work. */
+const NO_ORIGIN = "Only a Request that came from another project can be answered without work.";
+
+/**
+ * The planner answers Request `r` (which came in by an ask) without work: the
+ * answer is a planner message in the ask thread, the Request ends with no
+ * Tickets, and the asking project is told the outcome `answered` with the text.
+ */
+function answered(
+  db: ProjectDb,
+  tx: Database,
+  r: Request,
+  by: By,
+  reply: ShapeReply,
+  end: { text: string; author: string; project: string },
+): string {
+  const o = originOf(tx, r.id);
+  if (o === null) throw rule(NO_ORIGIN);
+  postPlannerTx(
+    tx,
+    o,
+    { id: ulid(), author: end.author, author_project: end.project, text: end.text },
+    by.now,
+  );
+  tx.query("UPDATE work_shapes SET status='answered',failed=0,why=NULL WHERE request_id=?1").run(
+    r.id,
+  );
+  const body = `${r.code}: Answered by the planner without work. The Request is done.`;
+  const line = reply.post === null ? null : lineTx(db, tx, reply.post, body, reply.max);
+  record(tx, r, "done", by, "shape_answered", cut(end.text), line, false);
+  askAnsweredTx(tx, r.id, end.text, by.now);
+  return "answered";
+}
+
+/** The first 500 characters of `text`, as the note of a journal entry. */
+const cut = (text: string): string => [...text.trim()].slice(0, 500).join("");
 
 /** A failed Shape Run: counted, and after MAX_FAILURES a person writes the spec. The status it leaves. */
 function shapeFailed(
@@ -147,7 +188,9 @@ export function workShapeEnd(
             "Only one round of questions is allowed. Put any remaining unknowns in Assumptions.";
         }
       } else if (end.kind === "draft") invalid = profileError(tx, end.plan, run.profiles);
-      else invalid = end.why;
+      else if (end.kind === "answer") {
+        if (originOf(tx, r.id) === null) invalid = NO_ORIGIN;
+      } else invalid = end.why;
       let status: string;
       let why: string | null = null;
       if (invalid !== null) {
@@ -171,8 +214,10 @@ export function workShapeEnd(
           "UPDATE work_shapes SET status='draft',plan=?2,failed=0,why=NULL WHERE request_id=?1",
         ).run(r.id, end.plan);
         status = "draft";
+      } else if (end.kind === "answer") {
+        status = answered(db, tx, r, by, reply, end);
       } else throw new Error("unreachable: a failed end is invalid");
-      if (invalid === null) {
+      if (invalid === null && status !== "answered") {
         const body =
           status === "questions"
             ? `${r.code}: Question round 1 waits for a person.`
@@ -193,10 +238,10 @@ export function workShapeEnd(
       journal(tx, r.id, r.rev + 1, id);
       const json =
         tx
-          .query<{ j: string }, [string, number, string | null]>(
-            "SELECT json_object('request_state','shaping','shape',?1,'rev',?2,'why',?3) AS j",
+          .query<{ j: string }, [string, number, string | null, string]>(
+            "SELECT json_object('request_state',?4,'shape',?1,'rev',?2,'why',?3) AS j",
           )
-          .get(status, r.rev + 1, why)?.j ?? "";
+          .get(status, r.rev + 1, why, status === "answered" ? "done" : "shaping")?.j ?? "";
       tx.query(
         "UPDATE work_shape_runs SET state=?2,base_sha=?3,end_key=?4,end_digest=?5,outcome=?6 WHERE id=?1",
       ).run(id, state, base, reply.key, reply.digest, json);

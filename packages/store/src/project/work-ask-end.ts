@@ -28,6 +28,7 @@ import { blockersTx, senderTx } from "./work-sender.ts";
 const ENDED: Record<string, string> = {
   done: "done",
   cancelled: "cancelled",
+  answered: "answered",
   withdrawn: "withdrawn",
   revoked: "link revoked",
 };
@@ -152,9 +153,9 @@ export interface AskUpdate {
   request: string | null;
   /** The state of that Request. */
   state: string | null;
-  /** `done` or `cancelled`: the end. */
+  /** `done`, `cancelled` or `answered`: the end. */
   outcome: string | null;
-  /** JSON of the end: the landed commits, or the last note. */
+  /** JSON of the end: the landed commits, the last note, or the answer's `text`. */
   data: string | null;
   /** The peer's number of this operation, when it came from the peer: one already applied, or an older one, changes nothing. */
   op?: number | null;
@@ -170,7 +171,7 @@ export function applyAskUpdate(
 ): boolean {
   const a = getAsk(tx, u.link, u.id);
   if (a === null || a.outcome !== null) return false;
-  if (u.outcome !== null && u.outcome !== "done" && u.outcome !== "cancelled") return false;
+  if (u.outcome !== null && !["done", "cancelled", "answered"].includes(u.outcome)) return false;
   if (u.op !== undefined && u.op !== null) {
     // Written in the transaction of the state itself.
     const seen = tx

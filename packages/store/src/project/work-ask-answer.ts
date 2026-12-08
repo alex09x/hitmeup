@@ -49,6 +49,24 @@ function lastNote(tx: Database, request: string): string | null {
 }
 
 /**
+ * The planner of Request `request` answered it without work with `text`: the
+ * project that asked is told the outcome `answered`, not `done`. Nothing is
+ * queued for a Request that is not an ask's, or whose link is gone.
+ */
+export function askAnsweredTx(tx: Database, request: string, text: string, now: number): void {
+  const o = originOf(tx, request);
+  if (o === null || o.undeliverable) return;
+  enqueueAsk(
+    tx,
+    o.link_id,
+    o.ask_id,
+    "in",
+    { kind: "update", outcome: "answered", data: JSON.stringify({ text }) },
+    now,
+  );
+}
+
+/**
  * Request `request` is now in `state`: tell the project that asked for it,
  * when it was asked. Call it after the move was logged, so its note is there.
  */

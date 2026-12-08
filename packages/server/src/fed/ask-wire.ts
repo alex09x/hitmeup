@@ -77,6 +77,8 @@ export function wireOf(db: ProjectDb, item: AskOutbox, project: string): Wire {
       const data = object(str(e.data));
       if (e.outcome === "done") {
         raw = { kind: "done", commits: Array.isArray(data.commits) ? data.commits : [] };
+      } else if (e.outcome === "answered") {
+        raw = { kind: "answered", text: str(data.text) };
       } else if (e.outcome === "cancelled") {
         const note = str(data.note).trim();
         raw = { kind: "cancelled", note: note === "" ? null : note };

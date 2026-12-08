@@ -85,5 +85,6 @@ function outgoing(db: ProjectDb, a: Ask): Json {
   };
   if (Array.isArray(data.commits)) out.commits = data.commits;
   if (typeof data.note === "string") out.note = data.note;
+  if (a.outcome === "answered" && typeof data.text === "string") out.answer = data.text;
   return out;
 }

@@ -61,5 +61,8 @@ function askSection(ask: unknown): string {
   if (commits.length > 0) out += `Landed commits:\n${commits.join("\n")}\n`;
   const note = text(ask, "note");
   if (note !== "") out += `Last note: ${note}\n`;
+  const answer = text(ask, "answer");
+  if (answer !== "")
+    out += `The answer of the other project's planner (no work was done):\n${answer}\n`;
   return `${out}${thread(ask)}>>>\n`;
 }

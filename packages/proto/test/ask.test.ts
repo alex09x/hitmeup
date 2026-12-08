@@ -47,8 +47,38 @@ const events: Record<string, unknown> = {
   done: { kind: "done", commits: [{ title: "Add a page", sha }] },
   cancelled: { kind: "cancelled", note: "no longer needed" },
   withdrawn: { kind: "withdrawn" },
+  answered: { kind: "answered", text: "No work needed: use the v2 route." },
   withdraw: { kind: "withdraw" },
 };
+
+describe("the answered outcome", () => {
+  test("an answer needs words and keeps the message limits", () => {
+    expect(accepts(ask.Envelope, envelope({ kind: "answered", text: "  " }))).toBe(false);
+    expect(accepts(ask.Envelope, envelope({ kind: "answered" }))).toBe(false);
+    expect(
+      accepts(ask.Envelope, envelope({ kind: "answered", text: "x".repeat(BODY_CHARS + 1) })),
+    ).toBe(false);
+    const e = ask.Envelope.parse(envelope({ kind: "answered", text: " ok " })).event;
+    expect(e.kind === "answered" && e.text).toBe("ok");
+  });
+
+  test("the outcome and the view carry it; a view without an answer still parses", () => {
+    expect(ask.Outcome.parse("answered")).toBe("answered");
+    const view = {
+      id: askId,
+      project: "beta",
+      open: false,
+      outcome: "answered",
+      answer: "Use v2.",
+    };
+    expect(ask.AskView.parse(view).answer).toBe("Use v2.");
+    expect(ask.AskView.parse({ ...view, answer: undefined }).answer).toBe(null);
+  });
+
+  test("a peer that does not know the kind refuses the envelope as a whole", () => {
+    expect(accepts(ask.Envelope, envelope({ kind: "answered-later", text: "x" }))).toBe(false);
+  });
+});
 
 describe("ask wire operations", () => {
   for (const [kind, event] of Object.entries(events)) {

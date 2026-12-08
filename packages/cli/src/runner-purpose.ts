@@ -81,6 +81,7 @@ export async function shapeRun(job: Job): Promise<Record<string, unknown>> {
       resultFile,
       JSON.stringify(names[0]),
       typeof previous === "string" ? previous : undefined,
+      at(at(h, "ask"), "direction") === "in",
     );
     prompt += askPrompt(h);
     prompt += promptAt(

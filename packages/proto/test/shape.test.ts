@@ -26,6 +26,16 @@ const ticket = (blocked_by: number[] = []) => ({
 });
 const plan = (...t: ReturnType<typeof ticket>[]) => t.map((x) => shape.PlanTicket.parse(x));
 
+describe("shape answer without work", () => {
+  test("an answer has words within the text limit and no other field", () => {
+    expect(ShapeResult.safeParse({ kind: "answer", text: "Use the v2 route." }).success).toBe(true);
+    expect(ShapeResult.safeParse({ kind: "answer", text: "  " }).success).toBe(false);
+    expect(ShapeResult.safeParse({ kind: "answer", text: "x".repeat(16_001) }).success).toBe(false);
+    expect(ShapeResult.safeParse({ kind: "answer", text: "ok", spec: "s" }).success).toBe(false);
+    expect(ShapeResult.safeParse({ kind: "answer" }).success).toBe(false);
+  });
+});
+
 describe("shape", () => {
   test("an answer names every question or takes all recommendations", () => {
     const questions = [question(2), question(1)];

@@ -27,9 +27,10 @@ export function waitBadge(ask){
 /// What an ended ask came to, as a line; null while it is open.
 export function outcomeText(ask){
   if(!ask||ask.open||!ask.outcome)return null;
-  const names={done:"done",cancelled:"cancelled",link_revoked:"link revoked",withdrawn:"withdrawn"};
+  const names={done:"done",cancelled:"cancelled",link_revoked:"link revoked",withdrawn:"withdrawn",answered:"answered"};
   const parts=[names[ask.outcome]||ask.outcome];
   if(ask.note)parts.push(ask.note);
+  if(ask.answer)parts.push(ask.answer);
   return ask.project+" · "+parts.join(" · ");
 }
 

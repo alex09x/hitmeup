@@ -149,6 +149,8 @@ function update(
   if (ev.kind === "state") u = { state: ev.state, outcome: null, data: null };
   else if (ev.kind === "done") {
     u = { state: null, outcome: "done", data: JSON.stringify({ commits: ev.commits }) };
+  } else if (ev.kind === "answered") {
+    u = { state: null, outcome: "answered", data: JSON.stringify({ text: ev.text }) };
   } else if (ev.kind === "cancelled") {
     u = { state: null, outcome: "cancelled", data: JSON.stringify({ note: ev.note }) };
   } else return no("This is not a word an ask takes.");
