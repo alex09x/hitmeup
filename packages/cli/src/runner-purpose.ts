@@ -34,7 +34,14 @@ import {
   verdictInWords,
 } from "./runner-review.ts";
 import { hasRules, rulesSection, runRulesLast } from "./runner-rules.ts";
-import { approved, parseResult, publicRefusal, RESULT_BYTES, shapePrompt } from "./runner-shape.ts";
+import {
+  approved,
+  parseResult,
+  publicRefusal,
+  RELEASE_STEPS_RULE,
+  RESULT_BYTES,
+  shapePrompt,
+} from "./runner-shape.ts";
 import { notAllowed, pinnedBase, startCommit, str, withPrompt } from "./runner-start.ts";
 import { ValidationFailure } from "./runner-validation.ts";
 
@@ -63,7 +70,8 @@ export function shapeWords(
   prompt += rulesSection(h);
   if (hasRules(h))
     prompt +=
-      "Plan by the project's rules above: the spec and the plan follow them and name the steps they and their KYB entries give.\n";
+      "Plan by the project's rules above: the spec and the plan follow them and name the steps they and their KYB entries give.\n" +
+      RELEASE_STEPS_RULE;
   prompt += askPrompt(h);
   prompt += promptAt(
     h,

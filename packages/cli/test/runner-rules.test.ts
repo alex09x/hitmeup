@@ -383,3 +383,31 @@ describe("the Run's report", () => {
     expect(kept).toContain("- gone: not found");
   });
 });
+
+describe("the planner names release and deploy steps from the rules", () => {
+  const planner = roles[3]?.base ?? {};
+  const words = (h: Record<string, unknown>) =>
+    shapeWords(h, "/r/coordinator.json", "/r/shape.json", "default", dir);
+
+  test("a project with rules: the entry's steps reach the planner, with the instruction to name them and to list after-landing steps", async () => {
+    const h = await resolveRules(
+      { kyb_command: someKyb },
+      { ...planner, ...rules(["release-runbook"]) },
+    );
+    const p = words(h);
+    expect(p).toContain("Method of release-runbook: tag, then publish.");
+    expect(p).toContain("name every step that the project's rules and the KYB entries above give");
+    expect(p).toContain("Make Tickets only for the steps that change code in this Request");
+    expect(p).toContain("as what a person does after the work has landed");
+    expect(p).toContain("Do not make a Ticket for a step that only runs commands or publishes");
+    expect(p.indexOf("Method of release-runbook")).toBeLessThan(p.indexOf("name every step"));
+  });
+
+  test("a project without rules: the prompt has no such instruction", async () => {
+    const h = await resolveRules({ kyb_command: someKyb }, planner);
+    const p = words(h);
+    expect(p).not.toContain("name every step");
+    expect(p).not.toContain("after the work has landed");
+    expect(p).not.toContain("Plan by the project's rules");
+  });
+});
