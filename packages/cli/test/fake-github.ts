@@ -111,7 +111,8 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
     const m = merged(p);
     return {
       number: p.number,
-      html_url: `${origin}/${repo}/pull/${p.number}`,
+      // The address people open, as GitHub's (https); the API itself answers on `origin`.
+      html_url: `https://github.com/${repo}/pull/${p.number}`,
       state: p.closed || m ? "closed" : "open",
       merged: m,
       merged_at: m ? new Date().toISOString() : null,

@@ -25,8 +25,9 @@ import { nextWait } from "./host-reply.ts";
 import { Stop } from "./host-stop.ts";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
-import { checkBinding, cleanRecovery, readJson } from "./queue-cleanup.ts";
+import { checkBinding, cleanRecovery, observation, readJson } from "./queue-cleanup.ts";
 import { folderNote, landingMode } from "./queue-folder.ts";
+import { landGreen, withTicket } from "./queue-green.ts";
 import { config, noWord, prepareRuled, reconcile, staging } from "./queue-job.ts";
 import { forChecks, queuePolicyPath, readQueuePolicy } from "./queue-policy.ts";
 import type { RunnerConfig } from "./runner-config.ts";
@@ -108,16 +109,7 @@ class QueueWorker {
   }
 
   keepObservation(q: Obj, body: Obj): void {
-    const record = {
-      id: at(q, "id") ?? null,
-      name: at(q, "name") ?? null,
-      body: { ...body, key: kept.randomHex(16), fence: at(q, "fence") ?? null },
-      repo: at(q, "repo") ?? null,
-      head: at(q, "head") ?? null,
-      staging_ref: at(q, "staging_ref") ?? null,
-      ticket_id: at(q, "ticket_id") ?? null,
-    };
-    files.save(this.state, OBSERVATION, JSON.stringify(record));
+    files.save(this.state, OBSERVATION, JSON.stringify(observation(q, body, kept.randomHex(16))));
   }
 
   /** A restart may come after the server recorded Done but before the worker heard it. */
@@ -215,10 +207,12 @@ class QueueWorker {
       return false;
     }
     checkBinding(this.cfg, q);
-    // Direct push is the path this Queue has; a Ticket that lands another way waits for it.
+    // Direct push and "PR, land on green checks" are the paths this Queue has; a Ticket that lands another way waits.
     const mode = landingMode(q);
-    if (mode !== "direct")
-      throw noWord(`This Queue lands by Direct push only; the landing mode here is ${mode}.`);
+    if (mode !== "direct" && mode !== "pr_green")
+      throw noWord(
+        `This Queue lands by Direct push or on green checks only; the landing mode here is ${mode}.`,
+      );
     const begun = performance.now();
     if (await this.#renew(q)) return false;
     const leaseMs = at(q, "lease_ms");
@@ -285,6 +279,7 @@ class QueueWorker {
     const asked = performance.now();
     if (await this.#renew(q)) return false;
     watch.confirmed(asked);
+    if (mode === "pr_green") return this.green(q, landing);
     const publish = reconcile(
       this.state,
       this.cfg,
@@ -315,6 +310,32 @@ class QueueWorker {
       this.keepObservation(landing, evidence);
       return this.finishObservation();
     }
+    return this.settle(q, evidence);
+  }
+
+  /** "PR, land on green checks": wait on GitHub for the commit's checks, then land it. */
+  async green(q: Obj, entry: Obj): Promise<boolean> {
+    const landing = withTicket(this.state, entry);
+    const out = await landGreen({
+      env: this.env,
+      state: this.state,
+      cfg: this.cfg,
+      landing,
+      say: (t) => this.say(t),
+      renew: () => this.#renew(q),
+      report: (body) => this.step(q, body),
+      stopped: this.stop.stopped(),
+    });
+    if (out === undefined) return false;
+    if (out.action === "github_merged") {
+      this.keepObservation(landing, out);
+      return this.finishObservation();
+    }
+    return this.settle(q, out);
+  }
+
+  /** Report what a landing showed; the worker goes on with the next entry. */
+  async settle(q: Obj, evidence: Obj): Promise<boolean> {
     const final = await this.step(q, evidence);
     if (evidence.action === "refused") {
       const n = typeof final.refusals === "number" ? final.refusals : 0;

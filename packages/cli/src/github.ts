@@ -239,11 +239,20 @@ export function github(opts: GithubOptions) {
       return p.state === "open" ? "open" : "closed";
     },
 
-    /** Check runs and commit statuses of one commit, together. */
-    async checkState(sha: string): Promise<CheckState> {
+    /**
+     * Check runs and commit statuses of one commit, together. With `required`
+     * (the base branch's required check names, when it has any) only those
+     * count, and one that is not reported yet is still pending.
+     */
+    async checkState(sha: string, required: string[] = []): Promise<CheckState> {
       const failing: string[] = [];
       let pending = false;
       let seen = 0;
+      const names = new Set<string>();
+      const counts = (name: string) => {
+        names.add(name);
+        return required.length === 0 || required.includes(name);
+      };
       for (let page = 1; page <= MAX_PAGES; page++) {
         const r = await call(
           "GET",
@@ -251,6 +260,7 @@ export function github(opts: GithubOptions) {
         );
         const list = (r.json as RunsJson).check_runs ?? [];
         for (const c of list) {
+          if (!counts(c.name)) continue;
           seen++;
           if (c.status !== "completed") pending = true;
           else if (!OK_CONCLUSIONS.has(c.conclusion ?? "")) failing.push(c.name);
@@ -264,6 +274,7 @@ export function github(opts: GithubOptions) {
         );
         const list = (r.json as StatusJson).statuses ?? [];
         for (const s of list) {
+          if (!counts(s.context)) continue;
           seen++;
           if (s.state === "pending") pending = true;
           else if (s.state !== "success") failing.push(s.context);
@@ -271,6 +282,7 @@ export function github(opts: GithubOptions) {
         if (list.length < PER_PAGE) break;
       }
       if (failing.length > 0) return { state: "red", failing };
+      if (required.some((r) => !names.has(r))) return { state: "pending", failing };
       if (pending || seen === 0) return { state: "pending", failing };
       return { state: "green", failing };
     },

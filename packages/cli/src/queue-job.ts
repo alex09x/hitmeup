@@ -44,13 +44,13 @@ import { useStore } from "./runner-store.ts";
 export const config = (why: string) => fail("client.config", why);
 export const noWord = (why: string) => fail("client.transport", line(why, 800));
 
-const field = (v: unknown, name: string): string => {
+export const field = (v: unknown, name: string): string => {
   const x = at(v, name);
   if (typeof x !== "string" || x === "") throw config(`The Queue hand-off is missing ${name}.`);
   return x;
 };
 
-const git_ = async <T>(p: Promise<T>): Promise<T> => {
+export const git_ = async <T>(p: Promise<T>): Promise<T> => {
   try {
     return await p;
   } catch (e) {

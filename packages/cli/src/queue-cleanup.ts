@@ -37,6 +37,17 @@ export function checkBinding(cfg: RunnerConfig, q: unknown): void {
 
 export const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8")) as Obj;
 
+/** The record kept of a landing `q` whose outcome `body` is to be sent (again after a restart). */
+export const observation = (q: Obj, body: Obj, key: string): Obj => ({
+  id: at(q, "id") ?? null,
+  name: at(q, "name") ?? null,
+  body: { ...body, key, fence: at(q, "fence") ?? null },
+  repo: at(q, "repo") ?? null,
+  head: at(q, "head") ?? null,
+  staging_ref: at(q, "staging_ref") ?? null,
+  ticket_id: at(q, "ticket_id") ?? null,
+});
+
 /** Remove the recovery ref of every landing saved under `<state>/cleanup`; `say` tells what failed. */
 export async function cleanRecovery(
   cfg: RunnerConfig,
