@@ -180,9 +180,11 @@ test("entries are sent in order, one in flight, and tried again with growing wai
   // Nothing goes over a link that is not active.
   write(a.db, (c) => c.run("UPDATE links SET state='revoked' WHERE id='LA'"));
   expect(workAskDue(a.db, 60000)).toEqual([]);
-  // What is dropped is not sent.
+  // What is dropped is abandoned, not sent: sent stays for the one the peer acknowledged.
   write(a.db, (c) => dropAskOutbox(c, LA, "K1", "out", 70000));
-  expect(
-    rows<{ n: number }>(a, "SELECT count(*) AS n FROM work_ask_outbox WHERE sent_at IS NULL")[0]?.n,
-  ).toBe(0);
+  const n = (where: string) =>
+    rows<{ n: number }>(a, `SELECT count(*) AS n FROM work_ask_outbox WHERE ${where}`)[0]?.n;
+  expect(n("sent_at IS NULL AND abandoned_at IS NULL")).toBe(0);
+  expect(n("sent_at IS NOT NULL")).toBe(1);
+  expect(n("abandoned_at=70000")).toBe(2);
 });

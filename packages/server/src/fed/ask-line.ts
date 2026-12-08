@@ -1,0 +1,58 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The lines the server writes for an ask on its own: the first line of a
+// Request that came in by an ask, and the line on a Ticket whose ask ended.
+// They are written as a local person who may write in that group; when nobody
+// may, there is no line and the change is made without one.
+
+import { ApiError } from "@hitmeup/proto";
+import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
+import { type Post, workTicketById } from "@hitmeup/store/src/project/work.ts";
+import type { Ask } from "@hitmeup/store/src/project/work-ask.ts";
+import type { Project } from "@hitmeup/store/src/server/projects.ts";
+import { chatBy } from "../messaging/chat.ts";
+import type { AppState } from "../state.ts";
+import { line } from "../work/core.ts";
+import { asAgent } from "../work/runs-view.ts";
+
+/** A line `body` as `actor` into group `chatId` (in `thread`, or a new one); null when they may not write there now. */
+export function lineAs(
+  st: AppState,
+  project: Project,
+  db: ProjectDb,
+  actor: string,
+  chatId: string,
+  thread: string | null,
+  body: string,
+  now: number,
+): Post | null {
+  const ip = asAgent(project, db, actor);
+  if (ip === null) return null;
+  try {
+    return line(ip, chatBy(ip, "group", chatId), thread, body, st.msgLimits, now);
+  } catch (e) {
+    if (e instanceof ApiError) return null;
+    throw e;
+  }
+}
+
+/** A line in the thread of the Ticket that asked `a`, as the person who asked; null when they may not write there. */
+export function askerLine(
+  st: AppState,
+  project: Project,
+  db: ProjectDb,
+  a: Ask,
+  now: number,
+): Post | null {
+  const t = workTicketById(db, a.ticket_id);
+  if (t === null) return null;
+  return lineAs(st, project, db, a.asker, t.chat_id, t.thread_id, "The ask ended.", now);
+}

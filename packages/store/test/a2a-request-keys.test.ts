@@ -171,7 +171,7 @@ describe("A2A request keys", () => {
     c.run(
       "DROP TABLE work_sources; DROP TABLE work_reported_devices; DROP TABLE work_setup_epoch;",
     );
-    // Versions 70 to 82; referencing tables go first.
+    // Versions 70 to 84; referencing tables go first.
     c.run(`DROP TABLE work_ask_outbox; DROP TABLE work_ask_messages;
            DROP TABLE work_ask_origins; DROP TABLE work_asks;
            DROP TRIGGER worker_team_seat_independent; DROP TRIGGER worker_team_seat_deleted;

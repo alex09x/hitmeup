@@ -17,6 +17,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { newEgress } from "@hitmeup/server/src/egress.ts";
 import {
   workAskThread,
   workReceiveAskAck,
@@ -112,6 +113,8 @@ test("ask fails when the wait runs out without B's code, and a repeat finds the 
   const p = await askPair();
   const alias = p.linkA.alias;
   const args = [...S, "ticket", "ask", "site#1", "--to", alias, "--title", "Need", "Text"];
+  // B cannot be reached: A's federation pass fails to deliver the offer (and retries it).
+  p.a.srv.state.egress = newEgress([]);
   p.a.vars.HMU_ASK_WAIT_MS = "300";
   expect(await p.a.run(args)).toBe(EXIT_ERROR);
   expect(p.a.err.take()).toContain("has not returned its Request code yet");
@@ -174,7 +177,7 @@ test("the thread is posted and listed from both sides with author and project", 
     },
     Date.now(),
   );
-  workReceiveAskAck(p.dbA, p.linkA.id, id, sent.id, m.position ?? 1);
+  workReceiveAskAck(p.dbA, p.linkA.id, id, sent.id, m.message.position ?? 1);
   // B answers from its Request page.
   await ok(p.b, [...S, "request", "thread", "post", code, "JSON,", "please."]);
   const onB = await ok(p.b, [...S, "request", "thread", "list", code]);

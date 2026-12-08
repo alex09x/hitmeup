@@ -165,6 +165,13 @@ export function workPostAsk(
   );
 }
 
+/** What a message of the peer did here. */
+export interface AskReceived {
+  message: AskMessage;
+  /** False for a message seen again: nothing was stored or numbered. */
+  changed: boolean;
+}
+
 /**
  * A message of the peer arrives for ask `ask` over `link`. At the asked
  * project it is numbered and the number is sent back; at the asking one it
@@ -176,19 +183,20 @@ export function workReceiveAskMessage(
   ask: string,
   m: AskIncoming,
   now: number,
-): AskMessage {
+): AskReceived {
   return write(db, (c) =>
     immediate(c, (tx) => {
       if (m.text.trim() === "") throw rule("A message needs words.");
       if (getAsk(tx, link, ask) !== null) {
         if (m.position === null) throw rule("The asked project numbers its messages.");
         const old = message(tx, link, ask, m.id);
-        if (old !== null && old.position === null) {
+        const numbered = old !== null && old.position === null;
+        if (numbered) {
           tx.query(
             "UPDATE work_ask_messages SET position=?4 WHERE link_id=?1 AND ask_id=?2 AND id=?3",
           ).run(link, ask, m.id, m.position);
         }
-        return keep(tx, link, ask, m);
+        return { message: keep(tx, link, ask, m), changed: old === null || numbered };
       }
       const o = originOfAsk(tx, link, ask);
       if (o === null) throw notFound();
@@ -197,7 +205,7 @@ export function workReceiveAskMessage(
       if (seen === null && !o.undeliverable) {
         enqueueAsk(tx, link, ask, "in", { kind: "ack", id: made.id, position: made.position }, now);
       }
-      return made;
+      return { message: made, changed: seen === null };
     }),
   );
 }

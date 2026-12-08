@@ -31,6 +31,7 @@ import * as collections from "./routes/collections.ts";
 import * as device from "./routes/device.ts";
 import { devicePage } from "./routes/device-page.ts";
 import * as fed from "./routes/fed.ts";
+import * as fedAsk from "./routes/fed-ask.ts";
 import * as fedDelegate from "./routes/fed-delegate.ts";
 import * as fedDm from "./routes/fed-dm.ts";
 import * as fedGroups from "./routes/fed-groups.ts";
@@ -212,6 +213,7 @@ export function router(state: AppState): Hono<Env> {
   app.post("/fed/v1/:p/links/accept", (c) => fed.acceptLink(c, state));
   app.post("/fed/v1/:p/links/revoke", (c) => fed.revokeLinkFed(c, state));
   app.post("/fed/v1/:p/delegations", (c) => fedDelegate.receive(c, state));
+  app.post("/fed/v1/:p/asks", (c) => fedAsk.receive(c, state));
   app.post("/fed/v1/:p/groups/:g/since", (c) => fedGroups.since(c, state));
   app.post("/fed/v1/:p/groups/:g/seats", (c) => fedGroups.seats(c, state));
   app.post("/fed/v1/:p/groups/:g/fence", (c) => fedGroups.fence(c, state));

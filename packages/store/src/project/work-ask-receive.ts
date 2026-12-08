@@ -13,8 +13,9 @@
 // Request in Inbox, once: the link and the ask id name it. At the asking
 // project the peer's update moves the ask.
 
+import type { Database } from "bun:sqlite";
 import { ulid } from "@hitmeup/proto";
-import { write } from "../conn.ts";
+import { read, write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { immediate } from "../tx.ts";
 import type { ProjectDb } from "./index.ts";
@@ -44,6 +45,32 @@ export interface AskOffer {
 
 const notFound = () => new StoreError({ kind: "not_found" });
 
+/** The Request an earlier arrival of offer `o` made (null: none yet); another ask under the same id is `idempotency_key_reused`. */
+function receivedTx(tx: Database, o: AskOffer): Request | null {
+  const old = originOfAsk(tx, o.link, o.id);
+  if (old === null) return null;
+  const r = requestTx(tx, old.request_id);
+  if (r === null) throw notFound();
+  if (
+    r.title !== o.title ||
+    r.text !== o.text ||
+    old.origin_ticket !== o.ticket_name ||
+    old.origin_title !== o.ticket_title
+  ) {
+    throw new StoreError({ kind: "idempotency_key_reused" });
+  }
+  return r;
+}
+
+/**
+ * The Request offer `o` made when it first arrived, or null when it did not
+ * yet. It is asked before a group or a writer is chosen: an offer that was
+ * taken needs neither again.
+ */
+export function workReceivedAsk(db: ProjectDb, o: AskOffer): Request | null {
+  return read(db, (c) => receivedTx(c, o));
+}
+
 /**
  * Record offer `o`: a new Request in Inbox of the group of `post`, written
  * by `by` (a local person who may write there), with its first line `post`.
@@ -53,20 +80,8 @@ const notFound = () => new StoreError({ kind: "not_found" });
 export function workReceiveAsk(db: ProjectDb, o: AskOffer, by: By, post: Post): Request {
   return write(db, (c) =>
     immediate(c, (tx) => {
-      const old = originOfAsk(tx, o.link, o.id);
-      if (old !== null) {
-        const r = requestTx(tx, old.request_id);
-        if (r === null) throw notFound();
-        if (
-          r.title !== o.title ||
-          r.text !== o.text ||
-          old.origin_ticket !== o.ticket_name ||
-          old.origin_title !== o.ticket_title
-        ) {
-          throw new StoreError({ kind: "idempotency_key_reused" });
-        }
-        return r;
-      }
+      const old = receivedTx(tx, o);
+      if (old !== null) return old;
       if (!linkActive(tx, o.link)) throw rule("The link of this ask is not active.");
       if (o.title.trim() === "" || o.text.trim() === "")
         throw rule("An ask needs a title and words.");

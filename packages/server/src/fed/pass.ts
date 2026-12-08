@@ -11,8 +11,8 @@
 // The federation pass (hitmeup-server fed/replica.rs pull_all): for each
 // project, each replica catches up from its owner, its waiting joins are
 // fenced, and its seat list goes to the owner; then what the project owes
-// its peers goes out (the delegation outbox; proposals and DM copies join it
-// as they are ported), and imported wakes held for a full inbox come when it
+// its peers goes out (the delegation and the ask outboxes; proposals and DM
+// copies join it as they are ported), and imported wakes held for a full inbox come when it
 // has room. One pass at a time per server.
 
 import { promoteHeldWakes } from "@hitmeup/store/src/project/held-wakes.ts";
@@ -23,6 +23,7 @@ import { notify } from "../hub.ts";
 import { getProjectDb } from "../projects.ts";
 import { type AppState, now } from "../state.ts";
 import { fencePending } from "./admission.ts";
+import { pushAsks } from "./ask-push.ts";
 import { pushAll } from "./delegation.ts";
 import { pushDms } from "./dm.ts";
 import { sendAll } from "./proposals.ts";
@@ -74,6 +75,8 @@ async function run(st: AppState): Promise<number> {
     // This project's DM copies go to the peers.
     await pushDms(st, db);
     await pushAll(st, p, db);
+    // The asks between projects: offers, messages, states and outcomes.
+    await pushAsks(st, p, db);
     // Imported wakes held for a full inbox come when it has room; a failure is not "no work".
     try {
       const limits = {

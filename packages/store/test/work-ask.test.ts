@@ -16,9 +16,17 @@ import { read, write } from "../src/conn.ts";
 import { revokeLink } from "../src/project/links.ts";
 import { ticketTx, workRequests, workTicketById } from "../src/project/work.ts";
 import { workAskById, workAskOrigin, workAsks, workOpenAsk } from "../src/project/work-ask.ts";
-import { workAskUnsent } from "../src/project/work-ask-outbox.ts";
-import { workReceiveAsk } from "../src/project/work-ask-receive.ts";
+import {
+  enqueueAsk,
+  workAskDue,
+  workAskFailed,
+  workAskSent,
+  workAskStart,
+  workAskUnsent,
+} from "../src/project/work-ask-outbox.ts";
+import { workReceiveAsk, workReceivedAsk } from "../src/project/work-ask-receive.ts";
 import { workAskAllowed, workWithdrawAsk } from "../src/project/work-ask-send.ts";
+import { workAskActor, workAskTarget } from "../src/project/work-ask-target.ts";
 import { claimGuard } from "../src/project/work-delegate.ts";
 import { workDispatchOpen } from "../src/project/work-dispatch.ts";
 import { releaseDependents } from "../src/project/work-shape.ts";
@@ -336,4 +344,57 @@ test("withdrawing, cancelling the Ticket and revoking the link end the ask", () 
   revokeLink(b.db, LB, 1002);
   expect(workAskOrigin(b.db, made.id)?.undeliverable).toBe(true);
   expect(workRequests(b.db, ["inbox"]).map((r) => r.id)).toEqual([made.id]);
+});
+
+test("a revoked link abandons what was pending: nothing becomes sent, and nothing is tried again", () => {
+  const { a, t } = pair();
+  ask(a, t, "K1");
+  write(a.db, (c) => {
+    enqueueAsk(c, LA, "K1", "out", { kind: "message", id: "M1" }, 100);
+  });
+  // The offer was tried and failed; the message behind it never was.
+  const [offer] = workAskDue(a.db, 1000);
+  if (offer === undefined) throw new Error("no offer due");
+  expect(workAskStart(a.db, offer.seq, 1000)).toBe(true);
+  workAskFailed(a.db, offer.seq, "peer away", null, 1001);
+  revokeLink(a.db, LA, 2000);
+  const n = (where: string) =>
+    (rows(a, `SELECT count(*) AS n FROM work_ask_outbox WHERE ${where}`)[0] as { n: number }).n;
+  expect(n("sent_at IS NOT NULL")).toBe(0);
+  expect(n("abandoned_at=2000")).toBe(2);
+  // Not even if the link were active again.
+  write(a.db, (c) => c.run("UPDATE links SET state='active' WHERE id='LA'"));
+  expect(workAskDue(a.db, 9_999_999_999)).toEqual([]);
+  expect(workAskStart(a.db, offer.seq, 9_999_999_999)).toBe(false);
+  workAskSent(a.db, offer.seq, 9_999_999_999);
+  expect(n("sent_at IS NOT NULL")).toBe(0);
+});
+
+test("a project with only the built-in group receives an offer there, and knows one it took", () => {
+  const { b } = pair();
+  const target = workAskTarget(b.db);
+  expect(target).toEqual({ chat_id: b.db.projectId, actor: b.by(1).actor });
+  expect(workAskActor(b.db, b.db.projectId)).toBe(b.by(1).actor);
+  const offer = {
+    link: LB,
+    id: "K1",
+    origin_project: "shop-a",
+    ticket_name: "site#1",
+    ticket_title: "Write the page",
+    title: "Need an API",
+    text: "Add /v1/x please.",
+    asker: "alex",
+  };
+  expect(workReceivedAsk(b.db, offer)).toBeNull();
+  const made = workReceiveAsk(b.db, offer, b.by(500), lineIn(b.db.projectId, "O1", "O1", 500));
+  expect([made.chat_id, made.state]).toEqual([b.db.projectId, "inbox"]);
+  // Known, it answers with its Request and needs no group or writer.
+  expect(workReceivedAsk(b.db, offer)?.id).toBe(made.id);
+  expect(thrown(() => workReceivedAsk(b.db, { ...offer, text: "Other." })).detail.kind).toBe(
+    "idempotency_key_reused",
+  );
+  // Nobody to write: no place for a new ask.
+  write(b.db, (c) => c.run("UPDATE principals SET removed_at=1"));
+  expect(workAskTarget(b.db)).toBeNull();
+  expect(workReceivedAsk(b.db, offer)?.id).toBe(made.id);
 });

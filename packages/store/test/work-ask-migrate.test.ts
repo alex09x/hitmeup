@@ -74,3 +74,37 @@ test("a project of v81 migrates to the ask tables without loss", () => {
   ).toThrow();
   raw.close();
 });
+
+test("a project already at v82 gets the peer operation column and keeps its asks", () => {
+  const path = join(tempDir(), "project.db");
+  const at = PROJECT.findIndex(([v]) => v === 83);
+  expect(at).toBeGreaterThan(0);
+  const c = open(path);
+  migrate.run(c, path, PROJECT.slice(0, at));
+  const columns = (db: Database) =>
+    db
+      .query<{ name: string }, []>("PRAGMA table_info(work_asks)")
+      .all()
+      .map((r) => r.name);
+  expect(columns(c)).not.toContain("peer_op");
+  c.run(`
+    INSERT INTO meta(key,value) VALUES('project_id','P');
+    INSERT INTO principals(id,name,kind,account_id,role,created_at)
+      VALUES('A','alex','human','ACCOUNT','owner',1);
+    INSERT INTO work_requests(id,code,title,state,chat_id,thread_id,created_by,created_at,updated_at)
+      VALUES('R','site','Site','building','P','RMSG','A',1,1);
+    INSERT INTO work_tickets(id,request_id,n,title,profile,state,rev,thread_id,created_by,created_at,updated_at,criteria_rev,fence)
+      VALUES('T1','R',1,'One','web','backlog',4,'M1','A',1,1,1,2);
+    INSERT INTO work_asks(link_id,id,ticket_id,title,text,asker,asker_name,peer_state,created_at,updated_at)
+      VALUES('L1','K1','T1','t','x','A','alex','building',1,1);`);
+  c.close();
+
+  const db = openProject(path);
+  closeProject(db);
+  const raw = new Database(path);
+  expect(columns(raw)).toContain("peer_op");
+  expect(raw.query("SELECT id, peer_state, peer_op FROM work_asks").all()).toEqual([
+    { id: "K1", peer_state: "building", peer_op: 0 },
+  ]);
+  raw.close();
+});

@@ -66,9 +66,10 @@ export function workAskDue(db: ProjectDb, now: number, limit = 32): AskOutbox[] 
         `SELECT o.seq AS seq, o.link_id AS link, o.ask_id AS ask, o.direction AS direction,
                 o.event AS event, o.attempts AS attempts
            FROM work_ask_outbox o JOIN links l ON l.id=o.link_id AND l.state='active'
-          WHERE o.sent_at IS NULL AND o.next_at<=?1
+          WHERE o.sent_at IS NULL AND o.abandoned_at IS NULL AND o.next_at<=?1
             AND o.seq=(SELECT min(p.seq) FROM work_ask_outbox p WHERE p.link_id=o.link_id
-                AND p.ask_id=o.ask_id AND p.direction=o.direction AND p.sent_at IS NULL)
+                AND p.ask_id=o.ask_id AND p.direction=o.direction
+                AND p.sent_at IS NULL AND p.abandoned_at IS NULL)
           ORDER BY o.next_at, o.seq LIMIT ?2`,
       )
       .all(now, Math.max(limit, 1)),
@@ -86,7 +87,7 @@ export function workAskStart(db: ProjectDb, seq: number, now: number): boolean {
       c
         .query(
           `UPDATE work_ask_outbox SET asked_at=?2, next_at=?2+?3
-            WHERE seq=?1 AND next_at<=?2 AND sent_at IS NULL`,
+            WHERE seq=?1 AND next_at<=?2 AND sent_at IS NULL AND abandoned_at IS NULL`,
         )
         .run(seq, now, IN_FLIGHT_MS).changes !== 0,
   );
@@ -96,7 +97,8 @@ export function workAskStart(db: ProjectDb, seq: number, now: number): boolean {
 export function workAskSent(db: ProjectDb, seq: number, now: number): void {
   write(db, (c) => {
     c.query(
-      "UPDATE work_ask_outbox SET sent_at=?2, last_error=NULL WHERE seq=?1 AND sent_at IS NULL",
+      `UPDATE work_ask_outbox SET sent_at=?2, last_error=NULL
+        WHERE seq=?1 AND sent_at IS NULL AND abandoned_at IS NULL`,
     ).run(seq, now);
   });
 }
@@ -119,7 +121,7 @@ export function workAskFailed(
     if (e === null) throw new StoreError({ kind: "sqlite", message: "Query returned no rows" });
     c.query(
       `UPDATE work_ask_outbox SET attempts=attempts+1, last_error=?2, next_at=?3
-        WHERE seq=?1 AND sent_at IS NULL`,
+        WHERE seq=?1 AND sent_at IS NULL AND abandoned_at IS NULL`,
     ).run(seq, error, now + retryWait(e.attempts, askedMs));
   });
 }
@@ -130,13 +132,18 @@ export function workAskUnsent(db: ProjectDb, link: string, ask: string): AskOutb
     c
       .query<AskOutbox, [string, string]>(
         `SELECT seq, link_id AS link, ask_id AS ask, direction, event, attempts
-           FROM work_ask_outbox WHERE link_id=?1 AND ask_id=?2 AND sent_at IS NULL ORDER BY seq`,
+           FROM work_ask_outbox WHERE link_id=?1 AND ask_id=?2 AND sent_at IS NULL AND abandoned_at IS NULL
+          ORDER BY seq`,
       )
       .all(link, ask),
   );
 }
 
-/** Give up the unsent entries of ask `ask` over `link` (one direction, or both when null): they will not be sent. */
+/**
+ * Give up the unsent entries of ask `ask` over `link` (one direction, or both
+ * when null): they are marked abandoned, never as sent, and are not tried
+ * again. `sent_at` stays for what the peer acknowledged.
+ */
 export function dropAskOutbox(
   c: Database,
   link: string,
@@ -145,7 +152,8 @@ export function dropAskOutbox(
   now: number,
 ): void {
   c.query(
-    `UPDATE work_ask_outbox SET sent_at=?4
-      WHERE link_id=?1 AND (?2 IS NULL OR ask_id=?2) AND (?3 IS NULL OR direction=?3) AND sent_at IS NULL`,
+    `UPDATE work_ask_outbox SET abandoned_at=?4
+      WHERE link_id=?1 AND (?2 IS NULL OR ask_id=?2) AND (?3 IS NULL OR direction=?3)
+        AND sent_at IS NULL AND abandoned_at IS NULL`,
   ).run(link, ask, direction, now);
 }

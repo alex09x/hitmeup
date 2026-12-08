@@ -156,6 +156,8 @@ export interface AskUpdate {
   outcome: string | null;
   /** JSON of the end: the landed commits, or the last note. */
   data: string | null;
+  /** The peer's number of this operation, when it came from the peer: one already applied, or an older one, changes nothing. */
+  op?: number | null;
 }
 
 /** The peer's update of ask `u.id` arrives; whether anything changed. A repeat changes nothing. */
@@ -169,6 +171,20 @@ export function applyAskUpdate(
   const a = getAsk(tx, u.link, u.id);
   if (a === null || a.outcome !== null) return false;
   if (u.outcome !== null && u.outcome !== "done" && u.outcome !== "cancelled") return false;
+  if (u.op !== undefined && u.op !== null) {
+    // Written in the transaction of the state itself.
+    const seen = tx
+      .query<{ op: number }, [string, string]>(
+        "SELECT peer_op AS op FROM work_asks WHERE link_id=?1 AND id=?2",
+      )
+      .get(a.link_id, a.id);
+    if (seen !== null && u.op <= seen.op) return false;
+    tx.query("UPDATE work_asks SET peer_op=?3 WHERE link_id=?1 AND id=?2").run(
+      a.link_id,
+      a.id,
+      u.op,
+    );
+  }
   const request = u.request ?? a.peer_request;
   const state = u.outcome ?? u.state ?? a.peer_state;
   let changed = request !== a.peer_request || state !== a.peer_state;

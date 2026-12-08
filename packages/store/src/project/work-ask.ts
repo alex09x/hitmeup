@@ -147,3 +147,7 @@ export const workAsks = (db: ProjectDb, ticket: string) => read(db, (c) => asksO
 /** The origin of Request `request`. */
 export const workAskOrigin = (db: ProjectDb, request: string) =>
   read(db, (c) => originOf(c, request));
+
+/** The origin recorded for the ask `id` that came in over `link`. */
+export const workAskOriginOfAsk = (db: ProjectDb, link: string, id: string) =>
+  read(db, (c) => originOfAsk(c, link, id));
