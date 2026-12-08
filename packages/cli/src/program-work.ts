@@ -19,6 +19,7 @@ import { fail } from "./failure.ts";
 import type { Context } from "./program.ts";
 import type { Scoped } from "./program-messages.ts";
 import { serveQueue } from "./queue.ts";
+import { rulesCommands } from "./rules-cmd.ts";
 import { serveRunner } from "./runner.ts";
 import { runnerTrust } from "./runner-trust.ts";
 import * as setup from "./setup-cmd.ts";
@@ -32,6 +33,7 @@ const many = (v: string, all: string[] = []) => [...all, v];
 
 /** Add the board's commands to `root`. */
 export function workCommands(root: Command, env: Env, run: Scoped, context: () => Context): void {
+  rulesCommands(root, env, run);
   const request = root
     .command("request")
     .description("the board: what someone wants, from Inbox to Done");
