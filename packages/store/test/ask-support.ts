@@ -106,7 +106,7 @@ export function pump(from: Board, to: Board, toLink: string, now: number): strin
     if (due.length === 0) break;
     for (const e of due) {
       if (!workAskStart(from.db, e.seq, now)) continue;
-      const ev = JSON.parse(e.event) as Record<string, string | number | null>;
+      const ev = JSON.parse(e.event) as Record<string, string | number | boolean | null>;
       n += 1;
       if (ev.kind === "offer") {
         workReceiveAsk(
@@ -136,6 +136,7 @@ export function pump(from: Board, to: Board, toLink: string, now: number): strin
             author_project: String(ev.author_project),
             text: String(ev.text),
             position: ev.position === null ? null : Number(ev.position),
+            question: ev.question === true,
             created_at: Number(ev.created_at),
           },
           now,

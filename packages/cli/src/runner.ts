@@ -37,6 +37,7 @@ import {
   runnerConfigPath,
   runnerStateDir,
 } from "./runner-config.ts";
+import { coordinatePass } from "./runner-coordinate.ts";
 import { doRun } from "./runner-drive.ts";
 import { forget, renew, runGone, settle } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
@@ -163,6 +164,9 @@ export class Runner {
         return "idle";
       }
     }
+    // A Coordinator first answers the question another project's planner asked
+    // in an ask thread of this project; then it shapes Requests.
+    if (this.shape && !replay && !recoveryOnly && (await coordinatePass(this))) return "ran";
     const make = (key: string) => {
       const allowed = Object.entries(this.cfg.profiles).flatMap(([name, p]) =>
         Object.entries(this.cfg.repos).map(([repo, r]) => ({

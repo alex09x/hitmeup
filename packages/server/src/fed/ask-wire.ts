@@ -59,6 +59,8 @@ export function wireOf(db: ProjectDb, item: AskOutbox, project: string): Wire {
         author: { name: e.author, project: e.author_project },
         body: e.text,
         pos: typeof e.position === "number" ? e.position : null,
+        // Only on a question of the planner: a peer from before it refuses an unknown key.
+        ...(e.question === true ? { question: true } : {}),
       };
       break;
     case "ack": {

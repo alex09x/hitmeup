@@ -41,7 +41,7 @@ export async function onePair(): Promise<{
 }
 
 /** An agent `name` with `roles`, seated in #ops of `t`, one device enrolled and allowed to run. */
-async function device(t: Team, name: string, roles: string[], seed: number) {
+export async function device(t: Team, name: string, roles: string[], seed: number) {
   await ok(create(t, t.alex, { name, roles }));
   const d = await enroll(t.srv, t.name, name, await code(t, t.alex, name), key(seed));
   await ok(call(t.srv, "PUT", at(t, `/groups/ops/members/${name}`), t.alex, { role: "member" }));

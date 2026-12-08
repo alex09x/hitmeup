@@ -213,6 +213,7 @@ export function workShapeEnd(
             author: end.thread.author,
             author_project: end.thread.project,
             text: end.thread.text,
+            question: true,
           },
           by.now,
         );

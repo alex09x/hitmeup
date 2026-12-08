@@ -131,6 +131,9 @@ export const Event = z.discriminatedUnion("kind", [
     author: Author,
     body: message,
     pos: maybe(pos),
+    // B -> A: true on a question of B's planner (A's coordinator answers it).
+    // Absent, not false, on any other message, like `previous` of an offer.
+    question: z.literal(true).optional(),
   }),
   // B -> A: the state of B's Request after it moved.
   z.strictObject({ kind: z.literal("state"), state: RequestState }),

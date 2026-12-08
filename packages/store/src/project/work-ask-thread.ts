@@ -22,6 +22,7 @@ import { immediate } from "../tx.ts";
 import type { ProjectDb } from "./index.ts";
 import { type By, requestTx, ticketTx } from "./work.ts";
 import { type AskOrigin, getAsk, originOf, originOfAsk } from "./work-ask.ts";
+import { cancelJobsTx, startJobTx } from "./work-ask-job-state.ts";
 import { enqueueAsk } from "./work-ask-outbox.ts";
 import { replyToPlannerTx } from "./work-ask-reply.ts";
 import { rule, senderTx } from "./work-sender.ts";
@@ -47,6 +48,8 @@ export interface NewAskMessage {
   author: string;
   author_project: string;
   text: string;
+  /** A question of a planner to the other project's coordinator; it is not stored, only sent and acted on. */
+  question?: boolean;
 }
 
 /** A message that comes from the peer. */
@@ -117,6 +120,32 @@ const wire = (m: AskMessage) => ({
 });
 
 /**
+ * `by` posts `m` to the thread of the ask `ask` this project sent over `link`
+ * (the Ticket's side), inside `tx`: it waits for its number and is queued for
+ * the asked project.
+ */
+export function postTicketSideTx(
+  tx: Database,
+  projectId: string,
+  link: string,
+  ask: string,
+  m: NewAskMessage,
+  by: By,
+): AskMessage {
+  const own = getAsk(tx, link, ask);
+  if (own === null) throw notFound();
+  const t = ticketTx(tx, own.ticket_id);
+  if (t === null) throw notFound();
+  senderTx(tx, projectId, t.chat_id, by, t.request_seq);
+  const again = message(tx, link, ask, m.id);
+  if (again !== null) return keep(tx, link, ask, { ...m, position: null, created_at: by.now });
+  if (own.outcome !== null) throw rule("This ask ended: its thread is closed.");
+  const made = keep(tx, link, ask, { ...m, position: null, created_at: by.now });
+  enqueueAsk(tx, link, ask, "out", wire(made), by.now);
+  return made;
+}
+
+/**
  * `by` posts `m` to the thread of ask `ask` over `link`, from this side: the
  * Ticket's (the ask is open) or the Request's (it is not closed). The
  * Request's side numbers it at once; the Ticket's waits for the number.
@@ -131,17 +160,11 @@ export function workPostAsk(
   return write(db, (c) =>
     immediate(c, (tx) => {
       if (m.text.trim() === "") throw rule("A message needs words.");
-      const own = getAsk(tx, link, ask);
-      if (own !== null) {
-        const t = ticketTx(tx, own.ticket_id);
-        if (t === null) throw notFound();
-        senderTx(tx, db.projectId, t.chat_id, by, t.request_seq);
-        const again = message(tx, link, ask, m.id);
-        if (again !== null)
-          return keep(tx, link, ask, { ...m, position: null, created_at: by.now });
-        if (own.outcome !== null) throw rule("This ask ended: its thread is closed.");
-        const made = keep(tx, link, ask, { ...m, position: null, created_at: by.now });
-        enqueueAsk(tx, link, ask, "out", wire(made), by.now);
+      if (getAsk(tx, link, ask) !== null) {
+        const known = message(tx, link, ask, m.id) !== null;
+        const made = postTicketSideTx(tx, db.projectId, link, ask, m, by);
+        // A person's word in the thread ends the wait of the coordinator for the question.
+        if (!known) cancelJobsTx(tx, link, ask, "a person answered", by.now);
         return made;
       }
       const o = originOfAsk(tx, link, ask);
@@ -181,7 +204,10 @@ export function postPlannerTx(
     position: next(tx, o.link_id, o.ask_id),
     created_at: now,
   });
-  if (!o.undeliverable) enqueueAsk(tx, o.link_id, o.ask_id, "in", wire(made), now);
+  if (!o.undeliverable) {
+    const event = m.question === true ? { ...wire(made), question: true } : wire(made);
+    enqueueAsk(tx, o.link_id, o.ask_id, "in", event, now);
+  }
   return made;
 }
 
@@ -216,7 +242,11 @@ export function workReceiveAskMessage(
             "UPDATE work_ask_messages SET position=?4 WHERE link_id=?1 AND ask_id=?2 AND id=?3",
           ).run(link, ask, m.id, m.position);
         }
-        return { message: keep(tx, link, ask, m), changed: old === null || numbered };
+        const kept = keep(tx, link, ask, m);
+        // A new question of the peer's planner in an open ask is one for the coordinator here;
+        // any other message of the peer (a human's word, an answer) starts nothing.
+        if (old === null && m.question === true) startJobTx(tx, link, ask, kept.id, now);
+        return { message: kept, changed: old === null || numbered };
       }
       const o = originOfAsk(tx, link, ask);
       if (o === null) throw notFound();

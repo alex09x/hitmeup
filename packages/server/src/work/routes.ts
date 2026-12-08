@@ -17,6 +17,7 @@ import * as team from "../routes/team.ts";
 import * as ask from "../routes/work-ask.ts";
 import * as board from "../routes/work-board.ts";
 import * as comments from "../routes/work-comments.ts";
+import * as coordinate from "../routes/work-coordinate.ts";
 import * as delegate from "../routes/work-delegate.ts";
 import * as fixRounds from "../routes/work-fix-rounds.ts";
 import * as queue from "../routes/work-queue.ts";
@@ -78,6 +79,9 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("POST", `${d}/cancel`, delegate.cancel);
   on("POST", `${d}/return`, delegate.returnToPeer);
   on("POST", `${d}/:peer/:id/admit`, delegate.admit);
+  on("POST", `${p}/ask-jobs/claim`, coordinate.claim);
+  on("POST", `${p}/ask-jobs/renew`, coordinate.renew);
+  on("POST", `${p}/ask-jobs/end`, coordinate.end);
   on("POST", `${p}/shape-runs/claim`, shape.claim);
   on("POST", `${p}/shape-runs/:id/renew`, shape.renew);
   on("POST", `${p}/shape-runs/:id/end`, shape.end);

@@ -194,6 +194,7 @@ export function applyAsk(
             author_project: ev.author.project,
             text: ev.body,
             position: ev.pos,
+            question: ev.question === true,
             created_at: now,
           },
           now,
