@@ -266,6 +266,7 @@ test("the team migration preserves existing project rows", () => {
         DROP TABLE worker_team_functional_roles; DROP TABLE worker_team_seats;
         DROP TABLE worker_team_grants; DROP TABLE worker_team_roles;
         DROP TABLE worker_teams; DROP TABLE worker_team_workers;
+        DROP TABLE link_revoke_outbox;
         DROP TABLE work_ask_outbox; DROP TABLE work_ask_messages;
         DROP TABLE work_ask_origins; DROP TABLE work_asks;
         UPDATE meta SET value='71' WHERE key='schema_version';`),

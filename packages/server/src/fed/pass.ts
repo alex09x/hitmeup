@@ -29,6 +29,7 @@ import { pushDms } from "./dm.ts";
 import { sendAll } from "./proposals.ts";
 import { pullOnce } from "./replica.ts";
 import { sendSeats } from "./replica-seats.ts";
+import { pushRevokes } from "./revoke-push.ts";
 
 /** How often the pass runs (Ticks::replica). */
 export const FED_MS = 2_000;
@@ -77,6 +78,8 @@ async function run(st: AppState): Promise<number> {
     await pushAll(st, p, db);
     // The asks between projects: offers, messages, states and outcomes.
     await pushAsks(st, p, db);
+    // Notices of the links we revoked, until their peers have them.
+    await pushRevokes(st, db);
     // Imported wakes held for a full inbox come when it has room; a failure is not "no work".
     try {
       const limits = {

@@ -21,6 +21,7 @@ import { ApiError, canonicalJson, ulid } from "@hitmeup/proto";
 import { isKind } from "@hitmeup/store";
 import { groupByName } from "@hitmeup/store/src/project/groups.ts";
 import { insertLinkInvite, linkHandshake } from "@hitmeup/store/src/project/link-invites.ts";
+import { revokePending } from "@hitmeup/store/src/project/link-revoke-outbox.ts";
 import {
   activeLink,
   insertLink,
@@ -37,6 +38,7 @@ import { choose } from "../fed/alias.ts";
 import { canonicalId, current, publicKeys } from "../fed/keys.ts";
 import { decode as decodeCode, encode, keysJson, publicKey, tokenHash } from "../fed/link-code.ts";
 import { postSigned } from "../fed/net.ts";
+import { pushRevokes } from "../fed/revoke-push.ts";
 import { SigRefused, verifyAnswer } from "../fed/sig.ts";
 import { type InProject, isAdmin } from "../projects.ts";
 import { newSecret, rfc3339 } from "../secret.ts";
@@ -265,7 +267,7 @@ export async function revoke(c: Context, st: AppState): Promise<Response> {
   const peer = c.req.param("peer") ?? "";
   let link: Link | null;
   try {
-    link = revokeLink(ip.db, peer, t);
+    link = revokeLink(ip.db, peer, t, true);
   } catch (e) {
     if (isKind(e, "ambiguous")) {
       throw new ApiError("name.taken", `More than one linked project is called ${peer}.`).withHint(
@@ -275,20 +277,12 @@ export async function revoke(c: Context, st: AppState): Promise<Response> {
     throw e;
   }
   if (link === null) throw ApiError.addressNotFound(`link ${peer}`);
-  const [keyId, seed] = current(ip.db, t);
-  // Tell the peer (best effort: our side has stopped already).
-  let told = true;
+  // Tell the peer now; if that fails the notice stays queued (it is in the
+  // project database) and the federation pass sends it until the peer has it.
+  let told = false;
   try {
-    await postSigned(
-      st.egress,
-      link.peer_url,
-      link.peer_project_id,
-      "links/revoke",
-      { from: ip.project.id, link: link.id },
-      keyId,
-      seed,
-      t,
-    );
+    await pushRevokes(st, ip.db);
+    told = !revokePending(ip.db, link.id);
   } catch {
     told = false;
   }

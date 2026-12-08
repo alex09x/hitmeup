@@ -21,6 +21,7 @@ import { immediate } from "../tx.ts";
 import { syncAllTx } from "./group-directory.ts";
 import { shareGroupsTx } from "./group-log.ts";
 import type { ProjectDb } from "./index.ts";
+import { enqueueRevokeTx } from "./link-revoke-outbox.ts";
 import { createReplicasTx } from "./replica.ts";
 import { revokeTx } from "./work-delegate-runner.ts";
 
@@ -271,14 +272,17 @@ export function aliasTaken(db: ProjectDb, a: string): boolean {
 /**
  * Revoke the active link `which` names (see resolveTx): its board
  * delegations end, and seats over it leave the directories of what it
- * shared. The link, or null if there was none.
+ * shared. The link, or null if there was none. With `tell` (the revoke was
+ * ours, not the peer's) the notice to the peer is queued in the same
+ * transaction, to be sent until the peer has it.
  */
-export function revokeLink(db: ProjectDb, which: string, now: number): Link | null {
+export function revokeLink(db: ProjectDb, which: string, now: number, tell = false): Link | null {
   return write(db, (c) =>
     immediate(c, (tx) => {
       const l = resolveTx(tx, which);
       if (l === null) return null;
       tx.query("UPDATE links SET state='revoked', revoked_at=?2 WHERE id=?1").run(l.id, now);
+      if (tell) enqueueRevokeTx(tx, l.id, now);
       revokeTx(db, tx, l.id, now);
       const shared = tx
         .query<{ id: string }, [string]>(

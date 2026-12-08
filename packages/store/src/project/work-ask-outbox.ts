@@ -36,7 +36,11 @@ export interface AskOutbox {
 /** How long an entry that was started is left before it is tried again, ms. */
 export const IN_FLIGHT_MS = 5000;
 
-/** Queue `event` of ask `ask` over `link`, due now. */
+/**
+ * Queue `event` of ask `ask` over `link`, due now. Over a link that is not
+ * active (revoked) nothing can be told: the entry is born abandoned.
+ * (Abandoned means never retried; `sent_at` stays for what the peer acknowledged.)
+ */
 export function enqueueAsk(
   c: Database,
   link: string,
@@ -47,8 +51,10 @@ export function enqueueAsk(
 ): number {
   const row = c
     .query<{ seq: number }, [string, string, string, string, number]>(
-      `INSERT INTO work_ask_outbox(link_id,ask_id,direction,event,next_at,created_at)
-        VALUES(?1,?2,?3,?4,?5,?5) RETURNING seq`,
+      `INSERT INTO work_ask_outbox(link_id,ask_id,direction,event,next_at,created_at,abandoned_at)
+        VALUES(?1,?2,?3,?4,?5,?5,
+          CASE WHEN EXISTS(SELECT 1 FROM links WHERE id=?1 AND state='active') THEN NULL ELSE ?5 END)
+        RETURNING seq`,
     )
     .get(link, ask, direction, JSON.stringify(event), now);
   if (row === null) throw new StoreError({ kind: "sqlite", message: "Query returned no rows" });
