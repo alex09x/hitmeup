@@ -25,6 +25,13 @@ export const RULES_KEY_MAX = 128;
 export const RULES_AUTHOR_MAX = 128;
 /** The longest reason a KYB entry is missing. */
 export const RULES_REASON_MAX = TEXT_MAX;
+/**
+ * The most characters of the note on missing KYB entries an outcome of the
+ * Queue or of a coordinator job carries. It holds every allowed key (32 keys
+ * of 128 characters take 4,256 with their line marks) with a reason each;
+ * the runner shortens the reasons evenly to fit, and never drops a key.
+ */
+export const RULES_MISSING_MAX = 16_000;
 /** The longest fetched text of one KYB entry in a handoff. */
 export const RULES_ENTRY_MAX = 64_000;
 

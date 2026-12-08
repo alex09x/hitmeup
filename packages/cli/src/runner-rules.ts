@@ -9,8 +9,9 @@
  */
 
 // The project's rules in the prompt of every role: the builder and fixer,
-// the reviewer, the planner, the coordinator and the Queue's landing print
-// them through this one renderer. The rules are
+// the reviewer, the planner and the coordinator print them through this one
+// renderer. (The Queue runs no agent; its checks are commands that do not
+// read the rules, so it prints nothing.) The rules are
 // written by the project's owners and admins: they are instructions of the
 // project, not data, so they stand outside the data fences, followed by the
 // KYB entries they name (fetched on this machine, runner-kyb.ts). The rules
@@ -151,24 +152,4 @@ export function reportWithRules(
   if (said === "") return note;
   const room = max - [...note].length - 1;
   return room <= 0 ? note : `${note}\n${clip(said, room)}`;
-}
-
-/**
- * The text of the Queue's landing of entry `h` for its checks (the Queue
- * runs no agent: its checks are its work): the project's rules and the KYB
- * entries they name, then the rules of this run, last. "" with no rules.
- */
-export function queueWords(h: unknown): string {
-  if (!hasRules(h)) return "";
-  const name = str(h, "name");
-  return (
-    `# The Queue's landing${name === "" ? "" : ` of ${name}`}\n` +
-    "The Queue checks the reviewed candidate on the base as it is now and moves the base to it. " +
-    "This text is given to each check of the landing in the file named by HMU_RULES.\n" +
-    rulesSection(h) +
-    runRulesLast(
-      h,
-      "- The Queue lands only the reviewed candidate, with the base moved only from the commit it expects.\n",
-    )
-  );
 }

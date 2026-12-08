@@ -17,6 +17,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { RULES_KEY_MAX, RULES_KEYS_MAX, RULES_MISSING_MAX } from "@hitmeup/proto";
 import { coordinatePrompt, FAILED_CHARS, jobEnd, readReply } from "../src/runner-coordinate.ts";
 import { resolveRules } from "../src/runner-kyb.ts";
 
@@ -70,7 +71,8 @@ test("the recorded end names each missing entry and why: a reply and a failure",
   expect("reply" in replied && replied.reply).toMatch(/- gone: .*entry gone does not exist/);
   expect("reply" in replied && replied.reply).not.toContain("release-runbook");
   expect("reply" in replied && replied.reply.endsWith("v2, drop the old route.")).toBe(true);
-  // kyb fails for every entry: the failure names each, within what the server keeps.
+  expect(replied.rules_missing).toMatch(/- gone: .*entry gone does not exist/);
+  // kyb fails for every entry: the field names each, whatever the failure text keeps.
   const broken = await resolveRules(
     { kyb_command: kyb(dir, "broken", "echo kyb is down >&2; exit 3") },
     { ...h, ...rules },
@@ -78,10 +80,30 @@ test("the recorded end names each missing entry and why: a reply and a failure",
   const failed = jobEnd(broken, { failed: "The Coordinator did not leave a reply." });
   const why = "failed" in failed ? failed.failed : "";
   expect([...why].length).toBeLessThanOrEqual(FAILED_CHARS);
-  expect(why).toContain("- release-runbook: ");
-  expect(why).toContain("- gone: ");
-  expect(why).toContain("kyb is down");
+  expect(why).toBe("The Coordinator did not leave a reply.");
+  expect(failed.rules_missing).toContain("- release-runbook: ");
+  expect(failed.rules_missing).toContain("- gone: ");
+  expect(failed.rules_missing).toContain("kyb is down");
   // No rules, or none missing: the end is as it was.
   expect(jobEnd(h, { reply: "ok" })).toEqual({ reply: "ok" });
   expect(jobEnd(undefined, { failed: "no" })).toEqual({ failed: "no" });
 });
+
+test("32 missing keys of 128 characters each: the end's field lists every key with a reason", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "coord-many-"));
+  const keys = Array.from({ length: RULES_KEYS_MAX }, (_, i) =>
+    `long-${String(i).padStart(2, "0")}-`.padEnd(RULES_KEY_MAX, "a"),
+  );
+  const broken = await resolveRules(
+    { kyb_command: kyb(dir, "long", 'head -c 3000 /dev/zero | tr "\\0" y >&2; exit 1') },
+    { ...h, rules: { text: "Answer in English.", keys } },
+  );
+  for (const end of [
+    jobEnd(broken, { reply: "v2." }),
+    jobEnd(broken, { failed: "The Coordinator did not leave a reply." }),
+  ]) {
+    const note = end.rules_missing ?? "";
+    expect([...note].length).toBeLessThanOrEqual(RULES_MISSING_MAX);
+    for (const k of keys) expect(note).toMatch(new RegExp(`- ${k}: \\S+`));
+  }
+}, 60_000);

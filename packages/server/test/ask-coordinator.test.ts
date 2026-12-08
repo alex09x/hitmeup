@@ -15,6 +15,9 @@
 // person's reply, which also ends the wait of the job.
 
 import { expect, test } from "bun:test";
+import { RULES_KEY_MAX, RULES_KEYS_MAX, RULES_MISSING_MAX } from "@hitmeup/proto";
+import { read } from "@hitmeup/store/src/conn.ts";
+import { getProjectDb } from "../src/projects.ts";
 import { count, get, inboxCode, passes, post, said, sendAsk, T1 } from "./ask-fed.ts";
 import { agentsOfB, device, onePair, shapeClaim } from "./ask-one.ts";
 import { tokenOf } from "./runs.ts";
@@ -172,6 +175,74 @@ test("a human message of B is not a question: it starts no job", async () => {
   ]);
   expect(count(a, JOBS)).toBe(0);
   expect((await ok(post(a, coordinator, "/ask-jobs/claim", {}))).job).toBeNull();
+  a.srv.stop();
+});
+
+test("the end keeps every missing KYB key with a reason in its own field, reply or failure", async () => {
+  const keys = Array.from({ length: RULES_KEYS_MAX }, (_, i) =>
+    `long-${String(i).padStart(2, "0")}-`.padEnd(RULES_KEY_MAX, "a"),
+  );
+  const note = `KYB entries named by the project's rules that are missing from this Run:\n${keys
+    .map((k) => `- ${k}: ${"y".repeat(300)}\n`)
+    .join("")}`.trimEnd();
+  const { a, b } = await onePair();
+  const coordinator = await tokenOf(a, await device(a, "coord", ["coordinator"], 31));
+  await sendAsk(a, b, "k1");
+  await passes([a, b]);
+  const { planner, list } = await agentsOfB(b);
+  const stored = (j: Json) =>
+    read(getProjectDb(a.srv.state.projects, a.pid), (c) =>
+      c
+        .query<{ rules_missing: string | null; note: string | null }, [string]>(
+          "SELECT rules_missing, note FROM work_ask_jobs WHERE message_id=?1",
+        )
+        .get(String(j.message)),
+    );
+  // A reply: the field holds the whole note.
+  await ask(b, planner, list, "plan");
+  await passes([a, b]);
+  const j2 = (await ok(post(a, coordinator, "/ask-jobs/claim", {}))).job as Json;
+  await ok(
+    post(a, coordinator, "/ask-jobs/end", {
+      link: j2.link,
+      ask: j2.ask,
+      message: j2.message,
+      fence: j2.fence,
+      reply: "v2.",
+      rules_missing: note,
+    }),
+  );
+  const kept = stored(j2)?.rules_missing ?? "";
+  expect(kept).toBe(note);
+  for (const k of keys) expect(kept).toMatch(new RegExp(`- ${k}: y+`));
+  // A failure: its reason is cut at 300 characters; the field still holds the whole note.
+  await passes([a, b]);
+  await ask(b, planner, list, "plan2");
+  await passes([a, b]);
+  const j1 = (await ok(post(a, coordinator, "/ask-jobs/claim", {}))).job as Json;
+  await ok(
+    post(a, coordinator, "/ask-jobs/end", {
+      link: j1.link,
+      ask: j1.ask,
+      message: j1.message,
+      fence: j1.fence,
+      failed: "no agent",
+      rules_missing: note,
+    }),
+  );
+  expect(stored(j1)?.rules_missing).toBe(note);
+  expect(stored(j1)?.note).toBe("no agent");
+  // A note over the limit is refused, not cut.
+  const over = await post(a, coordinator, "/ask-jobs/end", {
+    link: j2.link,
+    ask: j2.ask,
+    message: j2.message,
+    fence: j2.fence,
+    reply: "v2.",
+    rules_missing: "x".repeat(RULES_MISSING_MAX + 1),
+  });
+  expect(over.status).toBeGreaterThanOrEqual(400);
+  expect(over.status).toBeLessThan(500);
   a.srv.stop();
 });
 

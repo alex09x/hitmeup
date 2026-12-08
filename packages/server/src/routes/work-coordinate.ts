@@ -16,7 +16,7 @@
 // - `POST …/ask-jobs/end` `{link, ask, message, fence, reply | failed}`: the
 //   reply goes into the thread as a message of this project.
 
-import { ApiError, oneLine, ulid } from "@hitmeup/proto";
+import { ApiError, oneLine, RULES_MISSING_MAX, ulid } from "@hitmeup/proto";
 import { isKind } from "@hitmeup/store";
 import {
   type ClaimedAskJob,
@@ -132,6 +132,13 @@ const End = z.object({
   fence: z.number().int(),
   reply: z.string().nullish(),
   failed: z.string().nullish(),
+  /** The KYB entries of the rules the machine could not fetch, each with its reason: kept whole. */
+  rules_missing: z
+    .string()
+    .refine((t) => [...t].length <= RULES_MISSING_MAX, {
+      error: `The note on missing KYB entries is up to ${RULES_MISSING_MAX} characters.`,
+    })
+    .nullish(),
 });
 
 /** `POST /v1/projects/{p}/ask-jobs/end`. */
@@ -145,6 +152,7 @@ export async function end(c: Context, st: AppState): Promise<Response> {
   session(ip);
   if (!ip.me.roles.includes(ROLE)) throw ApiError.scopeForbidden();
   const now = stNow(st);
+  const rulesMissing = (req.rules_missing ?? "").trim() || null;
   const done =
     req.reply !== undefined && req.reply !== null
       ? {
@@ -154,8 +162,13 @@ export async function end(c: Context, st: AppState): Promise<Response> {
           text: cut(req.reply.trim(), st.msgLimits.bodyChars),
           author: shownName(ip.db, ip.me.id) ?? ip.me.name,
           project: ip.project.name,
+          rulesMissing,
         }
-      : { kind: "failed" as const, why: cut(oneLine(req.failed ?? "The job failed."), 300) };
+      : {
+          kind: "failed" as const,
+          why: cut(oneLine(req.failed ?? "The job failed."), 300),
+          rulesMissing,
+        };
   try {
     const job = workAskJobEnd(
       ip.db,

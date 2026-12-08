@@ -14,9 +14,9 @@
 // recovery ref), then land it with the base moved only from the expected
 // old commit, read back from the remote.
 
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { delegation, review } from "@hitmeup/proto";
+import { delegation, RULES_MISSING_MAX, review } from "@hitmeup/proto";
 import { type Failure, fail } from "./failure.ts";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
@@ -37,7 +37,7 @@ import { commonHistory, delta, queueMerge, updateBase } from "./runner-git-merge
 import { Job } from "./runner-job.ts";
 import { type KybOptions, resolveRules } from "./runner-kyb.ts";
 import { indexPath, runDir } from "./runner-place.ts";
-import { missingNote, queueWords } from "./runner-rules.ts";
+import { missingNote } from "./runner-rules.ts";
 
 export const config = (why: string) => fail("client.config", why);
 export const noWord = (why: string) => fail("client.transport", line(why, 800));
@@ -95,23 +95,19 @@ async function conflictNamed(
 
 /**
  * Entry `q` with the KYB entries of its rules fetched on this machine, the
- * same way as for every other role; with the text of its landing the shared
- * renderer prints ("" with no rules), which `prepare` gives to each check,
- * and the note naming each missing entry and why (undefined when none is
- * missing), for the Queue's log. The Queue runs no agent: its checks are the
- * work of its landing.
+ * same way as for every other role, and the note naming each missing entry
+ * and why (undefined when none is missing), for the Queue's log. The Queue
+ * runs no agent and its checks are commands that do not read the rules, so
+ * the rules reach the checks in no way.
  */
 export async function queueRules(
   cfg: Pick<RunnerConfig, "kyb_command">,
   q: Obj,
   o: KybOptions = {},
-): Promise<{ entry: Obj; words: string; missing: string | undefined }> {
+): Promise<{ entry: Obj; missing: string | undefined }> {
   const entry = await resolveRules(cfg, q, o);
-  return { entry, words: queueWords(entry), missing: missingNote(entry) };
+  return { entry, missing: missingNote(entry) };
 }
-
-/** The most characters of the note on missing entries the Queue's outcome carries. */
-export const RULES_MISSING_MAX = 4000;
 
 /** The outcomes of a landing the server keeps facts with: the note on missing entries goes there. */
 const NOTED = new Set(["intent", "recheck", "red"]);
@@ -154,6 +150,7 @@ export async function prepare(
     repo: at(q, "repo"),
     profile: at(q, "profile"),
     // The project's rules as queueRules resolved them; absent when the project has none.
+    // Only the Queue's own checks of the landing run here, and they get no rules.
     ...(at(q, "rules") === undefined ? {} : { rules: at(q, "rules") }),
   };
   const why = notAllowed(cfg, h);
@@ -239,14 +236,11 @@ export async function prepare(
       return { action: "red", why: (e as Error).message };
     }
   };
-  // The project's rules, the KYB entries they name and the run's rules last, for each check.
-  const words = queueWords(q);
-  // A fast-forward of the very commit the Runner checked, on the same base and profile revision: its checks stand.
-  // Not when the project has rules: the Runner's checks were not given them, so the landing's checks run with them.
+  // A fast-forward of the very commit the Runner checked, on the same base and profile revision: its checks stand,
+  // whether or not the project has rules (checks are commands: they do not read the rules).
   const own = at(source, "checked");
   const run = at(own, "run");
   if (
-    words === "" &&
     sameDiff &&
     next === head &&
     at(own, "head") === next &&
@@ -267,15 +261,9 @@ export async function prepare(
     };
   }
   const job = new Job({ cfg, state, addr, handoff: h, argv: cfg.command, managed: false, cancel });
-  const more: [string, string][] = [];
-  if (words !== "") {
-    const file = join(w, "rules.md");
-    writeFileSync(file, words);
-    more.push(["HMU_RULES", file]);
-  }
   let checks: Obj[];
   try {
-    checks = await job.checks(git, m, old, next, more);
+    checks = await job.checks(git, m, old, next);
   } catch (e) {
     throw noWord((e as Error).message);
   } finally {

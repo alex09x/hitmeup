@@ -19,7 +19,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ClientError } from "@hitmeup/client";
-import { BODY_CHARS } from "@hitmeup/proto";
+import { BODY_CHARS, RULES_MISSING_MAX } from "@hitmeup/proto";
 import { at, list } from "./json.ts";
 import { line } from "./msgfmt.ts";
 import { choose, RefusedError } from "./route.ts";
@@ -86,15 +86,20 @@ export function coordinatePrompt(h: unknown, replyFile: string): string {
 
 /**
  * The end the server records for a job of hand-off `h` (its rules resolved,
- * or undefined before that): the reply, or why it failed. It names each
- * missing KYB entry of the rules and why, first, so that survives any cut.
+ * or undefined before that): the reply, or why it failed (cut to
+ * FAILED_CHARS). Each missing KYB entry of the rules and why goes in its own
+ * field, `rules_missing`, which holds every key whatever the length of the
+ * words; a reply also names them first, so a person in the thread sees them.
  */
 export function jobEnd(
   h: unknown,
   end: { reply: string } | { failed: string },
-): { reply: string } | { failed: string } {
-  if ("reply" in end) return { reply: reportWithRules(h, end.reply, BODY_CHARS) ?? end.reply };
-  return { failed: reportWithRules(h, end.failed, FAILED_CHARS) ?? end.failed };
+): ({ reply: string } | { failed: string }) & { rules_missing?: string } {
+  const note = missingNote(h, RULES_MISSING_MAX)?.trimEnd();
+  const own = note === undefined ? {} : { rules_missing: note };
+  if ("reply" in end)
+    return { reply: reportWithRules(h, end.reply, BODY_CHARS) ?? end.reply, ...own };
+  return { failed: reportWithRules(undefined, end.failed, FAILED_CHARS) ?? end.failed, ...own };
 }
 
 /** The reply a Coordinator left in `file`'s folder; throws why there is none. */
@@ -154,7 +159,7 @@ export async function coordinatePass(r: Runner): Promise<boolean> {
       }
     }
   };
-  // Set once the rules are resolved: the job's recorded end names each missing KYB entry and why.
+  // Set once the rules are resolved: the job's end carries each missing KYB entry and why.
   let ruled: unknown;
   const failed = (why: string) => {
     r.say(`coordinator job ${message}: ${why}`);
@@ -227,7 +232,7 @@ export async function coordinatePass(r: Runner): Promise<boolean> {
     }
     r.say(`coordinator job ${message}: replied`);
     // Kept until the server takes it: the reply file goes only after that. The
-    // recorded reply names each missing KYB entry of the rules and why, first.
+    // end carries each missing KYB entry of the rules and why, whole.
     if (await end(jobEnd(handoff, { reply }))) discard(scope);
     return true;
   } finally {

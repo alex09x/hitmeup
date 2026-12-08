@@ -267,14 +267,6 @@ describe("the Queue", () => {
   test("it resolves the entries of its rules and names a missing one", async () => {
     const q = { id: 7, name: "web#2", ...rules(["release-runbook", "gone"]) };
     const r = await queueRules({ kyb_command: someKyb }, q);
-    expect(r.words).toContain(RULES_TITLE);
-    expect(r.words).toContain(RULES);
-    expect(r.words).toContain("### release-runbook\nMethod of release-runbook");
-    expect(r.words).toMatch(/- gone: .*entry gone does not exist/);
-    // The run's rules come after the project's rules and win.
-    const last = r.words.lastIndexOf("# Rules of this run");
-    expect(last).toBeGreaterThan(r.words.indexOf(RULES_TITLE));
-    expect(r.words.slice(last)).toContain("these rules of this run win");
     expect(r.missing).toContain("- gone: ");
     expect(r.missing).toContain("entry gone does not exist");
     expect((r.entry.rules as { entries: unknown[] }).entries).toHaveLength(2);
@@ -282,8 +274,6 @@ describe("the Queue", () => {
 
   test("when kyb fails, every entry is missing with why", async () => {
     const r = await queueRules({ kyb_command: brokenKyb }, { id: 7, ...rules(["a-key"]) });
-    expect(r.words).toContain(RULES);
-    expect(r.words).toContain("- a-key: ");
     expect(r.missing).toContain("- a-key: ");
     expect(r.missing).toContain("status 3");
   });
@@ -292,7 +282,7 @@ describe("the Queue", () => {
     writeFileSync(calls, "");
     const q = { id: 7 };
     const r = await queueRules({ kyb_command: someKyb }, q);
-    expect(r).toEqual({ entry: q, words: "", missing: undefined });
+    expect(r).toEqual({ entry: q, missing: undefined });
     expect(await Bun.file(calls).text()).toBe("");
   });
 });

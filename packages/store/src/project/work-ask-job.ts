@@ -118,8 +118,15 @@ export function workAskJobRenew(
 
 /** How a coordinator ends a job. */
 export type AskJobEnd =
-  | { kind: "reply"; id: string; text: string; author: string; project: string }
-  | { kind: "failed"; why: string };
+  | {
+      kind: "reply";
+      id: string;
+      text: string;
+      author: string;
+      project: string;
+      rulesMissing?: string | null;
+    }
+  | { kind: "failed"; why: string; rulesMissing?: string | null };
 
 /**
  * The coordinator `agent` ends job `message` of ask `ask` over `link` that it
@@ -151,9 +158,9 @@ export function workAskJobEnd(
       }
       if (end.kind === "failed") {
         tx.query(
-          `UPDATE work_ask_jobs SET status='failed',note=?4,updated_at=?5
+          `UPDATE work_ask_jobs SET status='failed',note=?4,rules_missing=?6,updated_at=?5
             WHERE link_id=?1 AND ask_id=?2 AND message_id=?3`,
-        ).run(link, ask, message, end.why, by.now);
+        ).run(link, ask, message, end.why, by.now, end.rulesMissing ?? null);
       } else {
         const made = postTicketSideTx(
           tx,
@@ -164,9 +171,9 @@ export function workAskJobEnd(
           by,
         );
         tx.query(
-          `UPDATE work_ask_jobs SET status='done',note=?4,updated_at=?5
+          `UPDATE work_ask_jobs SET status='done',note=?4,rules_missing=?6,updated_at=?5
             WHERE link_id=?1 AND ask_id=?2 AND message_id=?3`,
-        ).run(link, ask, message, made.id, by.now);
+        ).run(link, ask, message, made.id, by.now, end.rulesMissing ?? null);
       }
       return jobTx(tx, link, ask, message) as AskJob;
     }),

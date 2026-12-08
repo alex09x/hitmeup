@@ -14,7 +14,7 @@
 // its records: the very commit and base, the profile revision, every check
 // passed, on a machine of the same owner.
 
-import { oneLine, review, ulid } from "@hitmeup/proto";
+import { oneLine, RULES_MISSING_MAX, review, ulid } from "@hitmeup/proto";
 import { StoreError } from "@hitmeup/store";
 import { agentOwner } from "@hitmeup/store/src/project/agents.ts";
 import type { Entry, Step } from "@hitmeup/store/src/project/queue.ts";
@@ -61,11 +61,13 @@ const link = z
   .max(500)
   .regex(/^https:\/\/[^\s]+$/, "Give an https link.");
 
-/** The most characters of the Queue's note on the missing KYB entries of the rules the server keeps. */
-const RULES_MISSING_MAX = 4000;
-
-/** The KYB entries of the project's rules the Queue could not fetch, each with its reason. */
-const rulesMissing = z.string().nullish();
+/** The KYB entries of the project's rules the Queue could not fetch, each with its reason: kept whole. */
+const rulesMissing = z
+  .string()
+  .refine((t) => [...t].length <= RULES_MISSING_MAX, {
+    error: `The note on missing KYB entries is up to ${RULES_MISSING_MAX} characters.`,
+  })
+  .nullish();
 
 export const Action = z.discriminatedUnion("action", [
   z.object({ action: z.literal("renew") }),

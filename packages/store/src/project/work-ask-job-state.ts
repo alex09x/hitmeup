@@ -31,12 +31,14 @@ export interface AskJob {
   agent_id: string | null;
   lease_until: number;
   note: string | null;
+  /** The KYB entries of the rules the machine could not fetch, each with its reason; whole. */
+  rules_missing: string | null;
   created_at: number;
   updated_at: number;
 }
 
 export const JOB_COLS =
-  "link_id, ask_id, message_id, status, fence, agent_id, lease_until, note, created_at, updated_at";
+  "link_id, ask_id, message_id, status, fence, agent_id, lease_until, note, rules_missing, created_at, updated_at";
 
 /**
  * A question of the peer arrived for ask `ask` over `link`: a job is made for

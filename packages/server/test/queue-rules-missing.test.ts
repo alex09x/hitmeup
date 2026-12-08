@@ -13,6 +13,7 @@
 // intent and of a refusal, even when the checks printed nothing.
 
 import { expect, test } from "bun:test";
+import { RULES_KEY_MAX, RULES_KEYS_MAX, RULES_MISSING_MAX } from "@hitmeup/proto";
 import { read } from "@hitmeup/store/src/conn.ts";
 import { getProjectDb } from "../src/projects.ts";
 import { Action, wireAction } from "../src/routes/work-queue-step.ts";
@@ -46,6 +47,30 @@ test("a landing intent keeps the note on missing entries with its facts", async 
   const f = factsOf(t, q.id);
   expect(f?.rules_missing).toBe(NOTE);
   expect((f?.checks as unknown[]).length).toBe(1);
+});
+
+test("32 missing keys of 128 characters each are stored whole, one reason each", async () => {
+  const keys = Array.from({ length: RULES_KEYS_MAX }, (_, i) =>
+    `long-${String(i).padStart(2, "0")}-`.padEnd(RULES_KEY_MAX, "a"),
+  );
+  const note = `KYB entries named by the project's rules that are missing from this Run:\n${keys
+    .map((k) => `- ${k}: ${"y".repeat(300)}\n`)
+    .join("")}`.trimEnd();
+  expect([...note].length).toBeGreaterThan(4000);
+  const t = await team();
+  const list = allowed(await ready(t));
+  const [b] = await runner(t, "builder", 1);
+  await accepted(t, 1, b, list);
+  const a = await queueDevice(t, "lander", 2);
+  const q = (await ok(take(t, a, "one"))).entry as Json;
+  await ok(step(t, a, q, "intent", { ...intent("a", "b", 0), rules_missing: note }));
+  const kept = String(factsOf(t, q.id)?.rules_missing);
+  expect(kept).toBe(note);
+  for (const k of keys) expect(kept).toMatch(new RegExp(`- ${k}: y+`));
+  // Over the limit the step is refused, not cut: no key is lost silently.
+  expect(() =>
+    Action.parse({ action: "red", why: "no", rules_missing: "x".repeat(RULES_MISSING_MAX + 1) }),
+  ).toThrow();
 });
 
 test("a refusal with no failed check keeps the note too", async () => {

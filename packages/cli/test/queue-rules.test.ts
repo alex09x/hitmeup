@@ -9,16 +9,17 @@
  */
 
 // The live Queue path with the project's rules: `prepareRuled` fetches the
-// KYB entries with a fake `kyb` (from the Queue policy's `kyb_command`),
-// logs each missing one with its reason, and gives each check of the landing
-// the text of the shared renderer (rules, entries, the run's rules last) in
-// the file named by HMU_RULES. Without rules no such file is given.
+// KYB entries with a fake `kyb` (from the Queue policy's `kyb_command`) and
+// logs each missing one with its reason, and carries every missing key with a
+// reason in the outcome. The checks are commands: no check gets HMU_RULES, no
+// rules file is written, and a project with rules lands on the Runner's own
+// checks of the very commit as a project without rules does.
 
 import { afterAll, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { work } from "@hitmeup/proto";
+import { RULES_KEY_MAX, RULES_KEYS_MAX, RULES_MISSING_MAX, work } from "@hitmeup/proto";
 import { prepareRuled } from "../src/queue-job.ts";
 import { forChecks, parseQueuePolicy } from "../src/queue-policy.ts";
 import { Git } from "../src/runner-git.ts";
@@ -30,7 +31,7 @@ const owner = { name: "Alex", email: "alex@example.com" };
 const kyb = join(dir, "kyb");
 writeFileSync(
   kyb,
-  '#!/bin/sh\nfor last; do :; done\nif [ "$last" = gone ]; then echo "entry gone does not exist" >&2; exit 1; fi\necho "Method of $last: tag, then publish."\n',
+  '#!/bin/sh\nfor last; do :; done\ncase "$last" in long-*) head -c 3000 /dev/zero | tr "\\\\0" y >&2; exit 1;; esac\nif [ "$last" = gone ]; then echo "entry gone does not exist" >&2; exit 1; fi\necho "Method of $last: tag, then publish."\n',
 );
 chmodSync(kyb, 0o755);
 
@@ -38,7 +39,7 @@ chmodSync(kyb, 0o755);
 const CHECK = [
   "sh",
   "-c",
-  'if [ -n "$HMU_RULES" ]; then grep -E "^(# |### |- gone|Build with)" "$HMU_RULES"; else echo "no rules file"; fi',
+  'if [ -n "$HMU_RULES" ]; then echo "rules file $HMU_RULES"; else echo "no rules file"; fi',
 ];
 
 /**
@@ -124,7 +125,7 @@ async function landing(
   return { body, tail: checks[0]?.tail ?? "", exit: checks[0]?.exit, said: said.join("\n") };
 }
 
-test("the Queue's checks get the rules, the found entries and the run's rules last", async () => {
+test("no check of a landing gets HMU_RULES, with rules or without", async () => {
   const rules = {
     revision: 3,
     text: "Build with bun. Done means the full suite is green.",
@@ -133,14 +134,10 @@ test("the Queue's checks get the rules, the found entries and the run's rules la
   const r = await landing("ruled", rules);
   expect(r.body.action).toBe("intent");
   expect(r.exit).toBe(0);
-  expect(r.tail).toContain("# The project's rules, from its owners and admins");
-  expect(r.tail).toContain("Build with bun.");
-  expect(r.tail).toContain("### release-runbook");
-  expect(r.tail).toMatch(/- gone: .*entry gone does not exist/);
-  // The run's rules come after the project's rules.
-  expect(r.tail.lastIndexOf("# Rules of this run")).toBeGreaterThan(
-    r.tail.indexOf("# The project's rules"),
-  );
+  // c3: the check sees no rules file, though the project has rules.
+  expect(r.tail).toContain("no rules file");
+  expect(r.tail).not.toContain("rules file /");
+  expect(r.tail).not.toContain("project's rules");
   // The Runner's log names the missing entry and why.
   expect(r.said).toMatch(/- gone: .*entry gone does not exist/);
   // So does the outcome the server records, whatever the checks printed.
@@ -156,18 +153,26 @@ test("without rules the Queue's checks get no rules file and kyb is not asked", 
   expect("rules_missing" in r.body).toBe(false);
 }, 30_000);
 
-test("a fast-forward of the commit the Runner checked runs the checks again with the rules", async () => {
+test("a project with rules lands on the Runner's own checks without running them again", async () => {
   const rules = { text: "Build with bun.", keys: ["release-runbook", "gone"] };
   const r = await landing("ff-ruled", rules, true);
   expect(r.body.action).toBe("intent");
-  // Not landed on the Runner's checks: those were not given the rules.
-  expect("checked_by" in r.body).toBe(false);
-  expect(r.exit).toBe(0);
-  expect(r.tail).toContain("# The project's rules, from its owners and admins");
-  expect(r.tail).toContain("### release-runbook");
-  expect(r.tail).toMatch(/- gone: .*entry gone does not exist/);
+  // c2: the Runner's checks stand, as for a project without rules; none ran here.
+  expect(r.body.checked_by).toBe("R1");
+  expect(r.body.checks).toEqual([{ argv: CHECK, exit: 0 }]);
+  // The missing entry still goes with the outcome.
   expect(String(r.body.rules_missing)).toMatch(/- gone: .*entry gone does not exist/);
 }, 30_000);
+
+test("32 missing keys of 128 characters each: every key stays with a reason", async () => {
+  const keys = Array.from({ length: RULES_KEYS_MAX }, (_, i) =>
+    `long-${String(i).padStart(2, "0")}-`.padEnd(RULES_KEY_MAX, "a"),
+  );
+  const r = await landing("many", { text: "Build with bun.", keys });
+  const note = String(r.body.rules_missing);
+  expect([...note].length).toBeLessThanOrEqual(RULES_MISSING_MAX);
+  for (const k of keys) expect(note).toMatch(new RegExp(`- ${k}: \\S+`));
+}, 60_000);
 
 test("a fast-forward without rules still lands on the Runner's own checks", async () => {
   const r = await landing("ff-plain", undefined, true);
