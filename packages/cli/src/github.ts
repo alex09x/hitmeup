@@ -98,6 +98,11 @@ function toPull(p: PullJson): PullRequest {
   };
 }
 
+function stateOf(p: PullJson): PullState {
+  if (p.merged === true || (p.merged_at ?? null) !== null) return "merged";
+  return p.state === "open" ? "open" : "closed";
+}
+
 interface Rules {
   required_status_checks?: { contexts?: string[]; checks?: { context: string }[] } | null;
   required_pull_request_reviews?: unknown;
@@ -217,6 +222,18 @@ export function github(opts: GithubOptions) {
       return found ? toPull(found) : undefined;
     },
 
+    /** Every PR (open, merged or closed) whose head is this branch, with what became of it. */
+    async findPulls(head: string): Promise<(PullRequest & { state: PullState })[]> {
+      const owner = repo.split("/")[0] ?? "";
+      const r = await call(
+        "GET",
+        `/repos/${repo}/pulls?state=all&head=${enc(`${owner}:${head}`)}&per_page=100`,
+      );
+      return (r.json as PullJson[])
+        .filter((p) => p.head.ref === head)
+        .map((p) => ({ ...toPull(p), state: stateOf(p) }));
+    },
+
     async openPull(a: {
       head: string;
       base: string;
@@ -234,9 +251,7 @@ export function github(opts: GithubOptions) {
 
     async pullState(number: number): Promise<PullState> {
       const r = await call("GET", `/repos/${repo}/pulls/${number}`);
-      const p = r.json as PullJson;
-      if (p.merged === true || (p.merged_at ?? null) !== null) return "merged";
-      return p.state === "open" ? "open" : "closed";
+      return stateOf(r.json as PullJson);
     },
 
     /**

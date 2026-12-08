@@ -58,6 +58,8 @@ export interface FakeGithub {
   setRuns(sha: string, runs: FakeRun[]): void;
   setStatuses(sha: string, statuses: FakeStatus[]): void;
   closePull(number: number): void;
+  /** A person merges the PR: a merge commit, or a squash that does not contain the PR's own commit. */
+  mergePull(number: number, how?: "merge" | "squash"): void;
   stop(): void;
 }
 
@@ -233,6 +235,20 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
     closePull: (n) => {
       const p = pulls[n - 1];
       if (p) p.closed = true;
+    },
+    mergePull: (n, how = "merge") => {
+      const p = pulls[n - 1];
+      const [h, b] = [p && rev(p.head), p && rev(p.base)];
+      if (!p || !h || !b) throw new Error(`no pull request ${n} to merge`);
+      // GitHub's own commit: its parents are the base (and, for a merge commit, the PR head).
+      const parents = how === "merge" ? ["-p", b, "-p", h] : ["-p", b];
+      const sha = git(
+        remote,
+        ...["-c", "user.name=GitHub", "-c", "user.email=noreply@github.com"],
+        ...["commit-tree", `${h}^{tree}`, ...parents, "-m", `Merge pull request #${n}`],
+      );
+      git(remote, "update-ref", `refs/heads/${p.base}`, sha, b);
+      p.mergedSha = h;
     },
     stop: () => {
       void server.stop(true);

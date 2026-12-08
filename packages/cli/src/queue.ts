@@ -17,6 +17,7 @@
 
 import { join } from "node:path";
 import { files, segment } from "@hitmeup/client";
+import type { LandingMode } from "@hitmeup/proto";
 import { agentApi, type OwnSession } from "./agent.ts";
 import type { Env } from "./env.ts";
 import type { Failure } from "./failure.ts";
@@ -29,6 +30,7 @@ import { checkBinding, cleanRecovery, observation, readJson } from "./queue-clea
 import { folderNote, landingMode } from "./queue-folder.ts";
 import { landGreen, withTicket } from "./queue-green.ts";
 import { config, noWord, prepareRuled, reconcile, staging } from "./queue-job.ts";
+import { landBranch, landPerson } from "./queue-person.ts";
 import { forChecks, queuePolicyPath, readQueuePolicy } from "./queue-policy.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { runGone } from "./runner-settle.ts";
@@ -207,12 +209,7 @@ class QueueWorker {
       return false;
     }
     checkBinding(this.cfg, q);
-    // Direct push and "PR, land on green checks" are the paths this Queue has; a Ticket that lands another way waits.
     const mode = landingMode(q);
-    if (mode !== "direct" && mode !== "pr_green")
-      throw noWord(
-        `This Queue lands by Direct push or on green checks only; the landing mode here is ${mode}.`,
-      );
     const begun = performance.now();
     if (await this.#renew(q)) return false;
     const leaseMs = at(q, "lease_ms");
@@ -279,7 +276,7 @@ class QueueWorker {
     const asked = performance.now();
     if (await this.#renew(q)) return false;
     watch.confirmed(asked);
-    if (mode === "pr_green") return this.green(q, landing);
+    if (mode !== "direct") return this.github(q, landing, mode);
     const publish = reconcile(
       this.state,
       this.cfg,
@@ -313,10 +310,12 @@ class QueueWorker {
     return this.settle(q, evidence);
   }
 
-  /** "PR, land on green checks": wait on GitHub for the commit's checks, then land it. */
-  async green(q: Obj, entry: Obj): Promise<boolean> {
+  /** A landing through GitHub: on green checks, by a person's merge, or on the Ticket's branch alone. */
+  async github(q: Obj, entry: Obj, mode: LandingMode): Promise<boolean> {
     const landing = withTicket(this.state, entry);
-    const out = await landGreen({
+    const lands = { pr_green: landGreen, pr_person: landPerson, branch: landBranch };
+    const land = lands[mode as keyof typeof lands];
+    const out = await land({
       env: this.env,
       state: this.state,
       cfg: this.cfg,
@@ -327,7 +326,7 @@ class QueueWorker {
       stopped: this.stop.stopped(),
     });
     if (out === undefined) return false;
-    if (out.action === "github_merged") {
+    if (out.action === "github_merged" || out.action === "github_branch") {
       this.keepObservation(landing, out);
       return this.finishObservation();
     }

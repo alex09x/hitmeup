@@ -30,8 +30,13 @@ export async function folderNote(
 ): Promise<string | undefined> {
   const repo = at(record, "repo");
   const binding = cfg.repos[String(at(repo, "name") ?? "")];
-  const [branch, head] = [at(repo, "base"), record.head];
+  const [branch, landed] = [at(repo, "base"), record.head];
   if (binding?.folder === undefined || typeof branch !== "string") return undefined;
+  // Branch only moves no base. A merge by a person is GitHub's own commit: the folder follows the base it made.
+  const body = at(record, "body");
+  if (at(body, "action") === "github_branch") return undefined;
+  const merged = at(body, "action") === "github_merged" ? at(body, "base") : undefined;
+  const head = typeof merged === "string" ? merged : landed;
   if (typeof head !== "string" || !delegation.sha(head)) return undefined;
   try {
     return await followLanding(transport(cfg.git_env), binding.folder, branch, head);

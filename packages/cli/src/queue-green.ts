@@ -86,15 +86,18 @@ export function withTicket(state: string, q: Obj): Obj {
 }
 
 /** Whether a GitHub answer is worth asking again for: not a refusal of this machine's login or request. */
-function transient(e: GithubError): boolean {
+export function transient(e: GithubError): boolean {
   if (/no GitHub login/.test(e.message)) return false;
   return e.status === undefined || e.status >= 500 || e.status === 429 || e.status === 403;
 }
 
-type Seen = { kind: "open" } | { kind: "landed"; base: string } | { kind: "moved"; base: string };
+export type Seen =
+  | { kind: "open" }
+  | { kind: "landed"; base: string }
+  | { kind: "moved"; base: string };
 
-/** Land entry `io.landing` by its PR; the evidence the server records, or undefined when stopped. */
-export async function landGreen(io: GreenIo): Promise<Obj | undefined> {
+/** What every GitHub landing starts from: the entry, the store, the client, the branch and what the base shows. */
+export async function context(io: GreenIo) {
   const q = withTicket(io.state, io.landing);
   const repo = at(q, "repo");
   const [url, base, name] = [field(repo, "url"), field(repo, "base"), field(repo, "name")];
@@ -134,26 +137,53 @@ export async function landGreen(io: GreenIo): Promise<Obj | undefined> {
     return { action: "github_merged", base: b };
   };
 
+  return {
+    q,
+    link,
+    git,
+    m,
+    url,
+    base,
+    name,
+    old,
+    head,
+    branch,
+    remote,
+    client,
+    seen,
+    moved,
+    finished,
+  };
+}
+export type Context = Awaited<ReturnType<typeof context>>;
+
+/** The commit goes to the Ticket's branch; a branch that already holds another commit is replaced under a lease. */
+export async function publish(c: Context): Promise<void> {
+  if (at(c.q, "read_only") === true) {
+    const hold = at(c.q, "hold_reason");
+    throw config(typeof hold === "string" ? hold : "The landing waits for a person.");
+  }
+  const spec = `refs/heads/${c.branch}`;
+  const tip = await git_(c.git.remote(c.m, c.remote, spec));
+  if (tip === c.head) return;
+  const pushed = await c.git.pushWithLease(
+    c.m,
+    c.remote,
+    `--force-with-lease=${spec}:${tip ?? ""}`,
+    `${c.head}:${spec}`,
+  );
+  if (pushed !== undefined) throw noWord(pushed.why);
+}
+
+/** Land entry `io.landing` by its PR; the evidence the server records, or undefined when stopped. */
+export async function landGreen(io: GreenIo): Promise<Obj | undefined> {
+  const c = await context(io);
+  const { q, link, git, m, base, name, old, head, branch, remote, client } = c;
+  const { seen, moved, finished } = c;
   const first = await seen();
   if (first.kind === "landed") return finished(first.base);
   if (first.kind === "moved") return moved(first.base);
-  if (at(q, "read_only") === true) {
-    const hold = at(q, "hold_reason");
-    throw config(typeof hold === "string" ? hold : "The landing waits for a person.");
-  }
-
-  // The commit goes to the Ticket's branch; a branch that already holds another commit is replaced under a lease.
-  const spec = `refs/heads/${branch}`;
-  const tip = await git_(git.remote(m, remote, spec));
-  if (tip !== head) {
-    const pushed = await git.pushWithLease(
-      m,
-      remote,
-      `--force-with-lease=${spec}:${tip ?? ""}`,
-      `${head}:${spec}`,
-    );
-    if (pushed !== undefined) throw noWord(pushed.why);
-  }
+  await publish(c);
 
   const pr = await pullFor(client, branch, base, name, field(q, "title"));
   await io.report({
@@ -218,7 +248,7 @@ export async function landGreen(io: GreenIo): Promise<Obj | undefined> {
 }
 
 /** The open PR of `branch`, or the one opened now; never two. */
-async function pullFor(
+export async function pullFor(
   client: Github,
   branch: string,
   base: string,
