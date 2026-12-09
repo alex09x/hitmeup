@@ -92,14 +92,42 @@ export function folderError(s: string): string | undefined {
 
 export const RepoFolder = z.string().refine((s) => folderError(s) === undefined, FOLDER_ERROR);
 
+export const GITHUB_LOGIN_ERROR =
+  "Enter GitHub logins: letters, digits and single hyphens, up to 39 characters (a bot ends in [bot]).";
+
+/** The most trusted authors a project lists. */
+export const MAX_TRUSTED_AUTHORS = 100;
+
+const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?(?:\[bot\])?$/;
+
+/** A GitHub login in the one form it is kept in (lower case), or undefined when it is not a login. */
+export function parseGitHubLogin(s: string): string | undefined {
+  return LOGIN.test(s) ? s.toLowerCase() : undefined;
+}
+
+/** A GitHub login; its value is the lower-case form (GitHub ignores the case of logins). */
+export const GitHubLogin = z.string().transform((s, ctx) => {
+  const login = parseGitHubLogin(s);
+  if (login === undefined) {
+    ctx.addIssue({ code: "custom", message: GITHUB_LOGIN_ERROR });
+    return z.NEVER;
+  }
+  return login;
+});
+
 /**
  * The optional fields a repository shape has for a GitHub project: spread
  * into a `z.strictObject({...RepoLinkFields, ...})`. `null` clears a field.
+ * `trusted_authors: null` goes back to the default, the owner of the linked
+ * repository; `[]` trusts nobody.
  */
 export const RepoLinkFields = {
   github: GitHubRepoLink.nullish(),
   folder: RepoFolder.nullish(),
   landing: LandingMode.nullish(),
+  issues_intake: z.boolean().nullish(),
+  trusted_authors: z.array(GitHubLogin).max(MAX_TRUSTED_AUTHORS).nullish(),
+  issues_auto: z.boolean().nullish(),
 };
 
 export const RepoLink = z.strictObject(RepoLinkFields);

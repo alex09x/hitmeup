@@ -74,8 +74,10 @@ const WIRE: Record<WorkerRole, string> = {
 
 /** The link fields a save names; none when it names none (the binding keeps its own). */
 function link(r: RepoLink): { link?: RepoLink } {
-  if (r.github === undefined && r.folder === undefined && r.landing === undefined) return {};
-  return { link: { github: r.github, folder: r.folder, landing: r.landing } };
+  const { github, folder, landing, issues_intake, trusted_authors, issues_auto } = r;
+  const named = [github, folder, landing, issues_intake, trusted_authors, issues_auto];
+  if (named.every((x) => x === undefined)) return {};
+  return { link: { github, folder, landing, issues_intake, trusted_authors, issues_auto } };
 }
 
 function view(

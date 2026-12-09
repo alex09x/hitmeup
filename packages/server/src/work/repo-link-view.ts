@@ -24,10 +24,24 @@ export function linkView(
 ): Record<string, unknown> {
   const l = workRepoLink(db, name);
   const folder = withFolder ? l?.folder : null;
-  if (l === null || (l.github === null && folder === null && l.landing === DEFAULT_LANDING)) {
+  if (
+    l === null ||
+    (l.github === null &&
+      folder === null &&
+      l.landing === DEFAULT_LANDING &&
+      !l.issues_intake &&
+      !l.issues_auto)
+  ) {
     return {};
   }
-  return withFolder
+  const out: Record<string, unknown> = withFolder
     ? { github: l.github, folder: l.folder, landing: l.landing }
     : { github: l.github, landing: l.landing };
+  // The issue settings show once a project has issues on or runs them by itself.
+  if (l.issues_intake || l.issues_auto) {
+    out.issues_intake = l.issues_intake;
+    out.trusted_authors = l.trusted_authors;
+    out.issues_auto = l.issues_auto;
+  }
+  return out;
 }

@@ -27,7 +27,11 @@ import {
   queueOwnLanding,
   queueSetLanding,
 } from "../src/project/queue-landing.ts";
-import { workRepoLink, workSetRepoLink } from "../src/project/work-repo-link.ts";
+import {
+  type RepoLinkState,
+  workRepoLink,
+  workSetRepoLink,
+} from "../src/project/work-repo-link.ts";
 import { workRepo, workRepos, workSetRepo } from "../src/project/work-setup.ts";
 import { provisionWorkerTeam } from "../src/project/worker-team.ts";
 import { PROJECT } from "../src/schema/index.ts";
@@ -37,6 +41,8 @@ import { human, input, recipes, sql, teamDb } from "./worker-team-support.ts";
 const AUTHOR = { name: "Test Owner", email: "owner@example.org" };
 const LINK = "https://github.com/alex09x/prod-code";
 const OLD_REPO = "name, url, base, set_by, set_at, author_name, author_email";
+/** The issue settings of a binding that never had any. */
+const NO_ISSUES = { issues_intake: false, trusted_authors: [], issues_auto: false };
 
 /** A project with a binding `app` and a queue entry for each of the phases named. */
 function board(...phases: string[]): { db: ProjectDb; ids: number[] } {
@@ -133,7 +139,12 @@ test("a binding with no GitHub link reads and writes as before", () => {
   });
   expect(workRepo(db, "app")).toEqual(set);
   expect(workRepos(db)).toEqual([set]);
-  expect(workRepoLink(db, "app")).toEqual({ github: null, folder: null, landing: "direct" });
+  expect(workRepoLink(db, "app")).toEqual({
+    github: null,
+    folder: null,
+    landing: "direct",
+    ...NO_ISSUES,
+  });
   expect(workRepoLink(db, "nope")).toBeNull();
   // Changing the binding keeps what it was given.
   workSetRepoLink(db, "app", { github: LINK, folder: "~/w/app", landing: "pr_green" }, "owner", 4);
@@ -143,6 +154,9 @@ test("a binding with no GitHub link reads and writes as before", () => {
     github: LINK,
     folder: "~/w/app",
     landing: "pr_green",
+    // Linked and with no list given: the owner of the repository is trusted.
+    ...NO_ISSUES,
+    trusted_authors: ["alex09x"],
   });
 });
 
@@ -157,7 +171,13 @@ test("the link is read and changed, checked, and only by an administrator", () =
     "owner",
     7,
   );
-  expect(set).toEqual({ github: LINK, folder: "/Users/a/w/app", landing: "direct" });
+  expect(set).toEqual({
+    github: LINK,
+    folder: "/Users/a/w/app",
+    landing: "direct",
+    ...NO_ISSUES,
+    trusted_authors: ["alex09x"],
+  });
   expect(workRepo(db, "app")?.set_at).toBe(7);
   // A field left out stays; null clears the link and the folder and resets the mode.
   expect(workSetRepoLink(db, "app", { landing: "branch" }, "owner", 8)).toEqual({
@@ -168,11 +188,13 @@ test("the link is read and changed, checked, and only by an administrator", () =
     github: null,
     folder: "/Users/a/w/app",
     landing: "branch",
+    ...NO_ISSUES,
   });
   expect(workSetRepoLink(db, "app", { folder: null, landing: null }, "owner", 10)).toEqual({
     github: null,
     folder: null,
     landing: "direct",
+    ...NO_ISSUES,
   });
   // Nothing changed: nothing written.
   workSetRepoLink(db, "app", {}, "owner", 11);
@@ -185,7 +207,12 @@ test("the link is read and changed, checked, and only by an administrator", () =
   expect(why({ github: "https://gitlab.com/o/n" })).toBe(GITHUB_LINK_ERROR);
   expect(why({ folder: "relative/path" })).toContain("absolute path");
   expect(why({ landing: "merge" })).toBe(LANDING_ERROR);
-  expect(workRepoLink(db, "app")).toEqual({ github: null, folder: null, landing: "direct" });
+  expect(workRepoLink(db, "app")).toEqual({
+    github: null,
+    folder: null,
+    landing: "direct",
+    ...NO_ISSUES,
+  });
 
   expect(
     thrown(() => workSetRepoLink(db, "nope", { landing: "branch" }, "owner", 12)).detail.kind,
@@ -205,7 +232,13 @@ test("a worker team saves and keeps the link of its repository", () => {
     { ...input(rs), link: { github: `${LINK}.git`, folder: "~/w/app", landing: "pr_person" } },
     10,
   );
-  const link = { github: LINK, folder: "~/w/app", landing: "pr_person" } as const;
+  const link: RepoLinkState = {
+    github: LINK,
+    folder: "~/w/app",
+    landing: "pr_person",
+    ...NO_ISSUES,
+    trusted_authors: ["alex09x"],
+  };
   expect(workRepoLink(db, "app")).toEqual(link);
   // A save that names no link keeps it; one that names a field changes that field.
   provisionWorkerTeam(db, input(rs), 20);

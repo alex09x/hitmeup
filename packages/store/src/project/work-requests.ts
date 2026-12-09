@@ -128,7 +128,7 @@ function cancelTicketsTx(
 }
 
 /** A unique name taken reads as `name_taken`. */
-function taken(e: unknown): unknown {
+export function taken(e: unknown): unknown {
   return isKind(e, "sqlite") &&
     e.detail.kind === "sqlite" &&
     e.detail.code?.startsWith("SQLITE_CONSTRAINT")
@@ -252,6 +252,11 @@ export function workMoveRequest(
       if (r.cancel_pending && to !== "cancelled") {
         throw rule(
           "A cancel of this Request waits for a Ticket that is landing; it does not move until that Ticket's result is known.",
+        );
+      }
+      if (r.approval === "pending") {
+        throw rule(
+          "This Request waits for approval of its external author. Approve or reject it first.",
         );
       }
       // A cancel that leaves a Ticket in the Queue waits for it.

@@ -260,6 +260,12 @@ test("the team migration preserves existing project rows", () => {
         ALTER TABLE work_queue DROP COLUMN gh_branch_url; ALTER TABLE work_queue DROP COLUMN gh_why;
         ALTER TABLE work_queue DROP COLUMN folder_note;
         ALTER TABLE work_queue DROP COLUMN landing;
+        DROP INDEX work_requests_issue;
+        ALTER TABLE work_requests DROP COLUMN issue_repo; ALTER TABLE work_requests DROP COLUMN issue_number;
+        ALTER TABLE work_requests DROP COLUMN issue_url; ALTER TABLE work_requests DROP COLUMN issue_author;
+        ALTER TABLE work_requests DROP COLUMN approval; ALTER TABLE work_requests DROP COLUMN auto;
+        ALTER TABLE work_repos DROP COLUMN issues_intake; ALTER TABLE work_repos DROP COLUMN trusted_authors;
+        ALTER TABLE work_repos DROP COLUMN issues_auto;
         ALTER TABLE work_repos DROP COLUMN github; ALTER TABLE work_repos DROP COLUMN folder;
         ALTER TABLE work_repos DROP COLUMN landing;
         ALTER TABLE work_runs DROP COLUMN ocr;

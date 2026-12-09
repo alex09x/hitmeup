@@ -52,7 +52,19 @@ test("a project of v81 migrates to the ask tables without loss", () => {
       VALUES('D1','L1','out',1,'T1',4,'T1','m','web','/repo','main','base','A','offered','{}',1);
     INSERT INTO work_peer_outbox(link_id,delegation_id,direction,generation,event,next_at)
       VALUES('L1','D1','out',1,'{"event":{"kind":"offer"}}',7);`);
-  const dump = (db: Database) => KEPT.map((t) => db.query(`SELECT * FROM ${t} ORDER BY 1`).all());
+  // (The columns a later version added to work_requests are left out, too.)
+  const LATER = ["issue_repo", "issue_number", "issue_url", "issue_author", "approval", "auto"];
+  const dump = (db: Database) =>
+    KEPT.map((t) =>
+      db
+        .query(`SELECT * FROM ${t} ORDER BY 1`)
+        .all()
+        .map((row) => {
+          const r = { ...(row as Record<string, unknown>) };
+          if (t === "work_requests") for (const k of LATER) delete r[k];
+          return r;
+        }),
+    );
   const before = dump(c);
   c.close();
 

@@ -196,6 +196,28 @@ describe("the fields of a repository shape", () => {
     });
   });
 
+  test("the issue settings are optional, logins come out in lower case, null resets", () => {
+    expect(
+      RepoLink.parse({
+        issues_intake: true,
+        trusted_authors: ["Alex09x", "dependabot[bot]"],
+        issues_auto: false,
+      }),
+    ).toEqual({
+      issues_intake: true,
+      trusted_authors: ["alex09x", "dependabot[bot]"],
+      issues_auto: false,
+    });
+    expect(
+      RepoLink.parse({ issues_intake: null, trusted_authors: null, issues_auto: null }),
+    ).toEqual({ issues_intake: null, trusted_authors: null, issues_auto: null });
+    for (const bad of [["a b"], ["-a"], ["a-"], ["a".repeat(40)], [""], ["a/b"]]) {
+      expect(RepoLink.safeParse({ trusted_authors: bad }).success).toBe(false);
+    }
+    expect(RepoLink.safeParse({ trusted_authors: Array(101).fill("a") }).success).toBe(false);
+    expect(RepoLink.safeParse({ issues_intake: "yes" }).success).toBe(false);
+  });
+
   test("a bad field or an unknown one is refused", () => {
     expect(RepoLink.safeParse({ github: "https://example.org/o/n" }).success).toBe(false);
     expect(RepoLink.safeParse({ folder: "rel" }).success).toBe(false);

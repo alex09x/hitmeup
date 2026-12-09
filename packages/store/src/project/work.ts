@@ -54,7 +54,20 @@ export interface Request {
   updated_at: number;
   /** The seq of its first line: who joined a `from_join` group later does not see it. */
   created_seq: number;
+  /** The GitHub issue it was made from (`owner/name`, lower case), or null. */
+  issue_repo: string | null;
+  issue_number: number | null;
+  issue_url: string | null;
+  /** The GitHub login of the issue's author, as GitHub spells it. */
+  issue_author: string | null;
+  /** `pending`: an external author's issue waits for a person; `none` when no approval is needed. */
+  approval: Approval;
+  /** It runs with no person (an issue of a trusted author, the project setting on). */
+  auto: boolean;
 }
+
+/** Where a Request made from an issue stands with the people of the project. */
+export type Approval = "none" | "pending" | "approved" | "rejected";
 
 /** A Ticket. */
 export interface Ticket {
@@ -142,7 +155,7 @@ export interface By {
 
 export const REQ = `id, code, title, text, spec, spec_rev, accepted_spec_rev, state,
   cancel_pending, rev, chat_id, thread_id, next_ticket, origin, created_by, created_at, updated_at,
-  created_seq`;
+  created_seq, issue_repo, issue_number, issue_url, issue_author, approval, auto`;
 
 export const TICKET = `t.id AS id, t.request_id AS request_id, r.code AS code, t.n AS n, t.title AS title,
   t.text AS text, t.criteria AS criteria, t.criteria_rev AS criteria_rev, t.profile AS profile,
@@ -156,13 +169,17 @@ export const TICKET = `t.id AS id, t.request_id AS request_id, r.code AS code, t
 export const TICKET_FROM = "work_tickets t JOIN work_requests r ON r.id=t.request_id";
 
 /** A Request row as stored. */
-export type RequestRow = Omit<Request, "cancel_pending"> & { cancel_pending: number };
+export type RequestRow = Omit<Request, "cancel_pending" | "auto"> & {
+  cancel_pending: number;
+  auto: number;
+};
 /** A Ticket row as read. */
 export type TicketRow = Omit<Ticket, "queue_hold"> & { queue_hold: number };
 
 export const requestRow = (r: RequestRow): Request => ({
   ...r,
   cancel_pending: r.cancel_pending !== 0,
+  auto: r.auto !== 0,
 });
 export const ticketRow = (r: TicketRow): Ticket => ({ ...r, queue_hold: r.queue_hold !== 0 });
 
