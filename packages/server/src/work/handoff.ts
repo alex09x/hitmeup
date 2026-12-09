@@ -13,6 +13,7 @@
 
 import { review } from "@hitmeup/proto";
 import { links } from "@hitmeup/store/src/project/links.ts";
+import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
 import type { Request, Ticket } from "@hitmeup/store/src/project/work.ts";
 import { workRequest, workTicketById } from "@hitmeup/store/src/project/work.ts";
 import { workCommentHandoff } from "@hitmeup/store/src/project/work-comments.ts";
@@ -34,7 +35,7 @@ import { runData } from "./delegation.ts";
 import { resubmitted } from "./resubmitted.ts";
 import { rulesBlock } from "./rules.ts";
 import { conflicted, evidence, LEASE_MS, resultRef } from "./runs-core.ts";
-import { failedChecks, reviewChecks, runWithProvider } from "./runs-view.ts";
+import { checkScope, failedChecks, reviewChecks, runWithProvider } from "./runs-view.ts";
 import { ticketView, words } from "./view.ts";
 
 type Json = Record<string, unknown>;
@@ -84,6 +85,8 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
   const prev = previous(ip, t, r);
   const ticket = ticketView(ip.db, t, 0);
   let candidate: Json | null = null;
+  // A review is told the scope the candidate's checks ran in, not the setting as it is now.
+  let testScope: string | undefined = projectSettings(ip.db).ticket_test_scope;
   if (r.purpose === "review") {
     const b = build !== null && build.id === r.candidate_id ? build : null;
     if (b === null) throw gone();
@@ -96,7 +99,9 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
       });
     }
     const family = buildFamily(ip, b);
+    testScope = checkScope(b) ?? undefined;
     candidate = {
+      ...(testScope === undefined ? {} : { test_scope: testScope }),
       id: b.id,
       ref: b.ref_name,
       base_sha: b.base_sha,
@@ -163,6 +168,7 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
     request: requestBrief(req),
     repo: { name: r.repo, url: r.repo_url, base: r.base },
     profile: profileView(profile),
+    ...(testScope === undefined ? {} : { test_scope: testScope }),
     ...rulesBlock(ip.db),
   };
 }

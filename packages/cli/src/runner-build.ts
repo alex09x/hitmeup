@@ -25,6 +25,7 @@ import { lstatSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { delegation, type review } from "@hitmeup/proto";
 import { at } from "./json.ts";
+import { testScope } from "./runner-check-scope.ts";
 import {
   attach,
   builder,
@@ -261,6 +262,7 @@ async function work(
         head_sha: head,
         ref: str(h, "run", "ref"),
         checks,
+        test_scope: testScope(h),
         conflicts: refreshed,
       };
       // The machine's own identity made it: the server keeps it as the candidate's author.

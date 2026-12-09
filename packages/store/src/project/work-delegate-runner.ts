@@ -218,7 +218,8 @@ function checkedCandidate(c: Database, t: Ticket): string | null {
     .query<{ x: number }, [string | null]>(
       `SELECT coalesce(json_array_length(?1,'$.checks')>0,0)
         AND NOT EXISTS(SELECT 1 FROM json_each(?1,'$.checks')
-            WHERE json_extract(value,'$.exit') IS NOT 0 OR json_extract(value,'$.skipped') IS 1) AS x`,
+            WHERE json_extract(value,'$.left') IS NOT 1
+              AND (json_extract(value,'$.exit') IS NOT 0 OR json_extract(value,'$.skipped') IS 1)) AS x`,
     )
     .get(r.facts)?.x;
   return green === 1 ? r.id : null;

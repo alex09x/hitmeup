@@ -134,12 +134,14 @@ export function facts(
   checks: readonly Check[],
   given: review.ConflictEvidence,
   previous: Run | null,
+  testScope?: "affected" | "full",
 ): string {
   const conflicts = review.boundedEvidence(given);
   if (previous !== null && !review.evidenceCovers(conflicts, evidence(previous))) {
     throw invalid("The result needs a fresh diff for the earlier conflict.");
   }
   const out: Record<string, unknown> = { checks: checks.map(wireCheck) };
+  if (testScope !== undefined) out.test_scope = testScope;
   if (conflicted(conflicts)) out.conflicts = conflicts;
   return JSON.stringify(out);
 }
@@ -153,6 +155,7 @@ export function wireCheck(c: Check): Record<string, unknown> {
     tail: c.tail ?? "",
   };
   if (c.skipped === true) w.skipped = true;
+  if (c.left === true) w.left = true;
   if (c.tail_cut === true) w.tail_cut = true;
   return withShown(w, c);
 }

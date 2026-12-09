@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { type ManualClock, manualClock } from "@hitmeup/server/src/clock.ts";
 import { type BrowserLogin, startTestHmud, type TestHmud } from "@hitmeup/server/src/testing.ts";
 import { accountByUsername } from "@hitmeup/store/src/server/accounts.ts";
+import { setGlobalSetting } from "@hitmeup/store/src/server/settings.ts";
 import { type Env, run } from "../src/index.ts";
 
 /** Text written so far; `take` returns it and clears it. */
@@ -67,10 +68,19 @@ export class Harness {
     const srv = startTestHmud({ dataDir: join(dir, "server"), clock });
     const acc = srv.createAccount("alex");
     const h = new Harness(srv, dir, srv.browserLogin(acc.id), clock);
+    // The tests of the Runner's checks expect every check to run, as before the setting.
+    h.testScope("full");
     // Called in a test, it runs when that test ends: in every file, not only
     // the first to import this module (as a module-level afterAll would).
     afterAll(() => h.close());
     return h;
+  }
+
+  /** The server-wide default of the Ticket test scope, set by the owner `alex`. */
+  testScope(scope: "affected" | "full"): void {
+    const alex = accountByUsername(this.srv.db, "alex");
+    if (alex === null) throw new Error("no account alex");
+    setGlobalSetting(this.srv.db, "ticket_test_scope", scope, alex.id, this.clock.nowMs());
   }
 
   /** Stop this server and start another on the same data (a new port). */

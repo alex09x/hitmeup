@@ -24,6 +24,14 @@ import { Feed } from "./run-activity.ts";
 import { report, Spent } from "./run-usage.ts";
 import { runAcp, type Want } from "./runner-acp.ts";
 import { ranFact, skippedFact } from "./runner-check-fact.ts";
+import {
+  expandChanged,
+  LEFT_EMPTY_TAIL,
+  leftFact,
+  namesChanged,
+  readPaths,
+  testScope,
+} from "./runner-check-scope.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { driverOf } from "./runner-driver.ts";
 import { type Done, local } from "./runner-exec.ts";
@@ -317,7 +325,14 @@ export class Job {
     const idx = indexPath(this.j.state, this.id, "check");
     const out: Record<string, unknown>[] = [];
     let broken = false;
+    const affected = testScope(this.handoff) === "affected";
     for (const [step, argv] of list.entries()) {
+      // Affected mode: a check that does not name the changed paths is for the full test,
+      // whether or not an earlier check failed.
+      if (affected && !namesChanged(argv)) {
+        out.push(leftFact(argv));
+        continue;
+      }
       if (broken) {
         out.push(skippedFact(argv));
         continue;
@@ -331,13 +346,23 @@ export class Job {
       }
       const paths = join(scope, "changed-paths.nul");
       await changedPaths(git, m, base, head, paths);
+      let command = argv;
+      if (affected) {
+        const touched = readPaths(paths);
+        if (touched.length === 0) {
+          discard(scope);
+          out.push(leftFact(argv, LEFT_EMPTY_TAIL));
+          continue;
+        }
+        command = expandChanged(argv, touched);
+      }
       const inputs: [string, string][] = [
         ["HMU_CHECK_CHANGED_PATHS", resolve(paths)],
         ["HMU_CHECK_BASE", base],
         ["HMU_CHECK_HEAD", head],
         ...more,
       ];
-      const [entry, done] = await this.#watched(argv, dir, timeoutMs, inputs);
+      const [entry, done] = await this.#watched(command, dir, timeoutMs, inputs);
       discard(scope);
       broken = !done.ok();
       out.push(ranFact(argv, entry, done));

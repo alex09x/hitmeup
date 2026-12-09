@@ -30,8 +30,9 @@ export function checksGreen(c: Database, facts: string | null): boolean {
       .query<{ ok: number }, [string]>(
         `SELECT json_valid(?1) AND coalesce(json_type(?1,'$.checks')='array',0)
               AND NOT EXISTS(SELECT 1 FROM json_each(?1,'$.checks') d
-                             WHERE coalesce(json_extract(d.value,'$.exit'),-1)<>0
-                                OR coalesce(json_extract(d.value,'$.skipped'),0)<>0) AS ok`,
+                             WHERE coalesce(json_extract(d.value,'$.left'),0)=0
+                               AND (coalesce(json_extract(d.value,'$.exit'),-1)<>0
+                                OR coalesce(json_extract(d.value,'$.skipped'),0)<>0)) AS ok`,
       )
       .get(facts)?.ok === 1
   );

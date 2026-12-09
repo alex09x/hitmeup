@@ -42,6 +42,8 @@ export interface Check {
   tail?: string;
   /** The Runner skipped this check after an earlier check failed. */
   skipped?: boolean;
+  /** Left for the full test by the Ticket test scope: not run, not a failure. */
+  left?: boolean;
   /** The Queue cut the output to its last characters before keeping it. */
   tail_cut?: boolean;
   /** The number of the check's entry in the Run's activity list; none when it did not run. */
@@ -50,7 +52,7 @@ export interface Check {
   shown?: string | undefined;
 }
 
-export const passed = (c: Check) => c.exit === 0 && c.skipped !== true;
+export const passed = (c: Check) => c.left === true || (c.exit === 0 && c.skipped !== true);
 
 /** The route of the newest Run that has one, with its summary sentence; null when none reads as one. */
 export function routeView(saved: string | null): Json | null {
@@ -95,6 +97,17 @@ export function failedChecks(run: Run): Json[] | null {
   });
 }
 
+/** The Ticket test scope the checks of `run` ran in, as kept with them; null for a result that kept none. */
+export function checkScope(run: Run): "affected" | "full" | null {
+  if (run.facts === null) return null;
+  try {
+    const s = (JSON.parse(run.facts) as Json).test_scope;
+    return s === "affected" || s === "full" ? s : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The checks of a candidate as a review sees them; only executed checks can establish a result. */
 export function reviewChecks(run: Run): Json[] | null {
   if (run.facts === null) return null;
@@ -108,7 +121,8 @@ export function reviewChecks(run: Run): Json[] | null {
   const checks = data.checks as Check[];
   return checks.map((check) => {
     let status = "failed";
-    if (check.skipped === true) status = "skipped";
+    if (check.left === true) status = "left_for_full_test";
+    else if (check.skipped === true) status = "skipped";
     else if (passed(check)) status = "passed";
     // The last 600 characters of what it said.
     const tail = [...(check.tail ?? "")];

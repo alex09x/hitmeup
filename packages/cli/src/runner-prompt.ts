@@ -16,6 +16,7 @@
 import { at, list } from "./json.ts";
 import { arg, line } from "./msgfmt.ts";
 import { askPrompt } from "./runner-ask.ts";
+import { scopeNote } from "./runner-check-scope.ts";
 import { rulesSection, runRulesWin } from "./runner-rules.ts";
 import { askRules } from "./runner-run-ask.ts";
 import { unchangedRules } from "./runner-unchanged.ts";
@@ -85,7 +86,7 @@ export function handoffPrompt(addr: string, h: unknown, report: string, more = "
   const none = checks.length === 0;
   const after = none
     ? NO_CHECKS
-    : `- After you stop, the Runner runs the checks named below in clean copies of your result and records their output:\n${checks.join("\n")}\n`;
+    : `- After you stop, the Runner runs the checks named below in clean copies of your result and records their output:\n${checks.join("\n")}\n${scopeNote(h)}`;
   const reportMore = none
     ? ", which tests, format and lint commands you ran and their results"
     : "";

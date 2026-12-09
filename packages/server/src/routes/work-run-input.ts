@@ -33,6 +33,8 @@ const Check = z.object({
   secs: z.number(),
   tail: z.string().default(""),
   skipped: z.boolean().default(false),
+  /** Left for the full test by the Ticket test scope (it is also `skipped`). */
+  left: z.boolean().default(false),
   /** The number of the check's activity entry; a skipped check has none. */
   entry: z.number().int().min(0).optional(),
   /** The check's command line masked for a person; `argv` stays as it is. */
@@ -68,6 +70,8 @@ const ResultReq = z.object({
   head_sha: z.string(),
   ref: z.string(),
   checks: z.array(Check),
+  /** The Ticket test scope the checks ran in; kept with them for the review. */
+  test_scope: z.enum(["affected", "full"]).optional(),
   conflicts: review.ConflictEvidence.default(() => []),
   /** The identity the build committed with, when its repository has no author (the machine's git config). */
   author: GitAuthorShape.nullish(),
@@ -101,6 +105,7 @@ export function receipt(key: string, req: unknown): Uint8Array {
 const wireCheck = (c: z.infer<typeof Check>) => {
   const w: Record<string, unknown> = { argv: c.argv, exit: c.exit, secs: c.secs, tail: c.tail };
   if (c.skipped) w.skipped = true;
+  if (c.left) w.left = true;
   return withShown(w, c);
 };
 
@@ -140,6 +145,7 @@ export function endReceipt(r: EndReq): Uint8Array {
     if (r.result.conflicts === null || r.result.conflicts.length > 0)
       res.conflicts = r.result.conflicts;
     if (r.result.author !== undefined && r.result.author !== null) res.author = r.result.author;
+    if (r.result.test_scope !== undefined) res.test_scope = r.result.test_scope;
     w.result = res;
   }
   if (r.ask !== undefined && r.ask !== null) w.ask = r.ask;
