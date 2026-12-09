@@ -68,6 +68,7 @@ import {
   withPrompt,
 } from "./runner-start.ts";
 import { useStore } from "./runner-store.ts";
+import { readMarker, unchangedEnd } from "./runner-unchanged.ts";
 import { ValidationFailure } from "./runner-validation.ts";
 
 export { checkCandidate, handoffDenied, notAllowed };
@@ -107,7 +108,10 @@ export async function build(job: Job): Promise<[Record<string, unknown>, string 
   let push: string | undefined;
   try {
     const [result, head] = await work(job, report);
-    [end, push] = [result.ask === undefined ? resultEnd(result) : { ask: result.ask }, head];
+    if (result.ask !== undefined) end = { ask: result.ask };
+    else if (result.unchanged !== undefined) end = { unchanged: result.unchanged };
+    else end = resultEnd(result);
+    push = head;
   } catch (e) {
     end = failed(reason(e));
   }
@@ -203,6 +207,9 @@ async function work(
       // An ask instead of a change: the Run ends with it, and nothing is taken from the folder.
       const asked = readAsk(h, pinnedDir);
       if (asked !== undefined) return [{ ask: asked }, undefined];
+      // The marker of a fix that changes no code: only a fix Run may leave it.
+      const marked = readMarker(pinnedDir);
+      if (marked) unchangedEnd(h, false);
       const answers = readAnswers(h, pinnedDir);
       // The folder is still the one that was made, not a link elsewhere.
       let real = false;
@@ -222,6 +229,7 @@ async function work(
         throw new Error(`its work could not be taken: ${(e as Error).message}`);
       }
       discard(agentDir);
+      if (marked) return [unchangedEnd(h, taken !== undefined), undefined];
       if (taken === undefined) throw new Error("the agent changed nothing");
       // The base as it is now: a result is checked on top of it.
       let now: string;

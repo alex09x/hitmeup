@@ -159,7 +159,10 @@ export function endedLine(
   item: string,
   state: string,
 ) {
-  const how = typeof end.failed === "string" ? `failed (${said ?? end.failed})` : "ended";
+  let how = "ended";
+  if (typeof end.failed === "string") how = `failed (${said ?? end.failed})`;
+  else if (end.unchanged !== undefined)
+    how = "ended with the code unchanged, the same candidate is sent back";
   return `run ${id} of ${name}: ${how}; the ${item} is in ${state}`;
 }
 
