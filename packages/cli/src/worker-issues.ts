@@ -11,9 +11,9 @@
 // The issue poller (no Rust counterpart). Every few minutes, for each linked
 // repository whose issue intake is on, the machine that has the gh login reads
 // the open issues (pull requests are dropped by the github client) and hands
-// each to the server, which makes one Request per project, repository and
-// issue number: the same issue handed in again, or after a restart, makes no
-// second Request. The ETag of the last poll is kept per repository in the
+// them all in one batch call; the server makes one Request per project,
+// repository and issue number and records the new ones as one batch: the same
+// issue handed in again, or after a restart, makes no second Request. The ETag of the last poll is kept per repository in the
 // worker's state, so an unchanged list costs no rate limit; it is kept only
 // once every issue of the poll was handed in. With intake off nothing is read
 // and the kept ETag is dropped, so switching it on again takes the issues
@@ -63,6 +63,12 @@ export async function issueRepos(c: Client): Promise<IssueRepo[]> {
   if (!r.success) throw new Error("Invalid issue repositories reply.");
   return r.data.items;
 }
+
+/** The server's answer to a batch: the issues it took and the ones it refused. */
+const Handed = z.object({
+  items: z.array(z.object({ number: z.number() })),
+  failed: z.array(z.object({ number: z.number(), error: z.string() })).default([]),
+});
 
 /** The `owner/name` of a GitHub link of a repository, when it has one. */
 function slug(link: string | null | undefined): string | undefined {
@@ -118,29 +124,31 @@ export async function pollIssues(
         if (before !== undefined) next[key] = { github: repo, etag: before };
         continue;
       }
-      let failed: string | undefined;
-      for (const i of poll.issues) {
-        // One issue that is refused does not hold back the ones after it.
-        try {
+      // Everything new of this poll goes in one call, which makes one batch. The server
+      // refuses an issue on its own without holding back the others, and names it.
+      if (poll.issues.length > 0) {
+        const r = Handed.safeParse(
           await c.call(
             "POST",
-            `/v1/worker/projects/${segment(g.project_id)}/repos/${segment(g.repo)}/issues`,
+            `/v1/worker/projects/${segment(g.project_id)}/repos/${segment(g.repo)}/issues/batch`,
             {
               body: {
-                number: i.number,
-                title: i.title,
-                text: fit(i.title, i.body, i.url),
-                url: i.url,
-                author: i.author,
+                issues: poll.issues.map((i) => ({
+                  number: i.number,
+                  title: i.title,
+                  text: fit(i.title, i.body, i.url),
+                  url: i.url,
+                  author: i.author,
+                })),
               },
             },
-          );
-          handed += 1;
-        } catch (e) {
-          failed ??= `#${i.number}: ${(e as Error).message}`;
-        }
+          ),
+        );
+        if (!r.success) throw new Error("Invalid issue batch reply.");
+        handed += r.data.items.length;
+        const f = r.data.failed[0];
+        if (f !== undefined) throw new Error(`issue #${f.number}: ${f.error}`);
       }
-      if (failed !== undefined) throw new Error(`issue ${failed}`);
       if (poll.etag !== undefined) next[key] = { github: repo, etag: poll.etag };
     } catch (e) {
       // Kept as it was: the next pass reads again.

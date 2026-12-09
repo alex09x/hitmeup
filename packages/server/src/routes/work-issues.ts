@@ -17,6 +17,7 @@
 //   waits. `if_rev` is the revision check of other moves; `note` is optional.
 
 import { ApiError, ApproveBody, ulid } from "@hitmeup/proto";
+import { intakeBatches } from "@hitmeup/store/src/project/intake-batches.ts";
 import {
   workApproveRequest,
   workerTeamGroup,
@@ -59,12 +60,20 @@ export async function intake(c: Context, st: AppState): Promise<Response> {
   return c.json(view, created ? 201 : 200);
 }
 
+/** `GET /v1/projects/{p}/issue-batches`: what each poll handed in, with the state of its Requests. */
+export function batches(c: Context, st: AppState): Response {
+  const ip = inProjectAs(c, st);
+  admin(ip);
+  return c.json({ items: intakeBatches(ip.db) });
+}
+
 /** Make the Request of one issue (or find it again) for an admin `ip`: its view, and whether it is new. */
 export function submit(
   st: AppState,
   ip: InProject,
   n: string,
   req: z.infer<typeof Issue>,
+  batchId: string | null = null,
 ): [ReturnType<typeof whole>, boolean] {
   if (workRepo(ip.db, n) === null) throw ApiError.addressNotFound(`repository ${n}`);
   if (req.chat !== undefined && !req.chat.startsWith("#")) {
@@ -99,6 +108,7 @@ export function submit(
     work.by(ip, now),
     post,
     team?.id ?? null,
+    batchId,
   );
   if (made.created) notify(st.hub, ip.project.id);
   return [whole(ip, made.request.id), made.created];

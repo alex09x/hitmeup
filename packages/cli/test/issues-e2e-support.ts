@@ -61,6 +61,18 @@ export async function setLink(h: Harness, fake: FakeGithub, settings: Json): Pro
   if (status !== 200) throw new Error(`link refused: ${status}`);
 }
 
+/** Turn grouping on or off in project shop (its override of the global setting). */
+export async function setGrouping(h: Harness, on: boolean): Promise<void> {
+  const [status] = await api(h, "PUT", "/settings/grouping", { value: on });
+  if (status !== 200) throw new Error(`grouping setting refused: ${status}`);
+}
+
+/** The issue batches of shop. */
+export async function batches(h: Harness): Promise<Json[]> {
+  const [, v] = await api(h, "GET", "/issue-batches");
+  return v.items as Json[];
+}
+
 /** Every Request of shop as a person sees it. */
 export async function requests(h: Harness): Promise<Json[]> {
   const v = JSON.parse(await ok(h, ["--json", ...S, "request", "list"])) as Json;
@@ -260,6 +272,8 @@ esac`,
     for (const name of ["builder", "planner", "reviewer", "lander"]) await broadcast(h, name);
   }
   await setLink(h, fake, settings);
+  // Grouping is on by default: these stands test the Requests as they are with it off.
+  await setGrouping(h, false);
   return { h, fake, origin };
 }
 

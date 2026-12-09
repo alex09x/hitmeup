@@ -40,7 +40,7 @@ interface Sent {
   body: Record<string, unknown>;
 }
 
-/** A server that makes one Request per issue number, as the real one does. */
+/** A server that makes one Request per issue number and answers a batch call, as the real one does. */
 function server(failFor: string[] = []) {
   const requests = new Set<string>();
   const sent: Sent[] = [];
@@ -48,8 +48,9 @@ function server(failFor: string[] = []) {
     call: async (_m: string, path: string, o: { body: Record<string, unknown> }) => {
       if (failFor.some((p) => path.includes(p))) throw new Error("server said no");
       sent.push({ path, body: o.body });
-      requests.add(`${path}#${o.body.number}`);
-      return {};
+      const issues = o.body.issues as { number: number }[];
+      for (const i of issues) requests.add(`${path}#${i.number}`);
+      return { items: issues.map((i) => ({ number: i.number })), failed: [] };
     },
   } as unknown as Client;
   return { client, sent, requests };
@@ -84,13 +85,17 @@ test("open issues are handed in with title, text, link, number and author; pull 
   const n = await pollIssues(s.client, config, grant("shop", true), env, quiet);
   expect(n).toBe(1);
   expect(s.sent).toHaveLength(1);
-  expect(s.sent[0]?.path).toBe("/v1/worker/projects/id-shop/repos/web/issues");
+  expect(s.sent[0]?.path).toBe("/v1/worker/projects/id-shop/repos/web/issues/batch");
   expect(s.sent[0]?.body).toEqual({
-    number: 1,
-    title: "one",
-    text: "first",
-    url: `https://github.com/${fake.repo}/issues/1`,
-    author: "bob",
+    issues: [
+      {
+        number: 1,
+        title: "one",
+        text: "first",
+        url: `https://github.com/${fake.repo}/issues/1`,
+        author: "bob",
+      },
+    ],
   });
 });
 
@@ -99,12 +104,14 @@ test("an issue longer than the Request text limit is cut to fit, and the issues 
   fake.addIssue({ title: "small", body: "ok" });
   const s = server();
   expect(await pollIssues(s.client, config, grant("shop", true), env, quiet)).toBe(2);
-  const text = String(s.sent[0]?.body.text);
+  const issues = s.sent[0]?.body.issues as { title: string; text: string }[];
+  expect(s.sent).toHaveLength(1);
+  const text = String(issues[0]?.text);
   expect(
     text.endsWith(`\nIssue text was cut. Full issue: https://github.com/${fake.repo}/issues/1`),
   ).toBe(true);
   expect([...`huge\n\n${text}`].length).toBeLessThanOrEqual(16_000);
-  expect(s.sent[1]?.body.title).toBe("small");
+  expect(issues[1]?.title).toBe("small");
 });
 
 test("polling again, or after a restart, hands in nothing when nothing changed", async () => {
@@ -142,10 +149,35 @@ test("a failure of one project does not stop the others, and is retried", async 
   const grants = [...grant("bad", true), ...grant("good", true)];
   const n = await pollIssues(bad.client, config, grants, env, (l) => lines.push(l));
   expect(n).toBe(1);
-  expect(bad.sent.map((x) => x.path)).toEqual(["/v1/worker/projects/id-good/repos/web/issues"]);
+  expect(bad.sent.map((x) => x.path)).toEqual([
+    "/v1/worker/projects/id-good/repos/web/issues/batch",
+  ]);
   expect(lines.join("\n")).toContain("bad/web");
   // Not kept as read: the next poll hands the issue to the project that failed.
   const ok = server();
   await pollIssues(ok.client, config, grants, env, quiet);
-  expect(ok.sent.map((x) => x.path)).toEqual(["/v1/worker/projects/id-bad/repos/web/issues"]);
+  expect(ok.sent.map((x) => x.path)).toEqual(["/v1/worker/projects/id-bad/repos/web/issues/batch"]);
+});
+
+test("every new issue of one poll goes in one batch call", async () => {
+  fake.addIssue({ title: "one" });
+  fake.addIssue({ title: "two" });
+  fake.addIssue({ title: "three" });
+  const s = server();
+  expect(await pollIssues(s.client, config, grant("shop", true), env, quiet)).toBe(3);
+  expect(s.sent).toHaveLength(1);
+  const issues = s.sent[0]?.body.issues as { number: number }[];
+  expect(issues.map((i) => i.number)).toEqual([1, 2, 3]);
+});
+
+test("an issue the server refuses is reported and the poll is retried", async () => {
+  fake.addIssue({ title: "one" });
+  const lines: string[] = [];
+  const client = {
+    call: async () => ({ items: [], failed: [{ number: 1, error: "no text" }] }),
+  } as unknown as Client;
+  await pollIssues(client, config, grant("shop", true), env, (l) => lines.push(l));
+  expect(lines.join("\n")).toContain("issue #1: no text");
+  const ok = server();
+  expect(await pollIssues(ok.client, config, grant("shop", true), env, quiet)).toBe(1);
 });

@@ -17,7 +17,17 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import type { FakeGithub } from "./fake-github.ts";
 import { Harness } from "./harness.ts";
-import { ofIssue, open, poller, requests, setLink, show, stand } from "./issues-e2e-support.ts";
+import {
+  batches,
+  ofIssue,
+  open,
+  poller,
+  requests,
+  setGrouping,
+  setLink,
+  show,
+  stand,
+} from "./issues-e2e-support.ts";
 
 setDefaultTimeout(120_000);
 
@@ -109,4 +119,42 @@ test("intake switched off stops the reading, and on again takes the open issues 
   await setLink(h, fake, { issues_intake: true });
   expect(await p.poll()).toBe(2);
   expect(await requests(h)).toHaveLength(2);
+});
+
+test("one poll is one batch with a Request per issue; handing them in again adds nothing; grouping on keeps them unsorted", async () => {
+  const { h, fake, p } = await start({ issues_intake: true });
+  open(fake, "One", "acme");
+  open(fake, "Two", "acme");
+  // Grouping off: ordinary Requests.
+  expect(await p.poll()).toBe(2);
+  let all = await batches(h);
+  expect(all).toHaveLength(1);
+  expect(all[0]).toMatchObject({ grouping: false });
+  expect((all[0]?.items as { state: string }[]).map((i) => i.state)).toEqual([
+    "ordinary",
+    "ordinary",
+  ]);
+  p.forget();
+  expect(await p.poll()).toBe(2);
+  expect(await batches(h)).toHaveLength(1);
+  expect(await requests(h)).toHaveLength(2);
+  // Grouping on: the next poll's issues wait unsorted, in a batch of their own.
+  await setGrouping(h, true);
+  open(fake, "Three", "acme");
+  open(fake, "Four", "acme");
+  p.forget();
+  expect(await p.poll()).toBe(4);
+  all = await batches(h);
+  expect(all).toHaveLength(2);
+  expect(all[1]).toMatchObject({ grouping: true });
+  expect(
+    (all[1]?.items as { issue_number: number; state: string }[]).map((i) => [
+      i.issue_number,
+      i.state,
+    ]),
+  ).toEqual([
+    [3, "unsorted"],
+    [4, "unsorted"],
+  ]);
+  expect(await requests(h)).toHaveLength(4);
 });

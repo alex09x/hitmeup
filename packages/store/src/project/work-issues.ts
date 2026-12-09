@@ -23,6 +23,7 @@ import { read, write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { immediate } from "../tx.ts";
 import type { ProjectDb } from "./index.ts";
+import { groupingOnTx, joinBatchTx } from "./intake-batches.ts";
 import { writeTx } from "./messages.ts";
 import { atRev, type By, changedTx, logTx, type Post, type Request, requestTx } from "./work.ts";
 import { askStateTx } from "./work-ask-answer.ts";
@@ -146,6 +147,7 @@ export function workRequestFromIssue(
   by: By,
   post: Post,
   teamGroupId: string | null = null,
+  batchId: string | null = null,
 ): IssueRequest {
   if (!Number.isSafeInteger(r.number) || r.number < 1) {
     throw rule("An issue number is a whole number from 1.");
@@ -165,7 +167,9 @@ export function workRequestFromIssue(
       if (!link.issues_intake) throw rule("Issue intake is off for this repository.");
       const trusted = link.trusted_authors.includes(r.author.toLowerCase());
       const approval = trusted ? "none" : "pending";
-      const auto = trusted && link.issues_auto ? 1 : 0;
+      // In a batch with grouping on, the Request waits unsorted for the grouper: it never runs on its own.
+      const grouped = batchId !== null && groupingOnTx(tx);
+      const auto = trusted && link.issues_auto && !grouped ? 1 : 0;
       senderTx(tx, db.projectId, r.chat_id, by, null);
       const seq = writeTx(db, tx, post.msg, [], post.recipients, post.limits);
       try {
@@ -207,6 +211,9 @@ export function workRequestFromIssue(
         by.now,
       );
       changedTx(tx, "request", r.id, r.chat_id, "inbox", 1, by.now);
+      if (batchId !== null) {
+        joinBatchTx(tx, batchId, r.binding, grouped, r.id, r.number, by.actor, by.now);
+      }
       // A trusted author's Request with the setting on is taken into Shaping at once.
       if (auto === 1) autoShapeTx(tx, r.id, by, post.msg.id);
       const out = requestTx(tx, r.id);

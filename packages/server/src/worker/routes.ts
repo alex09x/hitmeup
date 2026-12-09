@@ -38,6 +38,7 @@ export function workerRoutes(on: (method: Method, path: string, h: Handler) => v
   on("GET", "/worker/events", teams.events);
   on("GET", "/worker/issue-repos", issues.repos);
   on("POST", "/worker/projects/:p/repos/:name/issues", issues.intake);
+  on("POST", "/worker/projects/:p/repos/:name/issues/batch", issues.batch);
   const a = "/me/workers/:id/agents";
   on("GET", a, agents.show);
   on("POST", a, agents.create);

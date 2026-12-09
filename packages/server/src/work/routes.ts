@@ -63,6 +63,7 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("PUT", `${p}/repos/:name/author`, setup.setAuthor);
   on("PUT", `${p}/repos/:name/link`, repoLink.setLink);
   on("POST", `${p}/repos/:name/issues`, issues.intake);
+  on("GET", `${p}/issue-batches`, issues.batches);
   on("GET", `${p}/fix-rounds`, fixRounds.get);
   on("PUT", `${p}/fix-rounds`, fixRounds.set);
   on("GET", `${p}/profiles`, setup.profiles);
