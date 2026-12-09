@@ -32,6 +32,7 @@ import { immediate } from "../tx.ts";
 import { deviceLive } from "./agent-sessions.ts";
 import { event } from "./events.ts";
 import type { ProjectDb } from "./index.ts";
+import { followBinding } from "./queue-devices-follow.ts";
 import type { Post } from "./work.ts";
 import { setting } from "./work-git-authors.ts";
 import { retireDeviceTx } from "./work-run-retire.ts";
@@ -200,6 +201,8 @@ export function workSetRepo(
       ).run(name, url, base, by, now, a?.name ?? null, a?.email ?? null);
       const out = repoTx(tx, name);
       if (out === null) throw new StoreError({ kind: "not_found" });
+      // The Queue devices of this repository follow the binding, on every save.
+      followBinding(tx, out.name, out.url, out.base);
       // The author may end a "Waits for you": open pages read again.
       repoWaitsTx(tx, name, now);
       return out;
