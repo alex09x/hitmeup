@@ -79,4 +79,28 @@ describe("a verdict given as the last message", () => {
     expect(p).toContain(`Runner check evidence for candidate ${"a".repeat(40)}.`);
     expect(p).toContain(JSON.stringify([check]));
   });
+
+  test("the reviewer is not to return for untouched files and checks what the output answers", () => {
+    const check = { argv: ["true"], shown: "true", status: "passed", exit: 0 };
+    const withChecks = { ...handoff, candidate: { checks: [check] } };
+    const p = reviewPrompt(withChecks, "/r/v.json", "a".repeat(40), ["c1"], "");
+    expect(p).toContain("for something that lives in files the candidate did not touch");
+    expect(p).toContain("The changed-path list is given and it is complete.");
+    expect(p).toContain("Decide the criteria that this output can answer");
+    expect(p).toContain("Do not mark them cannot_check or not_met for a missing report.");
+    // No check output: the second instruction is not given.
+    const none = reviewPrompt(handoff, "/r/v.json", "a".repeat(40), ["c1"], "");
+    expect(none).toContain("files the candidate did not touch");
+    expect(none).not.toContain("Decide the criteria that this output can answer");
+  });
+
+  test("the report of a resubmitted candidate is named only when the hand-off has it", () => {
+    const h = { ...handoff, fix_report: { run: "r1", report: "No code change is needed." } };
+    const p = reviewPrompt(h, "/r/v.json", "a".repeat(40), ["c1"], "");
+    expect(p).toContain("fix_report");
+    expect(p).toContain("It is the newest report. Read it first.");
+    const plain = reviewPrompt(handoff, "/r/v.json", "a".repeat(40), ["c1"], "");
+    expect(plain).not.toContain("fix_report");
+    expect(plain).not.toContain("newest report");
+  });
 });
