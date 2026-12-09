@@ -81,15 +81,15 @@ describe("pull requests", () => {
     const pr = await c.openPull({ head: "hitmeup/t-1", base: "main", title: "T" });
     expect(pr.headSha).toBe(head);
     expect((await c.findOpenPull("hitmeup/t-1"))?.number).toBe(pr.number);
-    expect(await c.pullState(pr.number)).toBe("open");
+    expect(await c.pullState(pr.number)).toEqual({ state: "open", base: "main" });
     git(work, "push", "-q", "origin", "HEAD:refs/heads/main");
     expect(git(fake.remote, "rev-parse", "main")).toBe(head);
-    expect(await c.pullState(pr.number)).toBe("merged");
+    expect(await c.pullState(pr.number)).toEqual({ state: "merged", base: "main" });
     expect(await c.findOpenPull("hitmeup/t-1")).toBeUndefined();
     await c.deleteBranch("hitmeup/t-1");
     await c.deleteBranch("hitmeup/t-1");
     // A merged PR stays merged after its branch is deleted.
-    expect(await c.pullState(pr.number)).toBe("merged");
+    expect((await c.pullState(pr.number)).state).toBe("merged");
     // Other 422 answers are real failures.
     const err = await c.deleteBranch("main").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(GithubError);
@@ -100,7 +100,7 @@ describe("pull requests", () => {
     git(work, "push", "-q", "origin", "HEAD:refs/heads/hitmeup/t-2");
     const pr = await client().openPull({ head: "hitmeup/t-2", base: "main", title: "U" });
     fake.closePull(pr.number);
-    expect(await client().pullState(pr.number)).toBe("closed");
+    expect((await client().pullState(pr.number)).state).toBe("closed");
   });
 });
 

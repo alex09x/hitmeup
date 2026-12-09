@@ -201,6 +201,43 @@ test("a PR merged into another branch than the base does not finish the Ticket",
   fake.stop();
 });
 
+// The same while the pass already watches the PR: it is retargeted and merged into another branch
+// right after the pass's first look at its state. The Ticket is not Done, the branch stays, a PR
+// for the base is opened, and the Ticket shows that PR (the pass ends at its second wait).
+test("a PR retargeted and merged into another branch during the watch opens a PR for the base and the Ticket shows it", async () => {
+  const h = await Harness.start();
+  const { fake, head } = await accepted(h, "pr_person");
+  await waiting(h, fake, head);
+  g(h, fake.remote, "update-ref", "refs/heads/release", g(h, fake.remote, "rev-parse", "main"));
+  const base = g(h, fake.remote, "rev-parse", "main");
+  let polls = 0;
+  fake.hooks.answered = (request) => {
+    if (!request.startsWith("GET /repos/acme/widgets/pulls/1") || ++polls !== 1) return;
+    const p = fake.pulls[0];
+    if (p === undefined) throw new Error("the first PR is missing");
+    p.base = "release";
+    fake.mergePull(1, "merge");
+  };
+  const [status, , err] = await queue(h, fake, { HMU_QUEUE_ENDS_AFTER_WAIT: "2" });
+  expect(status).not.toBe(EXIT_OK);
+  expect(err).toContain("ended while waiting");
+  expect(fake.pulls.map((p) => [p.number, p.base])).toEqual([
+    [1, "release"],
+    [2, "main"],
+  ]);
+  const t = await info(h, "site#1");
+  expect(t.state).toBe("queue");
+  const gh = t.github as Json;
+  expect([gh.state, gh.pr_number, gh.pr_url]).toEqual([
+    "waiting",
+    2,
+    "https://github.com/acme/widgets/pull/2",
+  ]);
+  expect(g(h, fake.remote, "rev-parse", "main")).toBe(base);
+  expect(refs(h, fake)).toContain(`refs/heads/${BRANCH}`);
+  fake.stop();
+});
+
 test("a folder with uncommitted changes is left as it is after a person's merge, and the Ticket says so", async () => {
   const h = await Harness.start();
   const { fake, folder, head } = await accepted(h, "pr_person", true);

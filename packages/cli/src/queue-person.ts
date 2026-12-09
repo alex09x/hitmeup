@@ -77,9 +77,9 @@ async function pullOrEnd(c: Context): Promise<{ pr: PullRequest } | { done: Obj 
 }
 
 /** Land entry `io.landing` through a PR a person merges; the evidence to record, or undefined when stopped. */
-export async function landPerson(io: GreenIo): Promise<Obj | undefined> {
+export async function landPerson(io: GreenIo, round = 1): Promise<Obj | undefined> {
   const c = await context(io);
-  const { q, link, git, m, url, base, branch, client, seen, moved, finished } = c;
+  const { seen, moved, finished } = c;
   const first = await seen();
   if (first.kind === "landed") return finished(first.base);
   try {
@@ -98,7 +98,19 @@ export async function landPerson(io: GreenIo): Promise<Obj | undefined> {
     throw noWord((e as Error).message);
   }
   if ("done" in next) return next.done;
-  const pr = next.pr;
+  const waited = await watch(io, c, next.pr, round);
+  // A PR merged into another branch is not the landing: look again, and open one against the base.
+  return waited === "elsewhere" ? landPerson(io, round + 1) : waited;
+}
+
+/** Report the PR and watch it: the end of the Ticket, undefined when stopped, "elsewhere" when it merged into another branch. */
+async function watch(
+  io: GreenIo,
+  c: Context,
+  pr: PullRequest,
+  round: number,
+): Promise<Obj | undefined | "elsewhere"> {
+  const { q, link, git, m, url, base, branch, client, seen, moved, finished } = c;
   await io.report({
     action: "github_waiting",
     pr_number: pr.number,
@@ -107,7 +119,9 @@ export async function landPerson(io: GreenIo): Promise<Obj | undefined> {
     branch_url: `${link.link}/tree/${branch}`,
   });
   io.say(`${field(q, "name")}: waiting for a person to merge ${pr.url}`);
-  if (io.env.var("HMU_QUEUE_ENDS_AFTER_WAIT") !== undefined)
+  // A test ends the pass at its Nth wait: the value is N (a bare "1" or any word is the first).
+  const ends = io.env.var("HMU_QUEUE_ENDS_AFTER_WAIT");
+  if (ends !== undefined && round >= (Number(ends) || 1))
     throw fail("client.test", "ended while waiting for a person");
 
   let errors = 0;
@@ -115,12 +129,15 @@ export async function landPerson(io: GreenIo): Promise<Obj | undefined> {
     if (await io.renew()) return undefined;
     try {
       const st = await client.pullState(pr.number);
-      if (st === "merged") return finished(await git_(git.base(m, url, base)));
-      if (st === "closed") return closed(pr);
+      if (st.state === "merged") {
+        if (st.base !== base) return "elsewhere";
+        return finished(await git_(git.base(m, url, base)));
+      }
+      if (st.state === "closed") return closed(pr);
       const now = await seen();
       if (now.kind === "landed") return finished(now.base);
       // A merge may be on its way (a squash is not the commit): only a PR still open means the base moved under it.
-      if (now.kind === "moved" && (await client.pullState(pr.number)) === "open")
+      if (now.kind === "moved" && (await client.pullState(pr.number)).state === "open")
         return moved(now.base);
       errors = 0;
     } catch (e) {

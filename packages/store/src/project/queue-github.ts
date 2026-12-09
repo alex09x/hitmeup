@@ -130,18 +130,13 @@ export function githubApply(
   switch (step.kind) {
     case "gh_waiting": {
       if (!intent(q) || (r.gh_state !== null && r.gh_state !== "waiting")) throw gone();
-      if (r.pr_number !== null && r.pr_number !== step.pr_number) {
-        throw new StoreError({
-          kind: "work_rule",
-          message: `This Ticket already has pull request #${r.pr_number}. It never gets a second one.`,
-        });
-      }
+      // A PR merged into another branch is not the landing: the pass then waits on a new one, and that one is shown.
       c.query(
         `UPDATE work_queue SET gh_state='waiting',pr_number=?2,pr_url=?3,gh_branch=?4,gh_branch_url=?5
           WHERE id=?1`,
       ).run(q.id, step.pr_number, step.pr_url, step.branch, step.branch_url);
       const note =
-        r.gh_state === "waiting"
+        r.gh_state === "waiting" && r.pr_number === step.pr_number
           ? null
           : `Waiting on GitHub: pull request #${step.pr_number} ${step.pr_url}, branch ${step.branch}.`;
       return ["queue", q.phase, note];

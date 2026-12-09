@@ -354,9 +354,11 @@ export function github(opts: GithubOptions) {
       return toPull(r.json as PullJson);
     },
 
-    async pullState(number: number): Promise<PullState> {
+    /** What became of PR `number`, and the branch it targets now (a PR can be retargeted). */
+    async pullState(number: number): Promise<{ state: PullState; base: string }> {
       const r = await call("GET", `/repos/${repo}/pulls/${number}`);
-      return stateOf(r.json as PullJson);
+      const p = r.json as PullJson;
+      return { state: stateOf(p), base: p.base.ref };
     },
 
     /**

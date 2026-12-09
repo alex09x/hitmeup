@@ -64,12 +64,11 @@ test("an entry waits on GitHub with its PR number, link and branch", async () =>
   });
   const words = await thread(t, t.alex, view.thread_id);
   expect(words.some((l) => l.includes(PR))).toBe(true);
-  // A second PR for the same Ticket is refused.
-  await expectError(
-    await step(t, lander, q, "other", { ...waiting(), pr_number: 8 }),
-    422,
-    "work.move_refused",
-  );
+  // The PR the pass waits on now replaces the one shown (the first was merged into another branch).
+  const pr8 = "https://github.com/acme/web/pull/8";
+  await ok(step(t, lander, q, "other", { ...waiting(), pr_number: 8, pr_url: pr8 }));
+  const later = (await ticket1(t)).github as Json;
+  expect([later.state, later.pr_number, later.pr_url]).toEqual(["waiting", 8, pr8]);
 });
 
 test("a merged PR makes the Ticket Done", async () => {
