@@ -75,6 +75,8 @@ export const EndReq = z.object({
   failed: z.string().nullish(),
   /** A build or fix that asks a linked project instead of changing anything. */
   ask: ask.RunAsk.nullish(),
+  /** A fix round that changed no code: the head of the candidate it sends back to review. */
+  unchanged: z.object({ head_sha: z.string() }).nullish(),
   report: z.string().nullish(),
   review: review.ReviewEnd.nullish(),
   /** How the machine chose the model (display data). */
@@ -108,10 +110,12 @@ export function endReceipt(r: EndReq): Uint8Array {
     const bad = routeError(r.route);
     if (bad !== undefined) throw invalid(bad);
   }
-  const given = [r.result, r.failed, r.review, r.ask].filter(
+  const given = [r.result, r.failed, r.review, r.ask, r.unchanged].filter(
     (x) => x !== undefined && x !== null,
   ).length;
-  if (given !== 1) throw invalid("Give one of `result`, `review`, `ask` or `failed`.");
+  if (given !== 1) {
+    throw invalid("Give one of `result`, `review`, `ask`, `failed` or `unchanged`.");
+  }
   const w: Record<string, unknown> = {
     fence: r.fence,
     key: r.key,
@@ -133,6 +137,9 @@ export function endReceipt(r: EndReq): Uint8Array {
     w.result = res;
   }
   if (r.ask !== undefined && r.ask !== null) w.ask = r.ask;
+  if (r.unchanged !== undefined && r.unchanged !== null) {
+    w.unchanged = { head_sha: r.unchanged.head_sha };
+  }
   if (r.review !== undefined && r.review !== null) w.review = r.review;
   if (r.route !== undefined && r.route !== null) w.route = r.route;
   return receipt(r.key, w);

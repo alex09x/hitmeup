@@ -31,6 +31,7 @@ import { profileView } from "../routes/work-setup.ts";
 import { rfc3339 } from "../secret.ts";
 import { askOfRequest, askOfTicket } from "./ask-handoff.ts";
 import { runData } from "./delegation.ts";
+import { resubmitted } from "./resubmitted.ts";
 import { rulesBlock } from "./rules.ts";
 import { conflicted, evidence, LEASE_MS, resultRef } from "./runs-core.ts";
 import { failedChecks, reviewChecks, runWithProvider } from "./runs-view.ts";
@@ -97,6 +98,7 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
       head_sha: b.head_sha,
       family,
       checks: reviewChecks(b),
+      ...resubmitted(ip.db, b),
     };
   }
   // A build or a fix that follows a result whose checks failed is told what failed:
