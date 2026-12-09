@@ -81,6 +81,9 @@ export async function enroll(c: Context, st: AppState): Promise<Response> {
   });
 }
 
+/** The longest Ticket text a hand-off carries (characters). */
+const HANDOFF_TEXT_MAX = 4000;
+
 /** What a Queue device is handed for entry `q`; null when its Ticket is not there for it. */
 function handoff(ip: InProject, q: Entry): Record<string, unknown> | null {
   const base: Record<string, unknown> = {
@@ -117,13 +120,21 @@ function handoff(ip: InProject, q: Entry): Record<string, unknown> | null {
   const p = cand === null ? null : workProfile(ip.db, cand.profile, cand.profile_rev);
   if (cand === null || p === null) throw new StoreError({ kind: "not_found" });
   const out = workOutbound(ip.db, t.id);
-  const issue = workRequest(ip.db, t0.request_id)?.issue_number ?? null;
-  const remaining = workTickets(ip.db, t0.request_id).some(
+  const request = workRequest(ip.db, t0.request_id);
+  const issue = request?.issue_number ?? null;
+  const issueUrl = request?.issue_url ?? null;
+  const siblings = workTickets(ip.db, t0.request_id);
+  const remaining = siblings.some(
     (other) => other.id !== t0.id && !["done", "cancelled", "superseded"].includes(other.state),
   );
   return {
     ...base,
     ...(issue === null ? {} : { issue, issue_final: !remaining }),
+    ...(issue === null || issueUrl === null ? {} : { issue_url: issueUrl }),
+    request_code: t.code,
+    ticket_n: t.n,
+    ticket_count: siblings.length,
+    ...(t.text === "" ? {} : { text: t.text.slice(0, HANDOFF_TEXT_MAX) }),
     author: workGitAuthor(ip.db, cand.id),
     ticket_id: t.id,
     name: work.ticketName(t.code, t.n),
