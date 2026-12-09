@@ -10,7 +10,7 @@
 
 // A project repository that lives on GitHub: the link to it, the working
 // folder on the owner's machine, and how an accepted Ticket lands. There is no
-// Rust counterpart; all three are optional fields of the repository shapes.
+// Rust counterpart; all of them are optional fields of the repository shapes.
 
 import { z } from "zod";
 

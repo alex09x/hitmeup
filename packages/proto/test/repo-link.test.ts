@@ -13,16 +13,20 @@
 
 import { describe, expect, test } from "bun:test";
 import {
+  ApproveBody,
   DEFAULT_LANDING,
   FOLDER_ERROR,
   GITHUB_LINK_ERROR,
+  GITHUB_LOGIN_ERROR,
   GitHubRepoLink,
   LANDING_ERROR,
   LANDING_MODES,
   LandingMode,
   parseGitHubRepo,
+  RejectBody,
   RepoFolder,
   RepoLink,
+  RequestView,
   sameGitHubRepo,
 } from "../src/index.ts";
 
@@ -223,5 +227,79 @@ describe("the fields of a repository shape", () => {
     expect(RepoLink.safeParse({ folder: "rel" }).success).toBe(false);
     expect(RepoLink.safeParse({ landing: "merge" }).success).toBe(false);
     expect(RepoLink.safeParse({ branch: "main" }).success).toBe(false);
+  });
+});
+
+describe("the issue settings of a repository shape", () => {
+  test("accepted, normalised and cleared with null", () => {
+    expect(
+      RepoLink.parse({
+        issues_intake: true,
+        trusted_authors: ["Alex09x", "a-b"],
+        issues_auto: false,
+      }),
+    ).toEqual({ issues_intake: true, trusted_authors: ["alex09x", "a-b"], issues_auto: false });
+    expect(
+      RepoLink.parse({ issues_intake: null, trusted_authors: null, issues_auto: null }),
+    ).toEqual({
+      issues_intake: null,
+      trusted_authors: null,
+      issues_auto: null,
+    });
+    expect(RepoLink.parse({ trusted_authors: [] })).toEqual({ trusted_authors: [] });
+  });
+
+  test("malformed logins are refused with one clear text", () => {
+    for (const s of ["", "-a", "a-", "a_b", "a b", "a/b", "@a", "a".repeat(40)]) {
+      const r = RepoLink.safeParse({ trusted_authors: [s] });
+      expect(r.success).toBe(false);
+      expect(messages(r)).toEqual([GITHUB_LOGIN_ERROR]);
+    }
+    expect(RepoLink.safeParse({ trusted_authors: [1] }).success).toBe(false);
+    expect(RepoLink.safeParse({ trusted_authors: "a" }).success).toBe(false);
+    expect(RepoLink.safeParse({ issues_intake: "yes" }).success).toBe(false);
+    expect(RepoLink.safeParse({ issues_auto: 1 }).success).toBe(false);
+    expect(RepoLink.safeParse({ trusted_authors: Array(101).fill("a") }).success).toBe(false);
+  });
+});
+
+describe("the issue fields of a Request", () => {
+  const old = {
+    id: "r1",
+    code: "site",
+    title: "t",
+    text: "w",
+    state: "inbox",
+    rev: 2,
+    may_post: true,
+  };
+
+  test("optional: an old payload parses and keeps all its fields", () => {
+    expect(RequestView.parse(old)).toEqual(old);
+  });
+
+  test("new fields are carried next to the existing ones", () => {
+    const full = {
+      ...old,
+      issue_url: "https://github.com/o/n/issues/7",
+      issue_number: 7,
+      issue_author: "bob",
+      approval: "pending" as const,
+    };
+    expect(RequestView.parse(full)).toEqual(full);
+    const none = { ...old, issue_url: null, issue_number: null, issue_author: null };
+    expect(RequestView.parse(none)).toEqual(none);
+    expect(RequestView.safeParse({ ...old, approval: "maybe" }).success).toBe(false);
+    expect(RequestView.safeParse({ ...old, issue_number: 0 }).success).toBe(false);
+  });
+
+  test("approve and reject bodies take an optional revision", () => {
+    for (const B of [ApproveBody, RejectBody]) {
+      expect(B.parse({})).toEqual({});
+      expect(B.parse({ if_rev: 3, note: "ok" })).toEqual({ if_rev: 3, note: "ok" });
+      expect(B.safeParse({ if_rev: 1.5 }).success).toBe(false);
+      expect(B.safeParse({ if_rev: "3" }).success).toBe(false);
+      expect(B.safeParse({ extra: 1 }).success).toBe(false);
+    }
   });
 });
