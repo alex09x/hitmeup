@@ -40,6 +40,7 @@ import { workAcceptsCandidate } from "@hitmeup/store/src/project/work-review.ts"
 import { workRunsOf } from "@hitmeup/store/src/project/work-runs.ts";
 import { workItemSources } from "@hitmeup/store/src/project/work-sources.ts";
 import { workEditTicket } from "@hitmeup/store/src/project/work-ticket-edit.ts";
+import { workCanReview } from "@hitmeup/store/src/project/work-ticket-review.ts";
 import { workMoveTicket, workNewTicket } from "@hitmeup/store/src/project/work-tickets.ts";
 import type { Context } from "hono";
 import { z } from "zod";
@@ -119,6 +120,8 @@ export function whole(ip: InProject, key: string, n: number): Json {
     return_peer:
       post && isAdmin(ip.me) && returned && (t.state === "review" || t.state === "ready"),
     resume: post && t.state === "ready" && t.waits === "person",
+    // A person sends a Ready Ticket's candidate back to Review (it fits; its checks passed).
+    to_review: post && !peerPart && workCanReview(ip.db, t),
   };
   // The moves out of a waiting state: a stuck Ticket can always be ended.
   const paused = t.state === "queue" && v.queue === "refused_person";

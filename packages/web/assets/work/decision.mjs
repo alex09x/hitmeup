@@ -59,6 +59,7 @@ export function decisionPanel(ctx,t,candidate,act,side,more={}){
   if(a.return_local&&!t.comments_local)act.withNote("Return for a fix","/move",{to:"ready"});
   if(a.return_peer)act.withNote("Return to "+t.delegation.peer,"/delegations/return",{ticket:t.name},ctx.scope);
   if(a.resume)act.add("Resume at this revision","/move",{to:"ready"});
+  if(a.to_review)act.add("Back to Review","/move",{to:"review"});
   if(a.resume_landing)act.add("Resume landing","/move",{to:"queue"});
   if(a.release)act.add("Move to Ready","/move",{to:"ready"});
   if(a.supersede)act.add("Supersede","/move",{to:"superseded"},"btn btn--line");

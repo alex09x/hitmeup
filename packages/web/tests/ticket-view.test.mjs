@@ -52,6 +52,8 @@ test("every state that waits for a person has a button that moves it",()=>{
   const cases=[
     ["a Review that waits for a person",{state:"review",waits:"person",actions:{accept:true,return_local:true,cancel:true,supersede:true}},["accepted","ready","superseded","cancelled"]],
     ["a Ready Ticket whose Runs failed",{state:"ready",waits:"person",actions:{resume:true,cancel:true,supersede:true}},["ready","superseded","cancelled"]],
+    ["a Ready Ticket whose candidate may go back to Review",{state:"ready",waits:"person",actions:{resume:true,to_review:true,cancel:true,supersede:true}},["ready","review","superseded","cancelled"]],
+    ["a Ready Ticket with the Review move not offered",{state:"ready",actions:{to_review:false,cancel:true}},["cancelled"]],
     ["a Ready Ticket no Runner may take",{state:"ready",waits:"no_runner",actions:{cancel:true,supersede:true}},["superseded","cancelled"]],
     ["a Backlog Ticket whose blocker ended",{state:"backlog",waits:"person",actions:{release:true,cancel:true,supersede:true}},["ready","superseded","cancelled"]],
     ["a paused landing",{state:"queue",queue:"refused_person",actions:{resume_landing:true,cancel:true,supersede:true}},["queue","superseded","cancelled"]],

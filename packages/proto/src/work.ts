@@ -71,6 +71,8 @@ const TICKET_MOVES: Record<string, readonly Mover[] | undefined> = {
   // Start again a Ticket that waits after its Runs failed in a row.
   "ready>ready": ["person"],
   "ready>running": ["person", "machine"],
+  // A person sends the candidate of a Ready Ticket back to Review (the store checks the candidate).
+  "ready>review": ["person"],
   "running>review": ["person", "machine"],
   "running>ready": ["person", "machine"],
   "review>ready": ["person", "machine"],

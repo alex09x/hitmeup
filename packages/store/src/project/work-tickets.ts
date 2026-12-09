@@ -61,6 +61,7 @@ import { mayReturn } from "./work-fix-rounds.ts";
 import { manualCandidate } from "./work-review.ts";
 import { blockersTx, rule, senderTx } from "./work-sender.ts";
 import { getShape, releaseDependents } from "./work-shape.ts";
+import { readyToReviewTx } from "./work-ticket-review.ts";
 
 /** A Ticket to make (in Backlog). */
 export interface NewTicket {
@@ -244,6 +245,8 @@ export function moveTicketTx(
     if (out === null) throw notFound();
     return out;
   }
+  // A person sends a Ready Ticket's candidate back to Review (work-ticket-review.ts).
+  if (from === "ready" && m.to === "review") return readyToReviewTx(db, tx, t, m.note, by, post);
   // Ready to Ready is the word of a person that starts a Ticket again after
   // its Runs failed in a row: only then.
   if (from === "ready" && m.to === "ready" && t.waits !== "person") {

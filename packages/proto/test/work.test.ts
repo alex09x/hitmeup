@@ -59,6 +59,11 @@ describe("work", () => {
     expect(ok(ticketMove("accepted", "queue", "person"))).toBe(false);
     expect(ok(ticketMove("review", "ready", "person"))).toBe(true);
     expect(ok(ticketMove("review", "running", "person"))).toBe(false);
+    // Ready to Review is a person's move only.
+    expect(ok(ticketMove("ready", "review", "person"))).toBe(true);
+    for (const by of ["coordinator", "agent", "machine"] as const) {
+      expect(ok(ticketMove("ready", "review", by))).toBe(false);
+    }
     expect(ok(ticketMove("backlog", "running", "person"))).toBe(false);
   });
 

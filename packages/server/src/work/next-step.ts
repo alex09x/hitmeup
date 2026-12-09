@@ -58,7 +58,7 @@ export function nextStep(
     return "No reviewer takes this by itself. Check the candidate and its checks, then accept it or return it for a fix.";
   }
   if (t.state === "ready" && t.waits === "person") {
-    return "Its Runs ended with no green result several times in a row. Read why, then press Resume to start it again, or end the Ticket.";
+    return "Its Runs ended with no green result several times in a row. Read why, then press Resume to start it again, or end the Ticket. If its candidate passed every check and needs no change, press Back to Review (hmu ticket move NAME review) to have it reviewed again.";
   }
   if (t.state === "backlog" && t.waits === "person") {
     return "A Ticket it waited for was cancelled or superseded. Press Move to Ready to go on without it, or end the Ticket.";
