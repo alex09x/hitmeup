@@ -12,7 +12,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { close } from "../src/conn.ts";
+import { close, read } from "../src/conn.ts";
 import { countAccounts, createAccount } from "../src/server/accounts.ts";
 import { insertCeremony } from "../src/server/ceremonies.ts";
 import { openServer } from "../src/server/index.ts";
@@ -38,6 +38,10 @@ describe("first-run setup", () => {
     completeSetup(db, h(1), browser("C1"), 10, made("A1", "root", 1, [h(7), h(8)]));
     expect(countAccounts(db)).toBe(1);
     expect(countUnusedRecoveryCodes(db, "A1")).toBe(2);
+    // The setup records its account as the server's owner.
+    expect(
+      read(db, (c) => c.query("SELECT value FROM meta WHERE key='server_owner'").get()),
+    ).toEqual({ value: "A1" });
     // Once an owner exists, every further attempt reports "already done",
     // whatever the token's state.
     const again = thrown(() => completeSetup(db, h(1), browser("C1b"), 11, made("A2", "x", 2)));

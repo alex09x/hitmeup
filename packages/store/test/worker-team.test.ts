@@ -285,6 +285,7 @@ test("the team migration preserves existing project rows", () => {
         DROP TABLE work_ask_chains; DROP TABLE work_ask_jobs; DROP TABLE work_ask_outbox; DROP TABLE work_ask_messages;
         DROP TABLE work_ask_origins; DROP TABLE work_asks;
         ALTER TABLE work_shapes DROP COLUMN reply;
+        DROP TABLE settings;
         UPDATE meta SET value='71' WHERE key='schema_version';`),
   );
   const again = openProject(db.path);

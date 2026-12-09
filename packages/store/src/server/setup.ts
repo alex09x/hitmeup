@@ -19,6 +19,7 @@ import { type Account, insertAccount } from "./accounts.ts";
 import { consumeTx } from "./ceremonies.ts";
 import type { ServerDb } from "./index.ts";
 import { insertPasskeyTx, type Passkey } from "./passkeys.ts";
+import { recordServerOwnerTx } from "./settings.ts";
 import { insertRecoverySet } from "./tokens.ts";
 
 /** What a finished sign-up creates: the account, its passkey and codes. */
@@ -82,6 +83,7 @@ export function completeSetup(
         now,
       );
       create(tx, made);
+      recordServerOwnerTx(tx, made.account.id);
       tx.query("UPDATE setup_tokens SET used_at=?2 WHERE token_hash=?1").run(token, now);
     }),
   );

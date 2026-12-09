@@ -172,14 +172,14 @@ test("two rejections open two fix rounds, then a person sees what is not met", a
   expect((await ok(go(t, t.alex, 1, "accepted"))).state).toBe("accepted");
 });
 
-test("an admin sets the fix rounds from one to five", async () => {
+test("an admin sets the fix rounds within the escalation limits", async () => {
   const t = await team();
   const who = await reviewSetup(t);
   const set = (token: string, n: number) =>
     send(t, "PUT", token, "/fix-rounds", { max_fix_rounds: n });
   expect((await get(t, t.bob, "/fix-rounds")).max_fix_rounds).toBe(2);
   expect((await set(t.bob, 1)).ok).toBe(false);
-  expect((await set(t.alex, 6)).ok).toBe(false);
+  expect((await set(t.alex, 10)).ok).toBe(false);
   expect((await ok(set(t.alex, 1))).max_fix_rounds).toBe(1);
   expect(await round(t, who, 0)).toBe("ready");
   expect(await round(t, who, 1)).toBe("review");

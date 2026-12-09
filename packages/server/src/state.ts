@@ -13,6 +13,7 @@
 
 import { DEFAULT_LIMITS, type Limits } from "@hitmeup/proto";
 import type { ServerDb } from "@hitmeup/store";
+import { globalSettings } from "@hitmeup/store/src/server/settings.ts";
 import type { Clock } from "./clock.ts";
 import type { Config } from "./config.ts";
 import { type Egress, newEgress } from "./egress.ts";
@@ -56,7 +57,11 @@ export function newState(config: Config, db: ServerDb, clock: Clock, tickMs = TI
     limits: authLimits(),
     msgLimits: { ...DEFAULT_LIMITS },
     streamFrameDelayMs: 0,
-    projects: newProjects(config.data_dir, () => clock.nowMs()),
+    projects: newProjects(
+      config.data_dir,
+      () => clock.nowMs(),
+      () => globalSettings(db),
+    ),
     hub: newHub(),
     egress: newEgress(config.egress_allow),
     tickMs,

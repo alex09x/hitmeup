@@ -14,27 +14,34 @@
 // those criteria; the person may return it once more.
 
 import type { Database } from "bun:sqlite";
-import { review } from "@hitmeup/proto";
+import { review, settings } from "@hitmeup/proto";
 import { read, write } from "../conn.ts";
 import { immediate } from "../tx.ts";
-import type { ProjectDb } from "./index.ts";
+import { now, type ProjectDb } from "./index.ts";
+import { effectiveTx, globalsTx, setProjectSettingTx } from "./settings.ts";
 import type { Ticket } from "./work.ts";
 import { workReviewFeedback } from "./work-review.ts";
 import { rule } from "./work-sender.ts";
-import { adminTx } from "./work-setup.ts";
 
-export const DEFAULT_FIX_ROUNDS = 2;
-export const MAX_FIX_ROUNDS = 5;
-const KEY = "work.max_fix_rounds";
+// The limit is the work setting "failed reviews before escalation" less one
+// (settings.ts): the failed review after the last fix round is the one that
+// escalates. `/fix-rounds` reads the effective value and writes the
+// project's override of that setting.
+
+const KEY = "review_failures_before_escalation";
+export const DEFAULT_FIX_ROUNDS = settings.defaults()[KEY] - 1;
+/** The fewest and most fix rounds: the escalation setting's limits less one. */
+export const MIN_FIX_ROUNDS = settings.ESCALATION_LIMITS.min - 1;
+export const MAX_FIX_ROUNDS = settings.ESCALATION_LIMITS.max - 1;
 
 /** The project's fix round limit. */
 export function limitTx(c: Database): number {
-  const v = c
-    .query<{ v: string }, [string]>("SELECT value AS v FROM meta WHERE key=?1")
-    .get(KEY)?.v;
-  // As Rust's i64 parse: digits only, with an optional sign.
-  const n = v !== undefined && /^[+-]?\d+$/.test(v) ? Number(v) : Number.NaN;
-  return n >= 1 && n <= MAX_FIX_ROUNDS ? n : DEFAULT_FIX_ROUNDS;
+  return effectiveTx(c, KEY) - 1;
+}
+
+/** The fix round limit of a project that does not override it (the global default). */
+export function workDefaultFixRounds(db: ProjectDb): number {
+  return read(db, (c) => globalsTx(c)[KEY] - 1);
 }
 
 /** Whether `t` may go back for another fix by `actor`: under the limit, or one round more when a person says so. */
@@ -53,16 +60,17 @@ export function workMaxFixRounds(db: ProjectDb): number {
   return read(db, limitTx);
 }
 
-/** Set the project's fix round limit (1 to MAX_FIX_ROUNDS); an admin only. */
+/**
+ * Set the project's fix round limit (MIN_FIX_ROUNDS to MAX_FIX_ROUNDS); an
+ * admin only. The value is checked by the escalation setting's own schema,
+ * so every limit `GET` can report is one `PUT` takes back.
+ */
 export function workSetMaxFixRounds(db: ProjectDb, n: number, by: string): number {
-  if (!Number.isInteger(n) || n < 1 || n > MAX_FIX_ROUNDS)
-    throw rule(`Give from 1 to ${MAX_FIX_ROUNDS} fix rounds.`);
+  if (!Number.isInteger(n) || !settings.check(KEY, n + 1).ok)
+    throw rule(`Give from ${MIN_FIX_ROUNDS} to ${MAX_FIX_ROUNDS} fix rounds.`);
   return write(db, (c) =>
     immediate(c, (tx) => {
-      adminTx(tx, by);
-      tx.query(
-        "INSERT INTO meta(key, value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-      ).run(KEY, String(n));
+      setProjectSettingTx(tx, KEY, n + 1, by, now(db));
       return n;
     }),
   );

@@ -1,0 +1,123 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// Work settings in two layers (no Rust counterpart): the server's global
+// defaults apply to every project, and a project may override any of them.
+// One zod schema per setting gives its type, its limits and its default.
+
+import { z } from "zod";
+
+const seconds = (min: number, max: number, dflt: number) =>
+  z.number().int().min(min).max(max).default(dflt);
+
+/** The roles of an agent Run that have a run time limit. */
+export const RUN_ROLES = ["planner", "builder", "reviewer", "grouper", "release"] as const;
+export type RunRole = (typeof RUN_ROLES)[number];
+
+/** A Run's longest time, in seconds: one second to one day (as a worker role file allows). */
+const runLimit = () => seconds(1, 86_400, 3_600);
+
+/** The limits of `review_failures_before_escalation` (the fix rounds are these less one). */
+export const ESCALATION_LIMITS = { min: 1, max: 10 } as const;
+
+/** The schema of each setting; `.parse(undefined)` gives its built-in default. */
+export const SCHEMAS = {
+  /** How often GitHub is polled for new issues and pull requests (60 s to 7 days; 2 h). */
+  github_poll_interval_s: seconds(60, 604_800, 7_200),
+  /** Whether issues of one poll are formed into groups. */
+  grouping: z.boolean().default(true),
+  /** The most issues in one group. */
+  group_max_issues: z.number().int().min(1).max(50).default(5),
+  /** What a Ticket runs: the tests the change affects, or all of them. */
+  ticket_test_scope: z.enum(["affected", "full"]).default("affected"),
+  /** Whether a group ends with one full test. */
+  group_full_test: z.boolean().default(true),
+  /**
+   * Consecutive failed reviews of a Ticket before it escalates. The fix
+   * rounds of `/fix-rounds` are this minus one: with 3, a Ticket gets two
+   * fix rounds and the third failed review escalates it.
+   */
+  review_failures_before_escalation: z
+    .number()
+    .int()
+    .min(ESCALATION_LIMITS.min)
+    .max(ESCALATION_LIMITS.max)
+    .default(3),
+  /** Whether a person must approve a group before it starts. */
+  groups_need_approval: z.boolean().default(false),
+  run_limit_planner_s: runLimit(),
+  run_limit_builder_s: runLimit(),
+  run_limit_reviewer_s: runLimit(),
+  run_limit_grouper_s: runLimit(),
+  run_limit_release_s: runLimit(),
+} as const;
+
+/** The name of one setting. */
+export type Key = keyof typeof SCHEMAS;
+/** Every setting's name, in the order they are shown. */
+export const KEYS = Object.keys(SCHEMAS) as Key[];
+/** A setting's name, checked. */
+export const KeySchema = z.enum(KEYS as [Key, ...Key[]]);
+
+/** The value of every setting. */
+export const Settings = z.strictObject(SCHEMAS);
+export type Settings = z.infer<typeof Settings>;
+
+/** Every setting at its built-in default. */
+export const defaults = (): Settings => Settings.parse({});
+
+/** The run time limit setting of `role`. */
+export const runLimitKey = (role: RunRole): Key => `run_limit_${role}_s`;
+
+/** Whether `k` names a setting. */
+export const isKey = (k: string): k is Key => Object.hasOwn(SCHEMAS, k);
+
+/**
+ * `v` as a value of setting `key`, or the reason it is not one (a wrong
+ * type or out of range). `undefined` is no value: refused.
+ */
+export function check(
+  key: Key,
+  v: unknown,
+): { ok: true; value: Settings[Key] } | { ok: false; why: string } {
+  if (v === undefined || v === null) return { ok: false, why: `\`${key}\` needs a value.` };
+  const r = SCHEMAS[key].safeParse(v);
+  if (r.success) return { ok: true, value: r.data };
+  const issue = r.error.issues[0];
+  return { ok: false, why: `\`${key}\`: ${issue?.message ?? "not a valid value"}.` };
+}
+
+/** Where an effective value comes from. */
+export const Source = z.enum(["global", "project"]);
+export type Source = z.infer<typeof Source>;
+
+/** One row of the global defaults: the value and whether the server's admin set it. */
+export const GlobalRow = z.strictObject({
+  key: KeySchema,
+  value: z.unknown(),
+  /** The built-in default. */
+  default: z.unknown(),
+  /** Whether the value is set on this server (not the built-in default). */
+  set: z.boolean(),
+});
+export type GlobalRow = z.infer<typeof GlobalRow>;
+
+/** One row of a project's settings: the effective value and where it comes from. */
+export const ProjectRow = z.strictObject({
+  key: KeySchema,
+  value: z.unknown(),
+  source: Source,
+  /** The global default the row returns to when reset. */
+  global: z.unknown(),
+});
+export type ProjectRow = z.infer<typeof ProjectRow>;
+
+/** The body of a `PUT` of one setting. */
+export const SetRequest = z.strictObject({ value: z.unknown() });

@@ -198,6 +198,7 @@ describe("A2A request keys", () => {
            DROP TABLE work_repos;
            DROP TABLE work_dispatch; DROP TABLE work_log; DROP TABLE work_blocks;
            DROP TABLE work_tickets; DROP TABLE work_requests;
+           DROP TABLE settings;
            UPDATE meta SET value='46' WHERE key='schema_version';`);
     // SQLite made `sqlite_sequence` for v66's AUTOINCREMENT table and
     // refuses to DROP it. Rust deletes its schema row; Bun's SQLite runs in

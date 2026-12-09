@@ -23,6 +23,7 @@ import {
   setClock,
 } from "@hitmeup/store/src/project/index.ts";
 import { type Principal, principal } from "@hitmeup/store/src/project/principals.ts";
+import { bindGlobals, type Globals } from "@hitmeup/store/src/project/settings.ts";
 import { membership, type Project, project } from "@hitmeup/store/src/server/projects.ts";
 
 /** Project databases under `<data_dir>/projects/<id>/project.db`, opened once and kept open. */
@@ -31,16 +32,25 @@ export interface Projects {
   open: Map<string, ProjectDb>;
   /** The server's clock, given to every database (what is visible now). */
   clock: () => number;
+  /** The server's global work settings, given to every database. */
+  globals: Globals;
   /** Projects not served until a restart repairs them, and why. */
   quarantined: Map<string, string>;
 }
 
-export const newProjects = (dataDir: string, clock: () => number): Projects => ({
+export const newProjects = (dataDir: string, clock: () => number, globals: Globals): Projects => ({
   root: join(dataDir, "projects"),
   open: new Map(),
   clock,
+  globals,
   quarantined: new Map(),
 });
+
+/** What the server gives a database it opens: its clock and its global settings. */
+function serve(ps: Projects, db: ProjectDb): void {
+  setClock(db, ps.clock);
+  bindGlobals(db, ps.globals);
+}
 
 /** Directory of a project. */
 export const projectDir = (ps: Projects, id: string) => join(ps.root, id);
@@ -55,7 +65,7 @@ export function quarantine(ps: Projects, id: string, why: string): void {
 /** Create a new project database. */
 export function createProjectDb(ps: Projects, id: string): ProjectDb {
   const db = createProject(projectPath(ps, id), id);
-  setClock(db, ps.clock);
+  serve(ps, db);
   ps.open.set(id, db);
   return db;
 }
@@ -75,7 +85,7 @@ export function getProjectDb(ps: Projects, id: string): ProjectDb {
   const known = ps.open.get(id);
   if (known !== undefined) return known;
   const db = openProject(projectPath(ps, id), id);
-  setClock(db, ps.clock);
+  serve(ps, db);
   ps.open.set(id, db);
   return db;
 }
