@@ -33,6 +33,7 @@ import { serveIntakes } from "./worker-intake.ts";
 import { ISSUES_EVERY_MS, issueRepos, pollIssues } from "./worker-issues.ts";
 import { Lanes } from "./worker-lane-set.ts";
 import { Managed, runningOf, SWEEP_EVERY_MS, seated, sweep, Wake } from "./worker-lanes-util.ts";
+import { limitWaits } from "./worker-limit-wait.ts";
 import { pollLimits } from "./worker-limits-poll.ts";
 import { migrate } from "./worker-migrate-send.ts";
 import { loadPolicy, type Policy, report as policyReport } from "./worker-policy.ts";
@@ -200,6 +201,15 @@ export async function pass(
     if (blocked !== undefined) env.out(`nothing taken: ${blocked}\n`);
     lanes.said = blocked;
   }
+  // A role whose every agent is under its weekly limit takes no claim: no Run is made to be refused.
+  const waits = limitWaits(
+    config,
+    managed,
+    p.trust,
+    jobs.map((s) => s.role.role),
+    env.now(),
+    (l) => env.out(`${l}\n`),
+  );
   let started = 0;
   const start = (s: InstallSlot, lane: number, recovering: boolean, tool: string | undefined) => {
     const root = lanes.worktrees === undefined ? undefined : join(lanes.worktrees, s.grant.project);
@@ -231,6 +241,7 @@ export async function pass(
     // Unsettled work first: it takes no new claim.
     for (const k of pending.filter(idle)) start(s, k, true, "*");
     if (!ready || blocked !== undefined || draining) continue;
+    if (waits.has(s.role.role)) continue;
     const wait = managed === undefined ? `${UNCATALOGUED}; no work is taken` : undefined;
     if (lanes.floors.get(address(s)) !== wait) {
       if (wait !== undefined && ![...lanes.floors.values()].includes(wait))

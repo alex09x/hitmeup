@@ -22,6 +22,7 @@ import { serveQueue } from "./queue.ts";
 import type { Chosen, Router } from "./route.ts";
 import { catalogBlocked, chooseRun } from "./route-catalog.ts";
 import { after } from "./route-limits.ts";
+import { describe, reviewHeld } from "./route-wait.ts";
 import { serveRunner } from "./runner.ts";
 import { local } from "./worker-auth.ts";
 import { activeCatalog, still } from "./worker-catalog.ts";
@@ -42,7 +43,7 @@ import {
 } from "./worker-install.ts";
 import { inLane } from "./worker-lanes.ts";
 import type { Managed } from "./worker-lanes-util.ts";
-import type { Policy } from "./worker-policy.ts";
+import { loadPolicy, type Policy } from "./worker-policy.ts";
 import { within } from "./worker-scope.ts";
 import { sameWork } from "./worker-slot-compare.ts";
 import { agentReference, type Machine, persist, stateDir } from "./worker-state.ts";
@@ -193,6 +194,14 @@ function router(env: Env, s: InstallSlot): Router {
       return c === undefined
         ? `${UNCATALOGUED}; no work is taken`
         : catalogBlocked(env.configDir, c, now);
+    },
+    held(now) {
+      const c = activeCatalog(env.configDir);
+      if (c === undefined || s.role.role !== "review") return {};
+      const out: Record<string, string> = {};
+      for (const [family, w] of reviewHeld(env.configDir, c, loadPolicy(env.configDir).trust, now))
+        out[family] = describe(w);
+      return out;
     },
   };
 }

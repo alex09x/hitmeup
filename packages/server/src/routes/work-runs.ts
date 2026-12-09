@@ -39,7 +39,7 @@ import type { InProject } from "../projects.ts";
 import { rfc3339 } from "../secret.ts";
 import { type AppState, now as stNow } from "../state.ts";
 import { cut, line, ticket } from "../work/core.ts";
-import { handoff, run as runView } from "../work/handoff.ts";
+import { buildFamily, handoff, run as runView } from "../work/handoff.ts";
 import { expireOverdue, gone, LEASE_MS, short } from "../work/runs-core.ts";
 import { idle } from "../work/source.ts";
 import { inProjectAs } from "./reading.ts";
@@ -100,8 +100,18 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
       continue;
     }
     const [, r, chat] = found;
-    const runId = ulid();
     const name = work.ticketName(t.code, t.n);
+    // A review the machine cannot take for a weekly limit stays in Review: no Run is made to be refused.
+    if (purpose === "review" && Object.keys(req.held).length > 0) {
+      const build = t.candidate_id === null ? null : workRun(ip.db, t.candidate_id);
+      const family = build === null ? null : buildFamily(ip, build);
+      const wait = family === null ? undefined : req.held[family.trim().toLowerCase()];
+      if (wait !== undefined) {
+        why ??= `${name}: the review waits for ${wait}`;
+        continue;
+      }
+    }
+    const runId = ulid();
     const on = machine === null ? "" : ` on ${machine}`;
     const step = purpose === "review" ? "Review" : "Ready → Running";
     const body = `${name}: ${step}, taken by @${ip.me.name}${on} (run ${short(runId)}).`;

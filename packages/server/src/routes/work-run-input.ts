@@ -54,6 +54,12 @@ export const ClaimReq = z.object({
   machine: z.string().nullish(),
   allowed: z.array(AllowedReq).default(() => []),
   contained: z.boolean().default(false),
+  /**
+   * Builder families (lower-cased) whose Tickets this machine cannot review for
+   * now, each with what it waits for (a weekly limit). Their Tickets stay in
+   * Review and no Run is made. Not part of the claim's receipt.
+   */
+  held: z.record(z.string().max(128), z.string().max(1000)).default(() => ({})),
 });
 export type ClaimReq = z.infer<typeof ClaimReq>;
 

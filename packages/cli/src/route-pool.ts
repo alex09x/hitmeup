@@ -20,9 +20,11 @@ import { type Cached, cap, eligible, total } from "./worker-catalog.ts";
 import { seatFree } from "./worker-lanes-util.ts";
 import type { Trust } from "./worker-policy.ts";
 
-/** The agents that may be looked at, and the first left out for want of a free place. */
+/** The agents that may be looked at, and the first one left out for want of a free place. */
 export interface Pool {
   open: Agent[];
+  /** Every agent the Run may go to, those without a free place too. */
+  kept: Agent[];
   full?: string;
 }
 
@@ -42,7 +44,7 @@ export function pool(config: string, c: Cached, trust: Trust, avoid?: string): P
       `no enabled agent of a family other than ${avoid} may review this work: a review goes to another family than the build`,
     );
   }
-  const out: Pool = { open: [] };
+  const out: Pool = { open: [], kept };
   for (const a of kept) {
     if (seatFree(config, a.name, cap(c, a.name), total(c))) out.open.push(a);
     else out.full ??= a.name;

@@ -30,7 +30,7 @@ import { nextWait } from "./host-reply.ts";
 import { Stop } from "./host-stop.ts";
 import { at, list, str } from "./json.ts";
 import type { FileLock } from "./lock.ts";
-import { blocked } from "./route.ts";
+import { blocked, heldFamilies } from "./route.ts";
 import {
   loadRunnerConfig,
   type RunnerConfig,
@@ -199,7 +199,11 @@ export class Runner {
     const claimAsked = performance.now();
     let h: Record<string, unknown>;
     try {
-      h = (await this.own.client.call("POST", path, { body })) as Record<string, unknown>;
+      // Builder families whose reviews wait for a weekly limit: their Tickets
+      // are left in Review and no Run is made for them. Not kept with the key.
+      const held = replayOnly || this.shape ? {} : heldFamilies(this.env.now());
+      const sent = Object.keys(held).length === 0 ? body : { ...body, held };
+      h = (await this.own.client.call("POST", path, { body: sent })) as Record<string, unknown>;
     } catch (e) {
       // The key's Run is over: the key is spent.
       if (runGone(e)) {

@@ -54,6 +54,21 @@ export function previous(ip: InProject, t: Ticket, r: Run): Run | null {
   return workPreviousResult(ip.db, r);
 }
 
+/** The family of the agent the build `b` ran on, as its route says; the runner's registered family otherwise. */
+export function buildFamily(ip: InProject, b: Run): string | null {
+  let family = b.family;
+  const route = workRunRoute(ip.db, b.id);
+  if (route !== null) {
+    try {
+      const f = (JSON.parse(route) as { family?: unknown }).family;
+      if (typeof f === "string") family = f;
+    } catch {
+      // keep the registered family
+    }
+  }
+  return family;
+}
+
 /** The Request in a hand-off: an agent reads it, so a Request that waits for approval has no words. */
 const requestBrief = (r: Request) => ({ code: r.code, ...words(r, false), spec: r.spec });
 
@@ -80,17 +95,7 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
         conflicts: diffs,
       });
     }
-    // The family of the agent the build ran on, as its route says; the runner's registered family otherwise.
-    let family = b.family;
-    const route = workRunRoute(ip.db, b.id);
-    if (route !== null) {
-      try {
-        const f = (JSON.parse(route) as { family?: unknown }).family;
-        if (typeof f === "string") family = f;
-      } catch {
-        // keep the registered family
-      }
-    }
+    const family = buildFamily(ip, b);
     candidate = {
       id: b.id,
       ref: b.ref_name,

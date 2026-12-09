@@ -1,0 +1,136 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// Waiting for a weekly limit, decided before any Run exists: a role waits when
+// every agent the choice may look at (route-pool.ts, full places included:
+// they free without a week, but the agent behind one is still under its own)
+// is under its own threshold. Then no Ticket is claimed, so no Run is made
+// only to be refused. Anything else (no agent of another family, a missing
+// catalog) is not this wait and stays what it was. The rule is the choice's own (route-catalog.ts), read
+// again on every pass, so a new week, limit, threshold or team ends it.
+
+import type { Agent } from "@hitmeup/proto";
+import { limitKey } from "./limit-key.ts";
+import { FLOOR } from "./route-config.ts";
+import { held, localText } from "./route-limits.ts";
+import { pool } from "./route-pool.ts";
+import { stored } from "./route-quota.ts";
+import { type Cached, eligible } from "./worker-catalog.ts";
+import type { Trust } from "./worker-policy.ts";
+
+/** An agent kept back by its provider's week. */
+export interface Held {
+  agent: string;
+  /** The provider whose week it is (the limit key). */
+  provider: string;
+  left: number;
+  threshold: number;
+  /** Unix seconds; null: the week reports no reset. */
+  resets_at: number | null;
+}
+
+/** What a role waits for. */
+export interface Waiting {
+  agents: Held[];
+  /** The earliest known reset, unix seconds; null: none is known. */
+  resets_at: number | null;
+}
+
+const pct = (x: number) => `${(x * 100).toFixed(0)} %`;
+
+/** The wait in one line: who it waits for, and until when (or that the time is unknown). */
+export function describe(w: Waiting, zone?: string): string {
+  const who = w.agents
+    .map((a) => `${a.agent} (${a.provider}: ${pct(a.left)} left, under ${pct(a.threshold)})`)
+    .join(", ");
+  const when =
+    w.resets_at === null ? "reset time unknown" : `resets ${localText(w.resets_at, zone)}`;
+  return `${who}; ${when}`;
+}
+
+function familiesOf(c: Cached, trust: Trust): string[] {
+  try {
+    return [...new Set(eligible(c, trust).map((a) => a.family.toLowerCase()))].sort();
+  } catch {
+    return [];
+  }
+}
+
+/** The agents of one pool that are under their week; undefined when the pool is not limit-only. */
+function heldIn(config: string, c: Cached, trust: Trust, avoid: string | undefined, now: number) {
+  let p: ReturnType<typeof pool>;
+  try {
+    p = pool(config, c, trust, avoid);
+  } catch {
+    return undefined;
+  }
+  // A full place frees without any week, but the agent behind it is still under
+  // its own: every agent this Run may go to counts, full or not.
+  if (p.kept.length === 0) return undefined;
+  const out: Held[] = [];
+  for (const a of p.kept) {
+    const h = under(config, a, now);
+    if (h === undefined) return undefined;
+    out.push(h);
+  }
+  return out;
+}
+
+function under(config: string, a: Agent, now: number): Held | undefined {
+  const provider = limitKey(a).key;
+  const q = stored(config, provider, now);
+  const threshold = a.weekly_threshold ?? FLOOR;
+  if (q === undefined || !held(q.weekly_left, threshold)) return undefined;
+  return { agent: a.name, provider, left: q.weekly_left, threshold, resets_at: q.resets_at };
+}
+
+/**
+ * What `role` waits for at `now` (unix ms), or undefined when some agent may
+ * take its work or it is kept back for a reason other than a week. A review
+ * waits as a role only when every agent is under its week: whatever family
+ * built the Ticket it would claim, none could review it. A review that is held
+ * for some families only is decided per Ticket (`reviewHeld`).
+ */
+export function limitWait(
+  config: string,
+  c: Cached,
+  trust: Trust,
+  role: string,
+  now: number,
+): Waiting | undefined {
+  if (role !== "shape" && role !== "build" && role !== "review") return undefined;
+  const h = heldIn(config, c, trust, undefined, now);
+  return h === undefined ? undefined : waiting(h);
+}
+
+function waiting(h: Held[]): Waiting {
+  const agents = [...h].sort((a, b) => a.agent.localeCompare(b.agent));
+  const known = agents.flatMap((a) => (a.resets_at === null ? [] : [a.resets_at]));
+  return { agents, resets_at: known.length === 0 ? null : Math.min(...known) };
+}
+
+/**
+ * The builder families whose Tickets no reviewer can take for a week only: for
+ * each, the reviewers of another family (route-pool.ts) are all under their
+ * threshold. Keyed by the lower-cased family, as the claim names it.
+ */
+export function reviewHeld(
+  config: string,
+  c: Cached,
+  trust: Trust,
+  now: number,
+): Map<string, Waiting> {
+  const out = new Map<string, Waiting>();
+  for (const family of familiesOf(c, trust)) {
+    const h = heldIn(config, c, trust, family, now);
+    if (h !== undefined) out.set(family, waiting(h));
+  }
+  return out;
+}

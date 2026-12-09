@@ -72,6 +72,13 @@ const refused = (why: string) => new RefusedError({ said: why, kept: why });
 export interface Router {
   choose(h: unknown, now: number): Promise<Chosen>;
   blocked(now: number): Promise<string | undefined>;
+  /** Builder families (lower-cased) whose reviews wait for a weekly limit, each with what it waits for. */
+  held?(now: number): Record<string, string>;
+}
+
+/** The families whose Tickets this role's claim leaves, until a limit resets or changes; outside the worker, none. */
+export function heldFamilies(now: number): Record<string, string> {
+  return current()?.router?.held?.(now) ?? {};
 }
 
 /** Why this role may not take work now; outside the worker, nothing. */
