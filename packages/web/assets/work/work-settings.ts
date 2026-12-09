@@ -1,0 +1,130 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+// Work settings in two layers. Project settings › Work: every setting with its
+// effective value, whether it comes from the global defaults or the project,
+// a save (the project's override) and a reset to the global value. Account ›
+// Global defaults: the same rows for the whole server; the server's owner
+// edits them, anyone else reads them.
+import {el, button, status, message} from "./worker-ui.mjs";
+import type {WorkerContext} from "./worker-ui.ts";
+
+type Value = number | boolean | string;
+interface Row {key: string; value: Value; source?: string; global?: Value; default?: Value; set?: boolean}
+interface View {items: Row[]; may_edit: boolean}
+
+/// What a row is called and, for a choice, the values it takes.
+const ABOUT: Record<string, {label: string; unit?: string; choices?: string[]}> = {
+  github_poll_interval_s: {label: "GitHub poll interval", unit: "seconds"},
+  grouping: {label: "Group issues"},
+  group_max_issues: {label: "Most issues in a group"},
+  ticket_test_scope: {label: "Ticket test scope", choices: ["affected", "full"]},
+  group_full_test: {label: "Full test at the end of a group"},
+  review_failures_before_escalation: {label: "Failed reviews before escalation"},
+  groups_need_approval: {label: "A person approves groups"},
+  run_limit_planner_s: {label: "Run time limit: planner", unit: "seconds"},
+  run_limit_builder_s: {label: "Run time limit: builder", unit: "seconds"},
+  run_limit_reviewer_s: {label: "Run time limit: reviewer", unit: "seconds"},
+  run_limit_grouper_s: {label: "Run time limit: grouper", unit: "seconds"},
+  run_limit_release_s: {label: "Run time limit: release", unit: "seconds"},
+};
+const labelOf = (key: string) => ABOUT[key]?.label ?? key;
+const shown = (v: Value) => typeof v === "boolean" ? (v ? "on" : "off") : String(v);
+
+/// The control of a row, and how to read what it holds (a refusal throws).
+function control(row: Row) {
+  const about = ABOUT[row.key], dflt = row.value;
+  if (typeof dflt === "number") {
+    const input = el("input", "field") as HTMLInputElement;
+    input.type = "number"; input.value = String(dflt);
+    return {input, read: (): Value => {
+      const n = Number(input.value);
+      if (input.value.trim() === "" || !Number.isInteger(n)) throw new Error(labelOf(row.key) + " takes a whole number.");
+      return n;
+    }};
+  }
+  const input = el("select", "field") as HTMLSelectElement;
+  const options: Array<[string, string]> = typeof dflt === "boolean" ? [["true", "on"], ["false", "off"]]
+    : (about?.choices || [String(dflt)]).map(c => [c, c]);
+  for (const [value, text] of options) { const o = el("option", "", text) as HTMLOptionElement; o.value = value; input.append(o); }
+  input.value = String(dflt);
+  return {input, read: (): Value => typeof dflt === "boolean" ? input.value === "true" : input.value};
+}
+
+/// What a row says about where its value comes from.
+function sourceOf(row: Row, scoped: boolean): string {
+  if (scoped) return row.source === "project" ? "project" : "global";
+  return row.set ? "server" : "built-in";
+}
+
+interface Mode {path: string; scoped: boolean; ctx: WorkerContext; title: string; blurb: string; resetText: string; readOnly: string}
+
+function renderRow(m: Mode, row: Row, may: boolean, apply: (v: View) => void): HTMLElement {
+  const source = sourceOf(row, m.scoped);
+  const note = status();
+  const name = el("b", "", labelOf(row.key));
+  const tag = el("span", "chip", source); tag.dataset.source = source;
+  const out = el("div", "spread", el("span", "stack", name,
+    el("span", "note", ABOUT[row.key]?.unit ? "in " + ABOUT[row.key].unit : "")), tag);
+  const node = el("div", "stack", out); node.dataset.key = "setting:" + row.key;
+  const reference = m.scoped ? row.global : row.default;
+  if (!may) {
+    node.append(el("span", "", shown(row.value) + (ABOUT[row.key]?.unit ? " " + ABOUT[row.key].unit : "")));
+    return node;
+  }
+  const {input, read} = control(row);
+  input.setAttribute("aria-label", labelOf(row.key));
+  let busy = false;
+  const send = async (init: any) => {
+    if (busy) return; busy = true; note.textContent = "";
+    try { apply(await m.ctx.api(m.path + "/" + row.key, {...init, signal: m.ctx.signal})); }
+    catch (e) { note.textContent = message(e); busy = false; }
+  };
+  const save = button("Save", "btn btn--primary", async () => {
+    let value: Value;
+    try { value = read(); } catch (e) { note.textContent = message(e); return; }
+    await send({method: "PUT", body: {value}});
+  });
+  const actions = el("div", "row", input, save);
+  if (source === "project" || (!m.scoped && row.set)) {
+    const reset = button(m.resetText, "btn", () => send({method: "DELETE"}));
+    reset.title = reference === undefined ? "" : (m.scoped ? "Global value: " : "Built-in default: ") + shown(reference);
+    actions.append(reset);
+  }
+  node.append(actions, note);
+  return node;
+}
+
+async function screen(m: Mode): Promise<HTMLElement> {
+  const root = el("section", "panel", el("h2", "h3", m.title), el("p", "note", m.blurb));
+  const list = el("div", "stack");
+  const draw = (view: View) => {
+    list.replaceChildren(...view.items.map(r => renderRow(m, r, view.may_edit, draw)));
+    hint.textContent = view.may_edit ? "" : m.readOnly;
+  };
+  const hint = el("p", "note"); hint.dataset.key = "settings-readonly";
+  root.append(hint, list);
+  try { draw(await m.ctx.api(m.path, {signal: m.ctx.readSignal || m.ctx.signal})); }
+  catch (e) { root.append(el("p", "error", message(e))); }
+  return root;
+}
+
+/// The Work tab of a project's settings.
+export async function workSettings(ctx: WorkerContext): Promise<HTMLElement> {
+  if (!ctx.scope) return el("section", "panel", el("h2", "h3", "Work"), "Choose a project first.");
+  return screen({ctx, path: ctx.scope + "/settings", scoped: true, title: "Work",
+    blurb: "Every setting with the value this project uses. A row set here is the project's own; the others follow the global defaults.",
+    resetText: "Reset to global", readOnly: "Only an owner or an admin of the project changes these settings."});
+}
+
+/// The Global defaults tab of the account settings.
+export async function globalDefaults(ctx: WorkerContext): Promise<HTMLElement> {
+  return screen({ctx, path: "/settings", scoped: false, title: "Global defaults",
+    blurb: "The defaults of every project on this server. A project may override any of them.",
+    resetText: "Reset to default", readOnly: "Only the server's owner changes the global defaults."});
+}

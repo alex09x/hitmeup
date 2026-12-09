@@ -22,12 +22,12 @@ export function route(path) {
   if (parts.length === 0) return {view:"home"};
   if(parts.length===2&&parts[0]==="projects"&&parts[1]==="new")return {view:"new-project"};
   if (parts.length === 1 && parts[0] === "waiting") return {view:"waiting"};
-  if(parts.length===2&&parts[0]==="account"&&["appearance","security","machines","agents"].includes(parts[1]))
+  if(parts.length===2&&parts[0]==="account"&&["appearance","security","machines","agents","defaults"].includes(parts[1]))
     return {view:"settings",tab:parts[1]};
   if (parts[0] === "p" && parts[1]) {
     const project = parts[1];
     if (parts.length === 2) return {view:"board",project};
-    if(parts.length===4&&parts[2]==="settings"&&["team","rules","people"].includes(parts[3]))
+    if(parts.length===4&&parts[2]==="settings"&&["team","work","rules","people"].includes(parts[3]))
       return {view:"settings",project,tab:parts[3]};
     if(parts.length===4&&parts[2]==="agent")return {view:"agent",project,agent:parts[3]};
     if (parts[2] === "r" && parts[3]) {
@@ -43,10 +43,10 @@ export function route(path) {
 export function link({view,project,request,ticket,tab,agent}) {
   if (view === "waiting") return "/app/waiting";
   if(view==="new-project")return "/app/projects/new";
-  if(view==="settings"&&!project)return "/app/account/"+(["security","machines","agents"].includes(tab)?tab:"appearance");
+  if(view==="settings"&&!project)return "/app/account/"+(["security","machines","agents","defaults"].includes(tab)?tab:"appearance");
   if (!project) return "/app";
   let path = "/app/p/" + enc(project);
-  if(view==="settings")return path+"/settings/"+(["people","rules"].includes(tab)?tab:"team");
+  if(view==="settings")return path+"/settings/"+(["people","rules","work"].includes(tab)?tab:"team");
   if(view==="agent"&&agent)return path+"/agent/"+enc(agent);
   if (request) path += "/r/" + enc(request);
   if (request && ticket) path += "/t/" + enc(ticket);
