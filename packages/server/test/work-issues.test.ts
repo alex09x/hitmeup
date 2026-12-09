@@ -12,6 +12,7 @@
 // and Approve and Reject (no Rust counterpart).
 
 import { expect, test } from "bun:test";
+import { work as proto } from "@hitmeup/proto";
 import { get, post, send } from "./board.ts";
 import { ready } from "./runs.ts";
 import { expectError } from "./support.ts";
@@ -94,6 +95,22 @@ test("an issue is one Request however often it is handed in; non-members are ref
     "address.not_found",
   );
   await expectError(await send(t, "POST", t.bob, ISSUES, issue(8, "acme")), 403, "scope.forbidden");
+});
+
+test("a Request from issue #N has the code ghN; a colliding code stays unique and valid", async () => {
+  const t = await linked();
+  const a = await ok(send(t, "POST", t.alex, ISSUES, issue(2119, "acme")));
+  expect(a.code).toBe("gh2119");
+  // Handed in again: the same Request, not a second code.
+  expect((await ok(send(t, "POST", t.alex, ISSUES, issue(2119, "acme")))).code).toBe("gh2119");
+  // A long number is cut at 8 characters by codeFrom, so these two meet at gh123456.
+  const b = await ok(send(t, "POST", t.alex, ISSUES, issue(1234567, "acme")));
+  const c = await ok(send(t, "POST", t.alex, ISSUES, issue(12345678, "acme")));
+  expect(b.code).toBe("gh123456");
+  expect(c.code).not.toBe(b.code);
+  for (const code of [a.code, b.code, c.code]) expect(proto.validCode(String(code))).toBe(true);
+  const tickets = (await get(t, t.alex, `/requests/${a.code}`)).tickets as Json[] | undefined;
+  for (const [i, k] of (tickets ?? []).entries()) expect(k.name).toBe(`gh2119#${i + 1}`);
 });
 
 test("an issue needs intake on and a known binding", async () => {

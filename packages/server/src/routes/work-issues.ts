@@ -77,7 +77,9 @@ export function submit(
   const [t, text] = splitRequest(req.title, req.text);
   const now = stNow(st);
   // The code is not made from the title: an agent reads the code before a person approves the Request.
-  const code = codeFor(ip, null, "issue");
+  // It is `gh` and the issue number (gh2119), so the Tickets and the branch name show the issue;
+  // codeFor adds a number when another binding's issue already has that code.
+  const code = codeFor(ip, null, `gh${req.number}`);
   // Only the issue's number and author go in the line: what waits for approval stays unread.
   const said = `Request ${code}: issue #${req.number} by ${req.author}`;
   const post = work.line(ip, chat, null, said, st.msgLimits, now);
