@@ -1,0 +1,111 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// Requests that come from GitHub issues (no Rust counterpart):
+// - `POST /v1/projects/{p}/repos/{name}/issues`: the worker (the machine that
+//   has the gh login, so a person who owns or administers the project) hands
+//   in one issue; one issue is one Request, however often it is handed in;
+// - `POST …/requests/{r}/approve` and `…/reject`: a person who owns or
+//   administers the project settles a Request of an external author that
+//   waits. `if_rev` is the revision check of other moves; `note` is optional.
+
+import { ApiError, ApproveBody, ulid } from "@hitmeup/proto";
+import {
+  workApproveRequest,
+  workRejectRequest,
+  workRequestFromIssue,
+} from "@hitmeup/store/src/project/work-issues.ts";
+import { workRepo } from "@hitmeup/store/src/project/work-setup.ts";
+import type { Context } from "hono";
+import { z } from "zod";
+import { jsonBody } from "../body.ts";
+import { invalid } from "../errors.ts";
+import { notify } from "../hub.ts";
+import { groupChat } from "../messaging/chat.ts";
+import { type AppState, now as stNow } from "../state.ts";
+import * as work from "../work/core.ts";
+import { splitRequest } from "../work/split.ts";
+import { title } from "../work/view.ts";
+import { inProjectAs } from "./reading.ts";
+import { codeFor, whole } from "./work-requests.ts";
+import { admin, name } from "./work-setup.ts";
+
+const Issue = z.strictObject({
+  /** The group its thread is in; `#all` when not given. */
+  chat: z.string().default("#all"),
+  number: z.number().int().min(1),
+  title: z.string(),
+  text: z.string().default(""),
+  url: z.string().min(1),
+  author: z.string().min(1),
+});
+
+/** `POST /v1/projects/{p}/repos/{name}/issues`. */
+export async function intake(c: Context, st: AppState): Promise<Response> {
+  const req = await jsonBody(c, Issue);
+  const n = name(c.req.param("name") ?? "", "name");
+  const ip = inProjectAs(c, st);
+  admin(ip);
+  if (workRepo(ip.db, n) === null) throw ApiError.addressNotFound(`repository ${n}`);
+  if (!req.chat.startsWith("#")) throw invalid("`chat` is a group: `#name`.");
+  const chat = groupChat(ip, req.chat);
+  const [t, text] = splitRequest(req.title, req.text);
+  const now = stNow(st);
+  const code = codeFor(ip, null, t);
+  // Only the issue's number and author go in the line: what waits for approval stays unread.
+  const said = `Request ${code}: issue #${req.number} by ${req.author}`;
+  const post = work.line(ip, chat, null, said, st.msgLimits, now);
+  const made = workRequestFromIssue(
+    ip.db,
+    {
+      id: ulid(),
+      code,
+      title: t,
+      text,
+      chat_id: chat.id,
+      binding: n,
+      number: req.number,
+      url: req.url,
+      author: req.author,
+    },
+    work.by(ip, now),
+    post,
+  );
+  if (made.created) notify(st.hub, ip.project.id);
+  return c.json(whole(ip, made.request.id), made.created ? 201 : 200);
+}
+
+/** Settle the pending Request the route names; `approve` or reject it. */
+async function settle(c: Context, st: AppState, approve: boolean): Promise<Response> {
+  const req = await jsonBody(c, ApproveBody);
+  const ip = inProjectAs(c, st);
+  admin(ip);
+  const now = stNow(st);
+  const [r, chat] = work.request(ip, c.req.param("r") ?? "");
+  const n =
+    req.note === null || req.note === undefined
+      ? ""
+      : work.bounded(req.note, work.NOTE_MAX, "note", true);
+  const verb = approve ? "approved" : "rejected";
+  const body = `${r.code}: ${title(r.state)} ${verb}.${n === "" ? "" : ` ${n}`}`;
+  const post = work.line(ip, chat, r.thread_id, body, st.msgLimits, now);
+  // No revision named: decided on the one read just now.
+  const rev = req.if_rev ?? r.rev;
+  const move = approve ? workApproveRequest : workRejectRequest;
+  const after = move(ip.db, r.id, rev, work.by(ip, now), post);
+  notify(st.hub, ip.project.id);
+  return c.json(whole(ip, after.id));
+}
+
+/** `POST /v1/projects/{p}/requests/{r}/approve`. */
+export const approve = (c: Context, st: AppState): Promise<Response> => settle(c, st, true);
+
+/** `POST /v1/projects/{p}/requests/{r}/reject`. */
+export const reject = (c: Context, st: AppState): Promise<Response> => settle(c, st, false);

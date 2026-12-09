@@ -20,6 +20,7 @@ import * as comments from "../routes/work-comments.ts";
 import * as coordinate from "../routes/work-coordinate.ts";
 import * as delegate from "../routes/work-delegate.ts";
 import * as fixRounds from "../routes/work-fix-rounds.ts";
+import * as issues from "../routes/work-issues.ts";
 import * as queue from "../routes/work-queue.ts";
 import * as repoLink from "../routes/work-repo-link.ts";
 import * as requests from "../routes/work-requests.ts";
@@ -43,6 +44,8 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("GET", `${r}/:r`, requests.get);
   on("PUT", `${r}/:r/spec`, requests.spec);
   on("POST", `${r}/:r/move`, requests.moveTo);
+  on("POST", `${r}/:r/approve`, issues.approve);
+  on("POST", `${r}/:r/reject`, issues.reject);
   on("POST", `${r}/:r/tickets`, tickets.create);
   on("GET", `${r}/:r/tickets/:n`, tickets.get);
   on("PATCH", `${r}/:r/tickets/:n`, tickets.edit);
@@ -59,6 +62,7 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("PUT", `${p}/repos/:name`, setup.setRepo);
   on("PUT", `${p}/repos/:name/author`, setup.setAuthor);
   on("PUT", `${p}/repos/:name/link`, repoLink.setLink);
+  on("POST", `${p}/repos/:name/issues`, issues.intake);
   on("GET", `${p}/fix-rounds`, fixRounds.get);
   on("PUT", `${p}/fix-rounds`, fixRounds.set);
   on("GET", `${p}/profiles`, setup.profiles);

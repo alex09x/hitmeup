@@ -77,7 +77,7 @@ function mayCancel(ip: InProject, r: Request, posts: boolean): boolean {
 }
 
 /** A code for a new Request: the one asked for, or one from the title that no Request has yet. */
-function codeFor(ip: InProject, asked: string | null, t: string): string {
+export function codeFor(ip: InProject, asked: string | null, t: string): string {
   if (asked !== null) {
     const c = asked.trim().toLowerCase();
     if (!proto.validCode(c))
