@@ -70,7 +70,7 @@ export function shapePrompt(
     "Inspect the repository before asking. Ask one round at most, up to six questions, two to five options each. A recommendation is an option number starting at 1.\n" +
     "When you can proceed, or after the question round, write the spec and a plan: " +
     `{"kind":"draft","spec":"The spec","assumptions":[],"tickets":[{"title":"First step","text":"What to do","criteria":["What must be true"],"profile":${profileExample},"blocked_by":[]}]}. ` +
-    "Put any remaining unknowns in assumptions. Make at most twelve Tickets. Make each criterion one condition a reviewer can check, in a sentence or two, a title of at most 120 characters, and the exact listed profile names, and use plan entry numbers starting at 1 for dependencies. Do not include commands, addresses, or profile contents. Then stop.\n";
+    "Put any remaining unknowns in assumptions. Make at most twelve Tickets. Make each criterion one condition a reviewer can check, in a sentence or two. A criterion never asks for something to be in the report; a test criterion names the test files or the behaviour, and the Runner's check on the build node is its evidence. Use a title of at most 120 characters, the exact listed profile names, and use plan entry numbers starting at 1 for dependencies. Do not include commands, addresses, or profile contents. Then stop.\n";
   if (canAnswer && mustPlan) {
     p +=
       "This Request came from another project, and its conversation stopped at the round limit: the other project ordered the work. " +

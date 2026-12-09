@@ -460,6 +460,14 @@ describe("the Coordinator's result", () => {
     }
   });
 
+  test("the prompt forbids criteria about the report and ties test criteria to the Runner's check", () => {
+    const p = shapePrompt("d", "r", '"web"');
+    expect(p).toContain("A criterion never asks for something to be in the report");
+    expect(p).toContain(
+      "a test criterion names the test files or the behaviour, and the Runner's check on the build node is its evidence",
+    );
+  });
+
   test("the prompt offers an answer only to a Request that came from another project", () => {
     expect(shapePrompt("d", "r", '"web"')).not.toContain('"kind":"answer"');
     expect(shapePrompt("d", "r", '"web"', undefined, true)).toContain('"kind":"answer"');
