@@ -9,9 +9,8 @@
  */
 
 // Waiting for a weekly limit, decided before any Run exists: a role waits when
-// every agent the choice may look at (route-pool.ts, full places included:
-// they free without a week, but the agent behind one is still under its own)
-// is under its own threshold. Then no Ticket is claimed, so no Run is made
+// every agent the choice may look at (route-pool.ts) is under its own
+// threshold or busy (above it, no free place), and at least one is under. Then no Ticket is claimed, so no Run is made
 // only to be refused. Anything else (no agent of another family, a missing
 // catalog) is not this wait and stays what it was. The rule is the choice's own (route-catalog.ts), read
 // again on every pass, so a new week, limit, threshold or team ends it.
@@ -71,16 +70,17 @@ function heldIn(config: string, c: Cached, trust: Trust, avoid: string | undefin
   } catch {
     return undefined;
   }
-  // A full place frees without any week, but the agent behind it is still under
-  // its own: every agent this Run may go to counts, full or not.
-  if (p.kept.length === 0) return undefined;
+  // An agent above its threshold with a free place lifts the wait. One above it
+  // without a free place is busy: it holds the wait while it is busy, and is
+  // not listed. At least one agent must be under its week.
   const out: Held[] = [];
+  const open = new Set(p.open.map((a) => a.name));
   for (const a of p.kept) {
     const h = under(config, a, now);
-    if (h === undefined) return undefined;
-    out.push(h);
+    if (h !== undefined) out.push(h);
+    else if (open.has(a.name)) return undefined;
   }
-  return out;
+  return out.length === 0 ? undefined : out;
 }
 
 function under(config: string, a: Agent, now: number): Held | undefined {

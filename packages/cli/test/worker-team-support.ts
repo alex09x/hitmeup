@@ -123,7 +123,7 @@ export const AGENTS: [string, string][] = [
   ["beta", "openai"],
 ];
 
-function adapter(h: Harness, name: string): string {
+export function adapter(h: Harness, name: string): string {
   const script = join(h.dir, `fake-acp-${name}.ts`);
   writeFileSync(script, ACP.replace("@DIR@", JSON.stringify(h.dir)));
   const path = join(h.dir, `fake-acp-${name}`);

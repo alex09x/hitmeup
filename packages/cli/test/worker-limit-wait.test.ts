@@ -171,9 +171,18 @@ test("a full reviewer, or a same-family agent above its threshold, does not keep
   week(d, "zed-b", 0.04);
   // codex is above its threshold (no week stored); it cannot review its own build.
   expect([...reviewHeld(d, c, t, NOW).keys()]).toEqual(["openai"]);
-  // The full reviewer is above its threshold: it frees without a week, so no wait.
+  // The full reviewer is above its threshold but busy: the wait holds, only claude is listed.
   week(d, "zed-b", 0.9);
+  const w = reviewHeld(d, c, t, NOW).get("openai");
+  expect(w?.agents.map((x) => x.agent)).toEqual(["claude"]);
+  // It gets a free place: it may take the review, no wait.
+  c.catalog.concurrency = { total: 4, per_agent: {} };
   expect(reviewHeld(d, c, t, NOW).size).toBe(0);
+  // Nobody under its week (the busy one above): not a limit wait.
+  c.catalog.concurrency = { total: 4, per_agent: { "zed-b": 0 } };
+  week(d, "claude", 0.9);
+  expect(reviewHeld(d, c, t, NOW).size).toBe(0);
+  expect(limitWait(d, c, t, "review", NOW)).toBeUndefined();
 });
 
 test("a review held for one builder family is decided per family, with one entry each way", () => {
