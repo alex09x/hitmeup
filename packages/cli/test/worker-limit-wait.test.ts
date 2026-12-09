@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, commandDigest } from "@hitmeup/proto";
 import { save } from "../src/route-quota.ts";
-import { limitWait, reviewHeld } from "../src/route-wait.ts";
+import { claimHeld, limitWait, reviewHeld } from "../src/route-wait.ts";
 import type { Cached } from "../src/worker-catalog.ts";
 import { limitWaits } from "../src/worker-limit-wait.ts";
 import { Policy, type Trust } from "../src/worker-policy.ts";
@@ -100,6 +100,27 @@ test("a refusal that is not a week is not a wait: one family, a full place", () 
   expect(limitWait(d, cached(solo), trust(solo), "build", NOW)).toBeDefined();
   // No catalog agent may take it: nothing to wait for.
   expect(limitWait(d, cached([]), trust([]), "build", NOW)).toBeUndefined();
+});
+
+test("the claim's held map carries * when the review role as a whole waits", () => {
+  const d = tmp();
+  const a = [agent("claude", "anthropic"), agent("codex", "openai")];
+  const [c, t] = [cached(a), trust(a)];
+  week(d, "codex", 0.02);
+  // Only codex held: anthropic builds wait (their reviewer is codex); no role-wide wait.
+  expect(Object.keys(claimHeld(d, c, t, NOW))).toEqual(["anthropic"]);
+  week(d, "claude", 0.02);
+  const m = claimHeld(d, c, t, NOW);
+  expect(Object.keys(m).sort()).toEqual(["*", "anthropic", "openai"]);
+  expect(m["*"]).toContain("claude");
+  expect(m["*"]).toContain("codex");
+  // A single agent held: no family entry, but the role waits, whatever built the Ticket.
+  const solo = [agent("codex", "openai")];
+  expect(Object.keys(claimHeld(d, cached(solo), trust(solo), NOW))).toEqual(["*"]);
+  // A week that rose: nothing is held.
+  week(d, "claude", 1);
+  week(d, "codex", 1);
+  expect(claimHeld(d, c, t, NOW)).toEqual({});
 });
 
 test("an unknown reset is shown as unknown; a reset ends the wait", () => {

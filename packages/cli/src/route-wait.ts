@@ -134,3 +134,24 @@ export function reviewHeld(
   }
   return out;
 }
+
+/** The claim's `held` entry for the review role as a whole: whatever family built the Ticket. */
+export const ROLE_WIDE = "*";
+
+/**
+ * The `held` map of a review claim: the description of each builder family's
+ * wait, and `*` when the review role as a whole waits, which covers a family
+ * that is no longer in the team.
+ */
+export function claimHeld(
+  config: string,
+  c: Cached,
+  trust: Trust,
+  now: number,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [family, w] of reviewHeld(config, c, trust, now)) out[family] = describe(w);
+  const role = limitWait(config, c, trust, "review", now);
+  if (role !== undefined) out[ROLE_WIDE] = describe(role);
+  return out;
+}

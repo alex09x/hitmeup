@@ -18,7 +18,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { save } from "../src/route-quota.ts";
 import { Harness } from "./harness.ts";
 import { ok } from "./hosting.ts";
-import { setup, show, team } from "./worker-team-support.ts";
+import { catalogPath, setup, show, team, web } from "./worker-team-support.ts";
 
 setDefaultTimeout(240_000);
 
@@ -86,4 +86,56 @@ test("a codex-style build waits in Review while the only other-family reviewer i
   expect(said.join("")).toContain("started with alpha");
   expect(lines("weekly limit wait ended (review:openai)")).toHaveLength(1);
   expect(lines("waiting for a weekly limit (review:openai)")).toHaveLength(1);
+});
+
+test("a Ticket built by a family that left the team gets no review while every reviewer is held; one Run when a week rises", async () => {
+  const h = await Harness.start();
+  const origin = await setup(h);
+  await team(h, "shop", origin, true);
+  const week = (left: number) =>
+    save(h.configDir(), "alpha", {
+      weekly_left: left,
+      resets_at: Math.floor(Date.now() / 1000) + 3600,
+      at: Date.now(),
+    });
+  week(0.04);
+  const pass = async () => {
+    await ok(h, ["worker", "run", "--once"]);
+  };
+  await ok(h, ["-p", "shop", "request", "new", "#dev", "Deliver one file", "--code", "site"]);
+  let draft: Json = {};
+  for (let i = 0; i < 30; i++) {
+    await pass();
+    draft = await show(h, "shop", "request", "site");
+    if ((draft.shape as Json | undefined)?.status === "draft") break;
+  }
+  await ok(h, ["-p", "shop", "request", "move", "site", "building", "--if-rev", String(draft.rev)]);
+  let ticket: Json = {};
+  for (let i = 0; i < 20; i++) {
+    await pass();
+    ticket = await show(h, "shop", "ticket", "site#1");
+    if (ticket.state === "review") break;
+  }
+  expect(ticket.state).toBe("review");
+  expect(runsOf(ticket).map((r) => r.purpose)).toEqual(["build"]);
+
+  // beta (openai), which built it, leaves the team: alpha, the only reviewer, is under its week.
+  const path = catalogPath(h);
+  await web(h, "DELETE", `${path}/beta?if_rev=${(await web(h, "GET", path)).rev}`);
+  await ok(h, ["worker", "report"]);
+  for (let i = 0; i < 5; i++) await pass();
+  ticket = await show(h, "shop", "ticket", "site#1");
+  expect(ticket.state).toBe("review");
+  expect(runsOf(ticket).map((r) => r.purpose)).toEqual(["build"]);
+
+  // The stored week rises: exactly one review Run.
+  week(1);
+  for (let i = 0; i < 20; i++) {
+    await pass();
+    ticket = await show(h, "shop", "ticket", "site#1");
+    if (runsOf(ticket).some((r) => r.purpose === "review")) break;
+  }
+  for (let i = 0; i < 2; i++) await pass();
+  ticket = await show(h, "shop", "ticket", "site#1");
+  expect(runsOf(ticket).filter((r) => r.purpose === "review")).toHaveLength(1);
 });

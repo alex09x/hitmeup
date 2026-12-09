@@ -22,7 +22,7 @@ import { serveQueue } from "./queue.ts";
 import type { Chosen, Router } from "./route.ts";
 import { catalogBlocked, chooseRun } from "./route-catalog.ts";
 import { after } from "./route-limits.ts";
-import { describe, reviewHeld } from "./route-wait.ts";
+import { claimHeld } from "./route-wait.ts";
 import { serveRunner } from "./runner.ts";
 import { local } from "./worker-auth.ts";
 import { activeCatalog, still } from "./worker-catalog.ts";
@@ -198,10 +198,7 @@ function router(env: Env, s: InstallSlot): Router {
     held(now) {
       const c = activeCatalog(env.configDir);
       if (c === undefined || s.role.role !== "review") return {};
-      const out: Record<string, string> = {};
-      for (const [family, w] of reviewHeld(env.configDir, c, loadPolicy(env.configDir).trust, now))
-        out[family] = describe(w);
-      return out;
+      return claimHeld(env.configDir, c, loadPolicy(env.configDir).trust, now);
     },
   };
 }

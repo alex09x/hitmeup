@@ -105,7 +105,9 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
     if (purpose === "review" && Object.keys(req.held).length > 0) {
       const build = t.candidate_id === null ? null : workRun(ip.db, t.candidate_id);
       const family = build === null ? null : buildFamily(ip, build);
-      const wait = family === null ? undefined : req.held[family.trim().toLowerCase()];
+      // `*`: the review role as a whole waits, whatever family built it (or none is found).
+      const own = family === null ? undefined : req.held[family.trim().toLowerCase()];
+      const wait = own ?? req.held["*"];
       if (wait !== undefined) {
         why ??= `${name}: the review waits for ${wait}`;
         continue;

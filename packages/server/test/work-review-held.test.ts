@@ -42,6 +42,24 @@ test("a review of a held family waits in Review; it is taken when the hold ends"
   expect(other.run).not.toBeNull();
 });
 
+test("a * entry holds a review whatever its builder family; no entry for it lets it through", async () => {
+  const t = await team();
+  const [list, builder, rev] = await reviewSetup(t);
+  await build(t, builder, list, "build", "end");
+  const wait = "codex (codex: 2 % left, under 10 %); resets Dec 9, 5:00 PM";
+  // Only another family named: this Ticket is taken (no family entry, no wildcard).
+  // Checked last, so first the wildcard alone, over several claims.
+  for (let i = 0; i < 3; i++) {
+    const r = await ok(claim(t, rev, `all-${i}`, list, { "*": wait }));
+    expect(r.run).toBeNull();
+    expect(String(r.why)).toContain("the review waits for codex");
+  }
+  // A family entry that is not this Ticket's, with the wildcard: still held.
+  expect((await ok(claim(t, rev, "mixed", list, { third: wait, "*": wait }))).run).toBeNull();
+  const free = await ok(claim(t, rev, "free", list, { third: wait }));
+  expect(free.run).not.toBeNull();
+});
+
 test("after the hold ends the same review is taken", async () => {
   const t = await team();
   const [list, builder, rev] = await reviewSetup(t);
