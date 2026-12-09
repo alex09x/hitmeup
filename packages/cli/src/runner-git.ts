@@ -27,29 +27,14 @@
 import { dirname } from "node:path";
 import { NEEDED } from "@hitmeup/proto";
 import { Done, type Exec, exec } from "./runner-exec.ts";
+import { adoptRuns, baseCommit, checkCommit } from "./runner-git-fetch.ts";
+import { credentialArgs, FIXED, loginVars } from "./runner-git-opts.ts";
 import { copyTree, exportTree, scratchRepo, snapshotTree } from "./runner-git-tree.ts";
-import { randomHex } from "./runner-state.ts";
 import { isStore } from "./runner-store.ts";
 import { current } from "./worker-scope.ts";
 
 /** How long one git command may take (ms). */
 const GIT_TIMEOUT_MS = 600_000;
-
-/** Options every git command here runs with. */
-const FIXED = [
-  "-c",
-  "core.hooksPath=/dev/null",
-  "-c",
-  "core.fsmonitor=false",
-  "-c",
-  "protocol.ext.allow=never",
-  "-c",
-  "gc.auto=0",
-  "-c",
-  "commit.gpgSign=false",
-  "-c",
-  "init.defaultBranch=work",
-];
 
 export interface GitIdentity {
   name: string;
@@ -98,8 +83,11 @@ export class Git {
     stdoutFd?: number,
   ): Promise<Done> {
     // Found on this process's PATH, as Rust's Command finds it; the child's environment is cleared.
-    const argv = [Bun.which("git") ?? "git", ...FIXED];
+    const argv = [Bun.which("git", { PATH: process.env.PATH ?? "" }) ?? "git", ...FIXED];
     if (current() !== undefined) argv.push("-c", "http.followRedirects=false");
+    // gh's login for https://github.com, on the commands that talk to a remote only.
+    const helper = credentialArgs(list[0]);
+    argv.push(...helper);
     const set: [string, string][] = [
       ["LC_ALL", "C"],
       ["GIT_TERMINAL_PROMPT", "0"],
@@ -108,6 +96,7 @@ export class Git {
       ["GIT_ATTR_NOSYSTEM", "1"],
       ["GIT_NO_REPLACE_OBJECTS", "1"],
     ];
+    if (helper.length > 0) set.push(...loginVars());
     if (this.identity !== undefined) {
       const { name, email } = this.identity;
       set.push(
@@ -348,34 +337,9 @@ export class Git {
     return done.ok() && url !== "" ? url : undefined;
   }
 
-  /**
-   * The commit of branch `base` now. A store that is the project's own
-   * repository (a local path) holds it. Otherwise it is fetched from the
-   * folder's `origin` (else from `url`) into the remote-tracking ref
-   * `refs/remotes/origin/<base>`: a branch of the folder, checked out or
-   * not, never moves, and nothing is written to the remote.
-   */
-  async base(mirror: string, url: string, base: string): Promise<string> {
-    if (isStore(mirror, url)) return this.commit(mirror, `refs/heads/${base}`);
-    const remote = (await this.hasOrigin(mirror)) ? "origin" : undefined;
-    // Each fetch has a ref of its own: a Run beside it cannot move it first.
-    const own = `refs/hmu/fetch/${randomHex(8)}`;
-    const wanted = [`+refs/heads/${base}:${own}`];
-    if (remote !== undefined) wanted.push(`+refs/heads/${base}:refs/remotes/origin/${base}`);
-    await this.ok(mirror, [
-      "fetch",
-      "--no-tags",
-      "--no-write-fetch-head",
-      "--quiet",
-      "--",
-      remote ?? url,
-      ...wanted,
-    ]);
-    try {
-      return await this.commit(mirror, own);
-    } finally {
-      await this.ok(mirror, ["update-ref", "-d", "--", own]).catch(() => {});
-    }
+  /** The commit of branch `base` now; fetched (never written to the remote) unless the store holds it. */
+  base(mirror: string, url: string, base: string): Promise<string> {
+    return baseCommit(this, mirror, url, base);
   }
 
   /** Whether `sha` names a commit in the mirror (not a tree). */
@@ -391,36 +355,13 @@ export class Git {
     return this.ok(mirror, ["rev-parse", "--verify", "--end-of-options", `${name}^{commit}`]);
   }
 
-  /**
-   * Check that `ref` of `url` is at `sha` (the result a fix starts from). Where `url` is the store
-   * itself it already holds the ref; any other address is fetched from.
-   */
-  async fetchCommit(mirror: string, url: string, ref: string, sha: string): Promise<void> {
-    const local = isStore(mirror, url) ? ref : `refs/hmu/prev/${sha}`;
-    if (local !== ref)
-      await this.ok(mirror, [
-        "fetch",
-        "--no-tags",
-        "--no-write-fetch-head",
-        "--quiet",
-        "--",
-        url,
-        `+${ref}:${local}`,
-      ]);
-    const at = await this.commit(mirror, local);
-    if (at !== sha) throw new Error(`${ref} is at ${at}, not at ${sha}`);
+  /** Check that `ref` of `url` is at `sha` (the result a fix starts from). */
+  fetchCommit(mirror: string, url: string, ref: string, sha: string): Promise<void> {
+    return checkCommit(this, mirror, url, ref, sha);
   }
 
   /** Take what a mirror an earlier Runner kept holds of kept Runs (`refs/hmu/run/*`) into the store. */
-  async adopt(store: string, old: string): Promise<void> {
-    await this.ok(store, [
-      "fetch",
-      "--no-tags",
-      "--no-write-fetch-head",
-      "--quiet",
-      "--",
-      old,
-      "+refs/hmu/run/*:refs/hmu/run/*",
-    ]);
+  adopt(store: string, old: string): Promise<void> {
+    return adoptRuns(this, store, old);
   }
 }
