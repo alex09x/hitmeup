@@ -14,6 +14,17 @@
 import { describe, expect, test } from "bun:test";
 import { handoffPrompt } from "../src/runner-prompt.ts";
 import { checkAsk } from "../src/runner-run-ask.ts";
+import { shapePrompt } from "../src/runner-shape.ts";
+
+test("shape planning keeps each Ticket independently green without release rules", () => {
+  const p = shapePrompt("data.json", "result.json", '"builder"');
+  expect(p).toContain(
+    "each Ticket so it can land independently in main and all project tests pass after it lands",
+  );
+  expect(p).toContain("any regression test that fails before a fix in the same Ticket as that fix");
+  expect(p).toContain("Do not make Tickets solely to add a test or perform verification");
+  expect(p).toContain("every project, regardless of release or deployment rules");
+});
 
 const handoff = (more: Record<string, unknown>) => ({
   ticket: { name: "web#2", title: "The page", text: "make it", criteria: [] },
