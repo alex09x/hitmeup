@@ -27,6 +27,7 @@ import {
   stored,
   tool as toolOf,
 } from "./route-quota.ts";
+import { CLAUDE_READ_MS, claudeProbe } from "./route-quota-claude.ts";
 import { active, type Cached } from "./worker-catalog.ts";
 import { allRecipes, type Policy, type Trust } from "./worker-policy.ts";
 
@@ -168,6 +169,26 @@ export async function reread(
     const seen = await codex(program, Date.now(), CODEX_READ_MS);
     if (seen !== undefined) {
       save(config, "codex", seen);
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Read the Claude week now with a minimal turn: the first of `programs` that
+ * answers is the one (worker-limits-claude.ts gives the order). When none
+ * does, the stored figure and its time stay as they were.
+ */
+export async function rereadClaude(
+  config: string,
+  _v: (k: string) => string | undefined,
+  programs: string[],
+): Promise<boolean> {
+  for (const program of programs) {
+    const seen = await claudeProbe(program, Date.now(), CLAUDE_READ_MS);
+    if (seen !== undefined) {
+      save(config, "claude", seen);
       return true;
     }
   }

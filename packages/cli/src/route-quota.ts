@@ -14,6 +14,9 @@
 // - Codex: `codex app-server`, method `account/rateLimits/read`; no model turn.
 // - Claude Code: the `rate_limit_event` of its stream-json, or the
 //   `_meta["_claude/rateLimit"]` claude-agent-acp puts on `usage_update`.
+//   While the stored week is under the threshold no Run starts, so the worker
+//   may also read it with one minimal turn (route-quota-claude.ts; a few
+//   tokens on the account), parsed by the same functions.
 // - An ACP agent that pushes `_quota/update` in the ACP quotas RFD shape.
 
 import { spawn } from "node:child_process";
