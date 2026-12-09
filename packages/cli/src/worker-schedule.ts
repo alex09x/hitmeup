@@ -36,6 +36,7 @@ import { Managed, runningOf, SWEEP_EVERY_MS, seated, sweep, Wake } from "./worke
 import { programs as codexOrder } from "./worker-limits-codex.ts";
 import { migrate } from "./worker-migrate-send.ts";
 import { loadPolicy, type Policy, report as policyReport } from "./worker-policy.ts";
+import { sayLost } from "./worker-slot-lost.ts";
 import { stateDir } from "./worker-state.ts";
 import { directory, drive, eligibleSlots, installSlots } from "./worker-supervisor.ts";
 
@@ -178,7 +179,9 @@ export async function pass(
       if (n > 0) env.out(`handed in ${n} GitHub issues\n`);
     });
   }
-  let jobs = eligibleSlots(config, p, grants);
+  const lostRoles: InstallSlot[] = [];
+  let jobs = eligibleSlots(config, p, grants, lostRoles);
+  sayLost(lanes.lost, lostRoles, (l) => env.out(l));
   locks.retain(jobs, (a) => [...lanes.busy.keys()].some((k) => k.startsWith(`${a}\0`)));
   lanes.worktrees = limits.worktrees;
   if (

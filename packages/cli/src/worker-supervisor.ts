@@ -82,8 +82,13 @@ function latestOfRoles(all: InstallSlot[]): InstallSlot[] {
 }
 
 /** The roles the grants offer and the policy allows; a role with unsettled work is never forgotten. */
-export function eligibleSlots(config: string, p: Policy, latest: Grant[]): InstallSlot[] {
-  const jobs: InstallSlot[] = [];
+export function eligibleSlots(
+  config: string,
+  p: Policy,
+  latest: Grant[],
+  lost: InstallSlot[] = [],
+): InstallSlot[] {
+  let jobs: InstallSlot[] = [];
   for (const g of latest) {
     for (const r of g.roles) {
       try {
@@ -109,11 +114,13 @@ export function eligibleSlots(config: string, p: Policy, latest: Grant[]): Insta
       !jobs.some((s) => (pending ? sameWork : same)(s, old)) &&
       (pending || !replaced)
     ) {
-      throw local(
-        "An occupied/recovering role lost or changed its grant. Resolve its journal before accepting new work.",
-      );
+      // The role takes no new work; the others run (said by the caller).
+      lost.push(old);
     }
   }
+  // A replacement with another agent or device is the same role of the project: it waits too.
+  const gone = new Set(lost.map((s) => `${s.grant.project_id}\0${s.role.role}`));
+  jobs = jobs.filter((s) => !gone.has(`${s.grant.project_id}\0${s.role.role}`));
   return jobs;
 }
 

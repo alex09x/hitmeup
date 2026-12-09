@@ -30,6 +30,8 @@ export class Lanes {
   said: string | undefined;
   catalogSaid: string | undefined;
   migrationSaid: string | undefined;
+  /** The roles said to have lost their grant, each with its cause. */
+  readonly lost = new Map<string, string>();
   readonly floors = new Map<string, string>();
   swept: number | undefined;
   limitsRead: number | undefined;
