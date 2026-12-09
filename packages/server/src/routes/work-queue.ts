@@ -34,7 +34,7 @@ import { queueStep } from "@hitmeup/store/src/project/queue-finish.ts";
 import { queueEnroll } from "@hitmeup/store/src/project/queue-intake.ts";
 import { queueEffectiveLanding } from "@hitmeup/store/src/project/queue-landing.ts";
 import { queueProfileWaits } from "@hitmeup/store/src/project/queue-policy.ts";
-import { workRequest, workTicketById } from "@hitmeup/store/src/project/work.ts";
+import { workRequest, workTicketById, workTickets } from "@hitmeup/store/src/project/work.ts";
 import { carriesProof, workOutbound } from "@hitmeup/store/src/project/work-delegate.ts";
 import { workGitAuthor } from "@hitmeup/store/src/project/work-git-authors.ts";
 import { workRun } from "@hitmeup/store/src/project/work-runs.ts";
@@ -118,9 +118,12 @@ function handoff(ip: InProject, q: Entry): Record<string, unknown> | null {
   if (cand === null || p === null) throw new StoreError({ kind: "not_found" });
   const out = workOutbound(ip.db, t.id);
   const issue = workRequest(ip.db, t0.request_id)?.issue_number ?? null;
+  const remaining = workTickets(ip.db, t0.request_id).some(
+    (other) => other.id !== t0.id && !["done", "cancelled", "superseded"].includes(other.state),
+  );
   return {
     ...base,
-    ...(issue === null ? {} : { issue }),
+    ...(issue === null ? {} : { issue, issue_final: !remaining }),
     author: workGitAuthor(ip.db, cand.id),
     ticket_id: t.id,
     name: work.ticketName(t.code, t.n),

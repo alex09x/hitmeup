@@ -25,7 +25,7 @@ setDefaultTimeout(120_000);
 let fake: FakeGithub | undefined;
 afterEach(() => fake?.stop());
 
-test("each Ticket of a trusted issue's Request lands with 'Fixes #N' once, after the Ticket line", async () => {
+test("only the final Ticket closes a trusted issue", async () => {
   const h = await Harness.start();
   const s = await stand(h, { issues_intake: true, issues_auto: true }, { tickets: 2 });
   fake = s.fake;
@@ -45,8 +45,9 @@ test("each Ticket of a trusted issue's Request lands with 'Fixes #N' once, after
     [first, 1],
     [second, 2],
   ] as const) {
-    expect(m?.match(/Fixes #3/g)).toHaveLength(1);
-    expect(m).toMatch(new RegExp(`\\n\\nTicket: ${code}#${n}\\nFixes #3$`));
+    const trailer = n === 2 ? "Fixes" : "Refs";
+    expect(m).toMatch(new RegExp(`\\n\\nTicket: ${code}#${n}\\n${trailer} #3$`));
+    expect(m?.match(/(?:Fixes|Refs) #3/g)).toHaveLength(1);
     expect(m).not.toMatch(/Co-Authored-By|Generated with/i);
   }
 });

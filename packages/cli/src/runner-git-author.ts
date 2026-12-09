@@ -105,12 +105,18 @@ export async function forBuild(
 }
 
 /** The commit message of a Ticket's result. */
-export function ticketMessage(title: string, ticket: string, issue?: number | null): string {
+export function ticketMessage(
+  title: string,
+  ticket: string,
+  issue?: number | null,
+  final = true,
+): string {
   const bad = (s: string) => /[\n\r\0]/.test(s);
   if (title.trim() === "" || ticket === "" || bad(title) || bad(ticket)) {
     throw new Error("A commit needs a one-line Ticket title and reference.");
   }
-  const fixes = issue === undefined || issue === null ? "" : `\nFixes #${issue}`;
+  const fixes =
+    issue === undefined || issue === null ? "" : `\n${final ? "Fixes" : "Refs"} #${issue}`;
   return `${title}\n\nTicket: ${ticket}${fixes}`;
 }
 
@@ -121,11 +127,13 @@ export async function reviewedMessage(
   head: string,
   ticket: string,
   issue?: number | null,
+  final = true,
 ) {
   let raw = await git.ok(mirror, ["show", "-s", "--format=%B", head, "--"]);
   // The issue line is added once: a message that has it already is read without it.
-  const fixes = issue === undefined || issue === null ? "" : `\nFixes #${issue}`;
-  if (fixes !== "" && raw.endsWith(fixes)) raw = raw.slice(0, -fixes.length);
+  const fixes =
+    issue === undefined || issue === null ? "" : `\n${final ? "Fixes" : "Refs"} #${issue}`;
+  raw = raw.replace(/(?:\n(?:Fixes|Refs) #\d+)+$/gi, "");
   const suffix = `\n\nTicket: ${ticket}`;
   if (!raw.endsWith(suffix)) return undefined;
   // An issue Request keeps the whole reviewed message, body included, and gains the issue line once.

@@ -84,6 +84,7 @@ describe("the reviewed message with an issue line", () => {
     const m = join(seed, ".git");
     const body = "Title\n\nMore text.\n\nTicket: site#1";
     expect(await reviewedMessage(g, m, "HEAD", "site#1", 8)).toBe(`${body}\nFixes #8`);
+    expect(await reviewedMessage(g, m, "HEAD", "site#1", 8, false)).toBe(`${body}\nRefs #8`);
     writeFileSync(join(seed, "a"), "b\n");
     await plain(seed, ["commit", "--quiet", "-a", "-m", `${body}\nFixes #8`]);
     expect(await reviewedMessage(g, m, "HEAD", "site#1", 8)).toBe(`${body}\nFixes #8`);
