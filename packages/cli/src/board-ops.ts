@@ -105,6 +105,22 @@ export async function requestMove(
   return call(api.requestMove(c, p, code, m));
 }
 
+export const requestApprove = (
+  c: Client,
+  p: string,
+  code: string,
+  ifRev?: number,
+  note?: string,
+): Promise<Json> => call(api.requestApprove(c, p, code, ifRev, note));
+
+export const requestReject = (
+  c: Client,
+  p: string,
+  code: string,
+  ifRev?: number,
+  note?: string,
+): Promise<Json> => call(api.requestReject(c, p, code, ifRev, note));
+
 export interface AnswerArgs {
   round: number;
   ifRev: number;

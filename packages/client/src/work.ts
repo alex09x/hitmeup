@@ -58,6 +58,14 @@ export const requestReturn = (c: Client, p: string, code: string, ifRev: number,
 export const requestMove = (c: Client, p: string, code: string, m: Move) =>
   postJson(c, `${request(p, code)}/move`, moveBody(m));
 
+/** Approve a Request of an external author that waits; `ifRev` is optional. */
+export const requestApprove = (c: Client, p: string, code: string, ifRev?: number, note?: string) =>
+  postJson(c, `${request(p, code)}/approve`, { if_rev: ifRev ?? null, note: note ?? null });
+
+/** Reject (cancel) a Request of an external author that waits. */
+export const requestReject = (c: Client, p: string, code: string, ifRev?: number, note?: string) =>
+  postJson(c, `${request(p, code)}/reject`, { if_rev: ifRev ?? null, note: note ?? null });
+
 /** Write a Ticket: `{title, text?, criteria?, profile?, blocked_by?}`; with `key`, retry-safe. */
 export const ticketNew = (c: Client, p: string, code: string, body: unknown, key?: string) =>
   json(c, "POST", `${request(p, code)}/tickets`, body, key);

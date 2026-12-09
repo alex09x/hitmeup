@@ -19,6 +19,7 @@ import { fail } from "./failure.ts";
 import type { Context } from "./program.ts";
 import type { Scoped } from "./program-messages.ts";
 import { serveQueue } from "./queue.ts";
+import { settleCommands } from "./request-settle.ts";
 import { rulesCommands } from "./rules-cmd.ts";
 import { serveRunner } from "./runner.ts";
 import { runnerTrust } from "./runner-trust.ts";
@@ -116,6 +117,8 @@ export function workCommands(root: Command, env: Env, run: Scoped, context: () =
         w.requestMove(env, s, code, to, o.note, o.ifRev),
       ),
     );
+
+  settleCommands(request, env, run, int);
 
   const ticket = root
     .command("ticket")
