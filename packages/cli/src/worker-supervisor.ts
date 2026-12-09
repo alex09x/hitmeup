@@ -44,6 +44,7 @@ import { inLane } from "./worker-lanes.ts";
 import type { Managed } from "./worker-lanes-util.ts";
 import type { Policy } from "./worker-policy.ts";
 import { within } from "./worker-scope.ts";
+import { sameWork } from "./worker-slot-compare.ts";
 import { agentReference, type Machine, persist, stateDir } from "./worker-state.ts";
 
 const UNCATALOGUED =
@@ -105,7 +106,7 @@ export function eligibleSlots(config: string, p: Policy, latest: Grant[]): Insta
     const pending = journals(config, old);
     if (
       ((activeSlot !== undefined && same(activeSlot, old)) || pending) &&
-      !jobs.some((s) => same(s, old)) &&
+      !jobs.some((s) => (pending ? sameWork : same)(s, old)) &&
       (pending || !replaced)
     ) {
       throw local(
