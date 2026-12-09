@@ -99,7 +99,11 @@ test("an issue longer than the Request text limit is cut to fit, and the issues 
   fake.addIssue({ title: "small", body: "ok" });
   const s = server();
   expect(await pollIssues(s.client, config, grant("shop", true), env, quiet)).toBe(2);
-  expect([...String(s.sent[0]?.body.text)].length).toBeLessThanOrEqual(16_000);
+  const text = String(s.sent[0]?.body.text);
+  expect(
+    text.endsWith(`\nIssue text was cut. Full issue: https://github.com/${fake.repo}/issues/1`),
+  ).toBe(true);
+  expect([...`huge\n\n${text}`].length).toBeLessThanOrEqual(16_000);
   expect(s.sent[1]?.body.title).toBe("small");
 });
 

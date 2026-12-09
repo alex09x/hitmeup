@@ -74,11 +74,12 @@ function slug(link: string | null | undefined): string | undefined {
  * The issue text cut so that the server accepts it: a long title is joined
  * with the text there, and the two together must stay within TEXT_MAX.
  */
-function fit(title: string, body: string): string {
+function fit(title: string, body: string, url: string): string {
   const room = TEXT_MAX - [...title.trim()].length - 2;
   const chars = [...body];
   if (chars.length <= room) return body;
-  return `${chars.slice(0, Math.max(0, room - 1)).join("")}…`;
+  const notice = `\nIssue text was cut. Full issue: ${url}`;
+  return `${chars.slice(0, Math.max(0, room - [...notice].length)).join("")}${notice}`;
 }
 
 /**
@@ -128,7 +129,7 @@ export async function pollIssues(
               body: {
                 number: i.number,
                 title: i.title,
-                text: fit(i.title, i.body),
+                text: fit(i.title, i.body, i.url),
                 url: i.url,
                 author: i.author,
               },
