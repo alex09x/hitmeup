@@ -131,6 +131,28 @@ test("an external author waits; the owner and an admin settle it, a member canno
   await expectError(await post(t, t.alex, path(b, "reject"), {}), 422, "work.move_refused");
 });
 
+test("a pending external Request is in 'For you' and leaves it once settled", async () => {
+  const t = await linked();
+  const a = await ok(send(t, "POST", t.alex, ISSUES, issue(1, "mallory")));
+  const listed = async (who: typeof t.alex) =>
+    ((await get(t, who, "/waiting")).items as Json[]).filter((i) => i.name === a.code);
+  const [item] = await listed(t.alex);
+  expect(item).toMatchObject({
+    kind: "request",
+    external: true,
+    issue_author: "mallory",
+    issue_number: 1,
+    issue_url: "https://github.com/acme/shop/issues/1",
+    rev: a.rev,
+    may_decide: true,
+  });
+  expect(String(item?.why)).toContain("External author");
+  expect(JSON.stringify(item)).not.toContain("It is broken.");
+  expect((await listed(t.bob))[0]).toMatchObject({ may_decide: false, do: [] });
+  await ok(post(t, t.alex, `/requests/${a.code}/approve`, { if_rev: a.rev }));
+  expect(await listed(t.alex)).toEqual([]);
+});
+
 test("a stale revision on approve or reject changes nothing", async () => {
   const t = await linked();
   const a = await ok(send(t, "POST", t.alex, ISSUES, issue(1, "mallory")));

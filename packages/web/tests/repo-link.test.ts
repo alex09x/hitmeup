@@ -56,7 +56,38 @@ test("project settings show the GitHub link, folder and mode, and an admin saves
   await tick();
   const put = calls.find((c) => c.init?.method === "PUT")!;
   expect(put.path).toBe("/projects/site/repos/work/link");
-  expect(put.init.body).toEqual({github: "https://github.com/acme/other", folder: "/Users/a/other", landing: "pr_person"});
+  expect(put.init.body).toEqual({github: "https://github.com/acme/other", folder: "/Users/a/other", landing: "pr_person",
+    issues_intake: false, trusted_authors: null, issues_auto: false});
+});
+
+test("the issue settings are shown and saved, and a refused save shows its error", async () => {
+  const {ctx, calls} = settingsCtx("owner", [
+    {name: "work", url: "/x", base: "main", github: "https://github.com/acme/web", landing: "direct",
+      issues_intake: true, trusted_authors: ["acme", "bo"], issues_auto: false},
+  ]);
+  const root = await repoLinks(ctx);
+  expect(root.textContent).toContain("taken as Requests");
+  expect(root.textContent).toContain("trusted authors: acme, bo");
+  const [, , trusted] = root.querySelectorAll("input").filter((i: any) => i.type !== "checkbox");
+  expect(trusted.value).toBe("acme, bo");
+  const [intake, auto] = root.querySelectorAll("input").filter((i: any) => i.type === "checkbox");
+  expect(intake.checked).toBe(true);
+  expect(auto.checked).toBe(false);
+  trusted.value = "acme  Cy,dee";
+  auto.checked = true;
+  root.querySelector("button").click();
+  await tick();
+  const put = calls.find((c) => c.init?.method === "PUT")!;
+  expect(put.init.body).toMatchObject({issues_intake: true, trusted_authors: ["acme", "Cy", "dee"], issues_auto: true});
+  // The server's refusal is shown beside the form.
+  const refused = {...ctx, api: async (_: string, init?: any) => {
+    if (init?.method === "PUT") throw new Error("Trusted authors are GitHub logins.");
+    return {items: [{name: "work", url: "/x", base: "main", landing: "direct"}]};
+  }};
+  const bad = await repoLinks(refused);
+  bad.querySelector("button").click();
+  await tick();
+  expect(bad.textContent).toContain("Trusted authors are GitHub logins.");
 });
 
 test("an empty field clears the link or the folder", () => {

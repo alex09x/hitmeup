@@ -12,6 +12,7 @@ import {itemLocation} from "./data.mjs";
 import {sync} from "./reconcile.mjs";
 import {authorForm} from "./repository-author.mjs";
 import {stopPanel} from "./stop-panel.mjs";
+import {issuePanel} from "./issue-approval.mjs";
 
 export function drawWaiting(ctx, store) {
   const {values:index,errors:failed}=store;
@@ -40,6 +41,14 @@ export function drawWaiting(ctx, store) {
       const box=aside.children[1];
       if(!same || box.firstChild?.dataset.repoAuthor!==item.repo_author.name)
         box.replaceChildren(authorForm(ctx,project,item.repo_author));
+      return;
+    }
+    if(item.external){
+      const box=aside.children[1];
+      const old=box.firstChild;
+      // A refreshed item may carry a new revision; the panel sends the one it was built with.
+      const stale=old?.dataset.rev!==String(item.rev??"")||old?.dataset.decide!==String(item.may_decide===true);
+      if(!same||!old||stale)box.replaceChildren(issuePanel(ctx,project,item,store,same?old?.statusNote:undefined));
       return;
     }
     if(item.stop){

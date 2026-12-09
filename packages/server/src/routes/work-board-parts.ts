@@ -144,6 +144,8 @@ const openTicket = (t: Ticket) =>
 export function ofRequest(hmu: string, r: Request, ts: readonly Ticket[]): Waits | null {
   const c = r.code;
   if (r.cancel_pending) return null;
+  // The approval of an outside author's issue was the person's decision: it is not asked again.
+  if (r.state === "inbox" && r.approval === "approved") return null;
   let why: string;
   let run: string[];
   if (r.state === "inbox")

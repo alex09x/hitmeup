@@ -15,6 +15,7 @@ import {cancelControl} from "./cancel.mjs";
 import {decisionPanel} from "./decision.mjs";
 import {githubPanel} from "./landing.mjs";
 import {seatNotice} from "./owner-seat.mjs";
+import {issueInfo} from "./issue-approval.mjs";
 import {routeText,routeShort,activityLines,usageText,since} from "./route-text.mjs";
 import {trackFields,showKept} from "./form-drafts.mjs";
 import {activityBody} from "./activity-view.mjs";
@@ -211,6 +212,8 @@ function request(ctx,r,path) {
   }
   if(r.tickets?.length)body.append(panel("Tickets",...r.tickets.map(t=>anchor(t.name+" · "+t.title+" · "+t.state,
     ctx.link({project:ctx.project,request:r.code,ticket:t.n}),"trow"))));
+  const issue=issueInfo(r);
+  if(issue)side.append(issue);
   if(r.delegated && !["cancelled","done"].includes(r.state))
     side.append(line("Linked work needs the machine owner’s consent."));
   if(!r.delegated && r.coordinator===false && (r.state==="inbox"||(r.state==="shaping"&&!r.spec_rev)))

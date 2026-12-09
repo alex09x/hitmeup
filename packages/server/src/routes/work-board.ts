@@ -39,6 +39,7 @@ import * as work from "../work/core.ts";
 import { routeView } from "../work/runs-view.ts";
 import { dependencyWait, name, openCriteria, peer, requestView, shapeView } from "../work/view.ts";
 import { inProjectAs } from "./reading.ts";
+import { pendingIssueWait } from "./work-board-issue.ts";
 import {
   boardView,
   held,
@@ -182,6 +183,8 @@ function requestWaits(
     return out;
   }
   if (incoming?.state === "returned") return out;
+  // An issue of an outside author waits for approval; nothing else waits on it yet.
+  if (r.approval === "pending") return [pendingIssueWait(ip, hmu, r)];
   // A conversation that stopped at the round limit waits for a decision; nothing else waits on this Request.
   const stopped = stopOfRequest(ip, hmu, r);
   if (stopped !== null) return [stopped];
