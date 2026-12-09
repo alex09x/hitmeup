@@ -34,7 +34,7 @@ import { runData } from "./delegation.ts";
 import { rulesBlock } from "./rules.ts";
 import { conflicted, evidence, LEASE_MS, resultRef } from "./runs-core.ts";
 import { failedChecks, reviewChecks, runWithProvider } from "./runs-view.ts";
-import { ticketView } from "./view.ts";
+import { ticketView, words } from "./view.ts";
 
 type Json = Record<string, unknown>;
 
@@ -53,7 +53,8 @@ export function previous(ip: InProject, t: Ticket, r: Run): Run | null {
   return workPreviousResult(ip.db, r);
 }
 
-const requestBrief = (r: Request) => ({ code: r.code, title: r.title, text: r.text, spec: r.spec });
+/** The Request in a hand-off: an agent reads it, so a Request that waits for approval has no words. */
+const requestBrief = (r: Request) => ({ code: r.code, ...words(r, false), spec: r.spec });
 
 /** What the Runner of `r` works from: the Ticket and its Request as they are, the repository and the profile. */
 export function handoff(ip: InProject, r: Run, now: number): Json {

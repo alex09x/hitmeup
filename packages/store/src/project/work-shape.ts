@@ -61,13 +61,16 @@ export function workShape(db: ProjectDb, id: string): Shape | null {
   return read(db, (c) => getShape(c, id));
 }
 
-/** The Requests a Coordinator may shape now, the oldest change first. */
+/**
+ * The Requests a Coordinator may shape now, the oldest change first. A
+ * Request of an external author that waits for approval is not among them.
+ */
 export function workShapePending(db: ProjectDb): Request[] {
   return read(db, (c) =>
     c
       .query<{ id: string }, []>(
         `SELECT r.id AS id FROM work_requests r LEFT JOIN work_shapes s ON s.request_id=r.id
-                WHERE r.cancel_pending=0 AND (r.origin IS NULL OR EXISTS(
+                WHERE r.cancel_pending=0 AND r.approval<>'pending' AND (r.origin IS NULL OR EXISTS(
                   SELECT 1 FROM work_delegations d WHERE d.request_id=r.id AND d.direction='in' AND d.state='admitted'))
                 AND ((s.request_id IS NULL AND
                   (r.state='inbox' OR (r.state='shaping' AND r.spec_rev=0 AND NOT EXISTS(

@@ -290,7 +290,8 @@ export function workShapeClaim(
             )
             .get(r.id, r.origin === null ? 1 : 0)?.x !== 1;
       } else offered = r.state === "inbox";
-      if (!offered || r.cancel_pending) return null;
+      // A Request that waits for approval is never offered: no agent reads it before a person does.
+      if (!offered || r.cancel_pending || r.approval === "pending") return null;
       tx.query(
         `INSERT INTO work_shapes(request_id,status) VALUES (?1,'running')
                 ON CONFLICT(request_id) DO UPDATE SET status='running'`,

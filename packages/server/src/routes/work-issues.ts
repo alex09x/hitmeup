@@ -70,7 +70,8 @@ export function submit(
   const chat = groupChat(ip, req.chat);
   const [t, text] = splitRequest(req.title, req.text);
   const now = stNow(st);
-  const code = codeFor(ip, null, t);
+  // The code is not made from the title: an agent reads the code before a person approves the Request.
+  const code = codeFor(ip, null, "issue");
   // Only the issue's number and author go in the line: what waits for approval stays unread.
   const said = `Request ${code}: issue #${req.number} by ${req.author}`;
   const post = work.line(ip, chat, null, said, st.msgLimits, now);

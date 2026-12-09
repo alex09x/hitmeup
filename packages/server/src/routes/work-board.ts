@@ -83,7 +83,7 @@ export function board(c: Context, st: AppState): Response {
     .map(([r]): [string, string, number] => [r.id, r.chat_id, r.created_seq]);
   const planners = existingPlanners(ip.db, shaping);
   const requests = all.map(([r, chat, tickets]) => {
-    const v = requestView(ip.db, r, chat);
+    const v = requestView(ip.db, r, chat, work.person(ip));
     v.route = routeView(workRequestRoute(ip.db, r.id));
     if ((r.state === "inbox" || r.state === "shaping") && r.origin === null)
       v.coordinator = planners.has(r.id);

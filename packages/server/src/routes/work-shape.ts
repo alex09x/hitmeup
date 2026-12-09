@@ -69,7 +69,7 @@ import { rulesBlock } from "../work/rules.ts";
 import { sha } from "../work/runs-core.ts";
 import { expire, optionalPost, post, questionText, threadQuestions } from "../work/shape.ts";
 import { idle } from "../work/source.ts";
-import { name as shownName } from "../work/view.ts";
+import { name as shownName, words } from "../work/view.ts";
 import { inProjectAs } from "./reading.ts";
 import { whole } from "./work-requests.ts";
 import { ClaimReq, claimReceipt, receipt } from "./work-run-input.ts";
@@ -98,7 +98,7 @@ function handoff(ip: InProject, snap: ClaimedShape, now: number) {
       lease_ms: LEASE_MS,
       lease_remaining_ms: Math.max(run.lease_until - now, 0),
     },
-    request: { name: r.code, code: r.code, title: r.title, text: r.text, spec: r.spec },
+    request: { name: r.code, code: r.code, ...words(r, false), spec: r.spec },
     delegation: shapeData(ip.db, r),
     repo: { name: run.repo, url: run.url, base: run.base },
     profiles: parse(run.profiles),

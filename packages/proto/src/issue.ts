@@ -23,12 +23,20 @@ export const ApprovalState = z.enum(["none", "pending", "approved", "rejected"],
 });
 export type ApprovalState = z.infer<typeof ApprovalState>;
 
+/**
+ * The mark of a Request that waits for approval. A person sees it next to
+ * the Request; an agent sees it in place of the title, which stays withheld.
+ */
+export const PENDING_MARK = "external author, waits for approval";
+
 /** The issue fields of a Request view; all optional, `null` when it has no issue. */
 export const IssueViewFields = {
   issue_url: z.string().nullish(),
   issue_number: z.number().int().min(1).nullish(),
   issue_author: z.string().nullish(),
   approval: ApprovalState.nullish(),
+  /** `PENDING_MARK` while the Request waits for approval, else `null`. */
+  hold: z.string().nullish(),
 };
 
 /**

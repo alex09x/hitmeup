@@ -96,10 +96,17 @@ function journal(v: Json): string {
   return out;
 }
 
+/** The mark of a Request that waits for approval: `  [external author, waits for approval]`, or nothing. */
+function holdMark(v: Json): string {
+  const hold = maybeStr(v, "hold");
+  return hold === undefined ? "" : `  [${line(hold, 60)}]`;
+}
+
 /** One Request in full. */
 export function request(v: Json): string {
   const pending =
-    at(v, "cancel_pending") === true ? "  (a cancel waits for a Ticket that is landing)" : "";
+    (at(v, "cancel_pending") === true ? "  (a cancel waits for a Ticket that is landing)" : "") +
+    holdMark(v);
   let out = `${s(v, "code")}  ${cap(s(v, "state"))}  rev ${shown(at(v, "rev"))}  ${s(v, "chat")}${pending}\n${s(v, "title")}\nby @${s(v, "created_by")}, thread ${s(v, "thread_id")}\n`;
   out += originText(at(v, "origin"));
   const text = maybeStr(v, "text");
@@ -193,7 +200,7 @@ function requestLine(r: Json): string {
     ts.length === 0
       ? "no tickets"
       : `${ts.filter((t) => ENDED.has(str(t, "state"))).length} of ${ts.length} tickets ended`;
-  return `  ${pad(s(r, "code"), 12)} ${pad(cap(s(r, "state")), 9)} ${pad(s(r, "chat"), 8)} ${s(r, "title")}  (${count})\n`;
+  return `  ${pad(s(r, "code"), 12)} ${pad(cap(s(r, "state")), 9)} ${pad(s(r, "chat"), 8)} ${s(r, "title")}  (${count})${holdMark(r)}\n`;
 }
 
 /** A list of Requests. */

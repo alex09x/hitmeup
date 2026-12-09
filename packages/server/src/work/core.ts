@@ -57,6 +57,9 @@ export function mover(ip: InProject): proto.Mover {
   return "agent";
 }
 
+/** Whether the caller is a person (not an agent): who may read what waits for approval. */
+export const person = (ip: InProject): boolean => ip.me.kind === "human";
+
 /** A refusal of the table, as the API says it. */
 export const refused = (why: string) =>
   new ApiError("work.move_refused", why).withHint(

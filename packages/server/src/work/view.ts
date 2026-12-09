@@ -12,7 +12,7 @@
 // work/view.rs, work/delegation.rs summaries, work/source.rs and the request
 // part of work/shape.rs).
 
-import { work as proto, refusal } from "@hitmeup/proto";
+import { PENDING_MARK, work as proto, refusal } from "@hitmeup/proto";
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
 import { links } from "@hitmeup/store/src/project/links.ts";
 import { principal } from "@hitmeup/store/src/project/principals.ts";
@@ -120,14 +120,36 @@ function refusalWait(db: ProjectDb, t: Ticket): string | null {
   return refusal(r.why) ?? null;
 }
 
-/** A Request; `chat` is its group as the caller sees it. */
-export function requestView(db: ProjectDb, r: Request, chat: Chat): Json {
+/**
+ * The title and text of `r` for a reader. Until a person approves a Request
+ * of an external author (and for good when one rejects it), only a person
+ * reads them: any other reader gets a mark in place of the title and no text.
+ */
+export function words(
+  r: { title: string; text: string; approval: string },
+  person: boolean,
+): { title: string; text: string } {
+  if (person) return { title: r.title, text: r.text };
+  if (r.approval === "pending") {
+    return { title: PENDING_MARK.slice(0, 1).toUpperCase() + PENDING_MARK.slice(1), text: "" };
+  }
+  if (r.approval === "rejected") return { title: "External author, rejected", text: "" };
+  return { title: r.title, text: r.text };
+}
+
+/**
+ * A Request; `chat` is its group as the caller sees it. `person` is whether
+ * the caller is a person: the words of a Request that waits for approval are
+ * withheld from everyone else.
+ */
+export function requestView(db: ProjectDb, r: Request, chat: Chat, person: boolean): Json {
   const inbound = workInbound(db, r.id);
+  const said = words(r, person);
   return {
     id: r.id,
     code: r.code,
-    title: r.title,
-    text: r.text,
+    title: said.title,
+    text: said.text,
     state: r.state,
     rev: r.rev,
     spec: r.spec,
@@ -144,6 +166,7 @@ export function requestView(db: ProjectDb, r: Request, chat: Chat): Json {
     issue_number: r.issue_number,
     issue_author: r.issue_author,
     approval: r.approval,
+    hold: r.approval === "pending" ? PENDING_MARK : null,
     auto: r.auto,
     created_by: name(db, r.created_by),
     created_at: rfc3339(r.created_at),

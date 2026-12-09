@@ -241,7 +241,7 @@ export function workerReportChanged(db: ProjectDb, workerId: string): void {
 /** The work a role could take in group ?1 (?2: the role, or the Queue's repository), oldest first. */
 const READY: Record<Exclude<WorkerGrant["role"], "chat-host">, string> = {
   coordinator: `SELECT r.id AS id,r.created_seq AS created FROM work_requests r LEFT JOIN work_shapes s ON s.request_id=r.id
-                WHERE r.chat_id=?1 AND r.origin IS NULL AND r.cancel_pending=0 AND ((s.request_id IS NULL AND
+                WHERE r.chat_id=?1 AND r.origin IS NULL AND r.cancel_pending=0 AND r.approval<>'pending' AND ((s.request_id IS NULL AND
                 (r.state='inbox' OR (r.state='shaping' AND r.spec_rev=0 AND NOT EXISTS(SELECT 1 FROM work_tickets t WHERE t.request_id=r.id))))
                 OR (r.state='shaping' AND s.status='ready')) AND ?2<>''`,
   queue: `SELECT CAST(q.id AS TEXT) AS id,min(t.created_seq,r.created_seq) AS created FROM work_queue q JOIN work_tickets t ON t.id=q.ticket_id

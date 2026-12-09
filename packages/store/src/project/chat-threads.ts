@@ -36,6 +36,8 @@ export interface WorkThread {
   request: string;
   ticket: number | null;
   title: string;
+  /** The Request's approval state (`none` for a Ticket): its title is withheld from agents while `pending`. */
+  approval: string;
 }
 
 /**
@@ -86,10 +88,10 @@ export function chatWorkThreads(
       .query<Row, [string, number, string]>(
         `WITH roots(id) AS (SELECT value FROM json_each(?3))
               SELECT r.thread_id AS thread_id, r.code AS request, NULL AS ticket, r.title AS title,
-                     (?2=0 OR r.created_seq>?2) AS shown
+                     r.approval AS approval, (?2=0 OR r.created_seq>?2) AS shown
               FROM work_requests r WHERE r.chat_id=?1 AND r.thread_id IN roots
               UNION ALL
-              SELECT t.thread_id, r.code, t.n, t.title, (?2=0 OR (r.created_seq>?2 AND t.created_seq>?2))
+              SELECT t.thread_id, r.code, t.n, t.title, 'none', (?2=0 OR (r.created_seq>?2 AND t.created_seq>?2))
               FROM work_tickets t JOIN work_requests r ON r.id=t.request_id
               WHERE r.chat_id=?1 AND t.thread_id IN roots`,
       )

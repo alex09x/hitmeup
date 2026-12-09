@@ -148,6 +148,11 @@ export function ofRequest(hmu: string, r: Request, ts: readonly Ticket[]): Waits
   if (r.state === "inbox" && r.approval === "approved") return null;
   let why: string;
   let run: string[];
+  if (r.approval === "pending") {
+    // Only a person settles it: nobody shapes it before.
+    why = "An issue of an external author waits for approval: approve it or reject it.";
+    return waits(hmu, ["request", c, r.title], r.updated_at, why, [`request show ${c}`]);
+  }
   if (r.state === "inbox")
     [why, run] = ["A new Request: nobody shapes it yet.", [`request move ${c} shaping`]];
   else if (r.state === "shaping" && r.spec_rev === 0)

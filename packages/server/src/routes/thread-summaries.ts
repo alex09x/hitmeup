@@ -27,6 +27,7 @@ import { readFloor } from "../messaging/rights.ts";
 import { messageView } from "../messaging/view.ts";
 import type { InProject } from "../projects.ts";
 import { rfc3339 } from "../secret.ts";
+import { words } from "../work/view.ts";
 
 type Json = Record<string, unknown>;
 
@@ -116,7 +117,8 @@ export function forPage(
             request: w.request,
             ticket: w.ticket,
             code: w.ticket === null ? w.request : workNames.ticketName(w.request, w.ticket),
-            title: w.title,
+            // The title of a Request that waits for approval is a person's to read.
+            title: words({ ...w, text: "" }, ip.me.kind === "human").title,
           };
     out[id] = {
       root_id: id,

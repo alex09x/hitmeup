@@ -97,7 +97,7 @@ export function codeFor(ip: InProject, asked: string | null, t: string): string 
 /** The Request as it is now, with its Tickets and its journal. */
 export function whole(ip: InProject, key: string): Json {
   const [r, chat] = work.request(ip, key);
-  const v = requestView(ip.db, r, chat);
+  const v = requestView(ip.db, r, chat, work.person(ip));
   v.may_post = ip.me.kind === "human" && mayPost(ip, chat);
   v.may_cancel = mayCancel(ip, r, v.may_post === true);
   v.shape = shapeView(workShape(ip.db, r.id));
@@ -174,7 +174,7 @@ export function list(c: Context, st: AppState): Response {
     const s = work.seen(ip, found);
     if (s === null) return [];
     const [r, chat] = s;
-    const v = requestView(ip.db, r, chat);
+    const v = requestView(ip.db, r, chat, work.person(ip));
     v.tickets = work.tickets(ip, r, chat).map((t) => ({ n: t.n, state: t.state, waits: t.waits }));
     return [v];
   });
