@@ -1,0 +1,73 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The worker's installed roles: one entry for each role in installed.json,
+// and a role with a journal does not stop the pass when its grant changed.
+
+import { expect, setDefaultTimeout, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Harness } from "./harness.ts";
+import { read, setup, step, team } from "./worker-team-support.ts";
+
+setDefaultTimeout(240_000);
+
+type Json = Record<string, unknown>;
+
+const installedOf = (h: Harness) =>
+  JSON.parse(read(h, "worker/installed.json").toString()) as {
+    grant: Json & { project_id: string; repo: Json };
+    role: Json & { role: string; agent_id: string; device_id: string };
+  }[];
+
+test("grant changed twice, role has a journal", async () => {
+  const h = await Harness.start();
+  const origin = await setup(h);
+  await team(h, "shop", origin, false);
+  await step(h);
+  // The grant changes twice: the file holds the role as an older grant had
+  // it, and the pass installs the current one.
+  for (const landing of ["old-1", "old-2"]) {
+    const all = installedOf(h);
+    const i = all.findIndex((s) => s.role.role === "build");
+    all[i] = {
+      ...all[i],
+      grant: { ...all[i]?.grant, repo: { ...all[i]?.grant.repo, landing } },
+    } as never;
+    writeFileSync(join(h.configDir(), "worker/installed.json"), JSON.stringify(all));
+    await step(h);
+  }
+  const build = installedOf(h).filter((s) => s.role.role === "build");
+  expect(build.length).toBe(1);
+  expect(build[0]?.grant.repo.landing ?? null).toBe(null);
+  const role = build[0]?.role as { agent_id: string; device_id: string };
+  // The role now has unsettled work.
+  const dir = join(h.configDir(), "worker-state/shop/build", role.agent_id, role.device_id);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "claim.json"), JSON.stringify({ key: "before-post" }));
+  await step(h);
+  const all = installedOf(h);
+  const mine = all.filter(
+    (s) => s.role.agent_id === role.agent_id && s.role.device_id === role.device_id,
+  );
+  expect(mine.length).toBe(1);
+  expect(all.length).toBe(5);
+  // The file holds several entries equal to the current grant: one stays.
+  const i = all.findIndex((s) => s.role.role === "build");
+  const copies = [...all.slice(0, i + 1), all[i], all[i], ...all.slice(i + 1)];
+  writeFileSync(join(h.configDir(), "worker/installed.json"), JSON.stringify(copies));
+  await step(h);
+  const after = installedOf(h);
+  expect(
+    after.filter((s) => s.role.agent_id === role.agent_id && s.role.device_id === role.device_id)
+      .length,
+  ).toBe(1);
+  expect(after.length).toBe(5);
+});

@@ -70,6 +70,16 @@ const same = (a: InstallSlot, b: InstallSlot) =>
   JSON.stringify(a.grant) === JSON.stringify(b.grant) &&
   JSON.stringify(a.role) === JSON.stringify(b.role);
 
+const roleKey = (s: InstallSlot) =>
+  `${s.grant.project_id}\0${s.role.agent_id}\0${s.role.device_id}`;
+
+/** One entry for each role: the last in file order. */
+function latestOfRoles(all: InstallSlot[]): InstallSlot[] {
+  const last = new Map<string, InstallSlot>();
+  for (const s of all) last.set(roleKey(s), s);
+  return all.filter((s) => last.get(roleKey(s)) === s);
+}
+
 /** The roles the grants offer and the policy allows; a role with unsettled work is never forgotten. */
 export function eligibleSlots(config: string, p: Policy, latest: Grant[]): InstallSlot[] {
   const jobs: InstallSlot[] = [];
@@ -85,7 +95,10 @@ export function eligibleSlots(config: string, p: Policy, latest: Grant[]): Insta
   }
   const raw = files.loadJson(stateDir(config), "slot.json");
   const activeSlot = raw === undefined ? undefined : SlotShape.parse(raw);
-  for (const old of [...installedSlots(config), ...(activeSlot ? [activeSlot] : [])]) {
+  for (const old of [
+    ...latestOfRoles(installedSlots(config)),
+    ...(activeSlot ? [activeSlot] : []),
+  ]) {
     const replaced = jobs.some(
       (s) => s.grant.project_id === old.grant.project_id && s.role.role === old.role.role,
     );
@@ -112,7 +125,7 @@ export async function installSlots(
   jobs: InstallSlot[],
   signal?: AbortSignal,
 ): Promise<InstallSlot[]> {
-  const installed = installedSlots(env.configDir);
+  let installed = installedSlots(env.configDir);
   const ready: InstallSlot[] = [];
   let failure: Failure | undefined;
   // The roles of one grant share a folder: bound once, or refused once.
@@ -138,7 +151,8 @@ export async function installSlots(
       continue;
     }
     if (locks.status(address(s), undefined)) env.out(`${address(s)} available.\n`);
-    if (!installed.some((old) => same(old, s))) installed.push(s);
+    // The role's earlier entries go once its new grant is installed.
+    installed = [...installed.filter((old) => roleKey(old) !== roleKey(s)), s];
     ready.push(s);
   }
   if (ready.length === 0 && failure !== undefined) throw failure;
