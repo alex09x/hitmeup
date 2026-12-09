@@ -29,6 +29,7 @@ import { type Github, GithubError, github, type PullRequest } from "./github.ts"
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
 import { config, field, git_, noWord } from "./queue-job.ts";
+import { pullBody } from "./queue-pr-body.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { transport } from "./runner-git-author.ts";
 import { landingRemote } from "./runner-git-folder.ts";
@@ -61,6 +62,8 @@ export const ticketBranch = (name: string) =>
   `hitmeup/${name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-")}`;
 
 const TICKET_FILE = "green-ticket.json";
+/** What the hand-off says of the Ticket besides its name and title, for the PR's description. */
+const TICKET_KEYS = ["request_code", "ticket_n", "ticket_count", "text", "issue", "issue_url"];
 
 /**
  * The landing `q` with its Ticket's name and title. A hand-off that resumes a
@@ -71,7 +74,8 @@ const TICKET_FILE = "green-ticket.json";
 export function withTicket(state: string, q: Obj): Obj {
   const [id, name, title] = [at(q, "id"), at(q, "name"), at(q, "title")];
   if (typeof name === "string" && typeof title === "string") {
-    files.save(state, TICKET_FILE, JSON.stringify({ id, name, title }));
+    const kept = Object.fromEntries(TICKET_KEYS.map((k) => [k, at(q, k)]));
+    files.save(state, TICKET_FILE, JSON.stringify({ id, name, title, ...kept }));
     return q;
   }
   try {
@@ -178,14 +182,14 @@ export async function publish(c: Context): Promise<void> {
 /** Land entry `io.landing` by its PR; the evidence the server records, or undefined when stopped. */
 export async function landGreen(io: GreenIo): Promise<Obj | undefined> {
   const c = await context(io);
-  const { q, link, git, m, base, name, old, head, branch, remote, client } = c;
+  const { q, link, git, m, base, old, head, branch, remote, client } = c;
   const { seen, moved, finished } = c;
   const first = await seen();
   if (first.kind === "landed") return finished(first.base);
   if (first.kind === "moved") return moved(first.base);
   await publish(c);
 
-  const pr = await pullFor(client, branch, base, name, field(q, "title"));
+  const pr = await pullFor(client, branch, base, q);
   await io.report({
     action: "github_waiting",
     pr_number: pr.number,
@@ -254,8 +258,7 @@ export async function pullFor(
   client: Github,
   branch: string,
   base: string,
-  name: string,
-  title: string,
+  q: Obj,
 ): Promise<PullRequest> {
   try {
     const open = await client.findOpenPull(branch);
@@ -267,8 +270,8 @@ export async function pullFor(
     return await client.openPull({
       head: branch,
       base,
-      title: line(`${name}: ${title}`, 200),
-      body: `Landing of ${name}, opened by hitmeup. The base moves to this commit when its required checks are green.`,
+      title: line(field(q, "title"), 200),
+      body: pullBody(q),
     });
   } catch (e) {
     // Another attempt opened it between the look and the open: that one is the PR.

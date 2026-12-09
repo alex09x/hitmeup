@@ -73,7 +73,7 @@ async function pullOrEnd(c: Context): Promise<{ pr: PullRequest } | { done: Obj 
   if (open !== undefined) return { pr: open };
   const done = await endOf(c, found);
   if (done !== undefined) return { done };
-  return { pr: await pullFor(c.client, c.branch, c.base, c.name, field(c.q, "title")) };
+  return { pr: await pullFor(c.client, c.branch, c.base, c.q) };
 }
 
 /** Land entry `io.landing` through a PR a person merges; the evidence to record, or undefined when stopped. */
