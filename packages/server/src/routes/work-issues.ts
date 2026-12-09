@@ -19,6 +19,7 @@
 import { ApiError, ApproveBody, ulid } from "@hitmeup/proto";
 import {
   workApproveRequest,
+  workerTeamGroup,
   workRejectRequest,
   workRequestFromIssue,
 } from "@hitmeup/store/src/project/work-issues.ts";
@@ -39,8 +40,8 @@ import { codeFor, whole } from "./work-requests.ts";
 import { admin, name } from "./work-setup.ts";
 
 export const Issue = z.strictObject({
-  /** The group its thread is in; `#all` when not given. */
-  chat: z.string().default("#all"),
+  /** The group its thread is in; when not given, the group of the repository's worker team, else `#all`. */
+  chat: z.string().optional(),
   number: z.number().int().min(1),
   title: z.string(),
   text: z.string().default(""),
@@ -66,8 +67,13 @@ export function submit(
   req: z.infer<typeof Issue>,
 ): [ReturnType<typeof whole>, boolean] {
   if (workRepo(ip.db, n) === null) throw ApiError.addressNotFound(`repository ${n}`);
-  if (!req.chat.startsWith("#")) throw invalid("`chat` is a group: `#name`.");
-  const chat = groupChat(ip, req.chat);
+  if (req.chat !== undefined && !req.chat.startsWith("#")) {
+    throw invalid("`chat` is a group: `#name`.");
+  }
+  // An explicit `chat` wins for a new Request; without one, the group of the repository's worker
+  // team, else #all. The team is looked up either way: an issue handed in again moves to it.
+  const team = workerTeamGroup(ip.db, n);
+  const chat = groupChat(ip, req.chat ?? (team === null ? "#all" : `#${team.name}`));
   const [t, text] = splitRequest(req.title, req.text);
   const now = stNow(st);
   // The code is not made from the title: an agent reads the code before a person approves the Request.
@@ -90,6 +96,7 @@ export function submit(
     },
     work.by(ip, now),
     post,
+    team?.id ?? null,
   );
   if (made.created) notify(st.hub, ip.project.id);
   return [whole(ip, made.request.id), made.created];

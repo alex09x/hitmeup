@@ -19,7 +19,7 @@
 
 import type { Database } from "bun:sqlite";
 import { parseGitHubRepo } from "@hitmeup/proto";
-import { write } from "../conn.ts";
+import { read, write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { immediate } from "../tx.ts";
 import type { ProjectDb } from "./index.ts";
@@ -63,6 +63,75 @@ function ofIssue(c: Database, repo: string, number: number): Request | null {
 }
 
 /**
+ * The group of the worker team that works with repository `repo` (the oldest
+ * team by id when several do), or null when no team has it or its group is
+ * archived.
+ */
+export function workerTeamGroup(db: ProjectDb, repo: string): { id: string; name: string } | null {
+  return read(db, (c) =>
+    c
+      .query<{ id: string; name: string }, [string]>(
+        `SELECT g.id AS id, g.name AS name FROM worker_teams t JOIN groups g ON g.id=t.group_id
+          WHERE t.repo=?1 AND g.archived_at IS NULL ORDER BY t.id LIMIT 1`,
+      )
+      .get(repo),
+  );
+}
+
+/**
+ * Move a Request of an issue that is handed in again to the group `team` of
+ * its repository: only when it is in Shaping (or waits for approval, which
+ * keeps it in Inbox), has no Tickets, and no team of
+ * the repository works in its current group. The first line of its thread
+ * (and the lines of the thread in that group) follow it. Otherwise `r` as it is.
+ */
+function moveToTeamTx(
+  tx: Database,
+  r: Request,
+  repo: string,
+  team: string | null,
+  by: By,
+): Request {
+  // A Request that waits for approval is always in Inbox: it counts as the early state too.
+  const early = r.state === "shaping" || (r.state === "inbox" && r.approval === "pending");
+  if (team === null || r.chat_id === team || !early) return r;
+  const has = tx
+    .query<{ n: number }, [string]>("SELECT count(*) AS n FROM work_tickets WHERE request_id=?1")
+    .get(r.id);
+  if ((has?.n ?? 0) > 0) return r;
+  const here = tx
+    .query<{ n: number }, [string, string]>(
+      "SELECT count(*) AS n FROM worker_teams WHERE repo=?1 AND group_id=?2",
+    )
+    .get(repo, r.chat_id);
+  if ((here?.n ?? 0) > 0) return r;
+  tx.query("UPDATE work_requests SET chat_id=?2, rev=rev+1, updated_at=?3 WHERE id=?1").run(
+    r.id,
+    team,
+    by.now,
+  );
+  tx.query("UPDATE messages SET chat_id=?2 WHERE thread_id=?1 AND chat_id=?3").run(
+    r.thread_id,
+    team,
+    r.chat_id,
+  );
+  logTx(
+    tx,
+    "request",
+    r.id,
+    r.rev + 1,
+    "moved",
+    by.actor,
+    [r.state, r.state],
+    "group",
+    null,
+    by.now,
+  );
+  changedTx(tx, "request", r.id, team, r.state, r.rev + 1, by.now);
+  return requestTx(tx, r.id) ?? r;
+}
+
+/**
  * Make the Request of an issue (in Inbox) with its first line `post`, or find
  * the one it already has: asking again for the same issue returns the first
  * Request and writes nothing. A new Request is `pending` for an author the
@@ -76,6 +145,7 @@ export function workRequestFromIssue(
   r: NewIssueRequest,
   by: By,
   post: Post,
+  teamGroupId: string | null = null,
 ): IssueRequest {
   if (!Number.isSafeInteger(r.number) || r.number < 1) {
     throw rule("An issue number is a whole number from 1.");
@@ -89,7 +159,9 @@ export function workRequestFromIssue(
       if (repo === undefined) throw rule("This repository is not linked to GitHub.");
       const slug = `${repo.owner}/${repo.name}`;
       const known = ofIssue(tx, slug, r.number);
-      if (known !== null) return { request: known, created: false };
+      if (known !== null) {
+        return { request: moveToTeamTx(tx, known, r.binding, teamGroupId, by), created: false };
+      }
       if (!link.issues_intake) throw rule("Issue intake is off for this repository.");
       const trusted = link.trusted_authors.includes(r.author.toLowerCase());
       const approval = trusted ? "none" : "pending";
