@@ -25,7 +25,9 @@
 //   to Review. Not green, or failed: back to Ready for another try, counted;
 //   after MAX_FAILED in a row it waits for a person. Ask (work-run-ask.ts):
 //   the Run asks a linked project; the Ticket waits for the ask, and the end
-//   counts as no failure and uses no fix round. The end has a key, and
+//   counts as no failure and uses no fix round. Unchanged (work-resubmit.ts):
+//   a fix round that changed no code sends the same candidate back to Review.
+//   The end has a key, and
 //   what it did is kept with the Run: a repeat answers as the first did.
 
 import type { Database } from "bun:sqlite";
@@ -200,7 +202,7 @@ export function workEndRun(
         throw gone();
       const review = run.purpose === "review";
       if (
-        (review && (end.kind === "result" || end.kind === "ask")) ||
+        (review && (end.kind === "result" || end.kind === "ask" || end.kind === "unchanged")) ||
         (!review && end.kind === "review")
       ) {
         throw rule("This payload does not match the Run's purpose.");
@@ -212,6 +214,12 @@ export function workEndRun(
         throw new StoreError({
           kind: "invalid",
           message: "A result needs full base and head commit ids.",
+        });
+      }
+      if (end.kind === "unchanged" && !delegation.sha(end.head_sha)) {
+        throw new StoreError({
+          kind: "invalid",
+          message: "An unchanged end needs the full head commit id of the candidate.",
         });
       }
       const green = end.kind === "result" && end.green;
@@ -281,6 +289,8 @@ export function workEndRun(
         ).run(t.id, as.now);
         tx.query("UPDATE work_tickets SET state='review',waits='person' WHERE id=?1").run(t.id);
       }
+      // An unchanged end keeps the candidate's own result with the Run.
+      const kept = end.kind === "unchanged" ? runTx(tx, t.fix_source_id ?? "") : null;
       const body =
         explain !== null && lines.post !== null ? `${lines.post.msg.body} ${explain}` : null;
       const stuck = body ?? (state === "ready" && waits ? lines.stuck_body : null);
@@ -290,15 +300,16 @@ export function workEndRun(
       const outcome = `{"ticket_state":"${state}","waits":${waits ? '"person"' : "null"}}`;
       tx.query(
         `UPDATE work_runs SET state=?2, base_sha=?3, head_sha=?4, ref=?5, facts=?6, why=?7,
-                   end_key=?8, ended_at=?9, report=?10, outcome=?11, end_digest=?12, verdict=?13, ocr=?14
+                   end_key=?8, ended_at=?9, report=?10, outcome=?11, end_digest=?12, verdict=?13, ocr=?14,
+                   candidate_id=COALESCE(?15, candidate_id)
                  WHERE id=?1`,
       ).run(
         id,
         runState,
-        base,
-        head,
-        ref,
-        facts,
+        kept?.base_sha ?? base,
+        kept?.head_sha ?? head,
+        kept?.ref_name ?? ref,
+        kept?.facts ?? facts,
         why,
         said.key,
         as.now,
@@ -307,6 +318,7 @@ export function workEndRun(
         said.digest,
         verdict,
         end.kind === "review" ? (end.ocr ?? null) : null,
+        kept?.id ?? null,
       );
       routeTx(tx, id, said.route);
       if (end.kind === "result") finishComments(tx, "ticket", t.id, id, as, said.answers);
@@ -332,7 +344,7 @@ export function workEndRun(
       journal(tx, t.id, t.rev + 1, id);
       const done = runTx(tx, id);
       if (done === null) throw new StoreError({ kind: "not_found" });
-      finishRun(db, tx, t, done, green, waits, as, lines.post);
+      finishRun(db, tx, t, done, green || kept !== null, waits, as, lines.post);
       return { done };
     }),
   );

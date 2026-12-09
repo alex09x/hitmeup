@@ -43,6 +43,8 @@ export type End =
   | { kind: "failed"; why: string }
   /** It asks a linked project instead of changing anything (work-run-ask.ts). */
   | RunAskEnd
+  /** A fix round that changed no code: it names the head of the candidate to submit again (work-resubmit.ts). */
+  | { kind: "unchanged"; head_sha: string }
   | {
       kind: "review";
       candidate: string;

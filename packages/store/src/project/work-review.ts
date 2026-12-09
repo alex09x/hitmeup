@@ -22,6 +22,7 @@ import { type By, changedTx, logTx, type Post, type Ticket } from "./work.ts";
 import { carriesProof, inbound, outbound, part, retryPurpose } from "./work-delegate.ts";
 import { openTx } from "./work-dispatch.ts";
 import { limitTx } from "./work-fix-rounds.ts";
+import { resubmit } from "./work-resubmit.ts";
 import { ROLE_REVIEWER } from "./work-run-assignment.ts";
 import { conflictUnavailable, lineTx, MAX_FAILED } from "./work-run-end.ts";
 import type { End, VerdictOutcome } from "./work-run-route.ts";
@@ -35,7 +36,7 @@ const NEEDS_CONFLICT_REVIEW =
 const gone = () => new StoreError({ kind: "run_gone" });
 
 /** End the Ticket's open or claimed intent. */
-function retireIntent(c: Database, t: Ticket, now: number): void {
+export function retireIntent(c: Database, t: Ticket, now: number): void {
   c.query(
     "UPDATE work_dispatch SET state='retired', ended_at=?2 WHERE ticket_id=?1 AND state IN ('open','claimed')",
   ).run(t.id, now);
@@ -122,8 +123,12 @@ export function workReviewFeedback(
 
 /** The Ticket's candidate build, while it still matches the Ticket's inputs. */
 export function candidateTx(c: Database, t: Ticket): Run | null {
-  if (t.candidate_id === null) return null;
-  const r = runTx(c, t.candidate_id);
+  return t.candidate_id === null ? null : candidateRunTx(c, t, t.candidate_id);
+}
+
+/** Build `id` of Ticket `t`, while it fits the Ticket's inputs (the fit rules of a candidate). */
+export function candidateRunTx(c: Database, t: Ticket, id: string): Run | null {
+  const r = runTx(c, id);
   const fits =
     r !== null &&
     r.ticket_id === t.id &&
@@ -306,6 +311,7 @@ export function finishReview(
 ): Finished {
   // A Run no agent could take is not a failure of the Ticket.
   const count = !(end.kind === "failed" && refusal(end.why) !== undefined);
+  if (end.kind === "unchanged") return resubmit(tx, project, t, run, end, now);
   if (run.purpose !== "review") {
     if (end.kind === "review") throw rule("A build cannot give a review verdict.");
     const facts = end.kind === "result" ? end.facts : null;
