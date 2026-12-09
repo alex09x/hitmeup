@@ -19,7 +19,6 @@ import { MAX_WAIT_S, waitForWaiting } from "./board-wait.ts";
 import type { Env } from "./env.ts";
 import { fail } from "./failure.ts";
 import { at, type Json, list, maybeStr } from "./json.ts";
-import { loadLimits } from "./route-config.ts";
 import { repoPlaces, ticketDiff } from "./ticket-diff.ts";
 
 const BOARD_NAMES = new Set([
@@ -100,15 +99,9 @@ async function waitTool(c: Client, p: string, a: Json, env: Env): Promise<Json> 
 async function diffTool(c: Client, p: string, a: Json, local: Local): Promise<Json> {
   const { env } = local;
   const t = await ops.ticketGet(c, p, s(a, "name"));
-  let worktrees: string | undefined;
-  try {
-    worktrees = loadLimits(env.configDir, env.var).worktrees;
-  } catch {
-    // An unreadable routing file only means no clone folder is known.
-  }
-  // No path comes from the caller: the places are this machine's own, with the folder the
-  // server runs in (a clone being worked in), as for the CLI.
-  const places = repoPlaces([], env.configDir, local.project, worktrees, process.cwd());
+  // No path comes from the caller: the places are this machine's own (the Runner configs'
+  // stores), with the folder the server runs in (a clone being worked in), as for the CLI.
+  const places = repoPlaces([], env.configDir, local.project, process.cwd());
   return (await ticketDiff(t, places)) as unknown as Json;
 }
 

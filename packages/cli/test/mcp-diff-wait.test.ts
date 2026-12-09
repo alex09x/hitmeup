@@ -9,7 +9,7 @@
  */
 
 // The MCP tools `ticket_diff` and `wait` against a stub server, a real Git
-// repository (the Runner's mirror place) and a virtual clock: success, no
+// repository (bound by a Runner config) and a virtual clock: success, no
 // repository, no candidate, a waiter appearing, the timeout and its cap.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -35,8 +35,8 @@ function git(dir: string, ...args: string[]): string {
 }
 
 const root = mkdtempSync(join(tmpdir(), "hmu-mcp-diff-"));
-// The Runner's mirror of project `shop`: <config>/runner-state/shop/<role>/repos/<name>.git
-const mirror = join(root, "cfg", "runner-state", "shop", "builder", "repos", "site.git");
+// A local bare repository of project `shop`, bound by its Runner config in <config>/runner/shop/.
+const store = join(root, "site.git");
 
 beforeAll(() => {
   repo = join(root, "work");
@@ -51,8 +51,11 @@ beforeAll(() => {
   git(repo, "add", ".");
   git(repo, "commit", "--quiet", "-m", "head");
   head = git(repo, "rev-parse", "HEAD");
-  mkdirSync(join(mirror, ".."), { recursive: true });
-  git(root, "clone", "--quiet", "--bare", repo, mirror);
+  git(root, "clone", "--quiet", "--bare", repo, store);
+  const cfgDir = join(root, "cfg", "runner", "shop");
+  mkdirSync(cfgDir, { recursive: true });
+  const repos = { site: { url: store, base: "main" } };
+  writeFileSync(join(cfgDir, "builder.json"), JSON.stringify({ agent_id: "id-builder", repos }));
 });
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -145,7 +148,7 @@ describe("ticket_diff", () => {
     expect(t?.inputSchema.required).toEqual(["name"]);
   });
 
-  test("gives the files, the patch, and truncated, from the Runner's mirror", async () => {
+  test("gives the files, the patch, and truncated, from the Runner config's repository", async () => {
     tickets["1"] = { name: "site#1", candidate: { base_sha: base, head_sha: head } };
     const { all } = await session([["ticket_diff", { name: "site#1" }]]);
     const d = okOf(all[0]);

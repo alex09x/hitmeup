@@ -87,21 +87,101 @@ test("the candidate is a Run id: its shas come from the Ticket's runs", async ()
   expect((lost as Failure).message).toContain("not among its runs");
 });
 
-test("a clone under the worktrees folder is found without a given path", async () => {
-  const wt = mkdtempSync(join(tmpdir(), "hmu-wt-"));
+/** Write a Runner config of `agent` in `project` under `cfg` with the given repos. */
+function runnerConfig(cfg: string, project: string, agent: string, repos: object) {
+  mkdirSync(join(cfg, "runner", project), { recursive: true });
+  const body = { agent_id: `id-${agent}`, repos };
+  writeFileSync(join(cfg, "runner", project, `${agent}.json`), JSON.stringify(body));
+}
+
+const cand = () => ticket({ base_sha: base, head_sha: head });
+
+test("a project whose Runner config has a working folder is found, with no Runner copies", async () => {
+  const cfg = mkdtempSync(join(tmpdir(), "hmu-cfg-"));
   try {
-    const places = repoPlaces([], join(wt, "cfg"), "site", wt, null);
-    expect(places).toEqual([]);
-    mkdirSync(join(wt, "site", "app"), { recursive: true });
-    Bun.spawnSync(["git", "clone", "--quiet", dir, join(wt, "site", "app", "clone")], {
+    runnerConfig(cfg, "site", "builder", {
+      app: { url: "https://x.test/app.git", base: "main", folder: dir },
+    });
+    const places = repoPlaces([], cfg, "site", null);
+    expect(places).toEqual([join(dir, ".git")]);
+    const d = await ticketDiff(cand(), places, 1 << 20);
+    expect(d.repo).toBe(join(dir, ".git"));
+    expect(d.files_total).toBe(4);
+  } finally {
+    rmSync(cfg, { recursive: true, force: true });
+  }
+});
+
+test("a project whose Runner config binds a local bare repository is found", async () => {
+  const cfg = mkdtempSync(join(tmpdir(), "hmu-cfg-"));
+  const bare = join(cfg, "bare.git");
+  try {
+    const r = Bun.spawnSync(["git", "clone", "--quiet", "--bare", dir, bare], {
       env: { PATH: process.env.PATH ?? "", GIT_CONFIG_GLOBAL: "/dev/null" },
     });
-    const found = repoPlaces([], join(wt, "cfg"), "site", wt, null);
-    expect(found).toEqual([join(wt, "site", "app", "clone")]);
-    const d = await ticketDiff(ticket({ base_sha: base, head_sha: head }), found, 1 << 20);
-    expect(d.repo).toBe(join(wt, "site", "app", "clone"));
+    expect(r.exitCode).toBe(0);
+    runnerConfig(cfg, "site", "builder", { app: { url: bare, base: "main" } });
+    runnerConfig(cfg, "site", "lead", { app: { url: `file://${bare}`, base: "main" } });
+    const places = repoPlaces([], cfg, "site", null);
+    expect(places).toEqual([bare]); // named twice, listed once
+    const d = await ticketDiff(cand(), places, 1 << 20);
+    expect(d.repo).toBe(bare);
   } finally {
-    rmSync(wt, { recursive: true, force: true });
+    rmSync(cfg, { recursive: true, force: true });
+  }
+});
+
+test("places come in order: given paths, Runner config stores, the current folder", () => {
+  const cfg = mkdtempSync(join(tmpdir(), "hmu-cfg-"));
+  try {
+    runnerConfig(cfg, "site", "builder", { app: { url: "x", base: "main", folder: dir } });
+    const places = repoPlaces(["/given/one"], cfg, "site", "/cwd");
+    expect(places).toEqual(["/given/one", join(dir, ".git"), "/cwd"]);
+  } finally {
+    rmSync(cfg, { recursive: true, force: true });
+  }
+});
+
+test("remote-only entries, unreadable configs and non-repositories are skipped", () => {
+  const cfg = mkdtempSync(join(tmpdir(), "hmu-cfg-"));
+  try {
+    runnerConfig(cfg, "site", "builder", {
+      remote: { url: "https://x.test/r.git", base: "main" },
+      plain: { url: "x", base: "main", folder: cfg },
+    });
+    writeFileSync(join(cfg, "runner", "site", "broken.json"), "{ not json");
+    writeFileSync(join(cfg, "runner", "site", "notes.txt"), "hello");
+    expect(repoPlaces([], cfg, "site", null)).toEqual([]);
+    expect(repoPlaces([], cfg, "no-such-project", null)).toEqual([]);
+  } finally {
+    rmSync(cfg, { recursive: true, force: true });
+  }
+});
+
+test("the old Runner copies are not searched", () => {
+  const cfg = mkdtempSync(join(tmpdir(), "hmu-cfg-"));
+  try {
+    mkdirSync(join(cfg, "runner-state", "site", "builder", "repos", "app.git"), {
+      recursive: true,
+    });
+    expect(repoPlaces([], cfg, "site", null)).toEqual([]);
+  } finally {
+    rmSync(cfg, { recursive: true, force: true });
+  }
+});
+
+test("when no place holds the candidate the error lists every place and no Runner copy", async () => {
+  const empty = mkdtempSync(join(tmpdir(), "hmu-empty-"));
+  try {
+    const places = ["/given/one", empty];
+    const e = await ticketDiff(cand(), places).catch((x) => x);
+    const m = (e as Failure).message;
+    expect((e as Failure).errorCode).toBe("client.no_repository");
+    for (const p of places) expect(m).toContain(p);
+    expect(m).toContain("--repo PATH");
+    expect(m).not.toMatch(/mirror|Runner's copy/);
+  } finally {
+    rmSync(empty, { recursive: true, force: true });
   }
 });
 

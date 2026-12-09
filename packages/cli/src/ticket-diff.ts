@@ -15,8 +15,7 @@
 // that are checked first; nothing the caller wrote is ever run, and the
 // server's database is not read. The MCP tool calls ticketDiff() as it is.
 
-import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
 import { fail } from "./failure.ts";
 import { at, type Json, list, maybeStr } from "./json.ts";
 
@@ -166,7 +165,7 @@ export async function ticketDiff(
     const looked = places.length > 0 ? places.join(", ") : "nowhere (no repository is known here)";
     throw fail(
       "client.no_repository",
-      `no Git repository of the project on this machine holds the candidate (${base.slice(0, 12)}..${head.slice(0, 12)}); looked in: ${looked}. Use --repo PATH for a clone, or run it where the Runner's mirror is.`,
+      `no Git repository of the project on this machine holds the candidate (${base.slice(0, 12)}..${head.slice(0, 12)}); looked in: ${looked}. Use --repo PATH for a clone of the project's repository, or run it inside such a clone.`,
     );
   }
   const common = ["--no-ext-diff", "--no-textconv", "--no-color", "-M"];
@@ -193,43 +192,7 @@ export async function ticketDiff(
   };
 }
 
-/**
- * Where this machine may hold the project's repository: the given paths, the clones of the
- * project's repositories under the owner's `worktrees` folder, the Runner's mirrors, and the
- * folder the command runs in (a clone being worked in).
- */
-export function repoPlaces(
-  given: string[],
-  configDir: string,
-  project: string,
-  worktrees?: string,
-  cwd: string | null = process.cwd(),
-): string[] {
-  const out = [...given];
-  if (worktrees !== undefined) {
-    const root = join(worktrees, project);
-    try {
-      for (const name of readdirSync(root)) {
-        const clone = join(root, name, "clone");
-        if (existsSync(clone)) out.push(clone);
-      }
-    } catch {
-      // No such folder.
-    }
-  }
-  const base = join(configDir, "runner-state", project);
-  try {
-    for (const role of readdirSync(base)) {
-      const repos = join(base, role, "repos");
-      if (!existsSync(repos)) continue;
-      for (const r of readdirSync(repos)) if (r.endsWith(".git")) out.push(join(repos, r));
-    }
-  } catch {
-    // No Runner here.
-  }
-  if (cwd !== null) out.push(cwd);
-  return out;
-}
+export { repoPlaces } from "./repo-places.ts";
 
 /** The change as text for a person. */
 export function diffText(d: TicketDiff): string {
