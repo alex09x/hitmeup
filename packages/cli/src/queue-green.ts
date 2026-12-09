@@ -231,6 +231,8 @@ export async function landGreen(io: GreenIo): Promise<Obj | undefined> {
   if (last.kind === "landed") return finished(last.base);
   if (last.kind === "moved") return moved(last.base);
   const pushed = await updateBase(git, m, remote, base, old, head);
+  // No credentials: the push is not run again, and nothing else asks the remote in this pass.
+  if (pushed?.credentials) throw noWord(pushed.why);
   let after: Seen;
   try {
     after = await seen();

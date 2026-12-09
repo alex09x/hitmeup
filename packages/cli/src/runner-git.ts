@@ -28,7 +28,13 @@ import { dirname } from "node:path";
 import { NEEDED } from "@hitmeup/proto";
 import { Done, type Exec, exec } from "./runner-exec.ts";
 import { adoptRuns, baseCommit, checkCommit } from "./runner-git-fetch.ts";
-import { credentialArgs, FIXED, loginVars } from "./runner-git-opts.ts";
+import {
+  CREDENTIALS_MISSING,
+  credentialArgs,
+  FIXED,
+  lacksCredentials,
+  loginVars,
+} from "./runner-git-opts.ts";
 import { copyTree, exportTree, scratchRepo, snapshotTree } from "./runner-git-tree.ts";
 import { isStore } from "./runner-store.ts";
 import { current } from "./worker-scope.ts";
@@ -44,7 +50,11 @@ export interface GitIdentity {
 export interface PushError {
   why: string;
   refused: boolean;
+  /** The push failed for lack of GitHub credentials: trying again in this pass cannot help. */
+  credentials?: true;
 }
+
+const TRANSPORT_COMMANDS = new Set(["push", "fetch", "ls-remote", "clone", "pull"]);
 
 /** A work tree for one command: the folder, and the Runner's index for it. */
 export interface Tree {
@@ -132,6 +142,8 @@ export class Git {
 
   static said(done: Done, list: string[]): string {
     if (done.ok()) return done.out.trim();
+    if (TRANSPORT_COMMANDS.has(list[0] ?? "") && lacksCredentials(done.err))
+      throw new Error(CREDENTIALS_MISSING);
     throw new Error(done.why(`git ${list[0] ?? ""}`));
   }
 
@@ -244,6 +256,8 @@ export class Git {
       ["push", "--porcelain", lease, "--", url, spec],
     );
     if (done.ok()) return undefined;
+    if (lacksCredentials(done.err))
+      return { why: CREDENTIALS_MISSING, refused: false, credentials: true };
     const refused = done.out
       .split("\n")
       .some(

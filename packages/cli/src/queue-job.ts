@@ -324,6 +324,8 @@ export async function reconcile(
     // remote moved since, git refuses and the read-back below sends the entry to be rebuilt.
     const pushed = await updateBase(git, m, await landingRemote(git, m, url), branch, old, head);
     if (endAfterPush) throw fail("client.test", "ended after the base update");
+    // No credentials: the push is not run again, and nothing else asks the remote in this pass.
+    if (pushed?.credentials) throw noWord(pushed.why);
     try {
       base = await git.base(m, url, branch);
     } catch (e) {

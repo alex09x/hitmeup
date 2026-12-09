@@ -31,7 +31,13 @@ export interface GithubHttps {
 }
 
 /** Serve the bare repositories under `root` (`root/owner/name.git`) to `user` with `token`. */
-export function githubHttps(dir: string, root: string, user: string, token: string): GithubHttps {
+export function githubHttps(
+  dir: string,
+  root: string,
+  user: string,
+  token: string,
+  anonymousRead = false,
+): GithubHttps {
   const key = join(dir, "key.pem");
   const ca = join(dir, "cert.pem");
   const made = spawnSync("openssl", [
@@ -46,12 +52,14 @@ export function githubHttps(dir: string, root: string, user: string, token: stri
     hostname: "127.0.0.1",
     tls: { cert: readFileSync(ca, "utf8"), key: readFileSync(key, "utf8") },
     async fetch(req) {
-      if (req.headers.get("authorization") !== want)
+      const url = new URL(req.url);
+      // A public repository: anyone reads, only a push needs the login.
+      const push = url.pathname.endsWith("git-receive-pack") || url.search.includes("receive-pack");
+      if (req.headers.get("authorization") !== want && !(anonymousRead && !push))
         return new Response("login needed", {
           status: 401,
           headers: { "WWW-Authenticate": 'Basic realm="github"' },
         });
-      const url = new URL(req.url);
       const body = new Uint8Array(await req.arrayBuffer());
       const cgi = Bun.spawn(["git", "http-backend"], {
         env: {

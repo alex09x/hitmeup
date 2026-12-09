@@ -77,3 +77,20 @@ export function loginVars(
   }
   return vars;
 }
+
+/** What one failure for lack of GitHub credentials says, in place of git's own words. */
+export const CREDENTIALS_MISSING =
+  "GitHub credentials are missing: gh gave git no login for https://github.com. Run `gh auth login` on this machine; the Queue tries again on its next cycle.";
+
+/**
+ * Whether git's error output `err` (of a command that talked to a remote) is a
+ * failure for lack of credentials at github.com: no username to read, prompts
+ * off, an authentication refusal, or gh itself saying it is not logged in.
+ */
+export function lacksCredentials(err: string): boolean {
+  if (/gh auth login/i.test(err)) return true;
+  if (!err.includes("github.com")) return false;
+  return /could not read (Username|Password)|terminal prompts disabled|Authentication failed/i.test(
+    err,
+  );
+}
