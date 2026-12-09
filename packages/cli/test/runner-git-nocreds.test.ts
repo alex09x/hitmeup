@@ -114,6 +114,21 @@ describe("a push without GitHub credentials", () => {
     try {
       const bare = join(s.dir, "plain.git");
       await git().plain(s.dir, ["init", "--quiet", "--bare", bare]);
+      writeFileSync(
+        join(bare, "hooks", "pre-receive"),
+        '#!/bin/sh\necho "please run gh auth login elsewhere" >&2\nexit 1\n',
+        { mode: 0o755 },
+      );
+      const rejected = await git().pushWithLease(
+        s.mirror,
+        bare,
+        "--force-with-lease=refs/heads/rejected:",
+        `${s.sha}:refs/heads/rejected`,
+      );
+      expect(rejected?.credentials).toBeUndefined();
+      expect(rejected?.refused).toBe(true);
+      expect(rejected?.why).toContain("please run gh auth login elsewhere");
+      rmSync(join(bare, "hooks", "pre-receive"));
       await git().push(s.mirror, bare, s.sha, "refs/heads/x");
       // A second commit, pushed under a lease that names another commit: it is refused.
       const next = await git().ok(s.mirror, [

@@ -142,7 +142,7 @@ export class Git {
 
   static said(done: Done, list: string[]): string {
     if (done.ok()) return done.out.trim();
-    if (TRANSPORT_COMMANDS.has(list[0] ?? "") && lacksCredentials(done.err))
+    if (TRANSPORT_COMMANDS.has(list[0] ?? "") && lacksCredentials(done.err, list))
       throw new Error(CREDENTIALS_MISSING);
     throw new Error(done.why(`git ${list[0] ?? ""}`));
   }
@@ -256,7 +256,7 @@ export class Git {
       ["push", "--porcelain", lease, "--", url, spec],
     );
     if (done.ok()) return undefined;
-    if (lacksCredentials(done.err))
+    if (lacksCredentials(done.err, [url]))
       return { why: CREDENTIALS_MISSING, refused: false, credentials: true };
     const refused = done.out
       .split("\n")

@@ -87,10 +87,24 @@ export const CREDENTIALS_MISSING =
  * failure for lack of credentials at github.com: no username to read, prompts
  * off, an authentication refusal, or gh itself saying it is not logged in.
  */
-export function lacksCredentials(err: string): boolean {
-  if (/gh auth login/i.test(err)) return true;
-  if (!err.includes("github.com")) return false;
-  return /could not read (Username|Password)|terminal prompts disabled|Authentication failed/i.test(
+export function lacksCredentials(err: string, args: string[]): boolean {
+  const github = args.some((arg) => {
+    try {
+      const url = new URL(arg);
+      return url.protocol === "https:" && url.hostname === "github.com";
+    } catch {
+      return false;
+    }
+  });
+  // Git's own prompt identifies the helper's host after a redirect too.
+  if (
+    /(?:^|\n)fatal: could not read (?:Username|Password) for ['"]https:\/\/github\.com(?::443)?(?:\/[^'"]*)?['"]/i.test(
+      err,
+    )
+  )
+    return true;
+  if (!github) return false;
+  return /(?:^|\n)(?!remote:)[^\n]*(?:gh auth login|could not read (?:Username|Password)|terminal prompts disabled|Authentication failed)/i.test(
     err,
   );
 }
