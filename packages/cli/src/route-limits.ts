@@ -12,7 +12,8 @@
 // (crates/hmu/src/route_limits.rs, reset_time.rs and route_after.rs). The
 // figures are the stored ones, the same the choice of an agent reads; a
 // provider is held when its week is known and less is left than the lowest
-// threshold of its agents that may take work. No agent is started to read anything.
+// threshold of its agents that may take work. The report itself starts nothing;
+// the worker's reads are in worker-limits-poll.ts.
 
 import type { Limit, LimitRecipe } from "@hitmeup/proto";
 import { limitKey } from "./limit-key.ts";

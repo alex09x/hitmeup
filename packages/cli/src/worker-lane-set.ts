@@ -35,6 +35,8 @@ export class Lanes {
   readonly floors = new Map<string, string>();
   swept: number | undefined;
   limitsRead: number | undefined;
+  /** When the worker last read the Claude week (its own time, so Codex's does not delay it). */
+  claudeRead: number | undefined;
   issuesRead: number | undefined;
   worktrees: string | undefined;
   /** The failures of ended lanes, said by the loop. */

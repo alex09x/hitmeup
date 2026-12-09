@@ -22,7 +22,7 @@ import { type Env, EXIT_AUTH } from "./env.ts";
 import { api, type Failure } from "./failure.ts";
 import { Stop } from "./host-stop.ts";
 import { type Limits, limitsBlocked, loadLimits } from "./route-config.ts";
-import { addLimits, providers, reread } from "./route-limits.ts";
+import { addLimits } from "./route-limits.ts";
 import { onSaved } from "./route-quota.ts";
 import { local, login, machine } from "./worker-auth.ts";
 import { active, type Cached, cap, eligible, refresh } from "./worker-catalog.ts";
@@ -33,7 +33,7 @@ import { serveIntakes } from "./worker-intake.ts";
 import { ISSUES_EVERY_MS, issueRepos, pollIssues } from "./worker-issues.ts";
 import { Lanes } from "./worker-lane-set.ts";
 import { Managed, runningOf, SWEEP_EVERY_MS, seated, sweep, Wake } from "./worker-lanes-util.ts";
-import { programs as codexOrder } from "./worker-limits-codex.ts";
+import { pollLimits } from "./worker-limits-poll.ts";
 import { migrate } from "./worker-migrate-send.ts";
 import { loadPolicy, type Policy, report as policyReport } from "./worker-policy.ts";
 import { sayLost } from "./worker-slot-lost.ts";
@@ -42,7 +42,6 @@ import { directory, drive, eligibleSlots, installSlots } from "./worker-supervis
 
 export { Lanes };
 
-const LIMITS_EVERY_MS = 300_000;
 const UNCATALOGUED =
   "this machine has no agent catalog yet, and its Runs start only agents of it: add one in Settings → Agents, or let the next pass of `hmu worker run` bring the recipes' providers into it";
 
@@ -123,21 +122,8 @@ export async function pass(
     throw local((e as Error).message);
   }
   const blocked = limitsBlocked(limits, stateDir(config), env.var);
-  // The Codex week, beside the lanes, every five minutes, when some agent goes to Codex.
-  if (
-    providers(catalog, p).includes("codex") &&
-    !lanes.busy.has("limits\0") &&
-    (lanes.limitsRead === undefined || Date.now() - lanes.limitsRead >= LIMITS_EVERY_MS)
-  ) {
-    lanes.limitsRead = Date.now();
-    // The `codex` an approved agent or a recipe runs first, then the PATH's,
-    // then the routing file's (worker-limits-codex.ts). A quiet worker or one
-    // with a long Run still gets here: the wait between passes is at most 15 s.
-    const programs = codexOrder(config, env.var, catalog, p);
-    lanes.spawn("limits\0", undefined, async () => {
-      await reread(config, env.var, programs);
-    });
-  }
+  // The Codex week, and the Claude week while it is held, beside the lanes (worker-limits-poll.ts).
+  pollLimits(config, env.var, catalog, p, lanes);
   const managed = catalog !== undefined && active(catalog) ? catalog : undefined;
   try {
     await c.call("PUT", "/v1/worker/report", {
