@@ -196,10 +196,12 @@ function requestWaits(
       waits(hmu, ["request", r.code, r.title], r.updated_at, why, [`request show ${r.code}`]),
     );
   } else {
-    const w =
-      r.state !== "shaping" || shape === null || manualSpec
-        ? ofRequest(hmu, r, tickets)
-        : shapeWait(hmu, r, shape);
+    // An automatic Request that nobody has shaped yet waits for its Coordinator.
+    const unshaped = r.auto && r.state === "shaping" && r.spec_rev === 0 && shape === null;
+    let w: ReturnType<typeof ofRequest> = null;
+    if (unshaped) w = null;
+    else if (r.state !== "shaping" || shape === null || manualSpec) w = ofRequest(hmu, r, tickets);
+    else w = shapeWait(hmu, r, shape);
     if (w !== null) out.push(w);
   }
   for (const t of tickets) {

@@ -146,6 +146,8 @@ export function ofRequest(hmu: string, r: Request, ts: readonly Ticket[]): Waits
   if (r.cancel_pending) return null;
   // The approval of an outside author's issue was the person's decision: it is not asked again.
   if (r.state === "inbox" && r.approval === "approved") return null;
+  // An automatic Request waits for its Coordinator, not for a person.
+  if (r.state === "inbox" && r.auto) return null;
   let why: string;
   let run: string[];
   if (r.approval === "pending") {

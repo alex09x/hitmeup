@@ -26,6 +26,7 @@ import type { ProjectDb } from "./index.ts";
 import { writeTx } from "./messages.ts";
 import { atRev, type By, changedTx, logTx, type Post, type Request, requestTx } from "./work.ts";
 import { askStateTx } from "./work-ask-answer.ts";
+import { autoShapeTx } from "./work-auto.ts";
 import { repoLinkTx } from "./work-repo-link.ts";
 import { type NewRequest, taken } from "./work-requests.ts";
 import { rule, senderTx } from "./work-sender.ts";
@@ -134,6 +135,8 @@ export function workRequestFromIssue(
         by.now,
       );
       changedTx(tx, "request", r.id, r.chat_id, "inbox", 1, by.now);
+      // A trusted author's Request with the setting on is taken into Shaping at once.
+      if (auto === 1) autoShapeTx(tx, r.id, by, post.msg.id);
       const out = requestTx(tx, r.id);
       if (out === null) throw notFound();
       return { request: out, created: true };

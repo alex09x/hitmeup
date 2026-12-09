@@ -70,7 +70,15 @@ function items(c: Database, plan: string): Item[] {
 }
 
 /** Accept the Request's current draft: its Tickets are made (the first ones Ready), and the draft is accepted. */
-export function acceptPlan(db: ProjectDb, tx: Database, r: Request, by: By, template: Post): void {
+export function acceptPlan(
+  db: ProjectDb,
+  tx: Database,
+  r: Request,
+  by: By,
+  template: Post,
+  /** True on the automatic path of a trusted issue's Request: no person is needed. */
+  auto = false,
+): void {
   if (blocked(tx, r.id) || pending(tx, r.id)) {
     throw rule(
       "An open comment needs an answer or a person's decision before accepting this plan.",
@@ -78,7 +86,7 @@ export function acceptPlan(db: ProjectDb, tx: Database, r: Request, by: By, temp
   }
   const shape = getShape(tx, r.id);
   if (shape === null) return;
-  human(tx, db.projectId, r, by);
+  if (!auto) human(tx, db.projectId, r, by);
   if (shape.status === "manual" && shape.why === null) return;
   if (shape.status !== "draft")
     throw rule("Accept a current draft or write the spec by hand first.");
