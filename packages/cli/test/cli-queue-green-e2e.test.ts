@@ -14,13 +14,16 @@
 // a PR is opened once, and only when the required checks of that exact commit are
 // green does the same commit move the base by fast-forward.
 
+import { Database } from "bun:sqlite";
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { getProjectDb } from "@hitmeup/server/src/projects.ts";
 import { creds, EXIT_OK } from "../src/index.ts";
 import { type FakeGithub, fakeGh, startFakeGithub } from "./fake-github.ts";
 import { Harness } from "./harness.ts";
 import { ok } from "./hosting.ts";
+import { projectId } from "./messaging-support.ts";
 import { agent, git, pass, shop } from "./runner-support.ts";
 
 setDefaultTimeout(120_000);
@@ -173,6 +176,54 @@ test("green required checks fast-forward the base to the PR's commit, merge the 
   expect(git(folder, ["rev-parse", "refs/heads/main"])).toBe(head);
   expect(git(folder, ["status", "--porcelain=v1"])).toBe("");
   expect(git(folder, ["for-each-ref", "refs/heads/hmu/queue"])).toBe("");
+  fake.stop();
+});
+
+/** The commit message of `ref` in the fake GitHub's repository. */
+const message = (h: Harness, f: FakeGithub, ref: string) =>
+  g(h, f.remote, "show", "-s", "--format=%B", ref);
+
+/** Mark the Request of the Ticket as the one made from issue #`n`. */
+function fromIssue(h: Harness, n: number): void {
+  const db = getProjectDb(h.srv.state.projects, projectId(h, "shop"));
+  const c = new Database(db.path);
+  try {
+    c.run("UPDATE work_requests SET issue_repo='acme/widgets', issue_number=?1", [n]);
+  } finally {
+    c.close();
+  }
+}
+
+test("the landed commit of an issue Request has 'Fixes #N' once, after the Ticket line", async () => {
+  const h = await Harness.start();
+  const { fake, head } = await accepted(h);
+  fromIssue(h, 8);
+  fake.setRules("main", { contexts: ["build"], requirePullRequest: true });
+  // The commit is made again with the line: the checks are reported for that one.
+  const first = queue(h, fake);
+  await until("the PR", () => fake.pulls.length === 1);
+  await until("the commit with the line", () => tip(h, fake) !== "" && tip(h, fake) !== head);
+  fake.setRuns(tip(h, fake), [...GREEN]);
+  const [status] = await first;
+  expect(status).toBe(EXIT_OK);
+  expect(g(h, fake.remote, "rev-parse", "main")).not.toBe(head);
+  const text = message(h, fake, "main");
+  expect(text.match(/Fixes #8/g)).toHaveLength(1);
+  expect(text).toMatch(/\n\nTicket: site#1\nFixes #8$/);
+  expect(text).not.toMatch(/Co-Authored-By|Generated with/i);
+  expect(g(h, fake.remote, "rev-list", "--count", "main^..main")).toBe("1");
+  fake.stop();
+});
+
+test("a Ticket of a Request that is not from an issue lands without a 'Fixes' line", async () => {
+  const h = await Harness.start();
+  const { fake, head } = await accepted(h);
+  fake.setRules("main", { contexts: ["build"], requirePullRequest: true });
+  fake.setRuns(head, [...GREEN]);
+  const [status] = await queue(h, fake);
+  expect(status).toBe(EXIT_OK);
+  expect(g(h, fake.remote, "rev-parse", "main")).toBe(head);
+  expect(message(h, fake, "main")).not.toContain("Fixes");
   fake.stop();
 });
 

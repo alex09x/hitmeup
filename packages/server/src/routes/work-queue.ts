@@ -117,8 +117,10 @@ function handoff(ip: InProject, q: Entry): Record<string, unknown> | null {
   const p = cand === null ? null : workProfile(ip.db, cand.profile, cand.profile_rev);
   if (cand === null || p === null) throw new StoreError({ kind: "not_found" });
   const out = workOutbound(ip.db, t.id);
+  const issue = workRequest(ip.db, t0.request_id)?.issue_number ?? null;
   return {
     ...base,
+    ...(issue === null ? {} : { issue }),
     author: workGitAuthor(ip.db, cand.id),
     ticket_id: t.id,
     name: work.ticketName(t.code, t.n),

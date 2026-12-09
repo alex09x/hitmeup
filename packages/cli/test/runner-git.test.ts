@@ -31,7 +31,7 @@ import { join } from "node:path";
 import { review } from "@hitmeup/proto";
 import { Done, exec } from "../src/runner-exec.ts";
 import { Git } from "../src/runner-git.ts";
-import { forCandidate, verifyAuthors } from "../src/runner-git-author.ts";
+import { forCandidate, reviewedMessage, verifyAuthors } from "../src/runner-git-author.ts";
 import { changedPaths, mergeByPath, modifyDelete, reviewChanges } from "../src/runner-git-merge.ts";
 import { handoffPrompt } from "../src/runner-prompt.ts";
 import { openDir, readReport } from "../src/runner-report.ts";
@@ -69,6 +69,26 @@ async function store(dir: string, url: string, name = "folder"): Promise<string>
 const tree = (dir: string, name: string) => ({
   dir: join(dir, "work", name),
   index: join(dir, "idx", name),
+});
+
+describe("the reviewed message with an issue line", () => {
+  test("keeps the body and adds 'Fixes #N' once", async () => {
+    const d = tmp();
+    const seed = join(d, "seed");
+    mkdirSync(seed, { recursive: true });
+    await plain(seed, ["init", "--quiet", "-b", "main"]);
+    writeFileSync(join(seed, "a"), "a\n");
+    await plain(seed, ["add", "--all"]);
+    await plain(seed, ["commit", "--quiet", "-m", "Title\n\nMore text.\n\nTicket: site#1"]);
+    const g = git();
+    const m = join(seed, ".git");
+    const body = "Title\n\nMore text.\n\nTicket: site#1";
+    expect(await reviewedMessage(g, m, "HEAD", "site#1", 8)).toBe(`${body}\nFixes #8`);
+    writeFileSync(join(seed, "a"), "b\n");
+    await plain(seed, ["commit", "--quiet", "-a", "-m", `${body}\nFixes #8`]);
+    expect(await reviewedMessage(g, m, "HEAD", "site#1", 8)).toBe(`${body}\nFixes #8`);
+    expect(await reviewedMessage(g, m, "HEAD", "site#1")).toBeUndefined();
+  });
 });
 
 describe("the Runner's git", () => {

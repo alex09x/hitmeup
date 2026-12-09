@@ -195,12 +195,20 @@ export async function prepare(
     return { action: "red", manual: true, why: (e as Error).message };
   }
   let next: string;
-  if (old === base && (await git_(git.contains(m, old, head)))) next = head;
+  const ticket = field(q, "name");
+  // The issue a Request came from: its number goes into the landing commit as 'Fixes #N'.
+  const issue = typeof q.issue === "number" && Number.isInteger(q.issue) ? q.issue : undefined;
+  const message =
+    (await git_(reviewedMessage(git, m, head, ticket, issue))) ??
+    ticketMessage(field(q, "title"), ticket, issue);
+  const headMessage = await git_(git.ok(m, ["show", "-s", "--format=%B", head, "--"]));
+  if (
+    old === base &&
+    (await git_(git.contains(m, old, head))) &&
+    (issue === undefined || headMessage === message)
+  )
+    next = head;
   else {
-    const ticket = field(q, "name");
-    const message =
-      (await git_(reviewedMessage(git, m, head, ticket))) ??
-      ticketMessage(field(q, "title"), ticket);
     if (!(await git_(commonHistory(git, m, old, head)))) {
       return {
         action: "red",
