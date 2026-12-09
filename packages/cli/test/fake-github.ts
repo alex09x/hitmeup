@@ -43,6 +43,17 @@ interface FakePull {
   mergedSha?: string;
 }
 
+export interface FakeIssue {
+  number: number;
+  title: string;
+  body: string;
+  author: string;
+  /** A pull request, which GitHub's issues list mixes in. */
+  pull: boolean;
+  closed: boolean;
+  updatedAt: string;
+}
+
 export interface FakeGithub {
   /** `owner/name` the server answers for. */
   repo: string;
@@ -52,6 +63,24 @@ export interface FakeGithub {
   /** Tokens seen in Authorization headers. */
   tokens: string[];
   pulls: FakePull[];
+  /** The repository owner (the part of `repo` before the slash). */
+  owner: string;
+  issues: FakeIssue[];
+  /** Requests the issues endpoint answered with 304. */
+  notModified: number;
+  /** Answer the issues endpoint with a rate-limit 403 until cleared. */
+  rateLimit: boolean;
+  /** Add an issue (or, with pull: true, a pull request in the issues list). */
+  addIssue(a: {
+    title: string;
+    body?: string;
+    author?: string;
+    pull?: boolean;
+    updatedAt?: string;
+  }): FakeIssue;
+  closeIssue(number: number): void;
+  /** Change an issue's text; its ETag changes. */
+  editIssue(number: number, patch: { title?: string; body?: string }): void;
   setRules(branch: string, rules: FakeRules | null): void;
   /** Rules a ruleset applies to a branch (not classic protection). */
   setRuleset(branch: string, rules: FakeRules | null): void;
@@ -87,6 +116,9 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
   const statuses = new Map<string, FakeStatus[]>();
   const pulls: FakePull[] = [];
   const tokens: string[] = [];
+  const owner = repo.split("/")[0] ?? "";
+  const issues: FakeIssue[] = [];
+  const state = { notModified: 0, rateLimit: false };
 
   const rev = (ref: string): string | undefined => {
     const p = Bun.spawnSync(["git", "rev-parse", "--verify", "-q", `refs/heads/${ref}`], {
@@ -193,6 +225,42 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
         const p = pulls[Number(one[1]) - 1];
         return p ? json(pullJson(p)) : json({ message: "Not Found" }, 404);
       }
+      if (req.method === "GET" && path === "/issues") {
+        if (state.rateLimit)
+          return new Response(JSON.stringify({ message: "API rate limit exceeded" }), {
+            status: 403,
+            headers: {
+              "content-type": "application/json",
+              "x-ratelimit-remaining": "0",
+              "x-ratelimit-reset": "2000000000",
+            },
+          });
+        const want = url.searchParams.get("state") ?? "open";
+        const since = url.searchParams.get("since") ?? "";
+        const list = issues
+          .filter(
+            (i) => (want === "all" || (want === "open") === !i.closed) && i.updatedAt >= since,
+          )
+          .map((i) => ({
+            number: i.number,
+            title: i.title,
+            body: i.body,
+            html_url: `https://github.com/${repo}/${i.pull ? "pull" : "issues"}/${i.number}`,
+            state: i.closed ? "closed" : "open",
+            user: { login: i.author },
+            ...(i.pull ? { pull_request: { url: `${origin}${prefix}/pulls/${i.number}` } } : {}),
+          }));
+        // Like GitHub, every page has its own ETag: it follows that page's content.
+        const body = JSON.stringify(page(list, url));
+        const etag = `W/"issues-${url.searchParams.get("page") ?? "1"}-${Bun.hash(`${since}|${want}|${body}`).toString(36)}"`;
+        if (req.headers.get("if-none-match") === etag) {
+          state.notModified++;
+          return new Response(null, { status: 304, headers: { etag } });
+        }
+        return new Response(body, {
+          headers: { "content-type": "application/json", etag },
+        });
+      }
       const cr = at("GET", /^\/commits\/([0-9a-f]+)\/check-runs$/);
       if (cr) {
         const list = runs.get(cr[1] ?? "") ?? [];
@@ -222,6 +290,38 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
     remote,
     tokens,
     pulls,
+    owner,
+    issues,
+    get notModified() {
+      return state.notModified;
+    },
+    get rateLimit() {
+      return state.rateLimit;
+    },
+    set rateLimit(v: boolean) {
+      state.rateLimit = v;
+    },
+    addIssue: (a) => {
+      const i: FakeIssue = {
+        number: issues.length + 1,
+        title: a.title,
+        body: a.body ?? "",
+        author: a.author ?? owner,
+        pull: a.pull ?? false,
+        closed: false,
+        updatedAt: a.updatedAt ?? new Date().toISOString(),
+      };
+      issues.push(i);
+      return i;
+    },
+    closeIssue: (n) => {
+      const i = issues[n - 1];
+      if (i) i.closed = true;
+    },
+    editIssue: (n, patch) => {
+      const i = issues[n - 1];
+      if (i) Object.assign(i, patch);
+    },
     setRules: (branch, r) => {
       if (r) rules.set(branch, r);
       else rules.delete(branch);

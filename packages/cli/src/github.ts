@@ -46,6 +46,48 @@ export interface PullRequest {
   headSha: string;
 }
 
+export interface GithubIssue {
+  number: number;
+  title: string;
+  body: string;
+  url: string;
+  author: string;
+}
+
+/** The stored validator is opaque: a JSON list of the ETags of the pages. */
+function parseEtags(s: string | undefined): string[] {
+  if (!s) return [];
+  try {
+    const v: unknown = JSON.parse(s);
+    return Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : "")) : [];
+  } catch {
+    return [];
+  }
+}
+
+export interface IssuesOptions {
+  /** The `etag` of the last poll; an unchanged list (every page) answers not-modified. */
+  etag?: string | undefined;
+  /** Only issues updated at or after this ISO time. */
+  since?: string | undefined;
+}
+
+export interface IssuesPoll {
+  notModified: boolean;
+  /** Opaque validator (the ETags of all pages) to keep for the next poll. */
+  etag?: string | undefined;
+  issues: GithubIssue[];
+}
+
+interface IssueJson {
+  number: number;
+  title: string;
+  body?: string | null;
+  html_url: string;
+  user?: { login?: string } | null;
+  pull_request?: unknown;
+}
+
 export type PullState = "open" | "merged" | "closed";
 
 export type CheckState =
@@ -129,12 +171,14 @@ export function github(opts: GithubOptions) {
     path: string,
     body?: unknown,
     okStatuses: number[] = [],
-  ): Promise<{ status: number; json: unknown }> {
+    extra: Record<string, string> = {},
+  ): Promise<{ status: number; json: unknown; headers: Headers }> {
     const token = await ghToken(opts.gh);
     const headers: Record<string, string> = {
       authorization: `Bearer ${token}`,
       accept: "application/vnd.github+json",
       "user-agent": "hitmeup-machine",
+      ...extra,
     };
     const init: RequestInit = {
       method,
@@ -163,9 +207,20 @@ export function github(opts: GithubOptions) {
     }
     if (!res.ok && !okStatuses.includes(res.status)) {
       const m = (json as { message?: string } | null)?.message ?? res.statusText;
+      const limited =
+        res.status === 429 ||
+        (res.status === 403 && res.headers.get("x-ratelimit-remaining") === "0");
+      if (limited) {
+        const reset = Number(res.headers.get("x-ratelimit-reset"));
+        const when = reset > 0 ? `, resets at ${new Date(reset * 1000).toISOString()}` : "";
+        throw new GithubError(
+          `GitHub ${method} ${path}: ${res.status} rate limit reached${when}`,
+          res.status,
+        );
+      }
       throw new GithubError(`GitHub ${method} ${path}: ${res.status} ${m}`, res.status);
     }
-    return { status: res.status, json };
+    return { status: res.status, json, headers: res.headers };
   }
 
   const enc = encodeURIComponent;
@@ -208,6 +263,56 @@ export function github(opts: GithubOptions) {
         }
       }
       return { protected: isProtected, requiredChecks: [...names], requiredPullRequest };
+    },
+
+    /**
+     * Open issues of the repository (pull requests dropped). With the ETag of
+     * the last poll an unchanged list answers not-modified, which costs no
+     * rate limit. A rate-limit answer is an error, never retried here.
+     */
+    async issues(o: IssuesOptions = {}): Promise<IssuesPoll> {
+      const out: GithubIssue[] = [];
+      // One ETag per page: page 1 unchanged says nothing about page 2.
+      const prev = parseEtags(o.etag);
+      const etags: string[] = [];
+      let changed = false;
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const since = o.since ? `&since=${enc(o.since)}` : "";
+        const known = prev[page - 1];
+        const extra: Record<string, string> = {};
+        if (known) extra["if-none-match"] = known;
+        const r = await call(
+          "GET",
+          `/repos/${repo}/issues?state=open&per_page=${PER_PAGE}&page=${page}${since}`,
+          undefined,
+          [304],
+          extra,
+        );
+        if (r.status === 304 && known) {
+          etags.push(known);
+          // Unchanged page: as full as before, so the next one exists only if we stored it.
+          if (page >= prev.length) break;
+          continue;
+        }
+        changed = true;
+        etags.push(r.headers.get("etag") ?? "");
+        const list = Array.isArray(r.json) ? (r.json as IssueJson[]) : [];
+        for (const i of list) {
+          if (i.pull_request != null) continue;
+          out.push({
+            number: i.number,
+            title: i.title,
+            body: i.body ?? "",
+            url: i.html_url,
+            author: i.user?.login ?? "",
+          });
+        }
+        if (list.length < PER_PAGE) break;
+      }
+      if (!changed && etags.length === prev.length) {
+        return { notModified: true, etag: o.etag, issues: [] };
+      }
+      return { notModified: false, etag: JSON.stringify(etags), issues: out };
     },
 
     /** The open PR whose head is this branch, if any. */
