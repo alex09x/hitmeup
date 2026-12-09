@@ -1,0 +1,152 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The issue poller (no Rust counterpart). Every few minutes, for each linked
+// repository whose issue intake is on, the machine that has the gh login reads
+// the open issues (pull requests are dropped by the github client) and hands
+// each to the server, which makes one Request per project, repository and
+// issue number: the same issue handed in again, or after a restart, makes no
+// second Request. The ETag of the last poll is kept per repository in the
+// worker's state, so an unchanged list costs no rate limit; it is kept only
+// once every issue of the poll was handed in. With intake off nothing is read
+// and the kept ETag is dropped, so switching it on again takes the issues
+// that are open then. A failure of one repository does not stop the others.
+
+import { type Client, files, segment } from "@hitmeup/client";
+import { TEXT_MAX } from "@hitmeup/proto";
+import { z } from "zod";
+import { github } from "./github.ts";
+import { persist, stateDir } from "./worker-state.ts";
+
+/** How often the issues are read (ms). */
+export const ISSUES_EVERY_MS = 180_000;
+
+const FILE = "issues.json";
+
+const State = z.record(z.string(), z.object({ github: z.string(), etag: z.string() }));
+type State = z.infer<typeof State>;
+
+function load(config: string): State {
+  try {
+    const raw = files.loadJson(stateDir(config), FILE);
+    const r = State.safeParse(raw);
+    return r.success ? r.data : {};
+  } catch {
+    return {};
+  }
+}
+
+/** A linked repository whose issue intake is on, as the server lists it. */
+export interface IssueRepo {
+  project: string;
+  project_id: string;
+  repo: string;
+  github: string;
+}
+
+const Listed = z.object({
+  items: z.array(
+    z.object({ project: z.string(), project_id: z.string(), repo: z.string(), github: z.string() }),
+  ),
+});
+
+/** The repositories with intake on in the projects this machine's account administers, team or not. */
+export async function issueRepos(c: Client): Promise<IssueRepo[]> {
+  const r = Listed.safeParse(await c.call("GET", "/v1/worker/issue-repos"));
+  if (!r.success) throw new Error("Invalid issue repositories reply.");
+  return r.data.items;
+}
+
+/** The `owner/name` of a GitHub link of a repository, when it has one. */
+function slug(link: string | null | undefined): string | undefined {
+  const m = /^https:\/\/github\.com\/([^/]+)\/([^/]+)$/i.exec(link ?? "");
+  return m === null ? undefined : `${m[1]}/${m[2]}`;
+}
+
+/**
+ * The issue text cut so that the server accepts it: a long title is joined
+ * with the text there, and the two together must stay within TEXT_MAX.
+ */
+function fit(title: string, body: string): string {
+  const room = TEXT_MAX - [...title.trim()].length - 2;
+  const chars = [...body];
+  if (chars.length <= room) return body;
+  return `${chars.slice(0, Math.max(0, room - 1)).join("")}…`;
+}
+
+/**
+ * Read the issues of every listed repository (its intake is on) and hand
+ * them in; how many issues were handed in (new or not). `say` reports a
+ * failure of one repository.
+ */
+export async function pollIssues(
+  c: Client,
+  config: string,
+  listed: IssueRepo[],
+  env: (name: string) => string | undefined,
+  say: (line: string) => void,
+): Promise<number> {
+  const state = load(config);
+  const next: State = {};
+  let handed = 0;
+  const seen = new Set<string>();
+  for (const g of listed) {
+    const key = `${g.project_id}/${g.repo}`;
+    const repo = slug(g.github);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    // Not listed (intake off) or no GitHub link: nothing is read, and nothing is kept.
+    if (repo === undefined) continue;
+    const before = state[key]?.github === repo ? state[key]?.etag : undefined;
+    try {
+      const api = env("HMU_GITHUB_API");
+      const gh = env("HMU_GH");
+      const poll = await github({
+        repo,
+        ...(api !== undefined ? { apiBase: api } : {}),
+        ...(gh !== undefined ? { gh } : {}),
+      }).issues(before === undefined ? {} : { etag: before });
+      if (poll.notModified) {
+        if (before !== undefined) next[key] = { github: repo, etag: before };
+        continue;
+      }
+      let failed: string | undefined;
+      for (const i of poll.issues) {
+        // One issue that is refused does not hold back the ones after it.
+        try {
+          await c.call(
+            "POST",
+            `/v1/worker/projects/${segment(g.project_id)}/repos/${segment(g.repo)}/issues`,
+            {
+              body: {
+                number: i.number,
+                title: i.title,
+                text: fit(i.title, i.body),
+                url: i.url,
+                author: i.author,
+              },
+            },
+          );
+          handed += 1;
+        } catch (e) {
+          failed ??= `#${i.number}: ${(e as Error).message}`;
+        }
+      }
+      if (failed !== undefined) throw new Error(`issue ${failed}`);
+      if (poll.etag !== undefined) next[key] = { github: repo, etag: poll.etag };
+    } catch (e) {
+      // Kept as it was: the next pass reads again.
+      if (before !== undefined) next[key] = { github: repo, etag: before };
+      say(`issues of ${g.project}/${g.repo} not read: ${(e as Error).message}`);
+    }
+  }
+  if (JSON.stringify(next) !== JSON.stringify(state)) persist(config, FILE, JSON.stringify(next));
+  return handed;
+}

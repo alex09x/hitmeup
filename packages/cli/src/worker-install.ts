@@ -61,6 +61,8 @@ export const Repo = z.object({
   github: z.string().nullish(),
   folder: z.string().nullish(),
   landing: z.string().nullish(),
+  // Whether this repository's GitHub issues become Requests (the poller reads them).
+  issues_intake: z.boolean().nullish(),
 });
 export const Profile = z.object({
   name: z.string(),

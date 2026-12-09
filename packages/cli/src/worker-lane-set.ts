@@ -33,6 +33,7 @@ export class Lanes {
   readonly floors = new Map<string, string>();
   swept: number | undefined;
   limitsRead: number | undefined;
+  issuesRead: number | undefined;
   worktrees: string | undefined;
   /** The failures of ended lanes, said by the loop. */
   readonly failures: string[] = [];

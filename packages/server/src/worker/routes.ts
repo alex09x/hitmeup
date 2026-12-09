@@ -16,6 +16,7 @@ import type { AppState } from "../state.ts";
 import * as checks from "./agent-checks.ts";
 import * as agents from "./agents.ts";
 import * as intakes from "./intakes.ts";
+import * as issues from "./issues.ts";
 import * as machine from "./machine-agents.ts";
 import * as machines from "./machines.ts";
 import * as teams from "./teams.ts";
@@ -35,6 +36,8 @@ export function workerRoutes(on: (method: Method, path: string, h: Handler) => v
   on("PUT", "/projects/:p/worker-team", teams.set);
   on("GET", "/worker/grants", teams.grants);
   on("GET", "/worker/events", teams.events);
+  on("GET", "/worker/issue-repos", issues.repos);
+  on("POST", "/worker/projects/:p/repos/:name/issues", issues.intake);
   const a = "/me/workers/:id/agents";
   on("GET", a, agents.show);
   on("POST", a, agents.create);

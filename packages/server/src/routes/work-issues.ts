@@ -29,6 +29,7 @@ import { jsonBody } from "../body.ts";
 import { invalid } from "../errors.ts";
 import { notify } from "../hub.ts";
 import { groupChat } from "../messaging/chat.ts";
+import type { InProject } from "../projects.ts";
 import { type AppState, now as stNow } from "../state.ts";
 import * as work from "../work/core.ts";
 import { splitRequest } from "../work/split.ts";
@@ -37,7 +38,7 @@ import { inProjectAs } from "./reading.ts";
 import { codeFor, whole } from "./work-requests.ts";
 import { admin, name } from "./work-setup.ts";
 
-const Issue = z.strictObject({
+export const Issue = z.strictObject({
   /** The group its thread is in; `#all` when not given. */
   chat: z.string().default("#all"),
   number: z.number().int().min(1),
@@ -53,6 +54,17 @@ export async function intake(c: Context, st: AppState): Promise<Response> {
   const n = name(c.req.param("name") ?? "", "name");
   const ip = inProjectAs(c, st);
   admin(ip);
+  const [view, created] = submit(st, ip, n, req);
+  return c.json(view, created ? 201 : 200);
+}
+
+/** Make the Request of one issue (or find it again) for an admin `ip`: its view, and whether it is new. */
+export function submit(
+  st: AppState,
+  ip: InProject,
+  n: string,
+  req: z.infer<typeof Issue>,
+): [ReturnType<typeof whole>, boolean] {
   if (workRepo(ip.db, n) === null) throw ApiError.addressNotFound(`repository ${n}`);
   if (!req.chat.startsWith("#")) throw invalid("`chat` is a group: `#name`.");
   const chat = groupChat(ip, req.chat);
@@ -79,7 +91,7 @@ export async function intake(c: Context, st: AppState): Promise<Response> {
     post,
   );
   if (made.created) notify(st.hub, ip.project.id);
-  return c.json(whole(ip, made.request.id), made.created ? 201 : 200);
+  return [whole(ip, made.request.id), made.created];
 }
 
 /** Settle the pending Request the route names; `approve` or reject it. */
