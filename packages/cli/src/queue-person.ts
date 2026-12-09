@@ -40,20 +40,46 @@ const closed = (pr: { url: string }): Obj => ({
   why: line(`The pull request ${pr.url} was closed without merge.`, 600),
 });
 
-/** What became of the PR this landing's commit already went through, if it did: merged, or closed. */
-async function ended(c: Context): Promise<Obj | undefined> {
-  const found = await c.client.findPulls(c.branch);
+type Found = Awaited<ReturnType<Context["client"]["findPulls"]>>;
+
+/**
+ * What became of the Ticket's PR, if it is over: merged, or closed. A merge ends the
+ * Ticket whatever head the PR had when it was merged: a pass that rebuilt the entry on
+ * a moved base pushes a new head, and a person may merge the PR with the old one just
+ * before. The Ticket has one PR and never a second, so the merged one is the landing,
+ * but only a merge into the configured base: a PR retargeted and merged into another
+ * branch has not landed the change there. A close ends it only for the commit that went
+ * through that PR (a later round on the same branch is a new commit).
+ */
+async function endOf(c: Context, found: Found): Promise<Obj | undefined> {
   if (found.some((p) => p.state === "open")) return undefined;
-  const own = found.find((p) => p.headSha === c.head && p.state !== "open");
-  if (own === undefined) return undefined;
-  if (own.state === "closed") return closed(own);
-  return c.finished(await git_(c.git.base(c.m, c.url, c.base)));
+  const merged = found.find((p) => p.state === "merged" && p.base === c.base);
+  if (merged !== undefined) return c.finished(await git_(c.git.base(c.m, c.url, c.base)));
+  const own = found.find((p) => p.headSha === c.head && p.state === "closed");
+  return own === undefined ? undefined : closed(own);
+}
+
+const ended = async (c: Context) => endOf(c, await c.client.findPulls(c.branch));
+
+/**
+ * The PR to watch, or the end of the one this commit went through, from ONE look
+ * at the PRs of the branch. Two looks (is it over? is there an open one?) leave a
+ * gap in which a person merges the open PR: the second look then finds none open
+ * and a second PR is opened for a branch that is already merged.
+ */
+async function pullOrEnd(c: Context): Promise<{ pr: PullRequest } | { done: Obj }> {
+  const found = await c.client.findPulls(c.branch);
+  const open = found.find((p) => p.state === "open");
+  if (open !== undefined) return { pr: open };
+  const done = await endOf(c, found);
+  if (done !== undefined) return { done };
+  return { pr: await pullFor(c.client, c.branch, c.base, c.name, field(c.q, "title")) };
 }
 
 /** Land entry `io.landing` through a PR a person merges; the evidence to record, or undefined when stopped. */
 export async function landPerson(io: GreenIo): Promise<Obj | undefined> {
   const c = await context(io);
-  const { q, link, git, m, url, base, name, branch, client, seen, moved, finished } = c;
+  const { q, link, git, m, url, base, branch, client, seen, moved, finished } = c;
   const first = await seen();
   if (first.kind === "landed") return finished(first.base);
   try {
@@ -64,15 +90,15 @@ export async function landPerson(io: GreenIo): Promise<Obj | undefined> {
   }
   if (first.kind === "moved") return moved(first.base);
   await publish(c);
-  // A person may have merged or closed the PR between the look above and the push.
+  // A person may have merged or closed the PR between the look above and the push: one look decides.
+  let next: Awaited<ReturnType<typeof pullOrEnd>>;
   try {
-    const done = await ended(c);
-    if (done !== undefined) return done;
+    next = await pullOrEnd(c);
   } catch (e) {
     throw noWord((e as Error).message);
   }
-
-  const pr: PullRequest = await pullFor(client, branch, base, name, field(q, "title"));
+  if ("done" in next) return next.done;
+  const pr = next.pr;
   await io.report({
     action: "github_waiting",
     pr_number: pr.number,

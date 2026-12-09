@@ -15,140 +15,32 @@
 // `mergePull` is the person.
 
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { creds, EXIT_OK } from "../src/index.ts";
-import { type FakeGithub, fakeGh, startFakeGithub } from "./fake-github.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { EXIT_OK } from "../src/index.ts";
 import { Harness } from "./harness.ts";
-import { ok } from "./hosting.ts";
-import { agent, git, pass, shop } from "./runner-support.ts";
+import {
+  accepted,
+  BRANCH,
+  baseMoves,
+  g,
+  info,
+  type Json,
+  LOOK,
+  mustFinish,
+  queue,
+  refs,
+  tip,
+  tipNow,
+  until,
+  untilPass,
+  WAIT,
+  waiting,
+  writeTree,
+} from "./queue-person-support.ts";
+import { git } from "./runner-support.ts";
 
 setDefaultTimeout(120_000);
-
-type Json = Record<string, unknown>;
-
-const BRANCH = "hitmeup/site-1";
-const WAIT = { HMU_QUEUE_ENDS_AFTER_WAIT: "1" };
-
-const info = async (h: Harness, name: string) =>
-  JSON.parse(await ok(h, ["-p", "shop", "--json", "ticket", "show", name])) as Json;
-
-const writeTree = (() => {
-  const m = /(\d+)\.(\d+)/.exec(Bun.spawnSync(["git", "--version"]).stdout.toString());
-  return m !== null && (Number(m[1]) > 2 || (Number(m[1]) === 2 && Number(m[2]) >= 38));
-})();
-
-/** git on the bare repository `dir`. */
-const g = (h: Harness, dir: string, ...args: string[]) => git(h.dir, ["--git-dir", dir, ...args]);
-
-const refs = (h: Harness, f: FakeGithub) =>
-  g(h, f.remote, "for-each-ref", "--format=%(refname)").split("\n").filter(Boolean);
-
-const tip = (h: Harness, f: FakeGithub) =>
-  g(h, f.remote, "rev-parse", "--verify", "--quiet", `refs/heads/${BRANCH}`);
-
-interface Setup {
-  fake: FakeGithub;
-  folder: string;
-  head: string;
-}
-
-async function setLanding(h: Harness, landing: string): Promise<void> {
-  const r = await fetch(`${h.srv.url}/v1/projects/shop/repos/web/link`, {
-    method: "PUT",
-    headers: {
-      "Hmu-Version": "1",
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${creds.load(h.configDir())?.token}`,
-    },
-    body: JSON.stringify({ landing }),
-  });
-  expect(r.status).toBe(200);
-}
-
-/** Ticket site#1 built in a clone of the fake GitHub's repository, accepted, the Queue enrolled on it. */
-async function accepted(h: Harness, landing: string, dirty = false): Promise<Setup> {
-  const fake = startFakeGithub("acme/widgets");
-  const origin = await shop(h, agent(h.dir, "writer", "echo first > first.txt"), []);
-  g(h, origin, "push", "--quiet", fake.remote, "main:main");
-  const folder = join(h.dir, "workspace", "web");
-  mkdirSync(join(h.dir, "workspace"), { recursive: true });
-  git(h.dir, ["clone", "--quiet", "--", fake.remote, folder]);
-  if (dirty) {
-    writeFileSync(join(folder, "README.md"), "# edited, not committed\n");
-    writeFileSync(join(folder, "notes.txt"), "untracked\n");
-  }
-  const runner = join(h.configDir(), "runner", "shop", "builder.json");
-  const rcfg = JSON.parse(readFileSync(runner, "utf8")) as Json;
-  ((rcfg.repos as Record<string, Json>).web as Json).folder = folder;
-  writeFileSync(runner, JSON.stringify(rcfg));
-  expect((await pass(h))[0]).toBe(EXIT_OK);
-  await setLanding(h, landing);
-  const v = await info(h, "site#1");
-  await ok(h, ["-p", "shop", "ticket", "accept", "site#1", "--if-rev", String(v.rev)]);
-  await ok(h, ["-p", "shop", "agent", "new", "lander"]);
-  await ok(h, ["agent", "enroll", "shop/lander"]);
-  await ok(h, ["-p", "shop", "group", "add", "dev", "lander"]);
-  const k = JSON.parse(
-    readFileSync(join(h.configDir(), "agents/shop", "lander.json"), "utf8"),
-  ) as Json;
-  await ok(h, [
-    ...["-p", "shop", "queue", "enroll", "lander", "--repo", "web"],
-    ...["--device", String(k.device_id)],
-  ]);
-  const profile = JSON.parse(
-    await ok(h, ["-p", "shop", "--json", "profile", "show", "web"]),
-  ) as Json;
-  const file = join(h.configDir(), "queue/shop/lander.json");
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(
-    file,
-    JSON.stringify({
-      agent_id: k.agent_id,
-      repo: "web",
-      url: origin,
-      base: "main",
-      github: "https://github.com/acme/widgets",
-      folder,
-      profiles: { web: { rev: profile.rev, sha256: profile.sha256 } },
-      git_env: ["HOME", "PATH"],
-    }),
-  );
-  const runs = (await info(h, "site#1")).runs as Json[];
-  return { fake, folder, head: String((runs[0] as Json).head_sha) };
-}
-
-const queue = async (h: Harness, fake: FakeGithub, more: Record<string, string> = {}) => {
-  const status = await h.run(["--as", "shop/lander", "queue", "--once"], {
-    ...h.vars,
-    HMU_WORKER_ANY_OS: "1",
-    HMU_GITHUB_API: fake.apiBase,
-    HMU_GH: fakeGh(h.dir, "machine-token"),
-    ...more,
-  });
-  return [status, h.out.take()] as const;
-};
-
-/** Wait until `done()` holds; the test fails instead of hanging. */
-async function until(what: string, done: () => boolean): Promise<void> {
-  const end = Date.now() + 60_000;
-  while (!done()) {
-    if (Date.now() > end) throw new Error(`waited too long for ${what}`);
-    await Bun.sleep(20);
-  }
-}
-
-/** The first pass ends right after it reported the PR waiting; the Ticket shows the wait. */
-async function waiting(h: Harness, fake: FakeGithub, head: string): Promise<Json> {
-  const [ended] = await queue(h, fake, WAIT);
-  expect(ended).not.toBe(EXIT_OK);
-  h.out.take();
-  expect(fake.pulls).toHaveLength(1);
-  expect(tip(h, fake)).toBe(head);
-  const t = await info(h, "site#1");
-  expect(t.state).toBe("queue");
-  return t.github as Json;
-}
 
 test("PR merged by a person: the Ticket waits with the PR link, then a merge makes it Done and the branch goes", async () => {
   const h = await Harness.start();
@@ -233,6 +125,82 @@ test("a restart while a person has not merged yet resumes the same PR and opens 
   fake.stop();
 });
 
+// A person merges at an exact point of a resumed pass: right after the pass's Nth look at the
+// PRs of the branch (1: before it pushes, 2: after it pushed and before it asks for the PR).
+// The merge is never repeated by a second PR: the pass finishes the Ticket.
+for (const look of [1, 2]) {
+  test(`a merge right after the pass's look ${look} at the PRs finishes the Ticket and opens no second PR`, async () => {
+    const h = await Harness.start();
+    const { fake, head } = await accepted(h, "pr_person");
+    await waiting(h, fake, head);
+    let looks = 0;
+    fake.hooks.answered = (request) => {
+      if (request.startsWith(LOOK) && ++looks === look) fake.mergePull(1, "merge");
+    };
+    await mustFinish(h, fake, await queue(h, fake), "the pass did not finish the Ticket");
+    expect(fake.pulls).toHaveLength(1);
+    expect((await info(h, "site#1")).state).toBe("done");
+    expect(refs(h, fake)).toEqual(["refs/heads/main"]);
+    fake.stop();
+  });
+}
+
+// The same, in a pass that rebuilt the entry on a moved base, so that the head it pushes is not
+// the head the PR was opened with. Look 1: the person merges the PR with the OLD head, before the
+// push; the merged PR is the Ticket's landing, not a reason to open PR #2 for the new head.
+// Look 2: the merge comes after the push, while the pass is about to watch.
+for (const look of [1, 2]) {
+  test.skipIf(!writeTree)(
+    `a merge right after the look ${look} of a pass that rebuilt on a moved base finishes the Ticket and opens no second PR`,
+    async () => {
+      const h = await Harness.start();
+      const { fake, head } = await accepted(h, "pr_person");
+      await baseMoves(h, fake, head);
+      let looks = 0;
+      fake.hooks.answered = (request) => {
+        if (request.startsWith(LOOK) && ++looks === look) fake.mergePull(1, "merge");
+      };
+      await mustFinish(h, fake, await queue(h, fake), "the rebuilding pass did not finish");
+      // The merge met the old head at look 1 and the rebuilt head at look 2: the point is the one asked for.
+      expect(fake.pulls[0]?.mergedSha === head).toBe(look === 1);
+      expect(fake.pulls).toHaveLength(1);
+      expect((await info(h, "site#1")).state).toBe("done");
+      expect(refs(h, fake)).toEqual(["refs/heads/main"]);
+      fake.stop();
+    },
+  );
+}
+
+// A PR of the Ticket's branch that was retargeted and merged into another branch has not landed
+// the change on the configured base: it does not finish the Ticket, and a PR for the base is opened.
+test("a PR merged into another branch than the base does not finish the Ticket", async () => {
+  const h = await Harness.start();
+  const { fake, head } = await accepted(h, "pr_person");
+  await waiting(h, fake, head);
+  g(h, fake.remote, "update-ref", "refs/heads/release", g(h, fake.remote, "rev-parse", "main"));
+  const base = g(h, fake.remote, "rev-parse", "main");
+  const first = fake.pulls[0];
+  if (first === undefined) throw new Error("the first PR is missing");
+  first.base = "release";
+  fake.mergePull(1, "merge");
+  const [status] = await queue(h, fake, WAIT);
+  expect(status).not.toBe(EXIT_OK);
+  expect(fake.pulls.map((p) => [p.number, p.base])).toEqual([
+    [1, "release"],
+    [2, "main"],
+  ]);
+  const t = await info(h, "site#1");
+  expect(t.state).toBe("queue");
+  expect((t.github as Json).state).toBe("waiting");
+  expect(g(h, fake.remote, "rev-parse", "main")).toBe(base);
+  expect(refs(h, fake).sort()).toEqual([
+    `refs/heads/${BRANCH}`,
+    "refs/heads/main",
+    "refs/heads/release",
+  ]);
+  fake.stop();
+});
+
 test("a folder with uncommitted changes is left as it is after a person's merge, and the Ticket says so", async () => {
   const h = await Harness.start();
   const { fake, folder, head } = await accepted(h, "pr_person", true);
@@ -264,24 +232,25 @@ test.skipIf(!writeTree)(
   async () => {
     const h = await Harness.start();
     const { fake, head } = await accepted(h, "pr_person");
-    const first = queue(h, fake);
-    await until("the PR", () => fake.pulls.length === 1 && tip(h, fake) === head);
-    const lead = join(h.dir, "lead");
-    git(h.dir, ["clone", "--quiet", "--", fake.remote, lead]);
-    writeFileSync(join(lead, "lead.txt"), "lead\n");
-    git(lead, ["add", "--all"]);
-    git(lead, ["commit", "--quiet", "-m", "Lead"]);
-    git(lead, ["push", "--quiet", fake.remote, "HEAD:main"]);
-    const moved = git(lead, ["rev-parse", "HEAD"]);
-    expect((await first)[0]).toBe(EXIT_OK);
-    expect((await info(h, "site#1")).state).toBe("queue");
+    const moved = await baseMoves(h, fake, head);
+    const started = fake.log.length;
+    fake.log.push("-- test: second pass starts");
     const second = queue(h, fake);
-    await until("a new commit on the branch", () => tip(h, fake) !== head);
-    expect(g(h, fake.remote, "merge-base", "--is-ancestor", moved, tip(h, fake))).toBe("");
-    await until("the PR to be watched again", () => fake.pulls.length === 1);
+    // The pass has pushed the rebuilt head and looked at the PR again (its look 2: the PR is
+    // open): that is the state the merge below needs. A merge at an earlier point is the case
+    // of the two tests above, at exact points; here the wait is for what the pass has done.
+    await untilPass(
+      h,
+      fake,
+      second,
+      "the pass's look at the PRs after its push",
+      () => fake.log.slice(started).filter((r) => r.startsWith(LOOK)).length >= 2,
+    );
+    const pushed = tipNow(h, fake);
+    expect(pushed).not.toBe(head);
+    expect(g(h, fake.remote, "merge-base", "--is-ancestor", moved, pushed)).toBe("");
     fake.mergePull(1, "merge");
-    const [status, said] = await second;
-    expect([status, said]).toEqual([EXIT_OK, expect.stringContaining("site#1: done")]);
+    await mustFinish(h, fake, await second, "the second pass did not finish the Ticket");
     expect(fake.pulls).toHaveLength(1);
     expect((await info(h, "site#1")).state).toBe("done");
     expect(g(h, fake.remote, "ls-tree", "--name-only", "main")).toContain("lead.txt");

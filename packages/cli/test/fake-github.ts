@@ -63,6 +63,10 @@ export interface FakeGithub {
   /** Tokens seen in Authorization headers. */
   tokens: string[];
   pulls: FakePull[];
+  /** Every request in the order it came, and the merges and closes of `mergePull` / `closePull`; a test may add its own marks. */
+  log: string[];
+  /** `answered` runs right after an answer is built and before it is sent: a test puts a merge exactly there. */
+  hooks: { answered?: (request: string) => void };
   /** The repository owner (the part of `repo` before the slash). */
   owner: string;
   issues: FakeIssue[];
@@ -116,6 +120,8 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
   const statuses = new Map<string, FakeStatus[]>();
   const pulls: FakePull[] = [];
   const tokens: string[] = [];
+  const log: string[] = [];
+  const hooks: FakeGithub["hooks"] = {};
   const owner = repo.split("/")[0] ?? "";
   const issues: FakeIssue[] = [];
   const state = { notModified: 0, rateLimit: false };
@@ -155,131 +161,138 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
     };
   };
 
+  const answer = async (req: Request): Promise<Response> => {
+    const auth = req.headers.get("authorization") ?? "";
+    tokens.push(auth.replace(/^Bearer /, ""));
+    const url = new URL(req.url);
+    // A merge is noticed before anything can delete or move the head.
+    for (const p of pulls) merged(p);
+    const prefix = `/repos/${repo}`;
+    if (!url.pathname.startsWith(`${prefix}/`)) return json({ message: "Not Found" }, 404);
+    const path = decodeURIComponent(url.pathname.slice(prefix.length));
+    const at = (method: string, re: RegExp): RegExpMatchArray | null =>
+      req.method === method ? path.match(re) : null;
+
+    const prot = at("GET", /^\/branches\/(.+)\/protection$/);
+    if (prot) {
+      const r = rules.get(prot[1] ?? "");
+      if (!r) return json({ message: "Branch not protected" }, 404);
+      return json({
+        required_status_checks: {
+          contexts: r.contexts,
+          checks: r.contexts.map((context) => ({ context })),
+        },
+        required_pull_request_reviews: r.requirePullRequest
+          ? { required_approving_review_count: 0 }
+          : undefined,
+      });
+    }
+    const rs = at("GET", /^\/rules\/branches\/(.+)$/);
+    if (rs) {
+      const r = rulesets.get(rs[1] ?? "");
+      if (!r) return json([]);
+      const list: unknown[] = [];
+      if (r.contexts.length > 0)
+        list.push({
+          type: "required_status_checks",
+          parameters: { required_status_checks: r.contexts.map((context) => ({ context })) },
+        });
+      if (r.requirePullRequest) list.push({ type: "pull_request", parameters: {} });
+      return json(list);
+    }
+    if (req.method === "GET" && path === "/pulls") {
+      const head = (url.searchParams.get("head") ?? "").split(":").pop();
+      const state = url.searchParams.get("state") ?? "open";
+      const list = pulls
+        .map(pullJson)
+        .filter((p) => (state === "all" || p.state === state) && p.head.ref === head);
+      return json(list);
+    }
+    if (req.method === "POST" && path === "/pulls") {
+      const b = (await req.json()) as { head: string; base: string; title: string };
+      if (!rev(b.head)) return json({ message: "Validation Failed: head not found" }, 422);
+      if (pulls.some((p) => p.head === b.head && !p.closed && !merged(p)))
+        return json({ message: "A pull request already exists" }, 422);
+      const p: FakePull = {
+        number: pulls.length + 1,
+        head: b.head,
+        base: b.base,
+        title: b.title,
+        closed: false,
+      };
+      pulls.push(p);
+      return json(pullJson(p), 201);
+    }
+    const one = at("GET", /^\/pulls\/(\d+)$/);
+    if (one) {
+      const p = pulls[Number(one[1]) - 1];
+      return p ? json(pullJson(p)) : json({ message: "Not Found" }, 404);
+    }
+    if (req.method === "GET" && path === "/issues") {
+      if (state.rateLimit)
+        return new Response(JSON.stringify({ message: "API rate limit exceeded" }), {
+          status: 403,
+          headers: {
+            "content-type": "application/json",
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-reset": "2000000000",
+          },
+        });
+      const want = url.searchParams.get("state") ?? "open";
+      const since = url.searchParams.get("since") ?? "";
+      const list = issues
+        .filter((i) => (want === "all" || (want === "open") === !i.closed) && i.updatedAt >= since)
+        .map((i) => ({
+          number: i.number,
+          title: i.title,
+          body: i.body,
+          html_url: `https://github.com/${repo}/${i.pull ? "pull" : "issues"}/${i.number}`,
+          state: i.closed ? "closed" : "open",
+          user: { login: i.author },
+          ...(i.pull ? { pull_request: { url: `${origin}${prefix}/pulls/${i.number}` } } : {}),
+        }));
+      // Like GitHub, every page has its own ETag: it follows that page's content.
+      const body = JSON.stringify(page(list, url));
+      const etag = `W/"issues-${url.searchParams.get("page") ?? "1"}-${Bun.hash(`${since}|${want}|${body}`).toString(36)}"`;
+      if (req.headers.get("if-none-match") === etag) {
+        state.notModified++;
+        return new Response(null, { status: 304, headers: { etag } });
+      }
+      return new Response(body, {
+        headers: { "content-type": "application/json", etag },
+      });
+    }
+    const cr = at("GET", /^\/commits\/([0-9a-f]+)\/check-runs$/);
+    if (cr) {
+      const list = runs.get(cr[1] ?? "") ?? [];
+      return json({ total_count: list.length, check_runs: page(list, url) });
+    }
+    const st = at("GET", /^\/commits\/([0-9a-f]+)\/status$/);
+    if (st) {
+      const list = statuses.get(st[1] ?? "") ?? [];
+      return json({ state: "pending", statuses: page(list, url) });
+    }
+    const del = at("DELETE", /^\/git\/refs\/heads\/(.+)$/);
+    if (del) {
+      const name = del[1] ?? "";
+      if (name === "main") return json({ message: "Cannot delete the default branch" }, 422);
+      if (!rev(name)) return json({ message: "Reference does not exist" }, 422);
+      git(remote, "update-ref", "-d", `refs/heads/${name}`);
+      return new Response(null, { status: 204 });
+    }
+    return json({ message: "Not Found" }, 404);
+  };
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     async fetch(req) {
-      const auth = req.headers.get("authorization") ?? "";
-      tokens.push(auth.replace(/^Bearer /, ""));
       const url = new URL(req.url);
-      // A merge is noticed before anything can delete or move the head.
-      for (const p of pulls) merged(p);
-      const prefix = `/repos/${repo}`;
-      if (!url.pathname.startsWith(`${prefix}/`)) return json({ message: "Not Found" }, 404);
-      const path = decodeURIComponent(url.pathname.slice(prefix.length));
-      const at = (method: string, re: RegExp): RegExpMatchArray | null =>
-        req.method === method ? path.match(re) : null;
-
-      const prot = at("GET", /^\/branches\/(.+)\/protection$/);
-      if (prot) {
-        const r = rules.get(prot[1] ?? "");
-        if (!r) return json({ message: "Branch not protected" }, 404);
-        return json({
-          required_status_checks: {
-            contexts: r.contexts,
-            checks: r.contexts.map((context) => ({ context })),
-          },
-          required_pull_request_reviews: r.requirePullRequest
-            ? { required_approving_review_count: 0 }
-            : undefined,
-        });
-      }
-      const rs = at("GET", /^\/rules\/branches\/(.+)$/);
-      if (rs) {
-        const r = rulesets.get(rs[1] ?? "");
-        if (!r) return json([]);
-        const list: unknown[] = [];
-        if (r.contexts.length > 0)
-          list.push({
-            type: "required_status_checks",
-            parameters: { required_status_checks: r.contexts.map((context) => ({ context })) },
-          });
-        if (r.requirePullRequest) list.push({ type: "pull_request", parameters: {} });
-        return json(list);
-      }
-      if (req.method === "GET" && path === "/pulls") {
-        const head = (url.searchParams.get("head") ?? "").split(":").pop();
-        const state = url.searchParams.get("state") ?? "open";
-        const list = pulls
-          .map(pullJson)
-          .filter((p) => (state === "all" || p.state === state) && p.head.ref === head);
-        return json(list);
-      }
-      if (req.method === "POST" && path === "/pulls") {
-        const b = (await req.json()) as { head: string; base: string; title: string };
-        if (!rev(b.head)) return json({ message: "Validation Failed: head not found" }, 422);
-        if (pulls.some((p) => p.head === b.head && !p.closed && !merged(p)))
-          return json({ message: "A pull request already exists" }, 422);
-        const p: FakePull = {
-          number: pulls.length + 1,
-          head: b.head,
-          base: b.base,
-          title: b.title,
-          closed: false,
-        };
-        pulls.push(p);
-        return json(pullJson(p), 201);
-      }
-      const one = at("GET", /^\/pulls\/(\d+)$/);
-      if (one) {
-        const p = pulls[Number(one[1]) - 1];
-        return p ? json(pullJson(p)) : json({ message: "Not Found" }, 404);
-      }
-      if (req.method === "GET" && path === "/issues") {
-        if (state.rateLimit)
-          return new Response(JSON.stringify({ message: "API rate limit exceeded" }), {
-            status: 403,
-            headers: {
-              "content-type": "application/json",
-              "x-ratelimit-remaining": "0",
-              "x-ratelimit-reset": "2000000000",
-            },
-          });
-        const want = url.searchParams.get("state") ?? "open";
-        const since = url.searchParams.get("since") ?? "";
-        const list = issues
-          .filter(
-            (i) => (want === "all" || (want === "open") === !i.closed) && i.updatedAt >= since,
-          )
-          .map((i) => ({
-            number: i.number,
-            title: i.title,
-            body: i.body,
-            html_url: `https://github.com/${repo}/${i.pull ? "pull" : "issues"}/${i.number}`,
-            state: i.closed ? "closed" : "open",
-            user: { login: i.author },
-            ...(i.pull ? { pull_request: { url: `${origin}${prefix}/pulls/${i.number}` } } : {}),
-          }));
-        // Like GitHub, every page has its own ETag: it follows that page's content.
-        const body = JSON.stringify(page(list, url));
-        const etag = `W/"issues-${url.searchParams.get("page") ?? "1"}-${Bun.hash(`${since}|${want}|${body}`).toString(36)}"`;
-        if (req.headers.get("if-none-match") === etag) {
-          state.notModified++;
-          return new Response(null, { status: 304, headers: { etag } });
-        }
-        return new Response(body, {
-          headers: { "content-type": "application/json", etag },
-        });
-      }
-      const cr = at("GET", /^\/commits\/([0-9a-f]+)\/check-runs$/);
-      if (cr) {
-        const list = runs.get(cr[1] ?? "") ?? [];
-        return json({ total_count: list.length, check_runs: page(list, url) });
-      }
-      const st = at("GET", /^\/commits\/([0-9a-f]+)\/status$/);
-      if (st) {
-        const list = statuses.get(st[1] ?? "") ?? [];
-        return json({ state: "pending", statuses: page(list, url) });
-      }
-      const del = at("DELETE", /^\/git\/refs\/heads\/(.+)$/);
-      if (del) {
-        const name = del[1] ?? "";
-        if (name === "main") return json({ message: "Cannot delete the default branch" }, 422);
-        if (!rev(name)) return json({ message: "Reference does not exist" }, 422);
-        git(remote, "update-ref", "-d", `refs/heads/${name}`);
-        return new Response(null, { status: 204 });
-      }
-      return json({ message: "Not Found" }, 404);
+      const request = `${req.method} ${url.pathname}${url.search}`;
+      log.push(request);
+      const res = await answer(req);
+      // The answer is built: whatever the hook does is seen from the next request on.
+      hooks.answered?.(request);
+      return res;
     },
   });
   origin = `http://127.0.0.1:${server.port}`;
@@ -290,6 +303,8 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
     remote,
     tokens,
     pulls,
+    log,
+    hooks,
     owner,
     issues,
     get notModified() {
@@ -335,6 +350,7 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
     closePull: (n) => {
       const p = pulls[n - 1];
       if (p) p.closed = true;
+      log.push(`-- closePull ${n}`);
     },
     mergePull: (n, how = "merge") => {
       const p = pulls[n - 1];
@@ -349,6 +365,7 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
       );
       git(remote, "update-ref", `refs/heads/${p.base}`, sha, b);
       p.mergedSha = h;
+      log.push(`-- mergePull ${n} (${how}): head ${h.slice(0, 8)} into base ${b.slice(0, 8)}`);
     },
     stop: () => {
       void server.stop(true);
