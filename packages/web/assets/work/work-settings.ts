@@ -14,7 +14,7 @@
 import {el, button, status, message} from "./worker-ui.mjs";
 import type {WorkerContext} from "./worker-ui.ts";
 
-type Value = number | boolean | string;
+type Value = number | boolean | string | string[];
 interface Row {key: string; value: Value; source?: string; global?: Value; default?: Value; set?: boolean}
 interface View {items: Row[]; may_edit: boolean}
 
@@ -32,13 +32,20 @@ const ABOUT: Record<string, {label: string; unit?: string; choices?: string[]}> 
   run_limit_reviewer_s: {label: "Run time limit: reviewer", unit: "seconds"},
   run_limit_grouper_s: {label: "Run time limit: grouper", unit: "seconds"},
   run_limit_release_s: {label: "Run time limit: release", unit: "seconds"},
+  release_after_group_merge: {label: "Release after a group merge"},
+  release_rules_keys: {label: "KYB keys of the release rules"},
 };
 const labelOf = (key: string) => ABOUT[key]?.label ?? key;
-const shown = (v: Value) => typeof v === "boolean" ? (v ? "on" : "off") : String(v);
+const shown = (v: Value) => Array.isArray(v) ? (v.length === 0 ? "none" : v.join(" ")) : typeof v === "boolean" ? (v ? "on" : "off") : String(v);
 
 /// The control of a row, and how to read what it holds (a refusal throws).
 function control(row: Row) {
   const about = ABOUT[row.key], dflt = row.value;
+  if (Array.isArray(dflt)) {
+    const input = el("input", "field") as HTMLInputElement;
+    input.type = "text"; input.value = dflt.join(" "); input.placeholder = "key-one key-two";
+    return {input, read: (): Value => input.value.split(/[\s,]+/).filter(k => k !== "")};
+  }
   if (typeof dflt === "number") {
     const input = el("input", "field") as HTMLInputElement;
     input.type = "number"; input.value = String(dflt);

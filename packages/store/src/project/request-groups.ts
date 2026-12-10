@@ -58,13 +58,23 @@ export interface RequestGroup {
   merged_at: number | null;
   /** What the end of the group says now (a problem sent back, and to whom). */
   end_note: string | null;
+  /** When the release after the merge succeeded; null for a group not released (no release rules, or not yet). */
+  released_at: number | null;
+  /** When the release failed and waits for a person (the reason is `end_note`); null otherwise. */
+  release_failed_at: number | null;
+  /** The release steps the release Runs reported as done. */
+  release_steps: groups.ReleaseStep[];
   requests: GroupItem[];
 }
 
-type GroupRow = Omit<RequestGroup, "requests"> & { seq: number };
+type GroupRow = Omit<RequestGroup, "requests" | "release_steps"> & {
+  seq: number;
+  release_steps: string;
+};
 
 export const GROUP_COLS = `id, seq, code, state, reason, decision_id, batch_id, rev, created_at,
-  created_by, updated_at, approved_at, approved_by, pr_url, merged_at, end_note`;
+  created_by, updated_at, approved_at, approved_by, pr_url, merged_at, end_note,
+  released_at, release_failed_at, release_steps`;
 
 const ITEM_SELECT = `SELECT i.group_id AS group_id, i.request_id AS request_id, r.code AS code,
   r.title AS title, r.state AS request_state, r.issue_number AS issue_number,
@@ -74,9 +84,10 @@ const ITEM_SELECT = `SELECT i.group_id AS group_id, i.request_id AS request_id, 
 type ItemRow = GroupItem & { group_id: string };
 
 const view = (g: GroupRow, items: ItemRow[]): RequestGroup => {
-  const { seq: _seq, ...rest } = g;
+  const { seq: _seq, release_steps, ...rest } = g;
   return {
     ...rest,
+    release_steps: JSON.parse(release_steps) as groups.ReleaseStep[],
     requests: items.filter((i) => i.group_id === g.id).map(({ group_id: _g, ...item }) => item),
   };
 };

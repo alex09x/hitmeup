@@ -17,6 +17,8 @@
 //   approval, else `approved`;
 // - `POST …/request-groups/{g}/approve` `{if_rev?}`: a person approves a
 //   proposed group;
+// - `POST …/request-groups/{g}/release/retry` `{if_rev?}`: a person retries
+//   the failed release of a group (the steps already recorded are kept);
 // - `POST …/requests/{r}/group/move` `{to, reason?, if_rev?}` and
 //   `POST …/requests/{r}/group/take-out` `{reason?, if_rev?}`.
 // Only a person who owns or administers the project changes groups (the
@@ -27,6 +29,7 @@
 import { ApiError, groups } from "@hitmeup/proto";
 import { requestGroup, requestGroups } from "@hitmeup/store/src/project/request-groups.ts";
 import { moveToGroup, takeOutOfGroup } from "@hitmeup/store/src/project/request-groups-move.ts";
+import { retryRelease as retryGroupRelease } from "@hitmeup/store/src/project/request-groups-release.ts";
 import { approveGroup, createGroups } from "@hitmeup/store/src/project/request-groups-write.ts";
 import type { Context } from "hono";
 import { jsonBody } from "../body.ts";
@@ -62,6 +65,15 @@ export async function approve(c: Context, st: AppState): Promise<Response> {
   const req = await jsonBody(c, groups.ApproveBody);
   const ip = inProjectAs(c, st);
   const g = approveGroup(ip.db, c.req.param("g") ?? "", req.if_rev ?? null, ip.me.id);
+  notify(st.hub, ip.project.id);
+  return c.json(g);
+}
+
+/** `POST /v1/projects/{p}/request-groups/{g}/release/retry`: a person retries a failed release. */
+export async function retryRelease(c: Context, st: AppState): Promise<Response> {
+  const req = await jsonBody(c, groups.RetryBody);
+  const ip = inProjectAs(c, st);
+  const g = retryGroupRelease(ip.db, c.req.param("g") ?? "", req.if_rev ?? null, ip.me.id);
   notify(st.hub, ip.project.id);
   return c.json(g);
 }

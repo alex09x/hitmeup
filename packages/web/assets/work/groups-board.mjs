@@ -19,8 +19,13 @@ import {el,anchor,hue,errorBox} from "./ui.mjs";
 const OPEN=["proposed","approved"];
 const STATES={proposed:"Proposed",approved:"Approved",working:"In work",group_review:"Group review",
   full_test:"Full test",merging:"Merging",releasing:"Releasing",done:"Done",waiting_for_person:"Waits for a person"};
+// A finished group is "Released" after its release, "Merged" when the project's rules define none.
 export const groupStateText=(g,needApproval)=>
-  g.state==="proposed"&&needApproval?"Proposed, waits for approval":STATES[g.state]||g.state;
+  g.state==="proposed"&&needApproval?"Proposed, waits for approval":
+  g.state==="done"&&g.released_at?"Released":
+  g.state==="done"&&g.merged_at&&!g.released_at?"Merged":
+  g.state==="waiting_for_person"&&g.release_failed_at?"Release failed, waits for a person":
+  STATES[g.state]||g.state;
 const movable=g=>OPEN.includes(g.state);
 const tone=g=>g.state==="done"?"done":g.state==="waiting_for_person"||(g.state==="proposed")?"you":
   movable(g)?"wait":"run";
@@ -64,6 +69,19 @@ function card(g,ctx,data,manage){
   const list=el("ul","stack group__reqs");
   for(const r of g.requests)list.append(row(g,r,ctx,data,manage));
   node.append(list);
+  const steps=g.release_steps||[];
+  if(g.released_at||g.release_failed_at||steps.length){
+    const rel=el("p","note group__release",
+      (g.released_at?"Released":g.release_failed_at?"Release failed":"Release")+
+      (g.end_note?": "+g.end_note:steps.length?": "+steps.map(s=>s.name).join(", "):""));
+    rel.dataset.release=g.released_at?"done":g.release_failed_at?"failed":"running";
+    node.append(rel);
+  }
+  if(manage&&g.state==="waiting_for_person"&&g.release_failed_at){
+    const retry=el("button","btn btn--primary","Retry release");
+    retry.type="button";retry.dataset.act="retry";
+    node.append(retry);
+  }
   if(manage&&g.state==="proposed"&&data.groups_need_approval===true){
     const ok=el("button","btn btn--primary","Approve");
     ok.type="button";ok.dataset.act="approve";
@@ -113,6 +131,9 @@ export function groupsSection(ctx,data){
     if(kind==="approve")
       void act(button,()=>ctx.api(ctx.scope+"/request-groups/"+encodeURIComponent(cardNode.dataset.group)+"/approve",
         {method:"POST",signal:ctx.signal,body:rev(cardNode)}),"Approved "+cardNode.dataset.group+".");
+    else if(kind==="retry")
+      void act(button,()=>ctx.api(ctx.scope+"/request-groups/"+encodeURIComponent(cardNode.dataset.group)+"/release/retry",
+        {method:"POST",signal:ctx.signal,body:rev(cardNode)}),"Retrying the release of "+cardNode.dataset.group+".");
     else if(kind==="move"){
       const to=li.querySelector("select")?.value;
       if(to)void move(button,li.dataset.request,to);

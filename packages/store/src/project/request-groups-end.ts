@@ -17,7 +17,8 @@
 //   full_test: the PR is open and the project's CI runs on its head (with the
 //     setting `group_full_test` off this step is skipped);
 //   merging: the Queue merges the PR once; then closes the group's issues;
-//   done: merged, and every issue closed. (The release is a step of its own.)
+//   done: merged, and every issue closed; with release rules the group is
+//     `releasing` first (request-groups-release.ts).
 // A problem of the review or the CI sends the group back to `working` with a
 // fix on the Ticket it concerns (request-groups-fix.ts). Every step is
 // recorded before the next is asked for, and every report names the head it
@@ -31,6 +32,7 @@ import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
 import { groupRepoTx } from "./request-groups-branch.ts";
 import { attribute, type Problem, sendBackTx } from "./request-groups-fix.ts";
+import { finishTx } from "./request-groups-release.ts";
 import { projectSettings } from "./settings.ts";
 
 /** What the Queue is asked to do next for a group. */
@@ -90,11 +92,8 @@ function landFixesTx(c: Database, at: number): void {
   ).run(at);
 }
 
-const doneTx = (c: Database, id: string, at: number): void => {
-  c.query(
-    "UPDATE request_groups SET state='done', rev=rev+1, updated_at=?2 WHERE id=?1 AND state='merging'",
-  ).run(id, at);
-};
+// A merged group with every issue closed ends: its release when the rules define one, else done.
+const doneTx = finishTx;
 
 /**
  * Move the groups whose turn has come: a working group whose Requests are all

@@ -99,6 +99,8 @@ test("the built-in defaults are the documented ones", () => {
     run_limit_reviewer_s: 3600,
     run_limit_grouper_s: 3600,
     run_limit_release_s: 3600,
+    release_after_group_merge: false,
+    release_rules_keys: [],
   });
 });
 

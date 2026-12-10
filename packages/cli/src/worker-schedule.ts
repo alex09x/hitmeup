@@ -28,6 +28,7 @@ import { local, login, machine } from "./worker-auth.ts";
 import { active, type Cached, cap, eligible, refresh } from "./worker-catalog.ts";
 import { serveChecks } from "./worker-chat.ts";
 import { clearLeftovers, drainRequested, snapshotter } from "./worker-drain.ts";
+import { groupReleasesDue, runGroupReleases } from "./worker-group-release-run.ts";
 import { groupReviewsDue, runGroupReviews } from "./worker-group-review-run.ts";
 import { groupersDue, runGroupers } from "./worker-grouper-run.ts";
 import { address, InstallSlot, journals, pendingLanes } from "./worker-install.ts";
@@ -173,6 +174,17 @@ export async function pass(
     lanes.spawn("group-reviews\0", undefined, async () => {
       const n = await runGroupReviews(c, config, env.var, stop, (l) => env.out(`${l}\n`));
       if (n > 0) env.out(`reviewed ${n} groups as a whole\n`);
+    });
+  }
+  // The merged groups whose project rules define a release: one release Run each.
+  if (
+    !stop.isDraining &&
+    !lanes.busy.has("group-releases\0") &&
+    groupReleasesDue(config, Date.now())
+  ) {
+    lanes.spawn("group-releases\0", undefined, async () => {
+      const n = await runGroupReleases(c, config, env.var, stop, (l) => env.out(`${l}\n`));
+      if (n > 0) env.out(`released ${n} groups\n`);
     });
   }
   // The issues of linked repositories whose intake is on: each is read when its

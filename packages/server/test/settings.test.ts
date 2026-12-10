@@ -51,6 +51,8 @@ test("a project without overrides reports every documented default from the glob
     ["run_limit_reviewer_s", 3600, "global"],
     ["run_limit_grouper_s", 3600, "global"],
     ["run_limit_release_s", 3600, "global"],
+    ["release_after_group_merge", false, "global"],
+    ["release_rules_keys", [], "global"],
   ]);
   expect((await rows(t, t.alex)).may_edit).toBe(true);
   const g = await globals(t, t.bob);

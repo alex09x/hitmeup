@@ -72,6 +72,7 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("POST", `${p}/request-groups`, groups.create);
   on("GET", `${p}/request-groups/:g`, groups.get);
   on("POST", `${p}/request-groups/:g/approve`, groups.approve);
+  on("POST", `${p}/request-groups/:g/release/retry`, groups.retryRelease);
   on("GET", `${p}/fix-rounds`, fixRounds.get);
   on("PUT", `${p}/fix-rounds`, fixRounds.set);
   on("GET", `${p}/profiles`, setup.profiles);

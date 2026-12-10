@@ -13,6 +13,7 @@
 // One zod schema per setting gives its type, its limits and its default.
 
 import { z } from "zod";
+import { KybKey, RULES_KEYS_ERROR, RULES_KEYS_MAX, RULES_KEYS_UNIQUE_ERROR } from "./rules.ts";
 
 const seconds = (min: number, max: number, dflt: number) =>
   z.number().int().min(min).max(max).default(dflt);
@@ -57,6 +58,18 @@ export const SCHEMAS = {
   run_limit_reviewer_s: runLimit(),
   run_limit_grouper_s: runLimit(),
   run_limit_release_s: runLimit(),
+  /**
+   * Whether a release follows a group's merge. Off (the default): the group
+   * ends as merged and no Run starts. On: one release Run starts with the KYB
+   * entries of `release_rules_keys`. No text of the rules is read for words.
+   */
+  release_after_group_merge: z.boolean().default(false),
+  /** The KYB keys that hold the project's release rules (version, CHANGELOG, tag, rollout). */
+  release_rules_keys: z
+    .array(KybKey)
+    .max(RULES_KEYS_MAX, { error: RULES_KEYS_ERROR })
+    .refine((ks) => new Set(ks).size === ks.length, { error: RULES_KEYS_UNIQUE_ERROR })
+    .default(() => []),
 } as const;
 
 /** The name of one setting. */

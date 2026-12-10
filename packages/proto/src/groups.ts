@@ -16,6 +16,7 @@
 import { z } from "zod";
 
 export * from "./groups-end.ts";
+export * from "./groups-release.ts";
 
 /** The states of a group, in the order a group goes through them. */
 export const GroupState = z.enum([
