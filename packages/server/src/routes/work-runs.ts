@@ -22,7 +22,7 @@ import { ApiError, ulid, work } from "@hitmeup/proto";
 import { isKind } from "@hitmeup/store";
 import type { By } from "@hitmeup/store/src/project/work.ts";
 import { workTicketById } from "@hitmeup/store/src/project/work.ts";
-import { workDispatchOpen } from "@hitmeup/store/src/project/work-dispatch.ts";
+import { workDispatchSplit } from "@hitmeup/store/src/project/work-dispatch.ts";
 import { workRenewRun } from "@hitmeup/store/src/project/work-run-end.ts";
 import {
   type Run,
@@ -88,7 +88,8 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
   // Claims that were not renewed give their Tickets back first.
   if (expireOverdue(ip.project, ip.db, limits, now) > 0) notify(st.hub, ip.project.id);
   let why: string | null = null;
-  for (const { ticket_id, ticket_rev, purpose } of workDispatchOpen(ip.db)) {
+  const { workable, held } = workDispatchSplit(ip.db);
+  for (const { ticket_id, ticket_rev, purpose } of workable) {
     if (!ip.me.roles.includes(purpose === "review" ? "reviewer" : "builder")) continue;
     const t = workTicketById(ip.db, ticket_id);
     if (t === null) continue;
@@ -159,6 +160,21 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
         continue;
       }
       throw e;
+    }
+  }
+  // Nothing else to say: a Ticket its group holds says so, if the agent may see it.
+  if (why === null) {
+    for (const h of held) {
+      if (!ip.me.roles.includes(h.purpose === "review" ? "reviewer" : "builder")) continue;
+      const t = workTicketById(ip.db, h.ticket_id);
+      if (t === null) continue;
+      try {
+        ticket(ip, t.request_id, t.n);
+      } catch {
+        continue;
+      }
+      why = `${work.ticketName(t.code, t.n)}: ${h.why}`;
+      break;
     }
   }
   // No count of what is open: it would tell of Tickets the agent may not see.

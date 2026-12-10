@@ -49,19 +49,37 @@ export function splitHeldTx<T extends { request_id: string }>(
  * once the Requests before it have landed.
  */
 export function workDispatchOpen(db: ProjectDb): Intent[] {
-  return read(db, (c) =>
-    splitHeldTx(
-      c,
-      c
-        .query<Intent & { request_id: string }, []>(
-          `SELECT d.ticket_id AS ticket_id, d.ticket_rev AS ticket_rev, d.purpose AS purpose,
-                  t.request_id AS request_id
-             FROM work_dispatch d JOIN work_tickets t ON t.id=d.ticket_id
-            WHERE d.state='open' ORDER BY d.created_at, d.id`,
-        )
-        .all(),
-    ).workable.map(({ ticket_id, ticket_rev, purpose }) => ({ ticket_id, ticket_rev, purpose })),
-  );
+  return workDispatchSplit(db).workable;
+}
+
+type OpenRow = Intent & { request_id: string };
+
+const bare = ({ ticket_id, ticket_rev, purpose }: OpenRow): Intent => ({
+  ticket_id,
+  ticket_rev,
+  purpose,
+});
+
+/** The open intents a role may claim, and those a group holds with the hold text. */
+export function workDispatchSplit(db: ProjectDb): {
+  workable: Intent[];
+  held: (Intent & { why: string })[];
+} {
+  return read(db, (c) => {
+    const rows = c
+      .query<OpenRow, []>(
+        `SELECT d.ticket_id AS ticket_id, d.ticket_rev AS ticket_rev, d.purpose AS purpose,
+                t.request_id AS request_id
+           FROM work_dispatch d JOIN work_tickets t ON t.id=d.ticket_id
+          WHERE d.state='open' ORDER BY d.created_at, d.id`,
+      )
+      .all();
+    const { workable, held } = splitHeldTx(c, rows);
+    return {
+      workable: workable.map(bare),
+      held: held.map(({ row, why }) => ({ ...bare(row), why })),
+    };
+  });
 }
 
 /** Retire the intent and the active Run before a person changes a Ticket. */
