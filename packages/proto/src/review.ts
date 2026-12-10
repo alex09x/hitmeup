@@ -125,6 +125,9 @@ export type Finding = z.infer<typeof Finding>;
 export type Verdict = z.infer<typeof Verdict>;
 export type ReviewEnd = z.infer<typeof ReviewEnd>;
 
+/** The most characters of a criterion's reason in a verdict. */
+export const REASON_MAX = 2000;
+
 const bounded = (s: string, max: number) =>
   s.trim() !== "" && [...s].length <= max && !s.includes("\0");
 
@@ -147,10 +150,10 @@ export function verdictError(v: Verdict, assigned: Iterable<string>): string | u
   for (const c of v.criteria) {
     if (!missing.delete(c.id)) return "A criterion is unknown or appears twice in the verdict.";
     if (
-      (c.reason !== null && !bounded(c.reason, 500)) ||
+      (c.reason !== null && !bounded(c.reason, REASON_MAX)) ||
       (c.outcome === "not_met" && c.reason === null)
     ) {
-      return `Criterion ${c.id} needs a reason of at most 500 characters.`;
+      return `Criterion ${c.id} needs a reason of at most ${REASON_MAX} characters.`;
     }
   }
   if (missing.size > 0) return "Give a verdict on every criterion.";

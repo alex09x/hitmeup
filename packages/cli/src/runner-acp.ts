@@ -62,10 +62,18 @@ export function pick(options: unknown[], category: string, want: string[]): Pick
   };
 }
 
+/**
+ * Called when a turn ends normally with the turn's last message: the next
+ * prompt to send in the same session, or undefined to end the session.
+ */
+export type Follow = (said: string) => Promise<string | undefined>;
+
 /** One session: where, what to ask, the routed model and effort, and where its updates go. */
 export interface Session {
   cwd: string;
   prompt: string;
+  /** Another prompt in the same session after a turn, when this gives one. */
+  follow?: Follow;
   want?: Want;
   /** The `_meta` of `session/new`, as the machine owner wrote it. */
   meta?: Record<string, unknown>;
@@ -214,13 +222,19 @@ async function session(peer: Peer, s: Session): Promise<Ended> {
   const why = await configure(peer, sessionId, arr(made.configOptions), s);
   if (why !== undefined) return { notOffered: why };
   try {
-    const done = o(
-      await peer.request("session/prompt", {
-        sessionId,
-        prompt: [{ type: "text", text: s.prompt }],
-      }),
-    );
-    return { turn: typeof done.stopReason === "string" ? done.stopReason : "unknown" };
+    let text = s.prompt;
+    for (;;) {
+      s.feed.lastMessage = undefined;
+      const done = o(
+        await peer.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] }),
+      );
+      const turn = typeof done.stopReason === "string" ? done.stopReason : "unknown";
+      if (turn !== "end_turn" || s.follow === undefined) return { turn };
+      s.feed.flush(now());
+      const next = await s.follow(s.feed.lastMessage ?? "");
+      if (next === undefined) return { turn };
+      text = next;
+    }
   } catch (e) {
     // A turn refused for a limit carries the week in its error.
     const w = claudeErrorWeek(o(e).data, now());

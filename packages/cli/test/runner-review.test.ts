@@ -12,11 +12,59 @@
 // message. The Runner finds the JSON in it and reads it as strictly as the file.
 
 import { describe, expect, test } from "bun:test";
-import { changesPrompt, readVerdict, reviewPrompt, verdictInWords } from "../src/runner-review.ts";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Feed } from "../src/run-activity.ts";
+import { runAcp } from "../src/runner-acp.ts";
+import {
+  CORRECTIONS,
+  changesPrompt,
+  readVerdict,
+  reviewPrompt,
+  verdictFollow,
+  verdictInWords,
+  verdictTaken,
+} from "../src/runner-review.ts";
 
 const MET = '{"criteria":[{"id":"c1","outcome":"met"}]}';
 const MAX = 64 * 1024;
 const handoff = { ticket: { criteria: [{ id: "c1", text: "it opens" }] } };
+const long = (n: number) =>
+  `{"criteria":[{"id":"c1","outcome":"not_met","reason":"${"x".repeat(n)}"}]}`;
+
+/**
+ * A fake ACP agent with one session. Each prompt is logged to stderr with its
+ * number and session id. Turn 1 writes an empty verdict file, turn 2 one with a
+ * 2001-character reason, and turn 3 a good one.
+ */
+const FAKE_ACP = `
+const fs = require("node:fs");
+let buf = "", n = 0;
+const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+const file = process.cwd() + "/verdict.json";
+const long = (k) => JSON.stringify({ criteria: [{ id: "c1", outcome: "not_met", reason: "x".repeat(k) }] });
+process.stdin.on("data", (b) => {
+  buf += b;
+  let i;
+  while ((i = buf.indexOf("\\n")) >= 0) {
+    const m = JSON.parse(buf.slice(0, i));
+    buf = buf.slice(i + 1);
+    if (m.method === "initialize") send({ id: m.id, result: { protocolVersion: 1 } });
+    if (m.method === "session/new") send({ id: m.id, result: { sessionId: "S1", configOptions: [] } });
+    if (m.method === "session/prompt") {
+      n++;
+      process.stderr.write(n + " " + m.params.sessionId + " " + m.params.prompt[0].text.slice(0, 120) + "\\n");
+      process.stderr.write(m.params.prompt[0].text + "\\n");
+      if (n === 1) fs.writeFileSync(file, "");
+      if (n === 2) fs.writeFileSync(file, long(2001));
+      if (n === 3) fs.writeFileSync(file, long(2000));
+      send({ method: "session/update", params: { sessionId: "S1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "turn " + n } } } });
+      setTimeout(() => send({ id: m.id, result: { stopReason: "end_turn" } }), 20);
+    }
+  }
+});
+`;
 
 describe("a verdict given as the last message", () => {
   test("the JSON alone, in a fenced block, or after other words is found", () => {
@@ -52,6 +100,125 @@ describe("a verdict given as the last message", () => {
     );
     expect(p.trimEnd()).toEndWith("Then stop.");
   });
+
+  test("the reviewer is told the reason limit", () => {
+    const p = reviewPrompt(handoff, "/r/verdict.json", "a".repeat(40), ["c1"], "");
+    expect(p).toContain("Each reason is at most 2000 characters");
+  });
+
+  test("the reason limit is 2000 characters: the boundary passes, one more is refused", () => {
+    expect(readVerdict(handoff, long(2000), ["c1"]).criteria[0]?.reason?.length).toBe(2000);
+    expect(() => readVerdict(handoff, long(2001), ["c1"])).toThrow(
+      "Criterion c1 needs a reason of at most 2000 characters.",
+    );
+  });
+
+  test("a verdict file that is wrong, empty or too long is corrected in the same session", async () => {
+    const d = mkdtempSync(join(tmpdir(), "verdict-"));
+    const file = join(d, "verdict.json");
+    const fix = verdictFollow(
+      handoff,
+      ["c1"],
+      (said) => verdictTaken(() => readFileSync(file, "utf8"), said, MAX),
+      () => rmSync(file, { force: true }),
+    );
+    writeFileSync(file, long(2001));
+    const first = await fix.follow("I wrote the file.");
+    expect(first).toContain("Criterion c1 needs a reason of at most 2000 characters.");
+    expect(first).toContain("correct the verdict");
+    // The refused file is removed before the reviewer writes again.
+    expect(existsSync(file)).toBe(false);
+    // The reviewer wrote an empty file: refused with the shape error, not given up.
+    writeFileSync(file, "");
+    const second = await fix.follow("");
+    expect(second).toContain("The verdict is not valid JSON of the required shape.");
+    writeFileSync(file, long(2000));
+    expect(await fix.follow("done")).toBeUndefined();
+    expect(fix.result("done").criteria[0]?.reason?.length).toBe(2000);
+  });
+
+  test("a malformed final message gets the validation error, a corrected one is accepted", async () => {
+    const fix = verdictFollow(
+      handoff,
+      ["c1"],
+      (said) =>
+        verdictTaken(
+          () => {
+            throw Object.assign(new Error("no file"), { code: "ENOENT" });
+          },
+          said,
+          MAX,
+        ),
+      () => {},
+    );
+    const bad = await fix.follow('Here: {"criteria": [');
+    expect(bad).toContain("The verdict is not valid JSON of the required shape.");
+    expect(bad).not.toContain("no file");
+    const none = await fix.follow("");
+    expect(none).toContain("no verdict file and no final message");
+    expect(await fix.follow(`Fixed:\n\`\`\`json\n${long(2000)}\n\`\`\``)).toBeUndefined();
+    expect(fix.result("").criteria[0]?.outcome).toBe("not_met");
+  });
+
+  test("correction is bounded; where no session can continue, a refusal is final and says so", async () => {
+    const never = verdictFollow(
+      handoff,
+      ["c1"],
+      () => "not json",
+      () => {},
+    );
+    for (let i = 0; i < CORRECTIONS; i++) expect(await never.follow("x")).toContain("correct");
+    expect(await never.follow("x")).toBeUndefined();
+    expect(() => never.result("x")).toThrow(
+      `The verdict is not valid JSON of the required shape. The reviewer was asked ${CORRECTIONS} times to correct it.`,
+    );
+    const nosession = verdictFollow(
+      handoff,
+      ["c1"],
+      () => "not json",
+      () => {},
+    );
+    expect(() => nosession.result("x")).toThrow("keeps no session to correct it in");
+    const fine = verdictFollow(
+      handoff,
+      ["c1"],
+      () => MET,
+      () => {},
+    );
+    expect(fine.result("x").criteria[0]?.outcome).toBe("met");
+  });
+
+  test("the correction prompt goes to the same ACP session, not a new process", async () => {
+    const d = mkdtempSync(join(tmpdir(), "acp-"));
+    const script = join(d, "agent.js");
+    writeFileSync(script, FAKE_ACP);
+    const file = join(d, "verdict.json");
+    const feed = new Feed("acp", d);
+    const fix = verdictFollow(
+      handoff,
+      ["c1"],
+      (said) => verdictTaken(() => readFileSync(file, "utf8"), said, MAX),
+      () => rmSync(file, { force: true }),
+    );
+    const s = {
+      cwd: d,
+      prompt: "review",
+      follow: fix.follow,
+      options: {},
+      feed,
+      week: {},
+      claude: {},
+    };
+    const done = await runAcp([process.execPath, script], [], s, 10_000, new Promise(() => {}));
+    expect(done.ok()).toBe(true);
+    // One process, one session: three prompts, the 2nd and 3rd the corrections.
+    expect(done.err).toContain("1 S1 review");
+    expect(done.err).toContain("2 S1 \nYour verdict was refused");
+    expect(done.err).toContain("not valid JSON of the required shape");
+    expect(done.err).toContain("3 S1 \nYour verdict was refused");
+    expect(done.err).toContain("Criterion c1 needs a reason of at most 2000 characters.");
+    expect(fix.result(feed.lastMessage ?? "").criteria[0]?.reason?.length).toBe(2000);
+  }, 20_000);
 
   test("the ocr remarks are data to judge; a step that did not run is said, with why", () => {
     const ran = changesPrompt("b".repeat(40), "a".repeat(40), "/r/paths", undefined, {

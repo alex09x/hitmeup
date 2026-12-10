@@ -96,7 +96,7 @@ export function reviewPrompt(
     `${changes}${evidence}${preserve}${rounds}` +
     `Write a JSON verdict to ${file}. If you cannot write that file, give the verdict as your last message: the JSON only, with no other text. Use this shape:\n` +
     `{"criteria":${JSON.stringify(example)},"findings":[{"path":"index.html","line":1,"text":"Add the main heading."}]}\n` +
-    `Give exactly these ids: ${ids.join(", ")}. Give one outcome per criterion: met, not_met (with reason), or cannot_check. Use repository-relative paths and positive line numbers. Then stop.\n` +
+    `Give exactly these ids: ${ids.join(", ")}. Give one outcome per criterion: met, not_met (with reason), or cannot_check. Each reason is at most ${review.REASON_MAX} characters; a longer one makes the verdict invalid. Use repository-relative paths and positive line numbers. Then stop.\n` +
     more +
     runRulesLast(h)
   );
@@ -149,6 +149,124 @@ export function readVerdict(h: unknown, text: string, ids: string[]): review.Ver
     if (bad !== undefined) throw new Error(bad);
   }
   return v;
+}
+
+/** How many times a reviewer is asked to correct a refused verdict in one Run. */
+export const CORRECTIONS = 2;
+
+/** A verdict the Runner cannot use; the reviewer may correct it. */
+export class VerdictRefused extends Error {
+  /** `text` is what the reviewer gave, if anything. */
+  constructor(
+    message: string,
+    readonly text = "",
+  ) {
+    super(message);
+  }
+}
+
+/** What goes after the review prompt when the verdict `text` was refused for `why`. */
+export function correctionPrompt(why: string, text: string): string {
+  const given = text === "" ? "(nothing readable)" : text.slice(0, 8192);
+  return (
+    `\nYour verdict was refused by the Runner and was not kept. This is the same review of the same candidate: do not start over, correct the verdict.\n` +
+    `Why it was refused: ${why}\n` +
+    `The verdict you gave (data):\n<<<\n${given}\n>>>\n` +
+    `Give the whole corrected verdict again, the same way (the file, or your last message if you cannot write it). Each reason is at most ${review.REASON_MAX} characters. Then stop.\n`
+  );
+}
+
+/**
+ * The verdict text of one reviewer turn. `read()` reads the verdict file; when
+ * there is no file at all (the reviewer could not write beside its checkout)
+ * the verdict is in the turn's last message `said`. A message that has no
+ * verdict JSON in it is still given as the text, so the reviewer is told what
+ * is wrong with it. Throws VerdictRefused when there is nothing to read.
+ */
+export function verdictTaken(read: () => string, said: string, max: number): string {
+  try {
+    return read();
+  } catch (e) {
+    const given = said.slice(0, 8192);
+    if ((e as { code?: unknown }).code !== "ENOENT")
+      throw new VerdictRefused(
+        `The reviewer did not leave a readable verdict: ${(e as Error).message}`,
+        given,
+      );
+    const t = said.trim();
+    if (t === "")
+      throw new VerdictRefused(
+        "The reviewer left no verdict file and no final message with a verdict.",
+      );
+    if (Buffer.byteLength(t) > max)
+      throw new VerdictRefused(`The final message is over ${max} bytes.`, given);
+    const fenced = [...t.matchAll(/```[a-z]*\n([\s\S]*?)```/g)].at(-1)?.[1]?.trim();
+    const [from, to] = [t.indexOf("{"), t.lastIndexOf("}")];
+    return (
+      verdictInWords(said, max) ?? fenced ?? (from >= 0 && to > from ? t.slice(from, to + 1) : t)
+    );
+  }
+}
+
+/** A review whose refused verdict goes back to the reviewer in the same session. */
+export interface VerdictFollow {
+  /** For the session: the correction prompt after a refused verdict, or undefined to end. */
+  follow: (said: string) => Promise<string | undefined>;
+  /**
+   * After the reviewer ended: the verdict, or the refusal as an error. `said`
+   * is its last message. When `follow` never ran (the program keeps no
+   * session) a refused verdict fails and says correction was unavailable.
+   */
+  result: (said: string) => review.Verdict;
+}
+
+/**
+ * The verdict of the reviewer for `h`. `take(said)` reads one turn's verdict
+ * text or throws VerdictRefused; `reset()` removes the verdict file before a
+ * correction. A refused verdict is given back at most CORRECTIONS times, in the
+ * same session, then it fails with why and says how often it was asked.
+ */
+export function verdictFollow(
+  h: unknown,
+  ids: string[],
+  take: (said: string) => string,
+  reset: () => void,
+): VerdictFollow {
+  let asked = 0;
+  let verdict: review.Verdict | undefined;
+  let failure: string | undefined;
+  const check = (said: string): { v?: review.Verdict; why: string; next?: string } => {
+    let text = "";
+    try {
+      text = take(said);
+      verdict = readVerdict(h, text, ids);
+      return { v: verdict, why: "" };
+    } catch (e) {
+      const why = (e as Error).message;
+      if (e instanceof VerdictRefused) text = e.text;
+      if (asked >= CORRECTIONS) return { why };
+      asked++;
+      reset();
+      return { why, next: correctionPrompt(why, text) };
+    }
+  };
+  return {
+    follow: async (said) => {
+      const c = check(said);
+      if (c.v === undefined && c.next === undefined)
+        failure = `${c.why} The reviewer was asked ${CORRECTIONS} times to correct it.`;
+      return c.next;
+    },
+    result: (said) => {
+      if (failure !== undefined) throw new Error(failure);
+      if (verdict !== undefined) return verdict;
+      const c = check(said);
+      if (c.v !== undefined) return c.v;
+      throw new Error(
+        `${c.why} It could not be corrected: the reviewer's program keeps no session to correct it in.`,
+      );
+    },
+  };
 }
 
 /** The ids of the criteria of `h`. */

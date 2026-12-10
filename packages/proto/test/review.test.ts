@@ -74,6 +74,30 @@ describe("review", () => {
     expect(conflictVerdictError(verdict("met"), [])).toBeUndefined();
   });
 
+  test("a reason of 2000 characters passes and a longer one is refused with the limit", () => {
+    const v = (reason: string) =>
+      Verdict.parse({ criteria: [{ id: "c1", outcome: "not_met", reason }], findings: [] });
+    expect(review.REASON_MAX).toBe(2000);
+    expect(verdictError(v("x".repeat(2000)), ["c1"])).toBeUndefined();
+    expect(verdictError(v("x".repeat(2001)), ["c1"])).toBe(
+      "Criterion c1 needs a reason of at most 2000 characters.",
+    );
+    // The other rules and the total size stay.
+    expect(verdictError(v(" "), ["c1"])).toBeDefined();
+    const many = Verdict.parse({
+      criteria: Array.from({ length: 100 }, (_, i) => ({
+        id: `c${i}`,
+        outcome: "not_met",
+        reason: "x".repeat(2000),
+      })),
+      findings: [],
+    });
+    const ids = many.criteria.map((c) => c.id);
+    expect(verdictError(many, ids)).toBe(
+      `A verdict is at most ${review.VERDICT_BYTES} bytes of JSON.`,
+    );
+  });
+
   test("a verdict covers the criteria once and points inside the repository", () => {
     const c1 = { id: "c1", outcome: "not_met" as const, reason: "No heading" };
     const finding = { path: "src/index.html", line: 1, text: "Add a heading" };

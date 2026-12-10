@@ -22,7 +22,7 @@ import { CLAUDE_LIMIT, type LimitKey, limitOfProgram } from "./limit-key.ts";
 import { claudeLine, claudeStream, type Seen, save as saveWeek } from "./route-quota.ts";
 import { Feed } from "./run-activity.ts";
 import { report, Spent } from "./run-usage.ts";
-import { runAcp, type Want } from "./runner-acp.ts";
+import { type Follow, runAcp, type Want } from "./runner-acp.ts";
 import { ranFact, skippedFact } from "./runner-check-fact.ts";
 import {
   expandChanged,
@@ -152,6 +152,11 @@ export class Job {
     return local(x, this.j.cancel);
   }
 
+  /** Whether the agent that runs `argv` keeps one session, so a later prompt can follow its turn. */
+  continues(argv: string[]): boolean {
+    return driverOf(this.cfg.protocol, argv) === "acp";
+  }
+
   /** The limit key of the agent that runs `argv`: the catalog's, else its program's. */
   #limit(argv: string[]): LimitKey | undefined {
     return this.j.limit ?? limitOfProgram(argv);
@@ -170,9 +175,10 @@ export class Job {
     stdin: string | undefined,
     timeoutMs: number,
     more: [string, string][],
+    follow?: Follow,
   ): Promise<Done> {
     try {
-      return await this.#agentRun(argv, cwd, stdin, timeoutMs, more);
+      return await this.#agentRun(argv, cwd, stdin, timeoutMs, more, follow);
     } finally {
       if (this.j.managed && this.j.after !== undefined) await this.j.after(argv);
     }
@@ -184,12 +190,13 @@ export class Job {
     stdin: string | undefined,
     timeoutMs: number,
     more: [string, string][],
+    follow?: Follow,
   ): Promise<Done> {
     this.j.still?.(argv);
     const kind = driverOf(this.cfg.protocol, argv);
     this.send(kind, []);
     if (kind === "none") return this.inside(argv, cwd, stdin, timeoutMs, more);
-    if (kind === "acp") return this.#acp(argv, cwd, stdin, timeoutMs, more);
+    if (kind === "acp") return this.#acp(argv, cwd, stdin, timeoutMs, more, follow);
     const path = join(dirname(cwd), "agent-output.jsonl");
     const fd = openSync(path, "w");
     const feed = new Feed(kind, cwd).startingAt(this.nextEntry);
@@ -247,6 +254,7 @@ export class Job {
     stdin: string | undefined,
     timeoutMs: number,
     more: [string, string][],
+    follow?: Follow,
   ): Promise<Done> {
     let program = argv;
     let prompt = stdin;
@@ -273,6 +281,7 @@ export class Job {
     const s = {
       cwd,
       prompt,
+      ...(follow ? { follow } : {}),
       options: sessionOptions(this.cfg.session_options, this.j.catalog === true),
       feed,
       week,

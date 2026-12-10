@@ -28,10 +28,10 @@ import {
   changesPrompt,
   criterionIds,
   type OcrNote,
-  readVerdict,
   reviewPrompt,
   VERDICT,
-  verdictInWords,
+  verdictFollow,
+  verdictTaken,
 } from "./runner-review.ts";
 import { hasRules, rulesSection, runRulesLast } from "./runner-rules.ts";
 import {
@@ -233,23 +233,19 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
     ];
     if (ev.patch !== undefined) more.push(["HMU_REVIEW_DIFF", ev.patch]);
     if (ocr.file !== undefined) more.push(["HMU_REVIEW_OCR", ocr.file]);
-    const done = await job.agent(argv, dir, stdin, runLimitMs(job.cfg, h), more);
+    // A refused verdict goes back to the reviewer in the same session of this
+    // Run (same candidate, checkout and fences); the old file is removed first.
+    const max = 8 * review.VERDICT_BYTES;
+    const fix = verdictFollow(
+      h,
+      ids,
+      (said) => verdictTaken(() => readNamed(open, VERDICT, max), said, max),
+      () => rmSync(file, { force: true }),
+    );
+    const follow = job.continues(argv) ? fix.follow : undefined;
+    const done = await job.agent(argv, dir, stdin, runLimitMs(job.cfg, h), more, follow);
     if (!done.ok()) throw new Error(done.why("the reviewer"));
-    let text: string;
-    try {
-      text = readNamed(open, VERDICT, 8 * review.VERDICT_BYTES);
-    } catch (e) {
-      // No file at all: the reviewer could not write beside its checkout and
-      // gave the verdict as its last message. A file that is there is the verdict.
-      const said =
-        (e as { code?: unknown }).code === "ENOENT"
-          ? verdictInWords(done.out, 8 * review.VERDICT_BYTES)
-          : undefined;
-      if (said === undefined)
-        throw new Error(`The reviewer did not leave a readable verdict: ${(e as Error).message}`);
-      text = said;
-    }
-    const verdict = readVerdict(h, text, ids);
+    const verdict = fix.result(done.out);
     discard(scope);
     return { candidate: id, base_sha: base, head_sha: head, verdict, ocr: ocr.record };
   } finally {
