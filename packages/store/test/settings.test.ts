@@ -88,6 +88,7 @@ const rowOf = (db: ProjectDb, key: settings.Key) => projectRows(db).find((r) => 
 test("the built-in defaults are the documented ones", () => {
   expect(settings.defaults()).toEqual({
     github_poll_interval_s: 7200,
+    ci_watch_interval_s: 300,
     grouping: true,
     group_max_issues: 5,
     ticket_test_scope: "affected",
@@ -102,6 +103,26 @@ test("the built-in defaults are the documented ones", () => {
     release_after_group_merge: false,
     release_rules_keys: [],
   });
+});
+
+test("ci_watch_interval_s is 300 s by default, a project may override it, 60 s is the least", () => {
+  const db = project(server());
+  expect(rowOf(db, "ci_watch_interval_s")).toEqual({
+    key: "ci_watch_interval_s",
+    value: 300,
+    source: "global",
+    global: 300,
+  });
+  setProjectSetting(db, "ci_watch_interval_s", 90, "A");
+  expect(rowOf(db, "ci_watch_interval_s")).toEqual({
+    key: "ci_watch_interval_s",
+    value: 90,
+    source: "project",
+    global: 300,
+  });
+  expect(settings.check("ci_watch_interval_s", 60).ok).toBe(true);
+  expect(settings.check("ci_watch_interval_s", 59).ok).toBe(false);
+  expect(settings.check("ci_watch_interval_s", 86_401).ok).toBe(false);
 });
 
 test("a project without overrides has every global default, from the global layer", () => {

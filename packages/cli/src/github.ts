@@ -172,7 +172,7 @@ export function github(opts: GithubOptions) {
     body?: unknown,
     okStatuses: number[] = [],
     extra: Record<string, string> = {},
-  ): Promise<{ status: number; json: unknown; headers: Headers }> {
+  ): Promise<{ status: number; json: unknown; headers: Headers; text: string }> {
     const token = await ghToken(opts.gh);
     const headers: Record<string, string> = {
       authorization: `Bearer ${token}`,
@@ -220,7 +220,7 @@ export function github(opts: GithubOptions) {
       }
       throw new GithubError(`GitHub ${method} ${path}: ${res.status} ${m}`, res.status);
     }
-    return { status: res.status, json, headers: res.headers };
+    return { status: res.status, json, headers: res.headers, text };
   }
 
   const enc = encodeURIComponent;

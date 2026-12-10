@@ -16,6 +16,7 @@
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { answerActions, type FakeActions, newActions } from "./fake-github-actions.ts";
 
 export interface FakeRules {
   contexts: string[];
@@ -93,6 +94,8 @@ export interface FakeGithub {
   closePull(number: number): void;
   /** A person merges the PR: a merge commit, or a squash that does not contain the PR's own commit. */
   mergePull(number: number, how?: "merge" | "squash"): void;
+  /** Workflow runs, jobs, tags and commit comparisons (GitHub Actions). */
+  actions: FakeActions;
   stop(): void;
 }
 
@@ -125,6 +128,7 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
   const owner = repo.split("/")[0] ?? "";
   const issues: FakeIssue[] = [];
   const state = { notModified: 0, rateLimit: false };
+  const actions = newActions();
 
   const rev = (ref: string): string | undefined => {
     const p = Bun.spawnSync(["git", "rev-parse", "--verify", "-q", `refs/heads/${ref}`], {
@@ -168,10 +172,18 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
     // A merge is noticed before anything can delete or move the head.
     for (const p of pulls) merged(p);
     const prefix = `/repos/${repo}`;
+    // The signed address a job log is downloaded from: no login, not under the repository.
+    const dl = url.pathname.match(/^\/_logs\/(\d+)$/);
+    if (dl) {
+      const text = actions.logs.get(Number(dl[1]));
+      return text === undefined ? json({ message: "Not Found" }, 404) : new Response(text);
+    }
     if (!url.pathname.startsWith(`${prefix}/`)) return json({ message: "Not Found" }, 404);
     const path = decodeURIComponent(url.pathname.slice(prefix.length));
     const at = (method: string, re: RegExp): RegExpMatchArray | null =>
       req.method === method ? path.match(re) : null;
+    const act = answerActions(actions, repo, origin, req.method, path, url, json);
+    if (act) return act;
 
     const prot = at("GET", /^\/branches\/(.+)\/protection$/);
     if (prot) {
@@ -307,6 +319,7 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
     hooks,
     owner,
     issues,
+    actions,
     get notModified() {
       return state.notModified;
     },

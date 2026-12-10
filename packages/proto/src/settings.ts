@@ -32,6 +32,8 @@ export const ESCALATION_LIMITS = { min: 1, max: 10 } as const;
 export const SCHEMAS = {
   /** How often GitHub is polled for new issues and pull requests (60 s to 7 days; 2 h). */
   github_poll_interval_s: seconds(60, 604_800, 7_200),
+  /** How often the CI watcher reads GitHub Actions runs of the base branch and of tags (60 s to 1 day; 5 min). */
+  ci_watch_interval_s: seconds(60, 86_400, 300),
   /** Whether issues of one poll are formed into groups. */
   grouping: z.boolean().default(true),
   /** The most issues in one group. */

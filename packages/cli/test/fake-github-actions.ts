@@ -1,0 +1,155 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The GitHub Actions part of the fake GitHub: scripted workflow runs with
+// jobs and logs, tags, commit comparisons, and the rerun of failed jobs.
+
+export interface FakeJob {
+  id: number;
+  name: string;
+  status: "queued" | "in_progress" | "completed";
+  conclusion: string | null;
+  log: string;
+}
+
+export interface FakeWorkflowRun {
+  id: number;
+  name: string;
+  sha: string;
+  /** The branch or tag of the run (`head_branch`). */
+  ref: string;
+  event: string;
+  status: "queued" | "in_progress" | "completed";
+  conclusion: string | null;
+  jobs: FakeJob[];
+}
+
+export interface FakeActions {
+  runs: FakeWorkflowRun[];
+  tags: string[];
+  /** Run ids whose failed jobs were rerun. */
+  reruns: number[];
+  /** Job ids whose log request is answered with this status instead of the log. */
+  logFailures: Map<number, number>;
+  addRun(r: Partial<FakeWorkflowRun> & { sha: string; ref: string }): FakeWorkflowRun;
+  /** What the compare endpoint says of `base...head`. */
+  setCompare(base: string, head: string, status: string): void;
+}
+
+export function newActions(): FakeActions & {
+  compares: Map<string, string>;
+  /** Log downloads, by job id, served on the redirect address. */
+  logs: Map<number, string>;
+} {
+  const runs: FakeWorkflowRun[] = [];
+  const compares = new Map<string, string>();
+  return {
+    runs,
+    tags: [],
+    reruns: [],
+    logFailures: new Map(),
+    compares,
+    logs: new Map(),
+    addRun: (r) => {
+      const run: FakeWorkflowRun = {
+        id: 1000 + runs.length,
+        name: "ci",
+        event: "push",
+        status: "completed",
+        conclusion: "success",
+        jobs: [],
+        ...r,
+      };
+      runs.push(run);
+      return run;
+    },
+    setCompare: (base, head, status) => void compares.set(`${base}...${head}`, status),
+  };
+}
+
+type State = ReturnType<typeof newActions>;
+
+/** Answer an Actions, tags or compare request, or undefined when the path is not one of them. */
+export function answerActions(
+  a: State,
+  repo: string,
+  origin: string,
+  method: string,
+  path: string,
+  url: URL,
+  json: (v: unknown, status?: number) => Response,
+): Response | undefined {
+  const per = Number(url.searchParams.get("per_page") ?? 30);
+  const pageNo = Number(url.searchParams.get("page") ?? 1);
+  const slice = <T>(l: T[]): T[] => l.slice((pageNo - 1) * per, pageNo * per);
+  const runJson = (r: FakeWorkflowRun) => ({
+    id: r.id,
+    name: r.name,
+    head_sha: r.sha,
+    head_branch: r.ref,
+    event: r.event,
+    status: r.status,
+    conclusion: r.conclusion,
+    html_url: `https://github.com/${repo}/actions/runs/${r.id}`,
+    created_at: "2026-01-01T00:00:00Z",
+  });
+
+  if (method === "GET" && path === "/actions/runs") {
+    const branch = url.searchParams.get("branch");
+    const event = url.searchParams.get("event");
+    const list = a.runs
+      .filter((r) => (!branch || r.ref === branch) && (!event || r.event === event))
+      .reverse();
+    return json({ total_count: list.length, workflow_runs: slice(list).map(runJson) });
+  }
+  if (method === "GET" && path === "/tags") return json(slice(a.tags.map((name) => ({ name }))));
+  const jobs = path.match(/^\/actions\/runs\/(\d+)\/jobs$/);
+  if (method === "GET" && jobs) {
+    const run = a.runs.find((r) => r.id === Number(jobs[1]));
+    if (!run) return json({ message: "Not Found" }, 404);
+    const list = slice(run.jobs).map((j) => ({
+      id: j.id,
+      name: j.name,
+      status: j.status,
+      conclusion: j.conclusion,
+      html_url: `https://github.com/${repo}/actions/runs/${run.id}/job/${j.id}`,
+    }));
+    return json({ total_count: run.jobs.length, jobs: list });
+  }
+  const rerun = path.match(/^\/actions\/runs\/(\d+)\/rerun-failed-jobs$/);
+  if (method === "POST" && rerun) {
+    const run = a.runs.find((r) => r.id === Number(rerun[1]));
+    if (!run) return json({ message: "Not Found" }, 404);
+    a.reruns.push(run.id);
+    return json({}, 201);
+  }
+  const log = path.match(/^\/actions\/jobs\/(\d+)\/logs$/);
+  if (method === "GET" && log) {
+    const job = a.runs.flatMap((r) => r.jobs).find((j) => j.id === Number(log[1]));
+    if (!job) return json({ message: "Not Found" }, 404);
+    const bad = a.logFailures.get(job.id);
+    if (bad)
+      return json(
+        { message: bad === 403 ? "Resource not accessible by integration" : "Server Error" },
+        bad,
+      );
+    a.logs.set(job.id, job.log);
+    return new Response(null, {
+      status: 302,
+      headers: { location: `${origin}/_logs/${job.id}` },
+    });
+  }
+  const cmp = path.match(/^\/compare\/(.+)$/);
+  if (method === "GET" && cmp) {
+    const status = a.compares.get(cmp[1] ?? "");
+    return status ? json({ status }) : json({ message: "Not Found" }, 404);
+  }
+  return undefined;
+}

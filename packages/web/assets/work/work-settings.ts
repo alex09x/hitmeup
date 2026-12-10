@@ -21,6 +21,7 @@ interface View {items: Row[]; may_edit: boolean}
 /// What a row is called and, for a choice, the values it takes.
 const ABOUT: Record<string, {label: string; unit?: string; choices?: string[]}> = {
   github_poll_interval_s: {label: "GitHub poll interval", unit: "seconds"},
+  ci_watch_interval_s: {label: "CI watch interval", unit: "seconds"},
   grouping: {label: "Group issues"},
   group_max_issues: {label: "Most issues in a group"},
   ticket_test_scope: {label: "Ticket test scope", choices: ["affected", "full"]},

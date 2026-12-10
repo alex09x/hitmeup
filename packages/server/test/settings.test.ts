@@ -40,6 +40,7 @@ test("a project without overrides reports every documented default from the glob
   expect(v.may_edit).toBe(false);
   expect((v.items ?? []).map((r) => [r.key, r.value, r.source])).toEqual([
     ["github_poll_interval_s", 7200, "global"],
+    ["ci_watch_interval_s", 300, "global"],
     ["grouping", true, "global"],
     ["group_max_issues", 5, "global"],
     ["ticket_test_scope", "affected", "global"],
