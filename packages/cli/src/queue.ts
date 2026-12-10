@@ -34,6 +34,7 @@ import { landGreen, withTicket } from "./queue-green.ts";
 import { config, noWord, prepareRuled, reconcile, staging } from "./queue-job.ts";
 import { landBranch, landPerson } from "./queue-person.ts";
 import { forChecks, queuePolicyPath, readQueuePolicy } from "./queue-policy.ts";
+import { pruneClosed, pruneGithub } from "./queue-prune.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { runGone } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
@@ -68,6 +69,7 @@ class QueueWorker {
       let delay: number;
       try {
         const work = await this.pass();
+        await this.prune();
         if (once) return;
         // Nothing more is taken under a drain: the pass that took nothing ends the Queue.
         if (!work && this.stop.isDraining) {
@@ -212,6 +214,26 @@ class QueueWorker {
       const f = e as Failure;
       if (f.errorCode === "client.test") throw e;
       this.say(`Group end steps wait. ${line(f.message ?? String(e), 600)}`);
+    }
+  }
+
+  /** Delete the Run branches of closed Requests; it never fails a pass, and a branch that stays is tried again in the next one. */
+  async prune(): Promise<void> {
+    if (this.stop.isSet || this.env.var("HMU_WORKER_RECOVER_ONLY") === "1") return;
+    try {
+      await pruneClosed({
+        cfg: this.cfg,
+        state: this.state,
+        repo: this.repo,
+        root: this.root,
+        call: (path, body) => this.#post(path, body),
+        say: (t) => this.say(t),
+        pulls: pruneGithub(this.env, this.cfg, this.repo),
+      });
+    } catch (e) {
+      const f = e as Failure;
+      if (f.errorCode === "client.test") throw e;
+      this.say(`Run branch cleaning waits. ${line(f.message ?? String(e), 600)}`);
     }
   }
 
