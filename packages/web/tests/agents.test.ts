@@ -89,7 +89,7 @@ test("a credential is refused under a secret option or as a key, any other value
   // Any other value is not guessed at.
   for (const w of ["--foo=123456", "--foo=orange", "--foo=hunter2", "hunter2", "--profile", "Zk3Lm9Qw7Xc2Vb5Nh8Jd", key32.slice(1), "--foo=" + key32.slice(1),
     "--endpoint=https://me:pw@host", "me:pw@host", "correct-horse-battery-staple", "--package=npm:@scope/pkg",
-    "--model=claude-sonnet-4-5-20250929", "/Users/me/.codex/config.toml", "--model=gpt-5.1-codex", "opus"]) expect(secretLike(w)).toBe(false);
+    "--model=claude-sonnet-4-5-20250929", "/srv/a/agent/config.toml", "--model=gpt-5.1-codex", "opus"]) expect(secretLike(w)).toBe(false);
   expect(checkCommand("/bin/a", ["--token", "1"])).toContain("No keys or logins");
   expect(checkCommand("/bin/a", ["--profile", key32])).toContain("No keys or logins");
   expect(checkCommand("/bin/a", ["--foo", "hunter2", "--bar=123456"])).toBeNull();

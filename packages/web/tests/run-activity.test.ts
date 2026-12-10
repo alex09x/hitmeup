@@ -20,7 +20,7 @@ const {activityBody} = await import("../assets/work/activity-view.mjs");
 const T0 = Date.parse("2026-12-06T10:00:00Z");
 const TREE = "/Volumes/w/hitmeup/runs/01abc/agent/tree";
 const HOOK = "PreToolUse:Bash hook error: Direct `sed` reads of source-code files are blocked (`a.mjs`). Use code_outline {path: \"a.mjs\"}.";
-const CHECK = ["/usr/bin/env", "HOME=/Users/alex", "USER=alex", "/Users/alex/demo/check-ts.sh"];
+const CHECK = ["/usr/bin/env", "HOME=/srv/a", "USER=dev", "/srv/a/demo/check-ts.sh"];
 
 let n = 0;
 const at = (s: number) => T0 + s * 1000;
@@ -40,9 +40,9 @@ function sample() {
     e(16, "command", "cat ~/demo/check-ts.sh | head -30", "done", "#!/bin/bash"),
     e(20, "command", "bun test a.test.ts", "failed", "1 fail"),
     e(35, "edit", "packages/web/tests/a.test.ts"),
-    e(40, "other", "prod-code: code_exec"),
+    e(40, "other", "example-tool: run"),
     e(447, "message", "I rewrote the tests.", ""),
-    e(448, "command", "/usr/bin/env HOME=/Users/alex USER=alex /Users/alex/demo/check-ts.sh", "done", "2116 pass"),
+    e(448, "command", "/usr/bin/env HOME=/srv/a USER=dev /srv/a/demo/check-ts.sh", "done", "2116 pass"),
   ];
 }
 
@@ -275,7 +275,7 @@ test("a masked title matches its check word by word, not by its program", () => 
 // The overview: counts, timeline, filters, files changed, check lookup.
 const {overview, PAUSE_MS} = await import("../assets/work/run-overview.ts");
 
-const ENV = "/usr/bin/env HOME=/Users/alex USER=alex /Users/alex/demo/check-ts.sh";
+const ENV = "/usr/bin/env HOME=/srv/a USER=dev /srv/a/demo/check-ts.sh";
 const opts = (over: Record<string, unknown> = {}) => ({start: T0, end: at(500), live: false, hidden: 0, ...over});
 
 function overviewSample() {
@@ -379,8 +379,8 @@ test("an agent report under a folder with spaces is still the agent report", asy
   const {overview} = await import("../assets/work/run-overview.ts");
   n = 0;
   const entries = [
-    e(1, "edit", "/Users/Alex Smith/hitmeup/runs/01abc/agent/report.md"),
-    e(2, "edit", "/Users/Alex Smith/hitmeup/runs/01abc/agent/tree/src/runs/x/agent/y.ts"),
+    e(1, "edit", "/srv/Dev Smith/hitmeup/runs/01abc/agent/report.md"),
+    e(2, "edit", "/srv/Dev Smith/hitmeup/runs/01abc/agent/tree/src/runs/x/agent/y.ts"),
   ];
   const s = story(entries, [], at(9));
   const rows = s.steps[0]!.rows;

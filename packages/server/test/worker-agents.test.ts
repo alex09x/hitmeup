@@ -298,7 +298,7 @@ test("the web sets option values and refuses secrets", async () => {
     ["--foo", "hunter2"],
     ["--foo=123456", "--bar=orange"],
     ["--endpoint=https://me:pw@host"],
-    ["acp", "--verbose", "agent-full-access", "/Users/me/.codex/config.toml"],
+    ["acp", "--verbose", "agent-full-access", "/srv/a/agent/config.toml"],
     ["-p", "x"],
     ["--monkey", "--keyboard", "--author=me", "--authority", "x"],
     ["--passphrase", "x", "--login=me", "--username", "me"],

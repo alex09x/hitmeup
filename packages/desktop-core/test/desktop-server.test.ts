@@ -43,8 +43,8 @@ const close = (o: Outbox) => o.close();
 test("a desktop sign-in is kept and forgotten", async () => {
   const srv = server();
   const dir = tempDir();
-  const s = await signedIn(srv, dir);
-  expect(s.username).toBe("alex");
+  const s = await signedIn(srv, dir, "nora");
+  expect(s.username).toBe("nora");
   expect(session.load(dir)).toEqual(s);
   const me = await session.clientOf(s).me();
   expect([me.device.kind, me.device.id]).toEqual(["desktop", s.device_id]);
@@ -53,8 +53,8 @@ test("a desktop sign-in is kept and forgotten", async () => {
   session.forget(dir);
   expect(session.load(dir)).toBeUndefined();
   session.forget(dir);
-  const home = (k: string) => (k === "HOME" ? "/home/a" : undefined);
-  expect(session.defaultDir(home)).toBe("/home/a/.config/hitmeup-desktop");
+  const home = (k: string) => (k === "HOME" ? "/srv/a" : undefined);
+  expect(session.defaultDir(home)).toBe("/srv/a/.config/hitmeup-desktop");
   const own = (k: string) => (k === "HITMEUP_DESKTOP_DIR" ? "/d" : undefined);
   expect(session.defaultDir(own)).toBe("/d");
 });
@@ -68,9 +68,9 @@ test("a CA file is kept by its canonical path", async () => {
   writeFileSync(ca, "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n");
   const abs = realpathSync(ca);
   const rel = relative(process.cwd(), abs);
-  const alex = srv.createAccount("alex");
+  const nora = srv.createAccount("nora");
   const p = await session.begin(srv.url, "studio", rel);
-  srv.approve(p.userCode, alex.id);
+  srv.approve(p.userCode, nora.id);
   const s = await p.complete(dir, async () => {});
   expect(s.ca_file).toBe(abs);
   const restored = session.load(dir);
@@ -89,7 +89,7 @@ test("a CA file is kept by its canonical path", async () => {
 test("the outbox waits offline, sends once, and a lost answer is the same message", async () => {
   const srv = server();
   const dir = tempDir();
-  const s = await signedIn(srv, dir);
+  const s = await signedIn(srv, dir, "nora");
   const client = session.clientOf(s);
   const pid = ((await admin.createProject(client, "shop")) as { id: string }).id;
   srv.addProjectMember(pid, srv.createAccount("bob"), "member");
@@ -122,7 +122,7 @@ test("the outbox waits offline, sends once, and a lost answer is the same messag
 test("past the key's memory a lost answer is uncertain, not sent again", async () => {
   const srv = server();
   const dir = tempDir();
-  const s = await signedIn(srv, dir);
+  const s = await signedIn(srv, dir, "nora");
   const client = session.clientOf(s);
   const pid = ((await admin.createProject(client, "shop")) as { id: string }).id;
   srv.addProjectMember(pid, srv.createAccount("bob"), "member");
@@ -152,18 +152,18 @@ test("past the key's memory a lost answer is uncertain, not sent again", async (
 test("a denial after a lost answer never resends under the same key", async () => {
   const srv = server();
   const dir = tempDir();
-  const [s, [olga, olgaToken], , pid] = await shopOfOlga(srv, dir);
-  const alex = session.clientOf(s);
-  await admin.createGroup(olga, pid, { name: "g", members: ["@alex"] });
+  const [s, [olga, olgaToken], , pid] = await shopOfOlga(srv, dir, "nora");
+  const nora = session.clientOf(s);
+  await admin.createGroup(olga, pid, { name: "g", members: ["@nora"] });
   let o = Outbox.open(dir, s.device_id, s.username);
   const id = o.add(pid, { chat: "#g", body: "only once" }, 1_000);
-  await o.flush(lostAfter(alex), () => 1_000);
+  await o.flush(lostAfter(nora), () => 1_000);
   expect(count(srv, pid, "only once")).toBe(1);
-  // alex loses the seat; the retry is refused before any replay.
-  const url = `${srv.url}/v1/projects/${pid}/groups/g/members/alex`;
+  // nora loses the seat; the retry is refused before any replay.
+  const url = `${srv.url}/v1/projects/${pid}/groups/g/members/nora`;
   const headers = { "Hmu-Version": "1", Authorization: `Bearer ${olgaToken}` };
   expect((await fetch(url, { method: "DELETE", headers })).ok).toBe(true);
-  await o.flush(clientSender(alex), () => 10_000);
+  await o.flush(clientSender(nora), () => 10_000);
   expect(o.get(id)?.state).toMatchObject({ state: "uncertain", released: false });
   expect([o.cancel(id), o.retry(id, 10_000)]).toEqual([false, false]);
   // Rejoined, a day later, reopened: nothing goes on its own.
@@ -177,7 +177,7 @@ test("a denial after a lost answer never resends under the same key", async () =
   close(o);
   o = Outbox.open(dir, s.device_id, s.username);
   try {
-    await o.flush(clientSender(alex), () => 10_000 + AUTO_RETRY_MS + 3_600_000);
+    await o.flush(clientSender(nora), () => 10_000 + AUTO_RETRY_MS + 3_600_000);
     // No second copy.
     expect(count(srv, pid, "only once")).toBe(1);
     expect(o.get(id)?.state.state).toBe("uncertain");
@@ -194,11 +194,11 @@ test("a cancel between staging and commit keeps the saved session", async () => 
   // after staging wins.
   const srv = server();
   const dir = tempDir();
-  const [before, alex] = await signedInWith(srv, dir);
+  const [before, nora] = await signedInWith(srv, dir, "nora");
   const attempts = new session.Attempts();
   const n = attempts.next();
   const p = await session.begin(srv.url, "studio-2");
-  srv.approve(p.userCode, alex.id);
+  srv.approve(p.userCode, nora.id);
   const fresh = await p.approved(async () => {});
   expect(fresh.token).not.toBe(before.token);
   const staged = session.stage(dir, fresh);
@@ -212,7 +212,7 @@ test("a cancel between staging and commit keeps the saved session", async () => 
   // The current attempt's commit goes in.
   const m = attempts.current();
   const q = await session.begin(srv.url, "studio-3");
-  srv.approve(q.userCode, alex.id);
+  srv.approve(q.userCode, nora.id);
   const saved = session.stage(dir, await q.approved(async () => {})).commitIf(attempts, m);
   if (saved === undefined) throw new Error("not saved");
   expect(session.load(dir)).toEqual(saved);

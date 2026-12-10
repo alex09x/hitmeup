@@ -34,7 +34,7 @@ const messages = (r: { error?: { issues: { message: string }[] } }) =>
   r.error?.issues.map((i) => i.message) ?? [];
 
 describe("the GitHub repository link", () => {
-  const CANON = "https://github.com/alex09x/prod-code";
+  const CANON = "https://github.com/example/widget";
 
   test("one canonical link, with or without .git or a trailing slash", () => {
     for (const s of [
@@ -42,13 +42,13 @@ describe("the GitHub repository link", () => {
       `${CANON}.git`,
       `${CANON}/`,
       `${CANON}.git/`,
-      "https://GitHub.com/alex09x/prod-code",
+      "https://GitHub.com/example/widget",
     ]) {
       expect(GitHubRepoLink.parse(s)).toBe(CANON);
     }
     expect(parseGitHubRepo(`${CANON}.git`)).toEqual({
-      owner: "alex09x",
-      name: "prod-code",
+      owner: "example",
+      name: "widget",
       link: CANON,
     });
   });
@@ -69,18 +69,18 @@ describe("the GitHub repository link", () => {
 
   test("owner and name are case-insensitive: one canonical, lower-case link", () => {
     for (const s of [
-      "https://github.com/Alex09x/Prod-Code.git",
-      "https://github.com/ALEX09X/PROD-CODE/",
-      "https://GitHub.com/Alex09x/Prod-Code.git/",
+      "https://github.com/Example/Widget.git",
+      "https://github.com/EXAMPLE/WIDGET/",
+      "https://GitHub.com/Example/Widget.git/",
     ]) {
       expect(GitHubRepoLink.parse(s)).toBe(CANON);
     }
-    expect(GitHubRepoLink.parse("https://github.com/Alex09x/Prod-Code.git")).toBe(
-      GitHubRepoLink.parse("https://github.com/alex09x/prod-code"),
+    expect(GitHubRepoLink.parse("https://github.com/Example/Widget.git")).toBe(
+      GitHubRepoLink.parse("https://github.com/example/widget"),
     );
-    expect(parseGitHubRepo("https://github.com/Alex09x/Prod-Code")).toEqual({
-      owner: "alex09x",
-      name: "prod-code",
+    expect(parseGitHubRepo("https://github.com/Example/Widget")).toEqual({
+      owner: "example",
+      name: "widget",
       link: CANON,
     });
   });
@@ -149,9 +149,9 @@ describe("the GitHub repository link", () => {
   });
 
   test("two links name one repository whatever the case or ending", () => {
-    expect(sameGitHubRepo(`${CANON}.git`, "https://github.com/Alex09X/Prod-Code/")).toBe(true);
-    expect(sameGitHubRepo(CANON, "https://github.com/alex09x/other")).toBe(false);
-    expect(sameGitHubRepo(CANON, "https://gitlab.com/alex09x/prod-code")).toBe(false);
+    expect(sameGitHubRepo(`${CANON}.git`, "https://github.com/Example/Widget/")).toBe(true);
+    expect(sameGitHubRepo(CANON, "https://github.com/example/other")).toBe(false);
+    expect(sameGitHubRepo(CANON, "https://gitlab.com/example/widget")).toBe(false);
   });
 });
 
@@ -179,7 +179,7 @@ describe("the landing mode", () => {
 
 describe("the working folder", () => {
   test("an absolute path or one under the home folder", () => {
-    for (const s of ["/Users/a/Documents/workspace/app", "~/Documents/workspace/app", "~", "/"]) {
+    for (const s of ["/srv/a/workspace/app", "~/Documents/workspace/app", "~", "/"]) {
       expect(RepoFolder.parse(s)).toBe(s);
     }
   });
@@ -224,12 +224,12 @@ describe("the fields of a repository shape", () => {
     expect(
       RepoLink.parse({
         issues_intake: true,
-        trusted_authors: ["Alex09x", "dependabot[bot]"],
+        trusted_authors: ["Octo-Dev", "dependabot[bot]"],
         issues_auto: false,
       }),
     ).toEqual({
       issues_intake: true,
-      trusted_authors: ["alex09x", "dependabot[bot]"],
+      trusted_authors: ["octo-dev", "dependabot[bot]"],
       issues_auto: false,
     });
     expect(
@@ -255,10 +255,10 @@ describe("the issue settings of a repository shape", () => {
     expect(
       RepoLink.parse({
         issues_intake: true,
-        trusted_authors: ["Alex09x", "a-b"],
+        trusted_authors: ["Octo-Dev", "a-b"],
         issues_auto: false,
       }),
-    ).toEqual({ issues_intake: true, trusted_authors: ["alex09x", "a-b"], issues_auto: false });
+    ).toEqual({ issues_intake: true, trusted_authors: ["octo-dev", "a-b"], issues_auto: false });
     expect(
       RepoLink.parse({ issues_intake: null, trusted_authors: null, issues_auto: null }),
     ).toEqual({

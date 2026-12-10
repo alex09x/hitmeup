@@ -20,7 +20,7 @@ describe("serviceEnvironment", () => {
       {
         PATH: "/usr/bin:/opt/bin",
         HMU_CONFIG_DIR: "/cfg/hmu",
-        HOME: "/home/a",
+        HOME: "/srv/a",
         HMU_TOKEN: "secret",
         SSH_AUTH_SOCK: "/tmp/agent",
         XPC_SERVICE_NAME: "x",
@@ -76,11 +76,11 @@ describe("resolveRunTarget", () => {
 
   test("a source run is bun plus the absolute main.ts", () => {
     const target = resolveRunTarget({
-      execPath: "/Users/a/.bun/bin/bun",
+      execPath: "/srv/a/.bun/bin/bun",
       main: "packages/server/src/main.ts",
       cwd: "/repo",
     });
-    expect(target).toEqual(["/Users/a/.bun/bin/bun", "/repo/packages/server/src/main.ts"]);
+    expect(target).toEqual(["/srv/a/.bun/bin/bun", "/repo/packages/server/src/main.ts"]);
     expect(target.every((p) => isAbsolute(p))).toBe(true);
   });
 

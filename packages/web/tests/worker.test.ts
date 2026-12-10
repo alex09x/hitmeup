@@ -259,17 +259,17 @@ const github = (answer: any, hold?: () => Promise<void>) => {
 const base = {name: "Web Shop", description: "A shop.", base: "main", note: null};
 test("GitHub: Prepare fills the folder (a clone found or one to clone into) and the suggested landing mode", async () => {
   resetCreation();
-  const found = github({...base, folder: "/Users/o/Documents/workspace/web-shop", clone: "existing", landing: {mode: "pr_green", reason: "main requires checks"}});
+  const found = github({...base, folder: "/srv/o/Documents/workspace/web-shop", clone: "existing", landing: {mode: "pr_green", reason: "main requires checks"}});
   const root = await newProject({prepareOptions: {pollMs: 1}, api: found.api} as any);
   expect(input(root, "Landing mode").value).toBe("direct");
   input(root, "GitHub repository").value = GH;
   await button(root, "Prepare").click();
-  expect(input(root, "Folder on the machine").value).toBe("/Users/o/Documents/workspace/web-shop");
+  expect(input(root, "Folder on the machine").value).toBe("/srv/o/Documents/workspace/web-shop");
   expect(root.textContent).toContain("Found an existing clone");
   expect(input(root, "Landing mode").value).toBe("pr_green");
   expect(root.textContent).toContain("main requires checks");
   resetCreation();
-  const none = github({...base, folder: "/Users/o/Documents/workspace/web-shop", clone: "will_clone", landing: {mode: "direct", reason: "no rules"}});
+  const none = github({...base, folder: "/srv/o/Documents/workspace/web-shop", clone: "will_clone", landing: {mode: "direct", reason: "no rules"}});
   const second = await newProject({prepareOptions: {pollMs: 1}, api: none.api} as any);
   input(second, "GitHub repository").value = GH;
   await button(second, "Prepare").click();
@@ -318,10 +318,10 @@ test("GitHub: the folder and the landing mode are kept in the draft and come bac
   const visit = new AbortController();
   const root = await newProject({api: github(base).api, signal: visit.signal} as any);
   input(root, "GitHub repository").value = GH;
-  input(root, "Folder on the machine").value = "/Users/o/work/shop"; input(root, "Landing mode").value = "pr_green";
+  input(root, "Folder on the machine").value = "/srv/o/work/shop"; input(root, "Landing mode").value = "pr_green";
   visit.abort();
   const again = await newProject({api: github(base).api, signal: new AbortController().signal} as any);
   expect(input(again, "GitHub repository").value).toBe(GH);
-  expect(input(again, "Folder on the machine").value).toBe("/Users/o/work/shop");
+  expect(input(again, "Folder on the machine").value).toBe("/srv/o/work/shop");
   expect(input(again, "Landing mode").value).toBe("pr_green");
 });

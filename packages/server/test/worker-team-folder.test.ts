@@ -19,7 +19,7 @@ import { call, type Json, login, ok } from "./team.ts";
 import { project, setup, teamMachine } from "./worker.ts";
 
 const PATH = "/v1/projects/alpha/worker-team";
-const FOLDER = "/Users/owner/Documents/workspace/shop";
+const FOLDER = "/srv/a/workspace/shop";
 
 test("the machine folder is shown only to those who see the repository URL", async () => {
   const s = testServer();

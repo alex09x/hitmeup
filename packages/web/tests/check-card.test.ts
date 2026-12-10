@@ -22,7 +22,7 @@ beforeEach(() => { dom = installDom(); });
 afterEach(() => dom.restore());
 
 const T0 = Date.parse("2026-12-06T10:00:00Z");
-const ARGV = ["/usr/bin/env", "HOME=/Users/x", "/Users/x/demo/some-check.sh"];
+const ARGV = ["/usr/bin/env", "HOME=/srv/x", "/srv/x/demo/some-check.sh"];
 
 const row = (extra: object = {}) => ({
   n: -1, at: T0, kind: "check", title: "x", place: "", text: ARGV.join(" "), blocked: "",
@@ -72,12 +72,12 @@ test("the exit code shows only when the check did not pass", () => {
 });
 
 test("entry, shown and argv are not drawn as text; the full command is the title", () => {
-  const c = card({passed: false, failed: true, exit: 2, shown: "/usr/bin/env HOME=/Users/x /Users/x/demo/some-check.sh"});
+  const c = card({passed: false, failed: true, exit: 2, shown: "/usr/bin/env HOME=/srv/x /srv/x/demo/some-check.sh"});
   const text = c.textContent;
   expect(text).not.toContain("HOME=");
   expect(text).not.toContain("/usr/bin/env");
   expect(text).not.toMatch(/entry|shown|argv/);
-  expect((c as any).title).toBe("/usr/bin/env HOME=/Users/x /Users/x/demo/some-check.sh");
+  expect((c as any).title).toBe("/usr/bin/env HOME=/srv/x /srv/x/demo/some-check.sh");
   expect(text).toContain("some-check.sh");
 });
 

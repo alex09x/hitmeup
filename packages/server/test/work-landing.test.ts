@@ -25,7 +25,7 @@ import { expectError } from "./support.ts";
 import { type Json, ok, team } from "./team.ts";
 
 const LINK = "/repos/web/link";
-const FOLDER = "/Users/owner/Documents/workspace/shop";
+const FOLDER = "/srv/a/workspace/shop";
 
 const repoWeb = async (t: Awaited<ReturnType<typeof team>>, who = t.alex) =>
   ((await get(t, who, "/repos")).items as Json[]).find((r) => r.name === "web") as Json;

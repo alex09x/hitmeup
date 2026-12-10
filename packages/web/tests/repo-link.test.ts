@@ -38,17 +38,17 @@ function settingsCtx(role: string, items: object[]) {
 
 test("project settings show the GitHub link, folder and mode, and an admin saves a new link", async () => {
   const {ctx, calls} = settingsCtx("admin", [
-    {name: "work", url: "/x", base: "main", github: "https://github.com/acme/web", folder: "/Users/a/web", landing: "pr_green"},
+    {name: "work", url: "/x", base: "main", github: "https://github.com/acme/web", folder: "/srv/a/web", landing: "pr_green"},
   ]);
   const root = await repoLinks(ctx);
   const text = root.textContent;
   expect(text).toContain("https://github.com/acme/web");
-  expect(text).toContain("/Users/a/web");
+  expect(text).toContain("/srv/a/web");
   expect(text).toContain("PR, land on green checks");
   const [github, folder] = root.querySelectorAll("input");
   expect(github.value).toBe("https://github.com/acme/web");
   github.value = "https://github.com/acme/other";
-  folder.value = "/Users/a/other";
+  folder.value = "/srv/a/other";
   const mode = root.querySelector("select");
   expect(mode.value).toBe("pr_green");
   mode.value = "pr_person";
@@ -56,7 +56,7 @@ test("project settings show the GitHub link, folder and mode, and an admin saves
   await tick();
   const put = calls.find((c) => c.init?.method === "PUT")!;
   expect(put.path).toBe("/projects/site/repos/work/link");
-  expect(put.init.body).toEqual({github: "https://github.com/acme/other", folder: "/Users/a/other", landing: "pr_person",
+  expect(put.init.body).toEqual({github: "https://github.com/acme/other", folder: "/srv/a/other", landing: "pr_person",
     issues_intake: false, trusted_authors: null, issues_auto: false});
 });
 

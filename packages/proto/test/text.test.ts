@@ -156,7 +156,7 @@ describe("origins", () => {
       "http://[::1]:8443",
       "https://hmu.lan",
       "https://hmu.example.com:8443/",
-      "https://10.0.0.10",
+      "https://192.0.2.10",
     ]) {
       expect(fails(() => parseOrigin(ok))).toBe(false);
     }
@@ -164,7 +164,7 @@ describe("origins", () => {
     expect(parseOrigin("http://localhost:8443/")).toBe("http://localhost:8443");
     for (const bad of [
       "http://a-lan-host",
-      "http://10.0.0.10:8443",
+      "http://192.0.2.10:8443",
       "ftp://x",
       "https://user:pw@hmu.lan",
       "https://hmu.lan/hmu",

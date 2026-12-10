@@ -21,7 +21,7 @@ import { creds, type Env, EXIT_AUTH, EXIT_OK, EXIT_USAGE, run } from "../src/ind
 let next = 1;
 const live = new Set<string>();
 const revoked: string[] = [];
-const account = { id: "A1", username: "alex", display_name: "Alex", created_at: "t" };
+const account = { id: "A1", username: "nora", display_name: "Nora", created_at: "t" };
 const device = (id: string, current = true) => ({
   id,
   name: "laptop",
@@ -112,7 +112,7 @@ describe("account commands", () => {
     expect(errText).toContain("check that the code is ABCD-EFGH");
     expect(errText).toContain("Could not open a browser");
     const first = creds.load(dir);
-    expect(first).toMatchObject({ server: origin, username: "alex" });
+    expect(first).toMatchObject({ server: origin, username: "nora" });
     expect(statSync(join(dir, "credentials.json")).mode & 0o777).toBe(0o600);
     out = "";
     expect(await hmu("login", "--no-browser", "--json")).toBe(EXIT_OK);
@@ -127,7 +127,7 @@ describe("account commands", () => {
     out = "";
     expect(await hmu("whoami")).toBe(EXIT_OK);
     expect(out).toMatch(
-      /^alex \(Alex\) on http:\/\/127\.0\.0\.1:\d+\ndevice: laptop \[cli\] D\d+\nprojects: none\n$/,
+      /^nora \(Nora\) on http:\/\/127\.0\.0\.1:\d+\ndevice: laptop \[cli\] D\d+\nprojects: none\n$/,
     );
     out = "";
     await hmu("devices");
@@ -174,7 +174,7 @@ describe("account commands", () => {
   });
 
   test("the config directory follows the environment", () => {
-    expect(creds.defaultDir((k) => ({ HOME: "/home/a" })[k])).toBe("/home/a/.config/hmu");
+    expect(creds.defaultDir((k) => ({ HOME: "/srv/a" })[k])).toBe("/srv/a/.config/hmu");
     expect(creds.defaultDir((k) => ({ XDG_CONFIG_HOME: "/x" })[k])).toBe("/x/hmu");
     expect(creds.defaultDir((k) => ({ HMU_CONFIG_DIR: "/c", HOME: "/h" })[k])).toBe("/c");
   });

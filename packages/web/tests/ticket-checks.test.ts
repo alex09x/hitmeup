@@ -22,8 +22,8 @@ beforeEach(() => { dom = installDom(); (globalThis as any).Node = Element; });
 afterEach(() => { dom.restore(); (globalThis as any).Node = savedNode; });
 
 const T0 = Date.parse("2026-12-06T10:00:00Z");
-const PASS = ["/usr/bin/env", "HOME=/Users/x", "/Users/x/demo/pass-check.sh"];
-const FAIL = ["/usr/bin/env", "HOME=/Users/x", "/Users/x/demo/fail-check.sh"];
+const PASS = ["/usr/bin/env", "HOME=/srv/x", "/srv/x/demo/pass-check.sh"];
+const FAIL = ["/usr/bin/env", "HOME=/srv/x", "/srv/x/demo/fail-check.sh"];
 const OUT = "l1\nl2\nl3\nl4\nl5\nl6\nboom: broken thing";
 const checks = [
   {argv: PASS, exit: 0, secs: 3, tail: "ok\nAll good", shown: PASS.join(" ")},

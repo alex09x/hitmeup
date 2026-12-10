@@ -49,13 +49,13 @@ test("a member sees the profile and messages the agent", () => {
 
 test("its owner pauses it and revokes a device asked once", () => {
   const [r] = boardsRig([builderDm()]);
-  profile(r, agentView("alex", false), { ok: true, value: devicesOf(["ram7", "mac"]) });
+  profile(r, agentView("nora", false), { ok: true, value: devicesOf(["ram7", "mac"]) });
   expect(mayAct(r.desk)).toBe(true);
   r.click("Pause");
   const asked = acts(r);
   expect(only(asked)).toEqual([{ act: "pause" }]);
   // Its view comes again (the action's own read), paused: Resume now.
-  viewAs(r, asked[0]?.[1] ?? 0, { ok: true, value: agentView("alex", true) });
+  viewAs(r, asked[0]?.[1] ?? 0, { ok: true, value: agentView("nora", true) });
   expect(r.find("profile-paused")).not.toBeNull();
   r.click("Resume");
   expect(only(acts(r))).toEqual([{ act: "resume" }]);
@@ -73,7 +73,7 @@ test("its owner pauses it and revokes a device asked once", () => {
 
 test("a project admin acts as the owner does", () => {
   const [r] = boardsRig([builderDm()]);
-  // bob owns it; the server shows alex its devices: alex is an admin.
+  // bob owns it; the server shows nora its devices: nora is an admin.
   profile(r, agentView("bob", false), { ok: true, value: devicesOf(["ram7"]) });
   expect(mayAct(r.desk)).toBe(true);
   r.click("Pause");
@@ -93,23 +93,23 @@ test("the profile says how the agent runs", () => {
   const [r] = boardsRig([builderDm()]);
   const one = runner("running", {
     program: "claude",
-    cwd: "/work/kyb",
+    cwd: "/work/a",
     timeout_s: 600,
     runs_per_hour: 10,
     runs_last_hour: 2,
-    wake_from: ["alex"],
+    wake_from: ["nora"],
   });
   const v = {
-    ...agentView("alex", false),
+    ...agentView("nora", false),
     runtime: { present: true, state: "running", runners: [one], last: one },
   };
   profile(r, v, { ok: true, value: devicesOf(["studio"]) });
   let h = profileRuns(r.desk);
   expect(h?.live).toBe(true);
   expect(h?.state).toStartWith("Working on a message since");
-  expect(h?.details).toContainEqual(["Folder", "/work/kyb"]);
+  expect(h?.details).toContainEqual(["Folder", "/work/a"]);
   expect(h?.details).toContainEqual(["Program", "claude"]);
-  expect(h?.wake).toBe("@alex");
+  expect(h?.wake).toBe("@nora");
   expect(r.find("runs-state")).not.toBeNull();
   // A refresh fails: last known, never shown live.
   r.desk.refresh();
@@ -126,7 +126,7 @@ test("a reconnect shows the runtime last known until read again", () => {
   const [r] = boardsRig([builderDm()]);
   const one = runner("idle");
   const v = {
-    ...agentView("alex", false),
+    ...agentView("nora", false),
     runtime: { present: true, state: "idle", runners: [one], last: one },
   };
   profile(r, v, { ok: true, value: devicesOf(["studio"]) });

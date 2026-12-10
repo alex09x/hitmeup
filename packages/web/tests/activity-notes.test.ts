@@ -20,7 +20,7 @@ const {scriptName} = await import("../assets/work/activity-rows.mjs");
 
 const T0 = Date.parse("2026-12-06T10:00:00Z");
 const at = (s: number) => T0 + s * 1000;
-const CHECK = ["/usr/bin/env", "HOME=/Users/alex", "USER=alex", "/Users/alex/demo/check-hitmeup-ts.sh"];
+const CHECK = ["/usr/bin/env", "HOME=/srv/a", "USER=dev", "/srv/a/demo/check-hitmeup-ts.sh"];
 const LINE = CHECK.join(" ");
 const WHOLE = "First line of the note.\nSecond line.\nThird line.\nFourth line with the end.";
 

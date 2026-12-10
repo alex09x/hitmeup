@@ -20,7 +20,7 @@ const {sync, noteToggle} =await import("../assets/work/reconcile.mjs");
 
 const T0 = Date.parse("2026-12-06T10:00:00Z");
 const at = (s: number) => T0 + s * 1000;
-const CHECK = ["/usr/bin/env", "HOME=/Users/alex", "/Users/alex/demo/check-ts.sh"];
+const CHECK = ["/usr/bin/env", "HOME=/srv/a", "/srv/a/demo/check-ts.sh"];
 let n = 0;
 const e = (s: number, kind: string, title: string, state = "done", output?: string) =>
   ({n: ++n, at: at(s), kind, title, state, ...(output === undefined ? {} : {output})});
@@ -80,11 +80,11 @@ test("a long pause has its caption; the ticks run from 0:00 to the end", () => {
 });
 
 test("pause captions keep the full tool title and the command program", () => {
-  const entries = [e(0, "tool", "prod-code: code_exec"), e(240, "command", "bun test packages/web")];
+  const entries = [e(0, "tool", "example-tool: run"), e(240, "command", "bun test packages/web")];
   const b = activityBody(run({ended_at: new Date(at(480)).toISOString(), activity: {source: "claude_stream", total: 2, entries}, facts: {}}), false);
   const pauses = b.querySelectorAll(".act-pause");
-  expect(pauses.map((p: any) => p.textContent)).toEqual(["prod-code: code_exec · 4 min", "bun · 4 min"]);
-  expect(pauses[0].title).toBe("prod-code: code_exec · 4 min");
+  expect(pauses.map((p: any) => p.textContent)).toEqual(["example-tool: run · 4 min", "bun · 4 min"]);
+  expect(pauses[0].title).toBe("example-tool: run · 4 min");
 });
 
 test("clicking a mark opens its step and finds the action; a flat list finds the row", () => {

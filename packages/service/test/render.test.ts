@@ -14,8 +14,8 @@ import { renderPlist, renderUnit, type ServiceSpec } from "../src/index.ts";
 const base: ServiceSpec = {
   label: "sh.hitmeup.hmud",
   programArguments: ["/usr/local/bin/hmud", "serve", "--config", "/etc/hmu/server.toml"],
-  environment: { PATH: "/usr/bin:/bin", HMU_CONFIG_DIR: "/home/a/.config/hmu" },
-  logPath: "/home/a/.local/state/hmud.log",
+  environment: { PATH: "/usr/bin:/bin", HMU_CONFIG_DIR: "/srv/a/.config/hmu" },
+  logPath: "/srv/a/.local/state/hmud.log",
 };
 
 const PLIST = `<?xml version="1.0" encoding="UTF-8"?>
@@ -36,7 +36,7 @@ const PLIST = `<?xml version="1.0" encoding="UTF-8"?>
     <key>PATH</key>
     <string>/usr/bin:/bin</string>
     <key>HMU_CONFIG_DIR</key>
-    <string>/home/a/.config/hmu</string>
+    <string>/srv/a/.config/hmu</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>
@@ -52,9 +52,9 @@ const PLIST = `<?xml version="1.0" encoding="UTF-8"?>
     <integer>65536</integer>
   </dict>
   <key>StandardOutPath</key>
-  <string>/home/a/.local/state/hmud.log</string>
+  <string>/srv/a/.local/state/hmud.log</string>
   <key>StandardErrorPath</key>
-  <string>/home/a/.local/state/hmud.log</string>
+  <string>/srv/a/.local/state/hmud.log</string>
 </dict>
 </plist>
 `;
@@ -66,12 +66,12 @@ Description=sh.hitmeup.hmud
 Type=simple
 ExecStart="/usr/local/bin/hmud" "serve" "--config" "/etc/hmu/server.toml"
 Environment="PATH=/usr/bin:/bin"
-Environment="HMU_CONFIG_DIR=/home/a/.config/hmu"
+Environment="HMU_CONFIG_DIR=/srv/a/.config/hmu"
 Restart=always
 RestartSec=10
 LimitNOFILE=65536
-StandardOutput=append:/home/a/.local/state/hmud.log
-StandardError=append:/home/a/.local/state/hmud.log
+StandardOutput=append:/srv/a/.local/state/hmud.log
+StandardError=append:/srv/a/.local/state/hmud.log
 
 [Install]
 WantedBy=default.target
@@ -87,12 +87,12 @@ describe("renderPlist", () => {
       ...base,
       programArguments: ["/Apps/My Tools/hmud", "--name", `a&b<c>"d"'e'`],
       environment: { PATH: "/a b:/c&d" },
-      logPath: "/Users/a b/logs & more/<x>.log",
+      logPath: "/srv/a b/logs & more/<x>.log",
     });
     expect(text).toContain("<string>/Apps/My Tools/hmud</string>");
     expect(text).toContain("<string>a&amp;b&lt;c&gt;&quot;d&quot;&apos;e&apos;</string>");
     expect(text).toContain("<string>/a b:/c&amp;d</string>");
-    expect(text).toContain("<string>/Users/a b/logs &amp; more/&lt;x&gt;.log</string>");
+    expect(text).toContain("<string>/srv/a b/logs &amp; more/&lt;x&gt;.log</string>");
     expect(text).not.toContain("HMU_CONFIG_DIR");
   });
 
@@ -137,7 +137,7 @@ describe("renderers write only PATH and HMU_CONFIG_DIR", () => {
   test("extra properties on the environment object never reach the job", () => {
     const extra = {
       PATH: "/usr/bin:/bin",
-      HMU_CONFIG_DIR: "/home/a/.config/hmu",
+      HMU_CONFIG_DIR: "/srv/a/.config/hmu",
       HMU_TOKEN: "s3cret",
       SSH_AUTH_SOCK: "/tmp/agent",
     };

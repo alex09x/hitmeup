@@ -32,16 +32,21 @@ export function server(): Srv {
 
 const noWait = async () => {};
 
-/** alex signed in through the desktop flow, saved in `dir`, with alex's account. */
-export async function signedInWith(srv: Srv, dir: string): Promise<[session.Session, Account]> {
-  const alex = srv.createAccount("alex");
+/** A desktop session saved in `dir`, with its account. */
+export async function signedInWith(
+  srv: Srv,
+  dir: string,
+  username = "alex",
+): Promise<[session.Session, Account]> {
+  const account = srv.createAccount(username);
   const p = await session.begin(srv.url, "studio");
   if (p.verificationUrl === "") throw new Error("no verification URL");
-  srv.approve(p.userCode, alex.id);
-  return [await p.complete(dir, noWait), alex];
+  srv.approve(p.userCode, account.id);
+  return [await p.complete(dir, noWait), account];
 }
 
-export const signedIn = async (srv: Srv, dir: string) => (await signedInWith(srv, dir))[0];
+export const signedIn = async (srv: Srv, dir: string, username?: string) =>
+  (await signedInWith(srv, dir, username))[0];
 
 /** A new account `name`, signed in as a CLI device: its client, account and token. */
 export async function cliToken(srv: Srv, name: string): Promise<[Client, Account, string]> {
@@ -60,18 +65,19 @@ async function project(c: Client, name: string): Promise<string> {
 }
 
 /**
- * Project `shop` owned by olga (a CLI), with alex (desktop, saved in `dir`)
- * and bob as plain members: alex's session, olga with her token, bob, the
+ * Project `shop` owned by olga (a CLI), with a desktop user (saved in `dir`)
+ * and bob as plain members: the desktop session, olga with her token, bob, the
  * project id.
  */
 export async function shopOfOlga(
   srv: Srv,
   dir: string,
+  username?: string,
 ): Promise<[session.Session, [Client, string], Client, string]> {
   const [olga, , token] = await cliToken(srv, "olga");
   const pid = await project(olga, "shop");
-  const [s, alex] = await signedInWith(srv, dir);
-  srv.addProjectMember(pid, alex, "member");
+  const [s, account] = await signedInWith(srv, dir, username);
+  srv.addProjectMember(pid, account, "member");
   const [bob, acc] = await cliToken(srv, "bob");
   srv.addProjectMember(pid, acc, "member");
   return [s, [olga, token], bob, pid];

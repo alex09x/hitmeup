@@ -39,7 +39,7 @@ import { tempDir, thrown } from "./support.ts";
 import { human, input, recipes, sql, teamDb } from "./worker-team-support.ts";
 
 const AUTHOR = { name: "Test Owner", email: "owner@example.org" };
-const LINK = "https://github.com/alex09x/prod-code";
+const LINK = "https://github.com/example/widget";
 const OLD_REPO = "name, url, base, set_by, set_at, author_name, author_email";
 /** The issue settings of a binding that never had any. */
 const NO_ISSUES = { issues_intake: false, trusted_authors: [], issues_auto: false };
@@ -73,9 +73,9 @@ test("a database written before the migration opens and migrates without losing 
   raw.run(`
     INSERT INTO meta(key,value) VALUES('project_id','P');
     INSERT INTO principals(id,name,kind,account_id,role,created_at)
-      VALUES('A','alex','human','ACCOUNT','owner',1);
+      VALUES('A','nora','human','ACCOUNT','owner',1);
     INSERT INTO work_repos(name,url,base,set_by,set_at,author_name,author_email)
-      VALUES ('web','https://example.org/web.git','main','A',5,'Alex','alex@example.org'),
+      VALUES ('web','https://example.org/web.git','main','A',5,'Wren Vale','wren@example.org'),
              ('api','/srv/api.git','trunk','A',6,NULL,NULL);
     INSERT INTO work_queue(ticket_id,accepted_rev,candidate_id,repo,url,branch,phase)
       VALUES ('T1',1,'R1','web','https://example.org/web.git','main','waiting'),
@@ -156,7 +156,7 @@ test("a binding with no GitHub link reads and writes as before", () => {
     landing: "pr_green",
     // Linked and with no list given: the owner of the repository is trusted.
     ...NO_ISSUES,
-    trusted_authors: ["alex09x"],
+    trusted_authors: ["example"],
   });
 });
 
@@ -167,16 +167,16 @@ test("the link is read and changed, checked, and only by an administrator", () =
   const set = workSetRepoLink(
     db,
     "APP",
-    { github: `${LINK}.git/`, folder: "/Users/a/w/app" },
+    { github: `${LINK}.git/`, folder: "/srv/a/w/app" },
     "owner",
     7,
   );
   expect(set).toEqual({
     github: LINK,
-    folder: "/Users/a/w/app",
+    folder: "/srv/a/w/app",
     landing: "direct",
     ...NO_ISSUES,
-    trusted_authors: ["alex09x"],
+    trusted_authors: ["example"],
   });
   expect(workRepo(db, "app")?.set_at).toBe(7);
   // A field left out stays; null clears the link and the folder and resets the mode.
@@ -186,7 +186,7 @@ test("the link is read and changed, checked, and only by an administrator", () =
   });
   expect(workSetRepoLink(db, "app", { github: null }, "owner", 9)).toEqual({
     github: null,
-    folder: "/Users/a/w/app",
+    folder: "/srv/a/w/app",
     landing: "branch",
     ...NO_ISSUES,
   });
@@ -237,7 +237,7 @@ test("a worker team saves and keeps the link of its repository", () => {
     folder: "~/w/app",
     landing: "pr_person",
     ...NO_ISSUES,
-    trusted_authors: ["alex09x"],
+    trusted_authors: ["example"],
   };
   expect(workRepoLink(db, "app")).toEqual(link);
   // A save that names no link keeps it; one that names a field changes that field.

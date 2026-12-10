@@ -72,7 +72,7 @@ test("the saved CA is absolute and reused for the same origin only", async () =>
 test("plain http to a LAN host is refused before any request", async () => {
   const h = await Harness.start();
   for (const bad of [
-    "http://192.168.2.10:8443",
+    "http://198.51.100.10:8443",
     "http://hmu-lan",
     "https://u:p@hmu.lan",
     "https://hmu.lan/x",
@@ -82,7 +82,7 @@ test("plain http to a LAN host is refused before any request", async () => {
     expect([bad, v.error.code]).toEqual([bad, "client.config"]);
   }
   // The env-token path applies the same rule: the token is never sent.
-  h.vars = { HMU_SERVER: "http://10.0.0.7", HMU_TOKEN: "secret" };
+  h.vars = { HMU_SERVER: "http://203.0.113.7", HMU_TOKEN: "secret" };
   expect(await h.run(["whoami"])).toBe(EXIT_ERROR);
   expect(h.err.take()).toContain("plain http is allowed only for localhost");
 });
