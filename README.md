@@ -232,13 +232,30 @@ a stale revision gives `work.stale` first.
 When a Request is closed, the Queue deletes its `hmu/<ticket>/<run>` branches
 in the working repository and on the remote. For Requests that were closed
 before that existed, run the one-off command once per working repository at
-rollout:
+rollout. On a machine where the Queue is a worker role, its key exists only
+inside the worker, so use the worker form: it prunes the Queue role of every
+project on the machine, or of one project:
+
+```sh
+hmu worker prune [--project P]
+```
+
+It prints one line per project, for example
+`shop: Run branches: removed 4, kept 2 ...`; a project with no Queue role on
+the machine is an error with `--project`, and a project whose pruning fails is
+said and makes the exit non-zero after the others were tried. The running
+worker also does this by itself: a Queue role with no work prunes once at the
+worker's start and then every `queue_prune_minutes` (default 30, 1..1440, in the
+routing config), not while the worker drains or the Queue is working.
+
+For a standalone Queue agent (not a worker role), run it with the agent's
+name:
 
 ```sh
 hmu --as PROJECT/QUEUE_AGENT queue prune
 ```
 
-It makes one pass with the same listing, keep rules and deletion code as the
+Either command makes one pass with the same listing, keep rules and deletion code as the
 Queue, then prints one line, for example
 `Run branches: removed 4, kept 2 (1 held by a landing Ticket, 1 with an open PR)`.
 A branch held by a landing Ticket, a branch that is the head of an open PR, and

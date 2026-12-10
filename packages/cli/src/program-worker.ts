@@ -12,15 +12,17 @@
 
 import type { Command } from "commander";
 import type { Env } from "./env.ts";
+import type { Context } from "./program.ts";
 import * as w from "./worker-cmd.ts";
 import { workerDrain } from "./worker-drain-cmd.ts";
+import { workerPrune } from "./worker-prune.ts";
 import { workerServiceCommands } from "./worker-service.ts";
 import { workerWorkspaceCommands } from "./worker-workspaces-cmd.ts";
 
 const many = (v: string, all: string[] = []) => [...all, v];
 
 /** Add `hmu worker` to `root`. */
-export function workerCommands(root: Command, env: Env): void {
+export function workerCommands(root: Command, env: Env, context: () => Context): void {
   const worker = root
     .command("worker")
     .description(
@@ -129,6 +131,12 @@ export function workerCommands(root: Command, env: Env): void {
     .action((o: { wait: boolean; timeout?: string }) =>
       workerDrain(env, { wait: o.wait, timeout: o.timeout }),
     );
+  worker
+    .command("prune")
+    .description(
+      "delete the Run branches of closed Requests, in the Queue role of each project on this machine; --project P (the global option) names one",
+    )
+    .action(() => workerPrune(env, context().project));
   workerServiceCommands(worker, env);
   workerWorkspaceCommands(worker, env);
 }
