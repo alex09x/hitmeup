@@ -287,7 +287,7 @@ test("the team migration preserves existing project rows", () => {
         ALTER TABLE work_shapes DROP COLUMN reply;
         DROP TABLE settings;
         ALTER TABLE work_queue DROP COLUMN group_branch;
-        DROP TABLE request_group_items; DROP TABLE request_groups;
+        DROP TABLE request_group_fixes; DROP TABLE request_group_items; DROP TABLE request_groups;
         DROP TABLE intake_batch_items; DROP TABLE intake_batches;
         UPDATE meta SET value='71' WHERE key='schema_version';`),
   );

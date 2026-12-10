@@ -39,7 +39,7 @@ import { runLimit } from "../work/run-limit.ts";
 import { workerCaller, workerLive } from "./auth.ts";
 
 /** A project the machine's account administers, or the same refusal as for a project that is not there. */
-function adminOf(c: Context, st: AppState): InProject {
+export function adminOf(c: Context, st: AppState): InProject {
   const who = workerCaller(c.req.raw.headers, st);
   if (!workerLive(st, who)) throw ApiError.authInvalid();
   const ip = resolveMember(st.db, st.projects, who.account_id, c.req.param("p") ?? "");

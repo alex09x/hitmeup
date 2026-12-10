@@ -1,0 +1,170 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// A problem the group review or the CI found goes back as a fix to the Ticket
+// whose landed changes it concerns (no Rust counterpart). The Queue read, for
+// each Ticket, the files its landing commits touched; a problem that names a
+// file belongs to the last Ticket that touched it. A problem that names no
+// file, or a file no Ticket touched, cannot be attributed: it becomes a fix of
+// the last landed Ticket of the group and the group's note tells a person.
+// The Ticket is reopened as a fix (the way a refused landing reopens it), its
+// Request goes back to Building, and the group is in work again; it takes its
+// end steps up again when every fix has landed (request-groups-end.ts).
+
+import type { Database } from "bun:sqlite";
+import type { groups } from "@hitmeup/proto";
+import { changedTx, logTx, requestTx } from "./work.ts";
+import { askStateTx } from "./work-ask-answer.ts";
+import { openTx, retireTx } from "./work-dispatch.ts";
+
+/** One thing wrong: in `file` when it is about a file. */
+export interface Problem {
+  file?: string | undefined;
+  why: string;
+}
+
+interface TicketRow {
+  id: string;
+  request_id: string;
+  state: string;
+  rev: number;
+  name: string;
+}
+
+const NAME = `r.code || '#' || t.n`;
+
+/** The Ticket named `request#n` (any case), with its Request's code in the name. */
+const ticketNamed = (c: Database, name: string): TicketRow | null =>
+  c
+    .query<TicketRow, [string]>(
+      `SELECT t.id AS id, t.request_id AS request_id, t.state AS state, t.rev AS rev, ${NAME} AS name
+         FROM work_tickets t JOIN work_requests r ON r.id=t.request_id
+        WHERE ${NAME} = ?1 COLLATE NOCASE`,
+    )
+    .get(name);
+
+/** The Ticket among `landed` (landing order) that touched `file` last; null when none did. */
+export function attribute(landed: groups.LandedTicket[], file: string | undefined): string | null {
+  if (file === undefined) return null;
+  const want = file.replace(/^\.?\//, "");
+  for (let i = landed.length - 1; i >= 0; i--) {
+    const t = landed[i];
+    if (t?.files.some((f) => f === want)) return t.ticket;
+  }
+  return null;
+}
+
+/** The last Ticket of the group that is done: where a problem of no known owner goes. */
+function lastDone(c: Database, groupId: string): string | null {
+  return (
+    c
+      .query<{ name: string }, [string]>(
+        `SELECT ${NAME} AS name FROM request_group_items i
+           JOIN work_requests r ON r.id=i.request_id JOIN work_tickets t ON t.request_id=r.id
+          WHERE i.group_id=?1 AND t.state='done'
+          ORDER BY i.position DESC, t.n DESC LIMIT 1`,
+      )
+      .get(groupId)?.name ?? null
+  );
+}
+
+/** Reopen the done Ticket `t` as a fix with `note`; its Request goes back to Building. */
+function reopenTx(c: Database, t: TicketRow, note: string, actor: string, at: number): void {
+  if (t.state !== "done") return;
+  const r = requestTx(c, t.request_id);
+  if (r === null) return;
+  c.query(
+    `UPDATE work_tickets SET state='ready', waits=NULL, rev=rev+1, updated_at=?2,
+            fix_source_id=COALESCE(accepted_candidate_id, candidate_id),
+            accepted_candidate_id=NULL, candidate_id=NULL, purpose='fix', note=?3, failed_runs=0
+      WHERE id=?1`,
+  ).run(t.id, at, note);
+  retireTx(c, t.id, at);
+  openTx(c, t.id, t.rev + 1, "fix", at);
+  logTx(c, "ticket", t.id, t.rev + 1, "group_fix", actor, ["done", "ready"], note, null, at);
+  changedTx(c, "ticket", t.id, r.chat_id, "ready", t.rev + 1, at);
+  if (r.state === "done") {
+    c.query("UPDATE work_requests SET state='building', rev=rev+1, updated_at=?2 WHERE id=?1").run(
+      r.id,
+      at,
+    );
+    const body = `Ticket ${t.name} is sent back: ${note}`;
+    logTx(c, "request", r.id, r.rev + 1, "group_fix", actor, ["done", "building"], body, null, at);
+    changedTx(c, "request", r.id, r.chat_id, "building", r.rev + 1, at);
+    askStateTx(c, r.id, "building", at);
+  }
+}
+
+/**
+ * Send `problems` of group `group` (found by `source` on `head`) back to the
+ * Tickets they concern. `landed` is what the Queue read of each Ticket's landing.
+ * The group is in work again with a note that names the Tickets. Returns the
+ * names of the Tickets sent back (one fix each, however many problems).
+ */
+export function sendBackTx(
+  c: Database,
+  group: { id: string; code: string },
+  source: "review" | "ci",
+  head: string,
+  problems: Problem[],
+  landed: groups.LandedTicket[],
+  actor: string,
+  at: number,
+): string[] {
+  const last = landed.at(-1)?.ticket ?? lastDone(c, group.id);
+  const byTicket = new Map<string, { why: string[]; attributed: boolean }>();
+  for (const p of problems) {
+    const own = attribute(landed, p.file);
+    const name = own ?? last;
+    if (name === null) continue;
+    const text = p.file === undefined ? p.why : `${p.file}: ${p.why}`;
+    const entry = byTicket.get(name) ?? { why: [], attributed: own !== null };
+    if (own === null) entry.attributed = false;
+    if (!entry.why.includes(text)) entry.why.push(text);
+    byTicket.set(name, entry);
+  }
+  const sent: string[] = [];
+  const unattributed: string[] = [];
+  for (const [name, { why, attributed }] of byTicket) {
+    const t = ticketNamed(c, name);
+    if (t === null) continue;
+    const label = source === "review" ? "The group review" : "The CI of the group's PR";
+    const note = `${label} of group ${group.code} found: ${why.join(" | ")}`.slice(0, 2_000);
+    c.query(
+      `INSERT INTO request_group_fixes(group_id, ticket_id, source, head, why, attributed, created_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7)`,
+    ).run(group.id, t.id, source, head, note, attributed ? 1 : 0, at);
+    reopenTx(c, t, note, actor, at);
+    sent.push(t.name);
+    if (!attributed) unattributed.push(t.name);
+  }
+  if (sent.length === 0) {
+    // Nothing to send it to (no Ticket is done in the group): a person decides.
+    c.query(
+      `UPDATE request_groups SET state='waiting_for_person', end_note=?2, rev=rev+1, updated_at=?3
+        WHERE id=?1`,
+    ).run(
+      group.id,
+      `The ${source === "review" ? "group review" : "CI"} found problems, but no Ticket of the group can take them. A person decides.`,
+      at,
+    );
+    return [];
+  }
+  const told =
+    unattributed.length === 0
+      ? `Problems found by the ${source === "review" ? "group review" : "CI"} were sent back to ${sent.join(", ")}.`
+      : `A problem found by the ${source === "review" ? "group review" : "CI"} could not be attributed to a Ticket by its files; it was sent to ${unattributed.join(", ")}. A person should look at it.`;
+  c.query(
+    `UPDATE request_groups SET state='working', review_head=NULL, review_diff=NULL,
+            review_files=NULL, review_passed_at=NULL, ci_green_at=NULL, end_note=?2,
+            rev=rev+1, updated_at=?3 WHERE id=?1`,
+  ).run(group.id, told, at);
+  return sent;
+}

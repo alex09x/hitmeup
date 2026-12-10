@@ -23,6 +23,7 @@ import * as fixRounds from "../routes/work-fix-rounds.ts";
 import * as groups from "../routes/work-groups.ts";
 import * as issues from "../routes/work-issues.ts";
 import * as queue from "../routes/work-queue.ts";
+import * as groupEnd from "../routes/work-queue-groups.ts";
 import * as repoLink from "../routes/work-repo-link.ts";
 import * as requests from "../routes/work-requests.ts";
 import * as rules from "../routes/work-rules.ts";
@@ -86,6 +87,8 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("POST", `${p}/queue/claim`, queue.claim);
   on("POST", `${p}/queue/branches`, queue.branches);
   on("POST", `${p}/queue/branches/:code/made`, queue.branchDone);
+  on("POST", `${p}/queue/groups`, groupEnd.endJobsRoute);
+  on("POST", `${p}/queue/groups/:code/report`, groupEnd.endReportRoute);
   on("POST", `${p}/queue/:id/step`, queue.step);
   on("POST", `${p}/runs/claim`, runs.claim);
   on("GET", `${p}/runs/:id`, runs.get);

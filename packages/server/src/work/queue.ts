@@ -20,6 +20,7 @@ import {
   queueRetireUnavailable,
   queueUnavailable,
 } from "@hitmeup/store/src/project/queue-intake.ts";
+import { sweepEnds } from "@hitmeup/store/src/project/request-groups-end.ts";
 import { startApprovedGroups } from "@hitmeup/store/src/project/request-groups-order.ts";
 import { reviewRosterChanged } from "@hitmeup/store/src/project/review-roster.ts";
 import type { Post, Ticket } from "@hitmeup/store/src/project/work.ts";
@@ -76,6 +77,8 @@ const lineOf = (
 export function admit(project: Project, db: ProjectDb, limits: Limits, now: number): number {
   // An approved group starts: it is in work and has its branch.
   let n = startApprovedGroups(db);
+  // A group whose Requests are all done goes on to its review (and to done after its merge).
+  n += sweepEnds(db);
   for (const [entry, id, agent] of queueUnavailable(db)) {
     const t = workTicketById(db, id);
     if (t === null) continue;

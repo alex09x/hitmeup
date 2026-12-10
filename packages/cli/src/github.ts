@@ -226,6 +226,9 @@ export function github(opts: GithubOptions) {
   const enc = encodeURIComponent;
 
   return {
+    /** A raw call with the machine's login, for the modules that add to this client (github-group.ts). */
+    request: call,
+
     /** Required status checks and the required-PR rule of a branch. */
     async branchRules(branch: string): Promise<BranchRules> {
       // Classic protection and the rulesets that apply to the branch, together.
@@ -407,6 +410,30 @@ export function github(opts: GithubOptions) {
       if (required.some((r) => !names.has(r))) return { state: "pending", failing };
       if (pending || seen === 0) return { state: "pending", failing };
       return { state: "green", failing };
+    },
+
+    /** The names of every check run and commit status a commit has reported so far. */
+    async checkNames(sha: string): Promise<string[]> {
+      const names = new Set<string>();
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const r = await call(
+          "GET",
+          `/repos/${repo}/commits/${enc(sha)}/check-runs?per_page=${PER_PAGE}&page=${page}`,
+        );
+        const list = (r.json as RunsJson).check_runs ?? [];
+        for (const c of list) names.add(c.name);
+        if (list.length < PER_PAGE) break;
+      }
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const r = await call(
+          "GET",
+          `/repos/${repo}/commits/${enc(sha)}/status?per_page=${PER_PAGE}&page=${page}`,
+        );
+        const list = (r.json as StatusJson).statuses ?? [];
+        for (const s of list) names.add(s.context);
+        if (list.length < PER_PAGE) break;
+      }
+      return [...names];
     },
 
     /** Delete a branch; a branch that is already gone is not an error. */

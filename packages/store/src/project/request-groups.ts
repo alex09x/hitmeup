@@ -52,13 +52,19 @@ export interface RequestGroup {
   updated_at: number;
   approved_at: number | null;
   approved_by: string | null;
+  /** The group's one PR, once the review passed. */
+  pr_url: string | null;
+  /** When the group was merged into the base. */
+  merged_at: number | null;
+  /** What the end of the group says now (a problem sent back, and to whom). */
+  end_note: string | null;
   requests: GroupItem[];
 }
 
 type GroupRow = Omit<RequestGroup, "requests"> & { seq: number };
 
 export const GROUP_COLS = `id, seq, code, state, reason, decision_id, batch_id, rev, created_at,
-  created_by, updated_at, approved_at, approved_by`;
+  created_by, updated_at, approved_at, approved_by, pr_url, merged_at, end_note`;
 
 const ITEM_SELECT = `SELECT i.group_id AS group_id, i.request_id AS request_id, r.code AS code,
   r.title AS title, r.state AS request_state, r.issue_number AS issue_number,

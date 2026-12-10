@@ -1,0 +1,91 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// What the end of a group asks of GitHub besides the PR and its checks (no
+// Rust counterpart): merge the group's PR, close an issue, and read why a
+// check failed. Each is safe to repeat: a PR that is merged is not merged
+// again, an issue that is closed stays closed.
+
+import { type Github, GithubError } from "./github.ts";
+
+const enc = encodeURIComponent;
+
+interface MergedJson {
+  sha?: string;
+  merge_commit_sha?: string | null;
+  merged?: boolean;
+}
+
+interface RunJson {
+  name: string;
+  status: string;
+  conclusion: string | null;
+  output?: { title?: string | null; summary?: string | null; text?: string | null };
+}
+
+const BAD = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure"]);
+const NOTE_MAX = 6_000;
+
+export function groupGithub(g: Github, repo: string) {
+  return {
+    /**
+     * Merge PR `number` into its base by a merge commit; the merge commit's
+     * SHA. A PR that is merged already answers with its own merge commit, and
+     * a PR that cannot be merged now (conflicts, a head that moved) is an error.
+     */
+    async mergePull(number: number, title: string, head: string): Promise<string> {
+      // `sha` makes GitHub refuse (409) when the head is no longer the reviewed one.
+      const r = await g.request(
+        "PUT",
+        `/repos/${repo}/pulls/${number}/merge`,
+        { merge_method: "merge", commit_title: title.slice(0, 200), sha: head },
+        [405, 409],
+      );
+      const merged = (r.json as MergedJson | null)?.sha;
+      if (r.status === 200 && typeof merged === "string") return merged;
+      const now = await g.request("GET", `/repos/${repo}/pulls/${number}`);
+      const p = now.json as MergedJson | null;
+      if (p?.merged === true && typeof p.merge_commit_sha === "string") return p.merge_commit_sha;
+      throw new GithubError(`GitHub did not merge PR #${number} (status ${r.status}).`, r.status);
+    },
+
+    /** The merge commit of PR `number`, which is merged. */
+    async mergedSha(number: number): Promise<string> {
+      const now = await g.request("GET", `/repos/${repo}/pulls/${number}`);
+      const p = now.json as MergedJson | null;
+      if (p?.merged === true && typeof p.merge_commit_sha === "string") return p.merge_commit_sha;
+      throw new GithubError(`PR #${number} shows no merge commit.`);
+    },
+
+    /** Close issue `number` as completed; an issue that is closed already is left as it is. */
+    async closeIssue(number: number): Promise<void> {
+      await g.request("PATCH", `/repos/${repo}/issues/${number}`, {
+        state: "closed",
+        state_reason: "completed",
+      });
+    },
+
+    /** The output of the failing check runs of `sha`: what the paths in it can be matched against. */
+    async failureNotes(sha: string): Promise<string> {
+      const r = await g.request(
+        "GET",
+        `/repos/${repo}/commits/${enc(sha)}/check-runs?per_page=100`,
+      );
+      const list = (r.json as { check_runs?: RunJson[] } | null)?.check_runs ?? [];
+      const out: string[] = [];
+      for (const c of list) {
+        if (c.status !== "completed" || !BAD.has(c.conclusion ?? "")) continue;
+        const o = c.output ?? {};
+        out.push([c.name, o.title, o.summary, o.text].filter((x) => x).join("\n"));
+      }
+      return out.join("\n\n").slice(0, NOTE_MAX);
+    },
+  };
+}
