@@ -19,6 +19,7 @@ export * from "./agent-secret.ts";
 export * from "./agent-text.ts";
 export * as ask from "./ask.ts";
 export * from "./canonical.ts";
+export * as chain from "./chain.ts";
 export * as checkReport from "./check-report.ts";
 export * from "./ci-base.ts";
 export * from "./comments.ts";

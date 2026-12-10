@@ -35,6 +35,8 @@ const ABOUT: Record<string, {label: string; unit?: string; choices?: string[]}> 
   run_limit_release_s: {label: "Run time limit: release", unit: "seconds"},
   release_after_group_merge: {label: "Release after a group merge"},
   release_rules_keys: {label: "KYB keys of the release rules"},
+  chain_rules: {label: "Chain rules"},
+  chain_depth_max: {label: "Deepest chain"},
 };
 const labelOf = (key: string) => ABOUT[key]?.label ?? key;
 const shown = (v: Value) => Array.isArray(v) ? (v.length === 0 ? "none" : v.join(" ")) : typeof v === "boolean" ? (v ? "on" : "off") : String(v);

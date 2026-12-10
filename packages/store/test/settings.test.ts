@@ -102,6 +102,8 @@ test("the built-in defaults are the documented ones", () => {
     run_limit_release_s: 3600,
     release_after_group_merge: false,
     release_rules_keys: [],
+    chain_rules: [],
+    chain_depth_max: 5,
   });
 });
 

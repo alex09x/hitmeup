@@ -13,6 +13,7 @@
 // One zod schema per setting gives its type, its limits and its default.
 
 import { z } from "zod";
+import { CHAIN_DEPTH_LIMITS, ChainRules } from "./chain.ts";
 import { KybKey, RULES_KEYS_ERROR, RULES_KEYS_MAX, RULES_KEYS_UNIQUE_ERROR } from "./rules.ts";
 
 const seconds = (min: number, max: number, dflt: number) =>
@@ -72,6 +73,15 @@ export const SCHEMAS = {
     .max(RULES_KEYS_MAX, { error: RULES_KEYS_ERROR })
     .refine((ks) => new Set(ks).size === ks.length, { error: RULES_KEYS_UNIQUE_ERROR })
     .default(() => []),
+  /** The rules that send a Request to a linked project after a release or a Done (none: nothing is sent). */
+  chain_rules: ChainRules.default(() => []),
+  /** The deepest chain: a Request made by a rule has the depth of its source plus one; at the limit nothing is sent. */
+  chain_depth_max: z
+    .number()
+    .int()
+    .min(CHAIN_DEPTH_LIMITS.min)
+    .max(CHAIN_DEPTH_LIMITS.max)
+    .default(CHAIN_DEPTH_LIMITS.default),
 } as const;
 
 /** The name of one setting. */

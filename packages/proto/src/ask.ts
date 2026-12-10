@@ -104,6 +104,18 @@ const maybe = <T extends z.ZodType>(t: T) => t.nullable().default(null);
 /** The id of the previous ask of a chain; none is null. */
 const previous = id.nullish().transform((v) => v ?? null);
 
+/**
+ * The chain fields of an offer made by a chain rule (see chain.ts): how deep
+ * in a chain the Request is and the name of its source (the group or the
+ * Request of the sending project). Optional everywhere, and absent (not null)
+ * when there is none, so an ordinary message reads as it did before.
+ */
+export const ChainOrigin = z.strictObject({
+  depth: int.min(1).max(20),
+  source: name,
+});
+export type ChainOrigin = z.infer<typeof ChainOrigin>;
+
 /** A Ticket as the other project sees it: its name and title, nothing else. */
 export const TicketRef = z.strictObject({ name, title });
 /** A commit that landed for a Ticket of the Request. */
@@ -128,6 +140,8 @@ export const Event = z.discriminatedUnion("kind", [
     // null, when there is none: a peer from before it refuses an unknown key,
     // so an ordinary offer must stay as it was.
     previous: id.optional(),
+    // Set when a chain rule of A sent this ask (A has no Ticket for it).
+    chain: ChainOrigin.optional(),
   }),
   // Both ways: one message of the thread. A -> B has no `pos`; B gives the
   // position and sends it back (to A) with it.
@@ -147,6 +161,9 @@ export const Event = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("done"),
     commits: z.array(Commit),
+    // The result of B's Request (the last word of the agent and its links),
+    // for a chain ask. Absent when there is none.
+    result: body.optional(),
   }),
   z.strictObject({ kind: z.literal("cancelled"), note: maybe(note) }),
   z.strictObject({ kind: z.literal("withdrawn") }),
@@ -289,5 +306,7 @@ export const OriginView = z.strictObject({
   asked_by: name,
   /** Set when the link ended and B's answer has nowhere to go. */
   answer_lost: z.boolean().default(false),
+  /** Set when a chain rule of the asking project sent the ask. */
+  chain: ChainOrigin.optional(),
 });
 export type OriginView = z.infer<typeof OriginView>;
