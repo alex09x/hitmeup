@@ -31,7 +31,7 @@ import {
 import { isKind, StoreError } from "@hitmeup/store";
 import { links } from "@hitmeup/store/src/project/links.ts";
 import { replayed } from "@hitmeup/store/src/project/membership.ts";
-import { workLog, workTicketById } from "@hitmeup/store/src/project/work.ts";
+import { personMayAct, workLog, workTicketById } from "@hitmeup/store/src/project/work.ts";
 import { workOpenAsk } from "@hitmeup/store/src/project/work-ask.ts";
 import { workAskAllowed } from "@hitmeup/store/src/project/work-ask-send.ts";
 import { workPeerPart } from "@hitmeup/store/src/project/work-delegate-parts.ts";
@@ -119,7 +119,7 @@ export function whole(ip: InProject, key: string, n: number): Json {
     return_local: post && t.state === "review" && !returned && !peerPart,
     return_peer:
       post && isAdmin(ip.me) && returned && (t.state === "review" || t.state === "ready"),
-    resume: post && t.state === "ready" && t.waits === "person",
+    resume: post && t.state === "ready" && personMayAct(t.waits),
     // A person sends a Ready Ticket's candidate back to Review (it fits; its checks passed).
     to_review: post && !peerPart && workCanReview(ip.db, t),
   };
@@ -128,7 +128,7 @@ export function whole(ip: InProject, key: string, n: number): Json {
   const unknownLanding = t.state === "queue" && v.queue === "unknown_person";
   const stuck =
     (t.state === "review" && t.waits === "person") ||
-    (t.state === "ready" && (t.waits === "person" || t.waits === "no_runner")) ||
+    (t.state === "ready" && (personMayAct(t.waits) || t.waits === "no_runner")) ||
     (t.state === "backlog" && t.waits === "person") ||
     (t.state === "queue" && (paused || unknownLanding));
   Object.assign(v.actions as Json, {

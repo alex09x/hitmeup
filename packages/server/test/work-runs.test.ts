@@ -132,17 +132,17 @@ test("one step is one run and a late runner changes nothing", async () => {
   await expectError(await end(t, other, second, "late2", 0), ...GONE);
   let lines = await thread(t, t.alex, tk.thread_id);
   expect(lines.some((l) => l.includes("its Runner stopped answering"))).toBe(true);
-  // Not green: back to Ready, counted. The third failure in a row waits for a person.
+  // Not green: back to Ready, counted. The third failure in a row waits for the lead.
   const back = await ok(end(t, holder, h.run as Json, "e3", 1));
   expect([back.ticket_state, back.waits]).toEqual(["ready", null]);
   h = await ok(claim(t, holder, "fourth", list));
   const fourth = h.run as Json;
   const fail = { fence: fourth.fence, key: "e4", failed: "the agent's program ended with 2" };
   const stuck = await ok(post(t, holder, `/runs/${String(fourth.id)}/end`, fail));
-  expect([stuck.ticket_state, stuck.waits]).toEqual(["ready", "person"]);
+  expect([stuck.ticket_state, stuck.waits]).toEqual(["ready", "lead"]);
   expect((await ok(claim(t, other, "fifth", list))).run).toBeNull();
   lines = await thread(t, t.alex, tk.thread_id);
-  expect(lines.at(-1)).toContain("it waits for a person");
+  expect(lines.at(-1)).toContain("it waits for the lead");
 });
 
 test("a runner takes only what the project set and its machine allowed", async () => {

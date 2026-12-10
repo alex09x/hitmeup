@@ -91,7 +91,7 @@ export interface Ticket {
   state: string;
   /** What a Ready or Running Ticket is for: `build` or `fix`. */
   purpose: string;
-  /** Why it waits, when it does (`person`, `no_runner`, `failed_checks`). */
+  /** Why it waits, when it does (`person`, `lead`, `no_runner`, `failed_checks`). */
   waits: string | null;
   /** The words of the last move. */
   note: string | null;
@@ -123,6 +123,14 @@ export interface Ticket {
 }
 
 export type { Blocker };
+
+/**
+ * Whether a Ticket's `waits` lets a person act on it as on one that waits for
+ * a person: `person`, or `lead` (it waits for the lead after failed Runs in a
+ * row, and a person may still return, edit or cancel it).
+ */
+export const personMayAct = (waits: string | null): boolean =>
+  waits === "person" || waits === "lead";
 
 /** One entry of the journal. */
 export interface LogEntry {

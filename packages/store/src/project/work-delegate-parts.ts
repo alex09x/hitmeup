@@ -17,7 +17,7 @@ import { delegation, ulid } from "@hitmeup/proto";
 import { read } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import type { ProjectDb } from "./index.ts";
-import { type By, type Post, type Ticket, ticketTx } from "./work.ts";
+import { type By, type Post, personMayAct, type Ticket, ticketTx } from "./work.ts";
 import { changed, type Delegation, enqueue, inbound, openingCommit } from "./work-delegate.ts";
 import { peerOne } from "./work-delegate-runner.ts";
 import { openTx } from "./work-dispatch.ts";
@@ -103,7 +103,8 @@ export function editGuard(c: Database, t: Ticket): void {
 }
 
 export function moveGuard(c: Database, t: Ticket, to: string): void {
-  if (to === "cancelled" || (to === "ready" && t.state === "ready" && t.waits === "person")) return;
+  if (to === "cancelled" || (to === "ready" && t.state === "ready" && personMayAct(t.waits)))
+    return;
   editGuard(c, t);
 }
 

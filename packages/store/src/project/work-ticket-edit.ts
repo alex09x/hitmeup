@@ -131,7 +131,7 @@ export function workEditTicket(
       );
       // A Ready Ticket's intent names the revision it hands out: the one
       // before ends, a new one is open for this revision. One that waits for
-      // a person gets none: an edit is not the word that starts it again.
+      // a person or the lead gets none: an edit is not the word that starts it again.
       if (t.state === "ready") {
         retireTx(tx, t.id, by.now);
         if (waits === null) openTx(tx, t.id, t.rev + 1, retryPurpose(tx, t, t.purpose), by.now);

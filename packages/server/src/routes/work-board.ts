@@ -20,7 +20,7 @@ import { queueAttention } from "@hitmeup/store/src/project/queue.ts";
 import { requestGroups } from "@hitmeup/store/src/project/request-groups.ts";
 import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
 import type { Request, Ticket } from "@hitmeup/store/src/project/work.ts";
-import { workBlockers, workRequests } from "@hitmeup/store/src/project/work.ts";
+import { personMayAct, workBlockers, workRequests } from "@hitmeup/store/src/project/work.ts";
 import { workCommentsBlocked } from "@hitmeup/store/src/project/work-comments.ts";
 import { workInbound, workOutbound } from "@hitmeup/store/src/project/work-delegate.ts";
 import { workPeerPart } from "@hitmeup/store/src/project/work-delegate-parts.ts";
@@ -142,7 +142,7 @@ function delegationWait(ip: InProject, chat: Chat, hmu: string, t: Ticket): Wait
   return waits(hmu, ["ticket", n, t.title], t.updated_at, why, run);
 }
 
-/** What one Ticket waits for a person with, if anything. */
+/** What one Ticket waits for a person (or the lead) with, if anything. */
 function ticketWait(ip: InProject, r: Request, chat: Chat, hmu: string, t: Ticket): Waits | null {
   const n = proto.ticketName(t.code, t.n);
   if (!r.cancel_pending) {
@@ -155,7 +155,7 @@ function ticketWait(ip: InProject, r: Request, chat: Chat, hmu: string, t: Ticke
     return waits(hmu, ["ticket", n, t.title], t.updated_at, why, [`ticket show ${n}`]);
   }
   const stage = queueAttention(ip.db, t);
-  if (t.state === "ready" && t.waits === "person" && workPeerPart(ip.db, t.id) !== null) {
+  if (t.state === "ready" && personMayAct(t.waits) && workPeerPart(ip.db, t.id) !== null) {
     const run = [`ticket show ${n}`];
     if (mayPost(ip, chat)) run.push(`ticket move ${n} ready --if-rev ${t.rev}`);
     const why = "This plan part is blocked. Look at its Runs, then retry from the same commit.";
@@ -163,7 +163,7 @@ function ticketWait(ip: InProject, r: Request, chat: Chat, hmu: string, t: Ticke
   }
   if (
     ready &&
-    (t.waits === "person" || t.waits === "no_runner") &&
+    (personMayAct(t.waits) || t.waits === "no_runner") &&
     workOutbound(ip.db, t.id)?.state === "returned"
   ) {
     return delegationWait(ip, chat, hmu, t);

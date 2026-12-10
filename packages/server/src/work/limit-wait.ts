@@ -110,7 +110,7 @@ export function limitWaits(server: ServerDb, ip: InProject, now: number): Waits 
   if (all.size === 0) return none;
   return {
     of(t) {
-      if (t.waits === "person") return null;
+      if (t.waits === "person" || t.waits === "lead") return null;
       let role: "build" | "review";
       let family: string | null = null;
       if (t.state === "ready") role = "build";

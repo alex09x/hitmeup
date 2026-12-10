@@ -210,7 +210,7 @@ export function shapeWait(hmu: string, r: Request, shape: Json): Waits | null {
   return w;
 }
 
-/** What Ticket `t` waits for a person with. */
+/** What Ticket `t` waits for a person (or the lead) with. */
 export function ofTicket(
   hmu: string,
   t: Ticket,
@@ -235,6 +235,11 @@ export function ofTicket(
       `ticket accept ${n} --if-rev ${t.rev}`,
       `ticket return ${n} --if-rev ${t.rev} --note "what to fix"`,
     ];
+  } else if (t.state === "ready" && t.waits === "lead") {
+    // Its Runs failed in a row: it waits for the lead; a person may still act as below.
+    why =
+      "Its Runs ended with no green result several times in a row: it waits for the lead. A person may look why and start it again.";
+    run = [`ticket show ${n}`, `ticket move ${n} backlog`, `ticket move ${n} ready`];
   } else if (t.state === "ready" && t.waits === "person") {
     // Its Runs failed in a row: no Runner takes it until a person looked and set it to Ready again.
     why =

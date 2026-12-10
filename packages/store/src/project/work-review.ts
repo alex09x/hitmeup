@@ -49,7 +49,15 @@ export function retireIntent(c: Database, t: Ticket, now: number): void {
   ).run(t.id, now);
 }
 
-/** Settle a build's end: Review when green, else Ready again (counted when `count`); whether it waits for a person. */
+/** The note of a Ticket that waits for the lead after MAX_FAILED failed Runs in a row. */
+export const leadNote = () =>
+  `${MAX_FAILED} Runs in a row with no green result: it waits for the lead.`;
+
+/**
+ * Settle a build's end: Review when green (it waits for a person), else Ready
+ * again (counted when `count`); after MAX_FAILED failed Runs in a row it waits
+ * for the lead, with a note. Whether it waits.
+ */
 export function settleBuild(
   c: Database,
   t: Ticket,
@@ -60,11 +68,15 @@ export function settleBuild(
   retireIntent(c, t, now);
   const failed = green ? 0 : t.failed_runs + Number(count);
   const state = green ? "review" : "ready";
-  const waits = green || failed >= MAX_FAILED;
+  const lead = !green && failed >= MAX_FAILED;
+  const waits = green || lead;
+  let who: string | null = null;
+  if (green) who = "person";
+  else if (lead) who = "lead";
   c.query(
     `UPDATE work_tickets SET state=?2, waits=?3, holder=NULL, failed_runs=?4,
-           rev=rev+1, updated_at=?5 WHERE id=?1`,
-  ).run(t.id, state, waits ? "person" : null, failed, now);
+           rev=rev+1, updated_at=?5, note=CASE WHEN ?6 THEN ?7 ELSE note END WHERE id=?1`,
+  ).run(t.id, state, who, failed, now, lead ? 1 : 0, leadNote());
   if (!waits) openTx(c, t.id, t.rev + 1, retryPurpose(c, t, t.purpose), now);
   return [state, waits];
 }

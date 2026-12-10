@@ -62,9 +62,9 @@ export function green(checks: readonly Check[], want: string): boolean {
   return checks.every(passed);
 }
 
-/** What a line says when a failure makes the Ticket wait for a person. */
+/** What a line says when a failure makes the Ticket wait for the lead. */
 export const stuck = (name: string, what: string) =>
-  `${name}: Running → Ready. ${what} That is ${MAX_FAILED} Runs in a row with no green result: it waits for a person.`;
+  `${name}: Running → Ready. ${what} That is ${MAX_FAILED} Runs in a row with no green result: it waits for the lead.`;
 
 /** Retire every Run whose claim was not renewed in time: its Ticket goes back to Ready. How many expired. */
 export function expireOverdue(

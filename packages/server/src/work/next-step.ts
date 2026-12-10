@@ -12,7 +12,7 @@
 // moves a person has in that state (the ticket view's `next_step`).
 
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
-import type { Ticket } from "@hitmeup/store/src/project/work.ts";
+import { personMayAct, type Ticket } from "@hitmeup/store/src/project/work.ts";
 import { workRun } from "@hitmeup/store/src/project/work-runs.ts";
 import { conflicted, evidence } from "./runs-core.ts";
 
@@ -60,8 +60,11 @@ export function nextStep(
     }
     return "No reviewer takes this by itself. Check the candidate and its checks, then accept it or return it for a fix.";
   }
-  if (t.state === "ready" && t.escalated && t.waits !== "person") {
+  if (t.state === "ready" && t.escalated && !personMayAct(t.waits)) {
     return "A stronger agent builds the fix. Wait for it: accept, return or cancel is offered only if it fails review or none is available.";
+  }
+  if (t.state === "ready" && t.waits === "lead") {
+    return "Its Runs ended with no green result several times in a row: it waits for the lead. You may still act: read why, then press Resume to start it again, or end the Ticket. If its candidate passed every check and needs no change, press Back to Review (hmu ticket move NAME review) to have it reviewed again.";
   }
   if (t.state === "ready" && t.waits === "person") {
     return "Its Runs ended with no green result several times in a row. Read why, then press Resume to start it again, or end the Ticket. If its candidate passed every check and needs no change, press Back to Review (hmu ticket move NAME review) to have it reviewed again.";

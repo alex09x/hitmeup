@@ -23,7 +23,7 @@
 //   not work on the Ticket any more ends the Run there.
 // - end: the Runner's facts and the agent's report. Green: the Ticket goes
 //   to Review. Not green, or failed: back to Ready for another try, counted;
-//   after MAX_FAILED in a row it waits for a person. Ask (work-run-ask.ts):
+//   after MAX_FAILED in a row it waits for the lead. Ask (work-run-ask.ts):
 //   the Run asks a linked project; the Ticket waits for the ask, and the end
 //   counts as no failure and uses no fix round. Unchanged (work-resubmit.ts):
 //   a fix round that changed no code sends the same candidate back to Review.
@@ -53,7 +53,7 @@ import { journal } from "./work-sources.ts";
 
 export type { End, EndLines, Said, VerdictOutcome } from "./work-run-route.ts";
 
-/** Failed Runs in a row after which a Ticket waits for a person. */
+/** Failed Runs in a row after which a Ticket waits for the lead (`waits='lead'`). */
 export const MAX_FAILED = 3;
 
 const gone = () => new StoreError({ kind: "run_gone" });
@@ -297,7 +297,8 @@ export function workEndRun(
       const line = lines.post === null ? null : lineTx(db, tx, lines.post, stuck, lines.body_chars);
       const runState = end.kind === "failed" ? "failed" : "done";
       // What it did, as JSON (both values are words of this code).
-      const outcome = `{"ticket_state":"${state}","waits":${waits ? '"person"' : "null"}}`;
+      const saidWaits = waits ? (ticketTx(tx, t.id)?.waits ?? "person") : null;
+      const outcome = `{"ticket_state":"${state}","waits":${saidWaits === null ? "null" : `"${saidWaits}"`}}`;
       tx.query(
         `UPDATE work_runs SET state=?2, base_sha=?3, head_sha=?4, ref=?5, facts=?6, why=?7,
                    end_key=?8, ended_at=?9, report=?10, outcome=?11, end_digest=?12, verdict=?13, ocr=?14,

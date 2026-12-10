@@ -18,7 +18,7 @@ import { delegation } from "@hitmeup/proto";
 import { read } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import type { ProjectDb } from "./index.ts";
-import { type By, type Post, type Ticket, ticketTx } from "./work.ts";
+import { type By, type Post, personMayAct, type Ticket, ticketTx } from "./work.ts";
 import { holdRefusal } from "./work-ask.ts";
 import { revokeAsks } from "./work-ask-end.ts";
 import {
@@ -186,7 +186,7 @@ export function originMove(c: Database, t: Ticket, to: string, by: By): void {
   const d = outbound(c, t.id);
   if (d === null || !outActive(d)) return;
   let state: string;
-  if (to === "ready" && t.state === "ready" && t.waits === "person" && d.state === "returned")
+  if (to === "ready" && t.state === "ready" && personMayAct(t.waits) && d.state === "returned")
     return;
   if (to === "accepted" && t.state === "review" && d.state === "returned") {
     const human = c

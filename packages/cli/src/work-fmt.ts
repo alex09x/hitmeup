@@ -61,6 +61,7 @@ function marks(t: Json): string {
     out.push(`also depends on ${hidden} not shown to you`);
   const waits = maybeStr(t, "waits");
   if (waits === "person") out.push("waits for a person");
+  else if (waits === "lead") out.push("waits for the lead");
   else if (waits === "no_runner") out.push("no Runner may take it");
   else if (waits !== undefined) out.push(`waits: ${line(waits, 40)}`);
   const holder = maybeStr(t, "holder");

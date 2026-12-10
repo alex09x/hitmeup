@@ -262,14 +262,14 @@ test("an end answers the same again and a stuck ticket starts on a person's word
   const t = await team();
   const list = allowed(await ready(t));
   const [tok] = await runner(t, "builder", 1);
-  // Three Runs with no green result: the Ticket waits for a person.
+  // Three Runs with no green result: the Ticket waits for the lead.
   let last: Json = {};
   for (const n of [1, 2, 3]) {
     const run = (await ok(claim(t, tok, `k${n}`, list))).run as Json;
     expect(run.fence).toBe(n);
     last = await ok(end(t, tok, run, `e${n}`, 1));
   }
-  expect([last.ticket_state, last.waits]).toEqual(["ready", "person"]);
+  expect([last.ticket_state, last.waits]).toEqual(["ready", "lead"]);
   // A fourth claim gets nothing; an edit is not the word that starts it.
   expect((await ok(claim(t, tok, "k4", list))).run).toBeNull();
   let tk = await ticket1(t);
@@ -280,7 +280,7 @@ test("an end answers the same again and a stuck ticket starts on a person's word
     }),
   );
   tk = await ticket1(t);
-  expect([tk.state, tk.waits]).toEqual(["ready", "person"]);
+  expect([tk.state, tk.waits]).toEqual(["ready", "lead"]);
   expect((await ok(claim(t, tok, "k4", list))).run).toBeNull();
   // A person starts it again, on the revision that was read.
   const stale = { to: "ready", if_rev: Number(tk.rev) - 1 };

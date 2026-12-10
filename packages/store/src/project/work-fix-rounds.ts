@@ -19,7 +19,7 @@ import { read, write } from "../conn.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
 import { effectiveTx, globalsTx, setProjectSettingTx } from "./settings.ts";
-import type { Ticket } from "./work.ts";
+import { personMayAct, type Ticket } from "./work.ts";
 import { workReviewFeedback } from "./work-review.ts";
 import { rule } from "./work-sender.ts";
 
@@ -87,7 +87,7 @@ export function workSetMaxFixRounds(db: ProjectDb, n: number, by: string): numbe
 
 /** The criteria the last review of `t` found not met, while `t` waits for a person in Review. */
 export function workOpenCriteria(db: ProjectDb, t: Ticket): review.Criterion[] {
-  if (t.state !== "review" || t.waits !== "person") return [];
+  if (t.state !== "review" || !personMayAct(t.waits)) return [];
   const verdict = workReviewFeedback(db, t.id, t.candidate_id);
   if (verdict === null) return [];
   let v: unknown;

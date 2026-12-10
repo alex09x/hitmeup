@@ -142,7 +142,7 @@ test("a ready ticket is built, checked and pushed with no mention", async () => 
   expect([again, said.includes("started")]).toEqual([EXIT_OK, false]);
 });
 
-test("a result that fails a check goes back, and three in a row wait for a person", async () => {
+test("a result that fails a check goes back, and three in a row wait for the lead", async () => {
   const h = await Harness.start();
   // No h1; and a file left beside the result that would make the first
   // check pass if checks ran where the agent worked.
@@ -180,7 +180,7 @@ test("a result that fails a check goes back, and three in a row wait for a perso
   // A failed check, an idle and a broken agent: no Run's folder is kept.
   expect(count(join(state(h), "work"))).toBe(0);
   t = await ticket(h);
-  expect([t.state, t.waits]).toEqual(["ready", "person"]);
+  expect([t.state, t.waits]).toEqual(["ready", "lead"]);
   // Its last words, when it wrote no report.
   expect(runOf(t, 1).report).toBe("I looked at it.");
   // It waits: no Runner takes it until a person starts it again.

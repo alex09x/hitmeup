@@ -38,6 +38,7 @@ import {
   changedTx,
   logTx,
   type Post,
+  personMayAct,
   requestTx,
   type Ticket,
   ticketTx,
@@ -254,8 +255,9 @@ export function moveTicketTx(
   // A person sends a Ready Ticket's candidate back to Review (work-ticket-review.ts).
   if (from === "ready" && m.to === "review") return readyToReviewTx(db, tx, t, m.note, by, post);
   // Ready to Ready is the word of a person that starts a Ticket again after
-  // its Runs failed in a row: only then.
-  if (from === "ready" && m.to === "ready" && t.waits !== "person") {
+  // its Runs failed in a row (it waits for the lead) or that waits for a
+  // person: only then.
+  if (from === "ready" && m.to === "ready" && !personMayAct(t.waits)) {
     throw rule("The Ticket is Ready already: a Runner takes it when one is free.");
   }
   const returning = m.to === "ready" && (from === "review" || from === "queue");

@@ -64,6 +64,7 @@ export function stateText(t) {
   if (asked) return asked;
   if (t.wait_reason) return t.wait_reason;
   if (t.waits === "person") return t.next_step || "Waits for a person";
+  if (t.waits === "lead") return t.next_step || "Waits for the lead";
   if (t.delegation && !["refused","cancelled"].includes(t.delegation.state))
     return [t.delegation.state,t.delegation.peer].filter(Boolean).join(" · ");
   // Only a Ticket that has not ended holds it back, and a Run in progress
