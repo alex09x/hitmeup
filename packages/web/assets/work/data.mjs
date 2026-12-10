@@ -27,6 +27,7 @@ export function route(path) {
   if (parts[0] === "p" && parts[1]) {
     const project = parts[1];
     if (parts.length === 2) return {view:"board",project};
+    if(parts.length===3&&parts[2]==="settings")return {view:"settings",project,tab:"team"};
     if(parts.length===4&&parts[2]==="settings"&&["team","work","rules","people"].includes(parts[3]))
       return {view:"settings",project,tab:parts[3]};
     if(parts.length===4&&parts[2]==="agent")return {view:"agent",project,agent:parts[3]};

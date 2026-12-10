@@ -151,3 +151,13 @@ test("others than the machine's owner see the count of this project's Runs", () 
   expect(machineText({name: null, running: 2, max: 10, project_only: true}))
     .toBe("A machine · 2 of 10 agents working on this project");
 });
+
+test("project settings without a tab opens the team tab", async () => {
+  const {route: parse} = await import("../assets/work/data.mjs");
+  const team = {view: "settings", project: "orchard-lab", tab: "team"};
+  expect(parse("/app/p/orchard-lab/settings")).toEqual(team);
+  expect(parse("/app/p/orchard-lab/settings/")).toEqual(team);
+  for (const tab of ["team", "work", "rules", "people"])
+    expect(parse(`/app/p/orchard-lab/settings/${tab}`)).toEqual({view: "settings", project: "orchard-lab", tab});
+  expect(parse("/app/p/orchard-lab/settings/nope")).toEqual({view: "missing"});
+});
