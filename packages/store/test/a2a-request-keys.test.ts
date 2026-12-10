@@ -197,6 +197,7 @@ describe("A2A request keys", () => {
            DROP TABLE work_runs; DROP TABLE work_runners; DROP TABLE work_profiles;
            DROP TABLE work_repos;
            DROP TABLE work_dispatch; DROP TABLE work_log; DROP TABLE work_blocks;
+           DROP TABLE request_group_items; DROP TABLE request_groups;
            DROP TABLE intake_batch_items; DROP TABLE intake_batches;
            DROP TABLE work_tickets; DROP TABLE work_requests;
            DROP TABLE settings;
