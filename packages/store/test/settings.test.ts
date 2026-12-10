@@ -108,6 +108,7 @@ test("the built-in defaults are the documented ones", () => {
     plan_approval: "auto",
     plan_review_rounds: 3,
     agent_tool_hints: "",
+    deploy_rule: null,
   });
 });
 

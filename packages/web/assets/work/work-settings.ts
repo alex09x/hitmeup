@@ -14,7 +14,7 @@
 import {el, button, status, message} from "./worker-ui.mjs";
 import type {WorkerContext} from "./worker-ui.ts";
 
-type Value = number | boolean | string | string[];
+type Value = number | boolean | string | string[] | null | Record<string, unknown>;
 interface Row {key: string; value: Value; source?: string; global?: Value; default?: Value; set?: boolean}
 interface View {items: Row[]; may_edit: boolean}
 
@@ -40,13 +40,22 @@ const ABOUT: Record<string, {label: string; unit?: string; choices?: string[]; h
   plan_approval: {label: "Plan approval", choices: ["auto", "person"], help: "auto: a reviewer agent approves Request plans; person: a person accepts or returns each plan."},
   plan_review_rounds: {label: "Plan review rounds"},
   agent_tool_hints: {label: "Agent tool hints", help: "Advice added to the prompts of builder and reviewer agents: which code tools to use, where to build, how to run tests. Empty adds nothing."},
+  deploy_rule: {label: "Deploy rule", help: "JSON. How the worker deploys this project by itself: deploy (argv array, no shell), trigger (landing, group_release or schedule), schedule_minutes, repo, migrations_check, healthcheck, rollback, quiet_threshold, quiet_limit_s, quiet_hold_last_s. Commands may use {commit}, {repo} and {project}. Empty: no rule."},
 };
 const labelOf = (key: string) => ABOUT[key]?.label ?? key;
-const shown = (v: Value) => Array.isArray(v) ? (v.length === 0 ? "none" : v.join(" ")) : typeof v === "boolean" ? (v ? "on" : "off") : String(v);
+const shown = (v: Value) => v === null ? "none" : typeof v === "object" && !Array.isArray(v) ? JSON.stringify(v) : Array.isArray(v) ? (v.length === 0 ? "none" : v.join(" ")) : typeof v === "boolean" ? (v ? "on" : "off") : String(v);
 
 /// The control of a row, and how to read what it holds (a refusal throws).
 function control(row: Row) {
   const about = ABOUT[row.key], dflt = row.value;
+  if (row.key === "deploy_rule") {
+    const input = el("textarea", "field") as HTMLTextAreaElement;
+    input.rows = 8; input.value = dflt === null ? "" : JSON.stringify(dflt, null, 2);
+    return {input, read: (): Value => {
+      if (input.value.trim() === "") throw new Error("Enter a rule as JSON, or reset the setting to have none.");
+      try { return JSON.parse(input.value); } catch { throw new Error("The deploy rule is not valid JSON."); }
+    }};
+  }
   if (Array.isArray(dflt)) {
     const input = el("input", "field") as HTMLInputElement;
     input.type = "text"; input.value = dflt.join(" "); input.placeholder = "key-one key-two";

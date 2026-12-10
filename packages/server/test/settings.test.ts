@@ -59,6 +59,7 @@ test("a project without overrides reports every documented default from the glob
     ["plan_approval", "auto", "global"],
     ["plan_review_rounds", 3, "global"],
     ["agent_tool_hints", "", "global"],
+    ["deploy_rule", null, "global"],
   ]);
   expect((await rows(t, t.alex)).may_edit).toBe(true);
   const g = await globals(t, t.bob);
@@ -129,6 +130,42 @@ test("agent_tool_hints: a project value overrides the global one, a long one is 
   await expectError(await setOwn(t, t.alex, "agent_tool_hints", long), 400, "request.invalid");
   await expectError(await setGlobal(t, t.alex, "agent_tool_hints", long), 400, "request.invalid");
   await ok(setOwn(t, t.alex, "agent_tool_hints", "x".repeat(settings.AGENT_TOOL_HINTS_MAX)));
+});
+
+test("deploy_rule: off by default, a valid rule round-trips, an invalid one is refused", async () => {
+  const t = await team();
+  expect(row(await rows(t, t.alex), "deploy_rule")).toMatchObject({
+    value: null,
+    source: "global",
+  });
+  const rule = {
+    deploy: ["prog", "--commit", "{commit}"],
+    trigger: "schedule",
+    schedule_minutes: 30,
+    healthcheck: ["prog", "ping"],
+    quiet_threshold: 1,
+    quiet_limit_s: 300,
+    quiet_hold_last_s: 60,
+  };
+  const set = await ok(setOwn(t, t.alex, "deploy_rule", rule));
+  expect(row(set, "deploy_rule")).toMatchObject({ value: rule, source: "project" });
+  expect(row(await rows(t, t.alex), "deploy_rule")?.value).toEqual(rule);
+  await expectError(
+    await setOwn(t, t.alex, "deploy_rule", {
+      ...rule,
+      trigger: "schedule",
+      schedule_minutes: undefined,
+    }),
+    400,
+    "request.invalid",
+  );
+  await expectError(
+    await setOwn(t, t.alex, "deploy_rule", { ...rule, deploy: [] }),
+    400,
+    "request.invalid",
+  );
+  const back = await ok(resetOwn(t, t.alex, "deploy_rule"));
+  expect(row(back, "deploy_rule")).toMatchObject({ value: null, source: "global" });
 });
 
 test("wrong types and values out of range are invalid requests", async () => {

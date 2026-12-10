@@ -24,6 +24,7 @@ export * as checkReport from "./check-report.ts";
 export * from "./ci-base.ts";
 export * from "./comments.ts";
 export * as delegation from "./delegation.ts";
+export * as deploy from "./deploy.ts";
 export * from "./duration.ts";
 export * from "./error.ts";
 export * from "./error-code.ts";

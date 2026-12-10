@@ -14,6 +14,7 @@
 
 import { z } from "zod";
 import { CHAIN_DEPTH_LIMITS, ChainRules } from "./chain.ts";
+import { DeployRule } from "./deploy.ts";
 import { EntryKey, RULES_KEYS_ERROR, RULES_KEYS_MAX, RULES_KEYS_UNIQUE_ERROR } from "./rules.ts";
 
 const seconds = (min: number, max: number, dflt: number) =>
@@ -94,6 +95,8 @@ export const SCHEMAS = {
     .string()
     .max(AGENT_TOOL_HINTS_MAX, { error: `at most ${AGENT_TOOL_HINTS_MAX} characters` })
     .default(""),
+  /** How the worker deploys the project by itself (null: no rule, nothing is deployed). */
+  deploy_rule: DeployRule.nullable().default(null),
 } as const;
 
 /** The name of one setting. */
