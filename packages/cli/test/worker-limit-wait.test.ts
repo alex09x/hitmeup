@@ -239,3 +239,55 @@ test("a review held for one builder family is decided per family, with one entry
   week(d, "codex", 0.02);
   expect([...cycle().keys()]).toEqual(["review"]);
 });
+
+test("a wait that moves between a builder family and the whole review role is one wait in the log", () => {
+  const d = tmp();
+  const a = [agent("claude", "anthropic"), agent("codex", "openai")];
+  const [c, t] = [cached(a), trust(a)];
+  const lines: string[] = [];
+  const cycle = () => limitWaits(d, c, t, ["review"], NOW, (l) => lines.push(l), "UTC");
+  const kinds = () => lines.map((l) => l.split(" ")[0]);
+  // codex under: anthropic builds wait (family key).
+  week(d, "codex", 0.02);
+  expect([...cycle().keys()]).toEqual(["review:anthropic"]);
+  // claude drops too: the whole role waits, with no ended + waiting pair.
+  week(d, "claude", 0.02);
+  expect([...cycle().keys()]).toEqual(["review"]);
+  expect(kinds()).toEqual(["waiting"]);
+  // A fresh pass reads the file back and says nothing more.
+  expect([...cycle().keys()]).toEqual(["review"]);
+  expect(kinds()).toEqual(["waiting"]);
+  // Back to a family: still one wait.
+  week(d, "claude", 0.9);
+  expect([...cycle().keys()]).toEqual(["review:anthropic"]);
+  expect(kinds()).toEqual(["waiting"]);
+  // It ends once.
+  week(d, "codex", 0.9);
+  expect(cycle().size).toBe(0);
+  cycle();
+  expect(kinds()).toEqual(["waiting", "weekly"]);
+  expect(lines[1]).toStartWith("weekly limit wait ended (review:anthropic)");
+  // A role wait that ends directly is one line each way too.
+  week(d, "codex", 0.02);
+  week(d, "claude", 0.02);
+  cycle();
+  week(d, "codex", 0.9);
+  week(d, "claude", 0.9);
+  cycle();
+  expect(kinds()).toEqual(["waiting", "weekly", "waiting", "weekly"]);
+});
+
+test("a change between two builder families keeps both lines", () => {
+  const d = tmp();
+  const a = [agent("claude", "anthropic"), agent("codex", "openai"), agent("zed", "third")];
+  const [c, t] = [cached(a), trust(a)];
+  const lines: string[] = [];
+  const cycle = () => limitWaits(d, c, t, ["review"], NOW, (l) => lines.push(l), "UTC");
+  week(d, "codex", 0.02);
+  week(d, "zed", 0.02);
+  expect([...cycle().keys()]).toEqual(["review:anthropic"]);
+  week(d, "codex", 0.9);
+  week(d, "claude", 0.02);
+  expect([...cycle().keys()]).toEqual(["review:openai"]);
+  expect(lines.map((l) => l.split(" ")[0])).toEqual(["waiting", "waiting", "weekly"]);
+});

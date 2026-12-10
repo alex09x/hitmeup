@@ -139,3 +139,68 @@ test("a Ticket built by a family that left the team gets no review while every r
   ticket = await show(h, "shop", "ticket", "site#1");
   expect(runsOf(ticket).filter((r) => r.purpose === "review")).toHaveLength(1);
 });
+
+test("a wait that moves from a family to the whole review role and back is one wait across restarted passes", async () => {
+  const h = await Harness.start();
+  const origin = await setup(h);
+  await team(h, "shop", origin, true);
+  const week = (tool: string, left: number) =>
+    save(h.configDir(), tool, {
+      weekly_left: left,
+      resets_at: Math.floor(Date.now() / 1000) + 3600,
+      at: Date.now(),
+    });
+  const said: string[] = [];
+  const pass = async () => {
+    said.push(await ok(h, ["worker", "run", "--once"]));
+  };
+  week("alpha", 0.04);
+  await ok(h, ["-p", "shop", "request", "new", "#dev", "Deliver one file", "--code", "site"]);
+  let draft: Json = {};
+  for (let i = 0; i < 30; i++) {
+    await pass();
+    draft = await show(h, "shop", "request", "site");
+    if ((draft.shape as Json | undefined)?.status === "draft") break;
+  }
+  await ok(h, ["-p", "shop", "request", "move", "site", "building", "--if-rev", String(draft.rev)]);
+  let ticket: Json = {};
+  for (let i = 0; i < 20; i++) {
+    await pass();
+    ticket = await show(h, "shop", "ticket", "site#1");
+    if (ticket.state === "review") break;
+  }
+  expect(ticket.state).toBe("review");
+  const noReview = async () => {
+    ticket = await show(h, "shop", "ticket", "site#1");
+    expect(runsOf(ticket).map((r) => r.purpose)).toEqual(["build"]);
+  };
+  for (let i = 0; i < 2; i++) await pass();
+  // The second reviewer drops under its threshold: the whole role waits.
+  week("beta", 0.04);
+  for (let i = 0; i < 3; i++) await pass();
+  await noReview();
+  // It recovers: back to the family wait.
+  week("beta", 1);
+  for (let i = 0; i < 3; i++) await pass();
+  await noReview();
+  const lines = (s: string) =>
+    said
+      .join("")
+      .split("\n")
+      .filter((l) => l.includes(s));
+  // (beta under its week also holds shape and build: only the review lines count.)
+  expect(lines("weekly limit wait ended (review")).toHaveLength(0);
+  expect(lines("waiting for a weekly limit (review")).toHaveLength(1);
+
+  week("alpha", 1);
+  for (let i = 0; i < 20; i++) {
+    await pass();
+    ticket = await show(h, "shop", "ticket", "site#1");
+    if (runsOf(ticket).some((r) => r.purpose === "review")) break;
+  }
+  for (let i = 0; i < 2; i++) await pass();
+  ticket = await show(h, "shop", "ticket", "site#1");
+  expect(runsOf(ticket).filter((r) => r.purpose === "review")).toHaveLength(1);
+  expect(lines("weekly limit wait ended (review")).toHaveLength(1);
+  expect(lines("waiting for a weekly limit (review")).toHaveLength(1);
+});

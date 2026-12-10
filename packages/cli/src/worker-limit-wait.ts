@@ -23,6 +23,14 @@ import type { Trust } from "./worker-policy.ts";
 
 const FILE = "limit-wait.json";
 
+/**
+ * The keys `review` (the whole role) and `review:<family>` are one wait for the
+ * log when a wait moves between them; two family keys stay separate waits.
+ */
+function sameWait(a: string, b: string): boolean {
+  return (a === "review" && b.startsWith("review:")) || (b === "review" && a.startsWith("review:"));
+}
+
 /** What was said and is still on: the agents each role waits for. */
 function said(config: string): Record<string, string[]> {
   try {
@@ -103,11 +111,11 @@ export function limitWaits(
   }
   const before = said(config);
   for (const [role, w] of waits) {
-    if (before[role] === undefined)
+    if (before[role] === undefined && !Object.keys(before).some((k) => sameWait(k, role)))
       out(`waiting for a weekly limit (${role}): ${describe(w, zone)}; no Run is made`);
   }
   for (const role of Object.keys(before)) {
-    if (!waits.has(role))
+    if (!waits.has(role) && ![...waits.keys()].some((k) => sameWait(k, role)))
       out(`weekly limit wait ended (${role}): an agent may take work again, or the wait changed`);
   }
   const after: Record<string, string[]> = {};
