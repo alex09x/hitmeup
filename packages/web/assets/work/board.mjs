@@ -17,6 +17,7 @@ import {waitBadge} from "./ask-panel.mjs";
 import {limitLane,toggleLane} from "./lane-limit.mjs";
 import {trackedSend,pendingSend,forgetSend,onSends} from "./pending-sends.mjs";
 import {groupsSection} from "./groups-board.mjs";
+import {ciBaseLines} from "./ci-base.mjs";
 
 const reqCols = ["inbox","shaping","building","done"];
 const ticketCols = ["backlog","ready","running","review","done"];
@@ -217,13 +218,14 @@ export function drawBoard(ctx, data, groups) {
   // Work that stands because a role of the team is unavailable, with the reason.
   const blockers=el("div","stack blockers");blockers.dataset.key="blockers";
   for(const b of data.blockers||[])blockers.append(el("p","note blocker",b.text));
+  const ci=ciBaseLines(data);
   const shownCancelled=showCancelled.get(ctx.project)===true;
   const toggle=el("label","check cancelled-toggle");
   const box=el("input","");
   box.type="checkbox";box.checked=shownCancelled;
   box.setAttribute("aria-label","Show cancelled");
   toggle.append(box," Show cancelled");
-  const section = el("section","board-view",el("div","spread",el("div","stack",el("div","h3",ctx.project),el("h1","h1","Work board")),waits),held,blockers,composer(ctx,groups,data.planner_places,data.work_group_hints),toggle);
+  const section = el("section","board-view",el("div","spread",el("div","stack",el("div","h3",ctx.project),el("h1","h1","Work board")),waits),ci,held,blockers,composer(ctx,groups,data.planner_places,data.work_group_hints),toggle);
   box.addEventListener("change",()=>{
     setShowCancelled(ctx.project,box.checked);
     const now=snapshots.get(section);
@@ -300,6 +302,8 @@ export function updateBoard(root,fresh,oldData,data,ctx){
   if(heldHost&&heldFresh)sync(heldHost,heldFresh);
   const blockHost=root.querySelector(".blockers"),blockFresh=fresh.querySelector(".blockers");
   if(blockHost&&blockFresh)sync(blockHost,blockFresh);
+  const ciHost=root.querySelector(".ci-base"),ciFresh=fresh.querySelector(".ci-base");
+  if(ciHost&&ciFresh)sync(ciHost,ciFresh);
   // The groups repaint in place: their handlers stay on the mounted section.
   const groupsHost=root.querySelector(".groups"),groupsFresh=fresh.querySelector(".groups");
   if(groupsHost&&groupsFresh)sync(groupsHost,groupsFresh);
