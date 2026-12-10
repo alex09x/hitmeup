@@ -64,6 +64,7 @@ export async function runEnd(o: EndWorker): Promise<number> {
       failureNotes: extra.failureNotes,
       pullState: (n) => client.pullState(n),
       mergePull: extra.mergePull,
+      mergedHead: extra.mergedHead,
       mergedSha: extra.mergedSha,
       closeIssue: extra.closeIssue,
     };

@@ -21,6 +21,7 @@ interface MergedJson {
   sha?: string;
   merge_commit_sha?: string | null;
   merged?: boolean;
+  head?: { sha?: string };
 }
 
 interface RunJson {
@@ -54,6 +55,14 @@ export function groupGithub(g: Github, repo: string) {
       const p = now.json as MergedJson | null;
       if (p?.merged === true && typeof p.merge_commit_sha === "string") return p.merge_commit_sha;
       throw new GithubError(`GitHub did not merge PR #${number} (status ${r.status}).`, r.status);
+    },
+
+    /** The head commit of PR `number`, which is merged: the commit that was merged. */
+    async mergedHead(number: number): Promise<string> {
+      const now = await g.request("GET", `/repos/${repo}/pulls/${number}`);
+      const p = now.json as MergedJson | null;
+      if (p?.merged === true && typeof p.head?.sha === "string") return p.head.sha;
+      throw new GithubError(`PR #${number} shows no merged head.`);
     },
 
     /** The merge commit of PR `number`, which is merged. */

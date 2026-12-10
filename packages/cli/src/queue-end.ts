@@ -59,6 +59,8 @@ export interface EndGithub {
   pullState(number: number): Promise<{ state: "open" | "merged" | "closed"; base: string }>;
   /** Merge only if the PR's head is still `sha`, the head that was reviewed and tested. */
   mergePull(number: number, title: string, sha: string): Promise<string>;
+  /** The head commit of a PR that is merged: what was merged. */
+  mergedHead(number: number): Promise<string>;
   /** The merge commit of a PR that is merged. */
   mergedSha(number: number): Promise<string>;
   closeIssue(number: number): Promise<void>;
@@ -267,6 +269,14 @@ async function merge(io: EndIo, j: Job, base: string): Promise<boolean> {
   let sha: string;
   if (st.state === "merged") {
     // Merged already (by us before a restart, or by a person): its merge commit is read, nothing is merged again.
+    // Only the tested head is accepted: a person may have pushed more and merged after CI passed.
+    const merged = await io.github.mergedHead(j.pr_number);
+    if (j.head === null || merged !== j.head) {
+      const why = `PR #${j.pr_number} was merged at head ${merged.slice(0, 12)}, not the tested head ${j.head === null ? "(none)" : j.head.slice(0, 12)}; a person decides`;
+      await report(io, j, { kind: "stopped", why: line(why, 500) });
+      io.say(`${j.code}: ${why}`);
+      return false;
+    }
     sha = await io.github.mergedSha(j.pr_number);
   } else if (st.state === "closed") {
     io.say(`${j.code}: the PR #${j.pr_number} was closed without a merge; a person decides`);
@@ -277,7 +287,10 @@ async function merge(io: EndIo, j: Job, base: string): Promise<boolean> {
   } else {
     const open = await io.github.findOpenPull(j.branch);
     if (j.head === null || open === undefined || open.headSha !== j.head) {
-      io.say(`${j.code}: the PR's head is not the reviewed one; it is not merged`);
+      const now = open === undefined ? "(no open PR)" : open.headSha.slice(0, 12);
+      io.say(
+        `${j.code}: the PR's head ${now} is not the tested head ${j.head === null ? "(none)" : j.head.slice(0, 12)}; it is not merged`,
+      );
       return false;
     }
     sha = await io.github.mergePull(j.pr_number, pullTitle(j), j.head);

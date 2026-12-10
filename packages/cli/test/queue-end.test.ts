@@ -39,6 +39,7 @@ interface Stand {
       names: string[];
       base: string;
       notes: string;
+      mergedHead: string;
     };
   };
   io: Pick<EndIo, "call" | "repo" | "say">;
@@ -75,6 +76,7 @@ function stand(job: Obj): Stand {
     names: ["lint", "test"],
     base: "main",
     notes: "FAIL src/page.ts:3 expected title",
+    mergedHead: H,
   };
   const calls: string[] = [];
   s.github = {
@@ -110,6 +112,7 @@ function stand(job: Obj): Stand {
       state.merged = true;
       return MERGE;
     },
+    mergedHead: async () => state.mergedHead,
     mergedSha: async () => MERGE,
     closeIssue: async (n) => {
       calls.push(`close:${n}`);
@@ -277,6 +280,35 @@ test("c2: a PR whose head is not the reviewed one is not merged", async () => {
   expect(await run(s)).toBe(0);
   expect(s.github.calls.filter((c) => c.startsWith("merge"))).toEqual([]);
   expect(s.reports).toEqual([]);
+});
+
+test("c1/c2: an existing merge is accepted only when its head is the tested head", async () => {
+  const ok = stand({ action: "merge", head: H, pr_number: 5, issues: [41] });
+  ok.github.state.merged = true;
+  expect(await run(ok)).toBe(1);
+  expect(ok.reports).toEqual([{ kind: "merged", sha: MERGE }]);
+  const other = "f".repeat(40);
+  const bad = stand({ action: "merge", head: H, pr_number: 5, issues: [41] });
+  bad.github.state.merged = true;
+  bad.github.state.mergedHead = other;
+  expect(await run(bad)).toBe(0);
+  expect(bad.reports.map((r) => r.kind)).toEqual(["stopped"]);
+  const why = String(bad.reports[0]?.why);
+  expect(why).toContain(other.slice(0, 12));
+  expect(why).toContain(H.slice(0, 12));
+  expect(bad.github.calls.filter((c) => c.startsWith("close") || c.startsWith("merge"))).toEqual(
+    [],
+  );
+});
+
+test("c3: the Queue does not merge when the PR head moved, and says which heads differ", async () => {
+  const s = stand({ action: "merge", head: H, pr_number: 5 });
+  const other = "f".repeat(40);
+  s.github.findOpenPull = async () => ({ number: 5, url: "https://x/pull/5", headSha: other });
+  expect(await run(s)).toBe(0);
+  expect(s.github.calls.filter((c) => c.startsWith("merge"))).toEqual([]);
+  expect(s.said.join("\n")).toContain(other.slice(0, 12));
+  expect(s.said.join("\n")).toContain(H.slice(0, 12));
 });
 
 test("a PR that a person merges is only read, never merged by the Queue", async () => {
