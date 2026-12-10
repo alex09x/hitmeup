@@ -27,6 +27,7 @@ import { onSaved } from "./route-quota.ts";
 import { local, login, machine } from "./worker-auth.ts";
 import { active, type Cached, cap, eligible, refresh } from "./worker-catalog.ts";
 import { serveChecks } from "./worker-chat.ts";
+import { CI_CHECK_MS, ciRepos, watchCi } from "./worker-ci.ts";
 import { clearLeftovers, drainRequested, snapshotter } from "./worker-drain.ts";
 import { groupReleasesDue, runGroupReleases } from "./worker-group-release-run.ts";
 import { groupReviewsDue, runGroupReviews } from "./worker-group-review-run.ts";
@@ -209,6 +210,30 @@ export async function pass(
     lanes.spawn("issues\0", undefined, async () => {
       const n = await pollIssues(c, config, await issueRepos(c), env.var, (l) => env.out(`${l}\n`));
       if (n > 0) env.out(`handed in ${n} GitHub issues\n`);
+    });
+  }
+  // The CI watcher: the workflow runs of each repository's base branch are read at its
+  // project's interval and reported. It is no agent role and starts no Run.
+  if (
+    !stop.isDraining &&
+    !lanes.busy.has("ci-watch\0") &&
+    (lanes.ciAt === undefined || Date.now() >= lanes.ciAt)
+  ) {
+    // Until the lane says better (a failed listing too), look again after the check period.
+    lanes.ciAt = Date.now() + CI_CHECK_MS;
+    lanes.spawn("ci-watch\0", undefined, async () => {
+      const n = await watchCi(
+        c,
+        config,
+        await ciRepos(c),
+        env.var,
+        (l) => env.out(`${l}\n`),
+        Date.now,
+        (at) => {
+          lanes.ciAt = at;
+        },
+      );
+      if (n > 0) env.out(`reported the CI of ${n} base branches\n`);
     });
   }
   const lostRoles: InstallSlot[] = [];

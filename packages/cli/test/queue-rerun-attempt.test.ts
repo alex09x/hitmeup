@@ -24,6 +24,7 @@ const HEAD = "abc123";
 const run = (attempt: number): WorkflowRun => ({
   id: 41,
   name: "ci",
+  workflowId: 7,
   headSha: HEAD,
   ref: "feature",
   status: "completed",

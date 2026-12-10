@@ -28,8 +28,10 @@ const BAD = new Set(["failure", "timed_out", "cancelled", "action_required", "st
 
 export interface WorkflowRun {
   id: number;
-  /** The workflow's name. */
+  /** The workflow's name (two workflows may share it). */
   name: string;
+  /** The workflow's id: what tells two workflows apart (0 when GitHub gave none). */
+  workflowId: number;
   headSha: string;
   /** The branch or tag the run was made for. */
   ref: string;
@@ -71,6 +73,7 @@ interface RunJson {
   event?: string;
   created_at?: string;
   run_attempt?: number;
+  workflow_id?: number;
 }
 
 interface JobJson {
@@ -85,6 +88,7 @@ function toRun(r: RunJson): WorkflowRun {
   return {
     id: r.id,
     name: r.name ?? r.display_title ?? "",
+    workflowId: r.workflow_id ?? 0,
     headSha: r.head_sha,
     ref: r.head_branch ?? "",
     status: r.status ?? "",
@@ -199,6 +203,21 @@ export function actionsGithub(g: Github, repo: string) {
 
     /** Runs of every workflow on one commit, newest first. */
     runsOfCommit: (sha: string): Promise<WorkflowRun[]> => runs(`head_sha=${enc(sha)}`, 3),
+
+    /** The shas of a branch's commits, the head first, in ancestry order; at most 300. */
+    async branchCommits(branch: string): Promise<string[]> {
+      const out: string[] = [];
+      for (let page = 1; page <= 3; page++) {
+        const r = await g.request(
+          "GET",
+          `/repos/${repo}/commits?sha=${enc(branch)}&per_page=${PER_PAGE}&page=${page}`,
+        );
+        const list = Array.isArray(r.json) ? (r.json as { sha: string }[]) : [];
+        out.push(...list.map((c) => c.sha));
+        if (list.length < PER_PAGE) break;
+      }
+      return out;
+    },
 
     /** Runs made for one tag, newest first. */
     tagRuns: (tag: string): Promise<WorkflowRun[]> => runs(`branch=${enc(tag)}&event=push`),

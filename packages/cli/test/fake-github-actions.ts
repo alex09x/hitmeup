@@ -22,6 +22,8 @@ export interface FakeJob {
 export interface FakeWorkflowRun {
   id: number;
   name: string;
+  /** The workflow's id; by default one id per name (set it to make two workflows share a name). */
+  workflowId: number;
   sha: string;
   /** The branch or tag of the run (`head_branch`). */
   ref: string;
@@ -45,6 +47,8 @@ export interface FakeActions {
   /** Job ids whose log request is answered with this status instead of the log. */
   logFailures: Map<number, number>;
   addRun(r: Partial<FakeWorkflowRun> & { sha: string; ref: string }): FakeWorkflowRun;
+  /** The commits of a branch, head first, as the commits endpoint lists them (default: its runs' commits, last added first). */
+  branchCommits: Map<string, string[]>;
   /** What the compare endpoint says of `base...head`. */
   setCompare(base: string, head: string, status: string): void;
 }
@@ -56,17 +60,26 @@ export function newActions(): FakeActions & {
 } {
   const runs: FakeWorkflowRun[] = [];
   const compares = new Map<string, string>();
+  const byName = new Map<string, number>();
   return {
     runs,
     tags: [],
     reruns: [],
     logFailures: new Map(),
     compares,
+    branchCommits: new Map(),
     logs: new Map(),
     addRun: (r) => {
+      const name = r.name ?? "ci";
+      let wf = byName.get(name);
+      if (wf === undefined) {
+        wf = 500 + byName.size;
+        byName.set(name, wf);
+      }
       const run: FakeWorkflowRun = {
         id: 1000 + runs.length,
-        name: "ci",
+        name,
+        workflowId: wf,
         event: "push",
         status: "completed",
         conclusion: "success",
@@ -99,6 +112,7 @@ export function answerActions(
   const runJson = (r: FakeWorkflowRun) => ({
     id: r.id,
     name: r.name,
+    workflow_id: r.workflowId,
     head_sha: r.sha,
     head_branch: r.ref,
     event: r.event,
@@ -162,6 +176,13 @@ export function answerActions(
       status: 302,
       headers: { location: `${origin}/_logs/${job.id}` },
     });
+  }
+  if (method === "GET" && path === "/commits") {
+    const branch = url.searchParams.get("sha") ?? "";
+    const shas =
+      a.branchCommits.get(branch) ??
+      [...new Set(a.runs.filter((r) => r.ref === branch).map((r) => r.sha))].reverse();
+    return json(slice(shas).map((sha) => ({ sha })));
   }
   const cmp = path.match(/^\/compare\/(.+)$/);
   if (method === "GET" && cmp) {
