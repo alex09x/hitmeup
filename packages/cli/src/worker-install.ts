@@ -239,6 +239,22 @@ function unlinked(v: Obj): Obj {
 const sameBinding = (current: Obj, want: Obj) =>
   same(current, want) || same(unlinked(stripObsolete(current) as Obj), unlinked(want));
 
+/** The keys that bind a role file to its grant: a file that differs in one is never drift. */
+const BINDING_KEYS = ["agent_id", "repos", "repo", "url", "base", "profiles", "state_dir"];
+
+/**
+ * Whether `current` is the file an older code version built for `want`: every field it has
+ * equals the wanted one and the wanted file only adds fields (the recipe's new shape). The
+ * binding fields must be equal wherever either side has them.
+ */
+function shapeDrift(current: Obj, want: Obj): boolean {
+  const a = unlinked(stripObsolete(current) as Obj);
+  const b = unlinked(want);
+  for (const k of BINDING_KEYS)
+    if ((k in a || k in b) && sortJson(a[k]) !== sortJson(b[k])) return false;
+  return Object.keys(a).every((k) => k in b && sortJson(a[k]) === sortJson(b[k]));
+}
+
 const withoutCatalogFields = (v: Obj) => {
   const { command: _c, provider: _p, ...rest } = v;
   return rest;
@@ -333,8 +349,12 @@ export function install(config: string, m: Machine, p: Policy, s: InstallSlot): 
       // file is made anew from the grant, the old one kept beside, as an override does.
       retire([path]);
       create(path, v);
-    } else if (!sameBinding(withoutCatalogFields(existing), v)) {
-      // An unchanged grant and another file: only one written before the catalog is the same role.
+    } else if (
+      !sameBinding(withoutCatalogFields(existing), v) &&
+      !shapeDrift(withoutCatalogFields(existing), v)
+    ) {
+      // An unchanged grant and another file: only one written before the catalog, or by an
+      // older recipe shape (fields the current code adds), is the same role.
       throw new Error(differs(path, s));
     } else save(path, v);
   }

@@ -163,6 +163,57 @@ test("a hand-edited file under an unchanged grant is still refused", async () =>
   expect(readdirSync(dirname(path)).filter((n) => n.includes(".replaced-")).length).toBe(0);
 });
 
+const BINDING = ["agent_id", "repos", "repo", "url", "base", "profiles", "state_dir"];
+
+/** The role file as an older recipe shape wrote it: one field the current code adds is absent. */
+function oldShape(path: string): string {
+  const v = JSON.parse(readFileSync(path, "utf8")) as Json;
+  const field = Object.keys(v).find((k) => !BINDING.includes(k)) as string;
+  delete v[field];
+  writeFileSync(path, JSON.stringify(v, null, 2));
+  return field;
+}
+
+test("a file in the old recipe shape under an unchanged grant is rewritten, not refused", async () => {
+  const { h } = await ready();
+  const path = policyPath(h.configDir(), slotOf(h, "build"));
+  const whole = readFileSync(path, "utf8");
+  const field = oldShape(path);
+  expect(Object.keys(JSON.parse(readFileSync(path, "utf8")) as Json)).not.toContain(field);
+  const out = await ok(h, ["worker", "run", "--once"]);
+  expect(out).not.toContain("differs from the recipe");
+  expect(readFileSync(path, "utf8")).toBe(whole);
+});
+
+test("old shape plus another binding is still refused under an unchanged grant", async () => {
+  const { h } = await ready();
+  const path = policyPath(h.configDir(), slotOf(h, "build"));
+  oldShape(path);
+  const v = JSON.parse(readFileSync(path, "utf8")) as { repos: Record<string, Json> } & Json;
+  const name = Object.keys(v.repos)[0] as string;
+  (v.repos[name] as Json).base = "other-branch";
+  writeFileSync(path, JSON.stringify(v, null, 2));
+  const before = readFileSync(path, "utf8");
+  expect(await ok(h, ["worker", "run", "--once"])).toContain("differs from the recipe");
+  expect(readFileSync(path, "utf8")).toBe(before);
+});
+
+test("old shape with another agent_id or state_dir is still refused", async () => {
+  const { h } = await ready();
+  const path = policyPath(h.configDir(), slotOf(h, "build"));
+  const whole = readFileSync(path, "utf8");
+  for (const key of ["agent_id", "state_dir"]) {
+    writeFileSync(path, whole);
+    oldShape(path);
+    const v = JSON.parse(readFileSync(path, "utf8")) as Json;
+    v[key] = `${String(v[key])}-other`;
+    writeFileSync(path, JSON.stringify(v, null, 2));
+    const before = readFileSync(path, "utf8");
+    expect(await ok(h, ["worker", "run", "--once"])).toContain("differs from the recipe");
+    expect(readFileSync(path, "utf8")).toBe(before);
+  }
+});
+
 test("template none to rust switches the role files on the next pass without adopt", async () => {
   const { h, origin } = await ready();
   await trust(h, "none", []);
