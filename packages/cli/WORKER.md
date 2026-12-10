@@ -156,10 +156,15 @@ For every Run of every role (plan, build, review, chat) the worker asks Jev (Typ
   "worktrees_keep_days": 7,
   "queue_prune_minutes": 30,
   "free_space_floor_gb": 10,
-  "codex": "/opt/homebrew/bin/codex"
+  "codex": "/opt/homebrew/bin/codex",
+  "end_of_run": {
+    "commands": [["/opt/tools/release-copies", "--folder", "{path}"]],
+    "timeout_s": 60
+  }
 }
 ```
 
+- `end_of_run` is the step that runs when a Run ends and its folder is removed. `commands` is a list of argv arrays (the program first, no shell); each runs in order, once for every checkout inside the Run folder (`tree` first if it exists, then each other subfolder that has a `.git` entry; none when there is no checkout), and `{path}` in any argument is replaced with that checkout's folder, not the Run folder. `timeout_s` (1..3600) is the longest wait for one command; a command that runs longer is killed. There is no default: without `end_of_run` nothing runs. A command that exits non-zero, times out or cannot be started never fails the Run; the Runner writes one line `end-of-run command N failed|timed out|could not start for CHECKOUT` to its log and goes on with the next command. An empty command or an empty program name is refused when the file is read. The worker and a standalone Runner on the same machine read the same file.
 - The Jev key is `$TYPESAFE_API_KEY`, else the field `key_field` (a JSON pointer) of the file `key_file`. It is read in place for each call and never copied. One call takes at most `jev.timeout_ms` (8 s), with up to three tries when Jev answers 429 or 529.
 - The old `models` (the models file), `floor`, `roles` and `parallel` may stay in the file: only the migration reads them, and it never overwrites what was set on the web. Once the catalog is set, its limits of parallel Runs hold instead of `parallel`, and `roles` binds nothing.
 

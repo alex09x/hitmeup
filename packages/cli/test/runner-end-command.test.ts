@@ -1,0 +1,190 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The end of a Run runs the machine owner's end-of-run commands, if any.
+
+import { afterAll, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Routing } from "../src/route-config.ts";
+import { runEndCommands } from "../src/runner-end-command.ts";
+import type { Git } from "../src/runner-git.ts";
+import { clean, runDir } from "../src/runner-place.ts";
+
+const root = mkdtempSync(join(tmpdir(), "hmu-end-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+let n = 0;
+/** A temporary script: records its arguments and whether the folder was there, then runs `body`. */
+function script(body: string, seq?: string, tag = ""): { bin: string; record: string } {
+  const dir = join(root, `bin${n++}`);
+  mkdirSync(dir);
+  const bin = join(dir, "widget-tool");
+  const record = join(dir, "record");
+  writeFileSync(
+    bin,
+    `#!/bin/sh\necho "$@" >> '${record}'\n${seq ? `echo '${tag}' >> '${seq}'\nsleep 0.2\n` : ""}if [ -d "$2" ]; then echo present >> '${record}'; fi\n${body}\n`,
+    { mode: 0o755 },
+  );
+  return { bin, record };
+}
+
+const git = { drop: async () => {} } as unknown as Git;
+const handoff = { run: { id: "RUN1" }, repo: { name: "shop" } };
+const cfg = { repos: {} } as never;
+
+function setup(tree = true) {
+  const state = join(root, `state${n++}`);
+  const dir = runDir(state, "shop", "RUN1");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "f"), "x");
+  if (tree) mkdirSync(join(dir, "tree"));
+  return { state, dir, tree: join(dir, "tree") };
+}
+
+test("no setting: no program starts and the folder is removed", async () => {
+  const f = script("exit 0");
+  const { state, dir } = setup();
+  const lines: string[] = [];
+  await clean(git, cfg, state, handoff, { log: (l) => lines.push(l) });
+  expect(existsSync(f.record)).toBe(false);
+  expect(lines).toEqual([]);
+  expect(existsSync(dir)).toBe(false);
+});
+
+test("two commands run in order and every {path} gets the checkout", async () => {
+  const seq = join(root, `seq${n++}`);
+  const a = script("exit 0", seq, "first");
+  const b = script("exit 0", seq, "second");
+  const { state, dir, tree } = setup();
+  const lines: string[] = [];
+  const setting = {
+    commands: [
+      [a.bin, "--folder", "{path}", "x"],
+      [b.bin, "--in", "{path}/sub", "{path}"],
+    ],
+    timeout_s: 10,
+  };
+  await clean(git, cfg, state, handoff, { setting, log: (l) => lines.push(l) });
+  expect(readFileSync(a.record, "utf8")).toBe(`--folder ${tree} x\npresent\n`);
+  expect(readFileSync(b.record, "utf8")).toBe(`--in ${tree}/sub ${tree}\n`);
+  expect(readFileSync(seq, "utf8")).toBe("first\nsecond\n");
+  expect(lines).toEqual([]);
+  expect(existsSync(dir)).toBe(false);
+});
+
+test("the commands run before the folder is removed", async () => {
+  const f = script("exit 0");
+  const { state, tree } = setup();
+  await clean(git, cfg, state, handoff, {
+    setting: { commands: [[f.bin, "--folder", "{path}"]], timeout_s: 10 },
+    log: () => {},
+  });
+  expect(readFileSync(f.record, "utf8")).toBe(`--folder ${tree}\npresent\n`);
+});
+
+test("a non-zero exit is one line and the next command still runs", async () => {
+  const bad = script("exit 3");
+  const good = script("exit 0");
+  const { state, dir, tree } = setup();
+  const lines: string[] = [];
+  await clean(git, cfg, state, handoff, {
+    setting: {
+      commands: [
+        [bad.bin, "{path}"],
+        [good.bin, "{path}"],
+      ],
+      timeout_s: 10,
+    },
+    log: (l) => lines.push(l),
+  });
+  expect(lines).toEqual([`end-of-run command 1 failed for ${tree}`]);
+  expect(existsSync(good.record)).toBe(true);
+  expect(existsSync(dir)).toBe(false);
+});
+
+test("a command over the timeout is killed and logged", async () => {
+  const f = script("exec sleep 30");
+  const { state, dir } = setup();
+  const lines: string[] = [];
+  const t = Date.now();
+  await clean(git, cfg, state, handoff, {
+    setting: { commands: [[f.bin, "{path}"]], timeout_s: 1 },
+    log: (l) => lines.push(l),
+  });
+  expect(Date.now() - t).toBeLessThan(10_000);
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toStartWith("end-of-run command 1 ");
+  expect(lines[0]).toContain("timed out");
+  expect(existsSync(dir)).toBe(false);
+});
+
+test("a program that cannot start is one line and the Run still ends", async () => {
+  const { state, dir, tree } = setup();
+  const lines: string[] = [];
+  await clean(git, cfg, state, handoff, {
+    setting: { commands: [[join(root, "missing", "widget-tool"), "{path}"]], timeout_s: 10 },
+    log: (l) => lines.push(l),
+  });
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toStartWith("end-of-run command 1 ");
+  expect(lines[0]).toContain(tree);
+  expect(existsSync(dir)).toBe(false);
+});
+
+test("a log that throws does not fail the step", async () => {
+  await runEndCommands(root, {
+    setting: { commands: [[join(root, "missing", "widget-tool")]], timeout_s: 10 },
+    log: () => {
+      throw new Error("log broke");
+    },
+  });
+});
+
+test("the routing file refuses an empty command and an empty program name", () => {
+  const ok = Routing.safeParse({ end_of_run: { commands: [["a", "{path}"]], timeout_s: 5 } });
+  expect(ok.success).toBe(true);
+  const empty = Routing.safeParse({ end_of_run: { commands: [[]], timeout_s: 5 } });
+  expect(empty.success).toBe(false);
+  expect(empty.error?.issues[0]?.message).toContain("is not empty");
+  const noName = Routing.safeParse({ end_of_run: { commands: [[""]], timeout_s: 5 } });
+  expect(noName.success).toBe(false);
+  expect(noName.error?.issues[0]?.message).toContain("program name");
+});
+
+test("one call per checkout: tree first, then the others by name", async () => {
+  const f = script("exit 0");
+  const { state, dir, tree } = setup();
+  mkdirSync(join(dir, "zeta", ".git"), { recursive: true });
+  mkdirSync(join(dir, "alpha"), { recursive: true });
+  writeFileSync(join(dir, "alpha", ".git"), "gitdir: x");
+  mkdirSync(join(dir, "plain"));
+  await clean(git, cfg, state, handoff, {
+    setting: { commands: [[f.bin, "--folder", "{path}"]], timeout_s: 10 },
+    log: () => {},
+  });
+  expect(readFileSync(f.record, "utf8")).toBe(
+    `--folder ${tree}\npresent\n--folder ${join(dir, "alpha")}\npresent\n--folder ${join(dir, "zeta")}\npresent\n`,
+  );
+  expect(existsSync(dir)).toBe(false);
+});
+
+test("no checkout in the Run folder: no call, the folder is removed", async () => {
+  const f = script("exit 0");
+  const { state, dir } = setup(false);
+  mkdirSync(join(dir, "plain"));
+  await clean(git, cfg, state, handoff, {
+    setting: { commands: [[f.bin, "{path}"]], timeout_s: 10 },
+    log: () => {},
+  });
+  expect(existsSync(f.record)).toBe(false);
+  expect(existsSync(dir)).toBe(false);
+});

@@ -36,6 +36,20 @@ export const Jev = z.strictObject({
 });
 export type Jev = z.infer<typeof Jev>;
 
+/** The end-of-run step: argv commands (with `{path}` for the Run folder) and one timeout. */
+export const EndOfRun = z.strictObject({
+  commands: z.array(
+    z
+      .array(z.string(), { error: "an end-of-run command is a list of strings" })
+      .min(1, { error: "an end-of-run command is not empty: its first item is the program" })
+      .refine((c) => c[0] !== undefined && c[0].length > 0, {
+        error: "an end-of-run command needs a program name that is not empty",
+      }),
+  ),
+  timeout_s: z.number().int().min(1).max(3600),
+});
+export type EndOfRun = z.infer<typeof EndOfRun>;
+
 export const Routing = z.strictObject({
   models: z.string().default(""),
   parallel: z
@@ -59,6 +73,7 @@ export const Routing = z.strictObject({
     .record(z.string(), z.strictObject({ models: z.array(z.string()).optional() }))
     .default(() => ({})),
   codex: z.string().optional(),
+  end_of_run: EndOfRun.optional(),
 });
 export type Routing = z.infer<typeof Routing>;
 

@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { activity } from "@hitmeup/proto";
 import { at } from "./json.ts";
 import type { RunnerConfig } from "./runner-config.ts";
-import { type DropOptions, dropCopies } from "./runner-drop.ts";
+import { type EndCommandOptions, runEndCommands } from "./runner-end-command.ts";
 import type { Git } from "./runner-git.ts";
 import { storeOf } from "./runner-store.ts";
 import { laneRoot } from "./worker-lanes.ts";
@@ -68,7 +68,7 @@ export async function clean(
   cfg: Pick<RunnerConfig, "repos">,
   state: string,
   handoff: unknown,
-  drop: DropOptions = {},
+  end: EndCommandOptions = {},
 ): Promise<void> {
   const [id, repo] = [str(handoff, "run", "id"), str(handoff, "repo", "name")];
   // The Run's hold on its commit in the store (a store that is gone holds nothing).
@@ -78,8 +78,8 @@ export async function clean(
     // Nothing to let go of.
   }
   const dir = runDir(state, repo, id);
-  // The copies on the build nodes go first, while the folder still exists.
-  for (const tree of checkoutsIn(dir)) await dropCopies(tree, drop);
+  // The owner's end-of-run commands go first, once per checkout, while the folder still exists.
+  for (const checkout of checkoutsIn(dir)) await runEndCommands(checkout, end);
   // What a program left there that cannot be removed is no fault of the
   // settled Run (Rust ignores these errors too).
   discard(dir);
@@ -89,19 +89,23 @@ export async function clean(
 }
 
 /**
- * The checkouts directly inside a Run folder: subfolders with a `.git` entry
- * (file or directory). `tree`, the agent's checkout, is always included.
+ * The checkouts directly inside a Run folder: `tree` (the agent's checkout,
+ * when it exists) first, then every other subfolder with a `.git` entry
+ * (file or directory), by name.
  */
 export function checkoutsIn(dir: string): string[] {
-  const names = new Set<string>(["tree"]);
+  const out: string[] = [];
+  if (existsSync(join(dir, "tree"))) out.push(join(dir, "tree"));
   try {
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      if (e.isDirectory() && existsSync(join(dir, e.name, ".git"))) names.add(e.name);
-    }
+    const names = readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && e.name !== "tree" && existsSync(join(dir, e.name, ".git")))
+      .map((e) => e.name)
+      .sort();
+    for (const n of names) out.push(join(dir, n));
   } catch {
-    // No folder, no other checkouts.
+    // No folder, no checkouts.
   }
-  return [...names].sort().map((n) => join(dir, n));
+  return out;
 }
 
 /** A folder an invocation is done with; a program left behind may still hold it. */

@@ -22,6 +22,7 @@ import { Failure, fail } from "./failure.ts";
 import { signedIn } from "./host-lease.ts";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
+import { type EndOfRun, loadRouting } from "./route-config.ts";
 import type { Runner } from "./runner.ts";
 import { checkCandidate } from "./runner-build.ts";
 import { forCandidate, transport } from "./runner-git-author.ts";
@@ -222,7 +223,18 @@ export async function settle(r: Runner, k: kept.Kept, given?: string): Promise<v
 
 /** Drop the folder and the record of `k`. */
 export async function forget(r: Runner, k: kept.Kept): Promise<void> {
-  await clean(transport(r.cfg.git_env), r.cfg, r.state, k.handoff);
+  // The end-of-run setting is the machine owner's: the worker file on this
+  // machine, read by the worker and by a standalone Runner alike.
+  let setting: EndOfRun | undefined;
+  try {
+    setting = loadRouting(r.env.configDir)?.end_of_run;
+  } catch (e) {
+    r.say(`end-of-run commands not run: ${(e as Error).message}`);
+  }
+  await clean(transport(r.cfg.git_env), r.cfg, r.state, k.handoff, {
+    setting,
+    log: (l) => r.say(l),
+  });
   try {
     kept.forget(r.state, kept.keptId(k));
   } catch (e) {
