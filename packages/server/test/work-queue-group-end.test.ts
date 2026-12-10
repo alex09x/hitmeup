@@ -27,9 +27,16 @@ const H1 = "a".repeat(40);
 const H2 = "b".repeat(40);
 const FILES = [{ ticket: "site#1", files: ["index.html"] }];
 
-async function stand() {
+async function stand(bare = false) {
   const t = await team();
   await ready(t);
+  if (bare) {
+    // The Ticket's profile has no checks: a project whose Tickets are actions by its rules.
+    const path = "/v1/projects/shop/profiles/bare";
+    await ok(call(t.srv, "PUT", path, t.alex, { repo: "web", checks: [] }));
+    const pdb = getProjectDb(t.srv.state.projects, t.pid);
+    write(pdb, (c) => c.run("UPDATE work_tickets SET profile='bare'"));
+  }
   const lander = await queueDevice(t, "lander", 3);
   const machine = await sessionOf(t.srv, await machineOf(t.srv, t.alex, 71));
   await ok(
@@ -163,6 +170,28 @@ test("c3: a red CI check goes back to the Ticket whose file it names", async () 
   expect(red.state).toBe("working");
   expect(ticketState(s)).toMatchObject({ state: "ready", purpose: "fix" });
   expect(await s.jobs()).toEqual([]);
+});
+
+test("c3: a group whose Tickets have no checks does not wait for a full test", async () => {
+  const s = await stand(true);
+  await s.jobs();
+  await diff(s);
+  await s.verdict({ head: H1, pass: true, findings: [] });
+  // The setting is on (the default), yet there is no CI to wait for.
+  await s.send({ kind: "pr", head: H1, number: 5, url: "u" });
+  expect(await s.state()).toBe("merging");
+  expect((await s.jobs())[0]).toMatchObject({ action: "merge", pr_number: 5 });
+  expect((await s.send({ kind: "merged", sha: H2 })).applied).toBe(true);
+  expect((await s.send({ kind: "issue_closed", number: 41 })).state).toBe("done");
+});
+
+test("c2: a group whose Tickets have checks still waits for the CI", async () => {
+  const s = await stand();
+  await s.jobs();
+  await diff(s);
+  await s.verdict({ head: H1, pass: true, findings: [] });
+  await s.send({ kind: "pr", head: H1, number: 5, url: "u" });
+  expect(await s.state()).toBe("full_test");
 });
 
 test("only the Queue of the repository reads the end of a group", async () => {

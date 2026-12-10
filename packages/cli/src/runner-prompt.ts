@@ -27,7 +27,7 @@ export const conflictPrompt = (base: string, candidate: string) =>
 
 /** The rule of a Run whose profile has no checks: the agent's own tests. */
 const NO_CHECKS =
-  "- No Runner check follows when you stop: this profile has none. Before you stop, run the tests of the parts you changed, the project's format check and its lint (for Rust: fmt --check and clippy with warnings denied, with the build tool the repository's instructions name) yourself, and fix what they find.\n";
+  "- No Runner check follows when you stop: this profile has none. Before you stop, run the tests of the parts you changed, the project's format check and its lint (for Rust: fmt --check and clippy with warnings denied, with the build tool the repository's instructions name) yourself, and fix what they find. If the Ticket is an action by the project's rules (an API call, a check, a write into its repository) and changes no product code, there is no test, format check or lint to run: do the action and say in the report what you did and what came of it.\n";
 
 const text = (v: unknown, k: string) => {
   const x = at(v, k);
@@ -89,7 +89,7 @@ export function handoffPrompt(addr: string, h: unknown, report: string, more = "
     ? NO_CHECKS
     : `- After you stop, the Runner runs the checks named below in clean copies of your result and records their output:\n${checks.join("\n")}\n${scopeNote(h)}`;
   const reportMore = none
-    ? ", which tests, format and lint commands you ran and their results"
+    ? ", which tests, format and lint commands you ran and their results (or that the Ticket changes no product code)"
     : "";
   const result = none
     ? "the files are the result, and a reviewer tests them again"

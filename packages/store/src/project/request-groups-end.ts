@@ -15,7 +15,8 @@
 //     reports the diff; the review agent judges it; only a review that passed
 //     lets the Queue open the group's one PR;
 //   full_test: the PR is open and the project's CI runs on its head (with the
-//     setting `group_full_test` off this step is skipped);
+//     setting `group_full_test` off, or with every Ticket of the group on a
+//     profile with no checks, this step is skipped: there is nothing to run);
 //   merging: the Queue merges the PR once; then closes the group's issues;
 //   done: merged, and every issue closed; with release rules the group is
 //     `releasing` first (request-groups-release.ts).
@@ -84,6 +85,26 @@ const outstanding = (c: Database, groupId: string): number[] =>
     )
     .all(groupId)
     .map((x) => x.n);
+
+/**
+ * Whether the PR of group `groupId` waits for a full test: the setting is on and
+ * some done Ticket of the group has a profile with checks. A group whose Tickets
+ * all have a profile with no checks has no test to run.
+ */
+function needsFullTest(c: Database, groupId: string, setting: boolean): boolean {
+  if (!setting) return false;
+  const n = c
+    .query<{ total: number; bare: number }, [string]>(
+      `SELECT count(*) AS total, coalesce(sum(p.checks='[]'), 0) AS bare
+         FROM request_group_items i
+         JOIN work_tickets t ON t.request_id=i.request_id AND t.state='done'
+         JOIN work_profiles p ON p.name=t.profile
+          AND p.rev=(SELECT max(rev) FROM work_profiles WHERE name=t.profile)
+        WHERE i.group_id=?1`,
+    )
+    .get(groupId);
+  return n === null || n.total === 0 || n.bare < n.total;
+}
 
 /** Fixes whose Ticket is done again have landed. */
 function landFixesTx(c: Database, at: number): void {
@@ -231,7 +252,7 @@ export function endReport(
   report: groups.EndReport,
   actor: string,
 ): Applied {
-  const full = projectSettings(db).group_full_test;
+  const setting = projectSettings(db).group_full_test;
   return write(db, (c) =>
     immediate(c, (tx) => {
       const g = tx
@@ -240,6 +261,7 @@ export function endReport(
       if (g === null || !sameRepo(groupRepoTx(tx, g.id), repo))
         throw new StoreError({ kind: "not_found" });
       const at = now(db);
+      const full = needsFullTest(tx, g.id, setting);
       const no = (): Applied => ({ applied: false, state: g.state });
       const stateNow = (): Applied => ({
         applied: true,
