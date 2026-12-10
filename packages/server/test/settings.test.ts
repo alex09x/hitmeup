@@ -56,6 +56,7 @@ test("a project without overrides reports every documented default from the glob
     ["release_rules_keys", [], "global"],
     ["chain_rules", [], "global"],
     ["chain_depth_max", 5, "global"],
+    ["agent_tool_hints", "", "global"],
   ]);
   expect((await rows(t, t.alex)).may_edit).toBe(true);
   const g = await globals(t, t.bob);
@@ -105,6 +106,27 @@ test("an override has the project as its source; a reset returns the row to the 
     source: "global",
     global: false,
   });
+});
+
+test("agent_tool_hints: a project value overrides the global one, a long one is refused", async () => {
+  const t = await team();
+  await ok(call(t.srv, "POST", "/v1/projects", t.bob, { name: "lab" }));
+  await ok(setGlobal(t, t.alex, "agent_tool_hints", "Use the shared build host."));
+  await ok(setOwn(t, t.alex, "agent_tool_hints", "Build in /srv/a."));
+  expect(row(await rows(t, t.alex), "agent_tool_hints")).toEqual({
+    key: "agent_tool_hints",
+    value: "Build in /srv/a.",
+    source: "project",
+    global: "Use the shared build host.",
+  });
+  expect(row(await rows(t, t.bob, "lab"), "agent_tool_hints")).toMatchObject({
+    value: "Use the shared build host.",
+    source: "global",
+  });
+  const long = "x".repeat(settings.AGENT_TOOL_HINTS_MAX + 1);
+  await expectError(await setOwn(t, t.alex, "agent_tool_hints", long), 400, "request.invalid");
+  await expectError(await setGlobal(t, t.alex, "agent_tool_hints", long), 400, "request.invalid");
+  await ok(setOwn(t, t.alex, "agent_tool_hints", "x".repeat(settings.AGENT_TOOL_HINTS_MAX)));
 });
 
 test("wrong types and values out of range are invalid requests", async () => {

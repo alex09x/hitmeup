@@ -115,7 +115,8 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
   const ticket = ticketView(ip.db, t, 0);
   let candidate: Json | null = null;
   // A review is told the scope the candidate's checks ran in, not the setting as it is now.
-  let testScope: string | undefined = projectSettings(ip.db).ticket_test_scope;
+  const effective = projectSettings(ip.db);
+  let testScope: string | undefined = effective.ticket_test_scope;
   if (r.purpose === "review") {
     const b = build !== null && build.id === r.candidate_id ? build : null;
     if (b === null) throw gone();
@@ -201,6 +202,10 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
     // The check commands and their full-test-only positions come from the Run's pinned revision.
     profile: profileView(profile),
     ...(testScope === undefined ? {} : { test_scope: testScope }),
+    // Install advice for builder and reviewer prompts; omitted when empty.
+    ...(effective.agent_tool_hints.trim() === ""
+      ? {}
+      : { agent_tool_hints: effective.agent_tool_hints }),
     ...rulesBlock(ip.db),
   };
 }

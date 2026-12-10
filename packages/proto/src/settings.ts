@@ -29,6 +29,9 @@ const runLimit = () => seconds(1, 86_400, 3_600);
 /** The limits of `review_failures_before_escalation` (the fix rounds are these less one). */
 export const ESCALATION_LIMITS = { min: 1, max: 10 } as const;
 
+/** The longest `agent_tool_hints` text, in characters. */
+export const AGENT_TOOL_HINTS_MAX = 4_000;
+
 /** The schema of each setting; `.parse(undefined)` gives its built-in default. */
 export const SCHEMAS = {
   /** How often GitHub is polled for new issues and pull requests (60 s to 7 days; 2 h). */
@@ -82,6 +85,11 @@ export const SCHEMAS = {
     .min(CHAIN_DEPTH_LIMITS.min)
     .max(CHAIN_DEPTH_LIMITS.max)
     .default(CHAIN_DEPTH_LIMITS.default),
+  /** Advice for builder and reviewer agents on this install: what to navigate with, where to build, how to run tests (empty: none). */
+  agent_tool_hints: z
+    .string()
+    .max(AGENT_TOOL_HINTS_MAX, { error: `at most ${AGENT_TOOL_HINTS_MAX} characters` })
+    .default(""),
 } as const;
 
 /** The name of one setting. */

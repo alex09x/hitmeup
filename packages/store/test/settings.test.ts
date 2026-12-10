@@ -104,6 +104,7 @@ test("the built-in defaults are the documented ones", () => {
     release_rules_keys: [],
     chain_rules: [],
     chain_depth_max: 5,
+    agent_tool_hints: "",
   });
 });
 

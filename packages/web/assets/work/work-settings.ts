@@ -19,7 +19,7 @@ interface Row {key: string; value: Value; source?: string; global?: Value; defau
 interface View {items: Row[]; may_edit: boolean}
 
 /// What a row is called and, for a choice, the values it takes.
-const ABOUT: Record<string, {label: string; unit?: string; choices?: string[]}> = {
+const ABOUT: Record<string, {label: string; unit?: string; choices?: string[]; help?: string}> = {
   github_poll_interval_s: {label: "GitHub poll interval", unit: "seconds"},
   ci_watch_interval_s: {label: "CI watch interval", unit: "seconds"},
   grouping: {label: "Group issues"},
@@ -37,6 +37,7 @@ const ABOUT: Record<string, {label: string; unit?: string; choices?: string[]}> 
   release_rules_keys: {label: "KYB keys of the release rules"},
   chain_rules: {label: "Chain rules"},
   chain_depth_max: {label: "Deepest chain"},
+  agent_tool_hints: {label: "Agent tool hints", help: "Advice added to the prompts of builder and reviewer agents: which code tools to use, where to build, how to run tests. Empty adds nothing."},
 };
 const labelOf = (key: string) => ABOUT[key]?.label ?? key;
 const shown = (v: Value) => Array.isArray(v) ? (v.length === 0 ? "none" : v.join(" ")) : typeof v === "boolean" ? (v ? "on" : "off") : String(v);
@@ -57,6 +58,11 @@ function control(row: Row) {
       if (input.value.trim() === "" || !Number.isInteger(n)) throw new Error(labelOf(row.key) + " takes a whole number.");
       return n;
     }};
+  }
+  if (typeof dflt === "string" && about?.choices === undefined) {
+    const input = el("textarea", "field") as HTMLTextAreaElement;
+    input.rows = 4; input.value = dflt;
+    return {input, read: (): Value => input.value};
   }
   const input = el("select", "field") as HTMLSelectElement;
   const options: Array<[string, string]> = typeof dflt === "boolean" ? [["true", "on"], ["false", "off"]]
@@ -80,7 +86,7 @@ function renderRow(m: Mode, row: Row, may: boolean, apply: (v: View) => void): H
   const name = el("b", "", labelOf(row.key));
   const tag = el("span", "chip", source); tag.dataset.source = source;
   const out = el("div", "spread", el("span", "stack", name,
-    el("span", "note", ABOUT[row.key]?.unit ? "in " + ABOUT[row.key].unit : "")), tag);
+    el("span", "note", ABOUT[row.key]?.unit ? "in " + ABOUT[row.key].unit : ABOUT[row.key]?.help ?? "")), tag);
   const node = el("div", "stack", out); node.dataset.key = "setting:" + row.key;
   const reference = m.scoped ? row.global : row.default;
   if (!may) {
