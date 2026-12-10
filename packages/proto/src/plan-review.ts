@@ -1,0 +1,70 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+import { z } from "zod";
+import { Answer, PlanTicket } from "./shape.ts";
+import { SHAPE_BYTES, TEXT_MAX } from "./shape-limits.ts";
+
+export const PlanReviewResultShape = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("approve"), why: z.string() }),
+  z.strictObject({ kind: z.literal("return"), remarks: z.string() }),
+  z.strictObject({
+    kind: z.literal("person"),
+    question: z.strictObject({
+      text: z.string(),
+      options: z.array(z.string()),
+      recommended: z.number().int(),
+      why: z.string(),
+    }),
+  }),
+]);
+export type PlanReviewResult = z.infer<typeof PlanReviewResultShape>;
+
+const validText = (s: string, max: number) =>
+  s.trim() !== "" && [...s].length <= max && !s.includes("\0");
+
+/** The first review rule broken, or undefined for a valid result. */
+export function planReviewError(r: PlanReviewResult): string | undefined {
+  if (new TextEncoder().encode(JSON.stringify(r)).length > SHAPE_BYTES)
+    return "The plan review result is too large.";
+  if (r.kind === "approve" && !validText(r.why, TEXT_MAX))
+    return "Give a reason of one to 16000 characters.";
+  if (r.kind === "return" && !validText(r.remarks, TEXT_MAX))
+    return "Give remarks of one to 16000 characters.";
+  if (r.kind === "person") {
+    const q = r.question;
+    if (
+      !validText(q.text, 240) ||
+      q.options.length < 2 ||
+      q.options.length > 5 ||
+      q.options.some((s) => !validText(s, 150)) ||
+      q.recommended < 1 ||
+      q.recommended > q.options.length
+    )
+      return "Give a short question with two to five short options and one recommendation.";
+    if (!validText(q.why, TEXT_MAX)) return "Give a reason of one to 16000 characters.";
+  }
+  return undefined;
+}
+
+export const PlanReviewResult = PlanReviewResultShape.superRefine((r, ctx) => {
+  const error = planReviewError(r);
+  if (error) ctx.addIssue({ code: "custom", message: error });
+});
+
+/** Context supplied to the review runner. */
+export const PlanReviewRequest = z.strictObject({
+  text: z.string(),
+  answers: z.array(Answer),
+  spec: z.string(),
+  plan: z.array(PlanTicket),
+  rules: z.string(),
+});
+export type PlanReviewRequest = z.infer<typeof PlanReviewRequest>;

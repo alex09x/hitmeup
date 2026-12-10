@@ -1,0 +1,43 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+import { expect, test } from "bun:test";
+import { planReview } from "../src/index.ts";
+
+test("plan review results enforce their rules", () => {
+  const question = { text: "Choose?", options: ["One", "Two"], recommended: 1, why: "Best" };
+  for (const result of [
+    { kind: "approve", why: "Complete" },
+    { kind: "return", remarks: "Missing a criterion" },
+    { kind: "person", question },
+  ])
+    expect(planReview.PlanReviewResult.safeParse(result).success).toBe(true);
+  for (const q of [
+    { ...question, options: ["One"] },
+    { ...question, options: Array(6).fill("Option") },
+    { ...question, recommended: 0 },
+    { ...question, recommended: 3 },
+    { ...question, why: "" },
+    { ...question, extra: true },
+    { ...question, text: "x".repeat(241) },
+  ])
+    expect(planReview.PlanReviewResult.safeParse({ kind: "person", question: q }).success).toBe(
+      false,
+    );
+  expect(
+    planReview.PlanReviewResult.safeParse({ kind: "approve", why: "x".repeat(16001) }).success,
+  ).toBe(false);
+  expect(
+    planReview.PlanReviewResult.safeParse({ kind: "approve", why: "ok", extra: true }).success,
+  ).toBe(false);
+  expect(
+    planReview.PlanReviewResult.safeParse({ kind: "approve", why: "x".repeat(1600001) }).success,
+  ).toBe(false);
+});

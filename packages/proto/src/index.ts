@@ -39,6 +39,7 @@ export * from "./mention.ts";
 export * from "./name.ts";
 export * from "./origin.ts";
 export * from "./owner-seat.ts";
+export * as planReview from "./plan-review.ts";
 export * from "./preview.ts";
 export * from "./provider.ts";
 export * from "./repo-link.ts";
