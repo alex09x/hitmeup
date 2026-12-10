@@ -104,6 +104,8 @@ export function resubmitWorld() {
     b,
     db,
     sql,
+    /** Another enrolled agent `id` with functional role `role` and model family `family`. */
+    who,
     builder,
     reviewer,
     ticket: (): Ticket => {
