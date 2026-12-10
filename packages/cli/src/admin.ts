@@ -37,7 +37,14 @@ export const inviteToken = (s: string) => s.slice(s.lastIndexOf("/") + 1);
 
 export async function projectNew(env: Env, c: Ctx, name: string) {
   const v = await call(api.createProject(c.client, name));
-  show(env, c, v, `created project ${s(v, "name")} (${s(v, "id")})\n`);
+  const n = s(v, "name");
+  show(
+    env,
+    c,
+    v,
+    `created project ${n} (${s(v, "id")})\n` +
+      `Only the members of ${n} see it. To invite someone: hmu -p ${n} invite --role member\n`,
+  );
 }
 
 export async function projectList(env: Env, c: Ctx) {

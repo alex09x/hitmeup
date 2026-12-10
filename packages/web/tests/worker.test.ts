@@ -82,6 +82,13 @@ test("a project with no repository is created with no machine at all", async () 
   expect(root.textContent).toContain("Project created.");
 });
 
+test("the new-project screen says only members see it and how to invite", async () => {
+  resetCreation();
+  const root = await newProject({api: async () => ({items: []})});
+  expect(root.textContent).toContain("Only the project's members see it.");
+  expect(root.textContent).toContain("Settings → People");
+});
+
 test("new project retries team setup without creating a second project", async () => {
   const calls: any[] = []; let fail = true;
   const root = await newProject({api: async (p, o = {}) => {

@@ -37,6 +37,28 @@ async function shop(): Promise<Harness> {
   return h;
 }
 
+test("project new tells that only members see it and names the invite command", async () => {
+  const h = await Harness.start();
+  expect(await h.login()).toBe(EXIT_OK);
+  expect(await h.run(["project", "new", "hint-lab"])).toBe(EXIT_OK);
+  const text = h.out.take();
+  expect(text).toContain("Only the members of hint-lab see it.");
+  expect(text).toContain("hmu -p hint-lab invite --role member");
+});
+
+test("project new --json keeps its fields and carries no hint", async () => {
+  const h = await Harness.start();
+  expect(await h.login()).toBe(EXIT_OK);
+  h.out.take();
+  expect(await h.run(["--json", "project", "new", "hint-two"])).toBe(EXIT_OK);
+  const v = jsonOut(h);
+  expect(v.name).toBe("hint-two");
+  expect(typeof v.id).toBe("string");
+  const raw = JSON.stringify(v);
+  expect(raw).not.toContain("Only the members");
+  expect(raw).not.toContain("invite");
+});
+
 test("an owner enrolls their own machine and acts as the agent", async () => {
   const h = await shop();
   let out = await ok(h, ["-p", "shop", "agent", "new", "builder", "--skills", "rust,go"]);

@@ -162,7 +162,8 @@ export async function newProject(ctx: WorkerContext): Promise<HTMLElement> {
   form.addEventListener("submit", (event: Event) => {event.preventDefault(); submit.click();});
   // As the owner shaped it: Name and Description, or a repository that fills them (Prepare).
   form.append(name.node, descriptionNode, repo.node, folder.node, folderNote, el("div", "row", prep), advanced,
-    el("p", "note", "With a repository, your machine's agents plan, build and review in it; nothing lands in the base branch until you accept it."), submit, note);
+    el("p", "note", "With a repository, your machine's agents plan, build and review in it; nothing lands in the base branch until you accept it."),
+    el("p", "note", "Only the project's members see it. To invite someone, open Settings → People and make an invite link."), submit, note);
   root.append(form);
   // Typed fields are a draft. They come back when the form is opened again,
   // also after leaving it for another screen.
