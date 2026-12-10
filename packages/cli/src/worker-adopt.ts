@@ -18,7 +18,7 @@ import { api } from "./failure.ts";
 import { printJson, session } from "./io.ts";
 import { machine } from "./worker-auth.ts";
 import { locked, wrap } from "./worker-cmd.ts";
-import { installedSlots, journals, Profile, switchTemplate } from "./worker-install.ts";
+import { installedSlots, Profile, switchTemplate, waitsForOldTemplate } from "./worker-install.ts";
 import { checkName, loadPolicy, ROLES, Role, recipeOf, templateError } from "./worker-policy.ts";
 import { readyIn, retire } from "./worker-refresh.ts";
 import { persist } from "./worker-state.ts";
@@ -97,12 +97,7 @@ export const workerAdopt = (env: Env, project: string, o: AdoptOptions) =>
         ) && s.grant.repo.name.toLowerCase() === o.repo.toLowerCase();
       if (o.rebindTemplate) {
         for (const s of installedSlots(env.configDir)) {
-          if (
-            serves(s) &&
-            s.role.role === "shape" &&
-            s.grant.profile.name !== o.template &&
-            journals(env.configDir, s)
-          ) {
+          if (serves(s) && waitsForOldTemplate(env.configDir, s, o.template)) {
             throw new Error(
               "The Coordinator has unfinished work under the old template. Run `hmu worker run --once` until it finishes, then run this command again. Nothing changed.",
             );

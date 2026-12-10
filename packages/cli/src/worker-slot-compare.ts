@@ -15,6 +15,15 @@
 
 import type { InstallSlot } from "./worker-install.ts";
 
+/** One role of a project on this machine: its entries in installed.json share this key. */
+export const roleKey = (s: InstallSlot): string =>
+  `${s.grant.project_id}\0${s.role.agent_id}\0${s.role.device_id}`;
+
+/** The two slots hold the same grant and role, field for field. */
+export const sameSlot = (a: InstallSlot, b: InstallSlot): boolean =>
+  JSON.stringify(a.grant) === JSON.stringify(b.grant) &&
+  JSON.stringify(a.role) === JSON.stringify(b.role);
+
 /** The slot as the work sees it: the repo link fields set aside. */
 function begun(s: InstallSlot): string {
   const { issues_intake, github, folder, landing, ...repo } = s.grant.repo;

@@ -33,6 +33,7 @@ import {
   type Grant,
   Grant as GrantShape,
   eligible as grantEligible,
+  holds,
   type InstallSlot,
   installedSlots,
   install as installRole,
@@ -40,12 +41,13 @@ import {
   policyPath,
   roleState,
   InstallSlot as SlotShape,
+  WAITING,
 } from "./worker-install.ts";
 import { inLane } from "./worker-lanes.ts";
 import type { Managed } from "./worker-lanes-util.ts";
 import { loadPolicy, type Policy } from "./worker-policy.ts";
 import { within } from "./worker-scope.ts";
-import { sameWork } from "./worker-slot-compare.ts";
+import { roleKey, sameSlot, sameWork } from "./worker-slot-compare.ts";
 import { agentReference, type Machine, persist, stateDir } from "./worker-state.ts";
 
 const UNCATALOGUED =
@@ -67,13 +69,6 @@ export async function directory(c: Client): Promise<[Grant[], Set<string>]> {
   }
   return [grants, ready];
 }
-
-const same = (a: InstallSlot, b: InstallSlot) =>
-  JSON.stringify(a.grant) === JSON.stringify(b.grant) &&
-  JSON.stringify(a.role) === JSON.stringify(b.role);
-
-const roleKey = (s: InstallSlot) =>
-  `${s.grant.project_id}\0${s.role.agent_id}\0${s.role.device_id}`;
 
 /** One entry for each role: the last in file order. */
 function latestOfRoles(all: InstallSlot[]): InstallSlot[] {
@@ -102,17 +97,18 @@ export function eligibleSlots(
   }
   const raw = files.loadJson(stateDir(config), "slot.json");
   const activeSlot = raw === undefined ? undefined : SlotShape.parse(raw);
-  for (const old of [
-    ...latestOfRoles(installedSlots(config)),
-    ...(activeSlot ? [activeSlot] : []),
-  ]) {
+  const installed = latestOfRoles(installedSlots(config));
+  for (const old of [...installed, ...(activeSlot ? [activeSlot] : [])]) {
     const replaced = jobs.some(
       (s) => s.grant.project_id === old.grant.project_id && s.role.role === old.role.role,
     );
     const pending = journals(config, old);
+    // A Coordinator the owner moved to another template is not lost: its job stays, and its
+    // install holds it until this work ends, so the owner reads what the role waits for.
+    if (pending && installed.includes(old) && jobs.some((s) => holds(config, old, s))) continue;
     if (
-      ((activeSlot !== undefined && same(activeSlot, old)) || pending) &&
-      !jobs.some((s) => (pending ? sameWork : same)(s, old)) &&
+      ((activeSlot !== undefined && sameSlot(activeSlot, old)) || pending) &&
+      !jobs.some((s) => (pending ? sameWork : sameSlot)(s, old)) &&
       (pending || !replaced)
     ) {
       // The role takes no new work; the others run (said by the caller).
@@ -154,10 +150,13 @@ export async function installSlots(
       installRole(env.configDir, m, p, s);
     } catch (e) {
       const why = (e as Error).message;
-      locks.release(s);
+      // A Coordinator that waits for its own unfinished work keeps its lease (a lane of it may
+      // still run), and its wait ends by itself: it is no failure of the pass.
+      const waits = why === WAITING;
+      if (!waits) locks.release(s);
       locks.unavail(s, why);
       if (locks.status(address(s), why)) env.out(`${address(s)} unavailable: ${why}\n`);
-      failure = local(why);
+      if (!waits) failure = local(why);
       continue;
     }
     locks.unavail(s, undefined);

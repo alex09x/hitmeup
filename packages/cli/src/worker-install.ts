@@ -12,8 +12,8 @@
 // worker_refresh.rs and worker_legacy.rs). A grant's role becomes a policy
 // file under `<config>/worker/roles/…`, made from the owner's local recipe
 // (its command and provider removed: the role's agents are the catalog's),
-// with the grant's repository and profile; an existing file is never
-// replaced by a different one.
+// with the grant's repository and profile; an existing file is replaced by
+// a different one only when the server's grant changed since the last pass.
 
 import {
   closeSync,
@@ -22,23 +22,16 @@ import {
   openSync,
   readdirSync,
   readFileSync,
-  renameSync,
   writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { files } from "@hitmeup/client";
 import { work } from "@hitmeup/proto";
 import { z } from "zod";
-import * as keys from "./agentkey.ts";
 import * as answers from "./host-answers.ts";
-import { hostConfigPath, loadHostConfig, parseHostConfig } from "./host-config.ts";
-import { parseQueuePolicy, queuePolicyPath, readQueuePolicy } from "./queue-policy.ts";
-import {
-  loadRunnerConfig,
-  parseRunnerConfig,
-  runnerConfigPath,
-  runnerStateDir,
-} from "./runner-config.ts";
+import { parseHostConfig } from "./host-config.ts";
+import { parseQueuePolicy } from "./queue-policy.ts";
+import { parseRunnerConfig } from "./runner-config.ts";
 import { linkOf } from "./worker-folder.ts";
 import { laneDir } from "./worker-lanes.ts";
 import {
@@ -49,8 +42,9 @@ import {
   recipeOf,
   templateError,
 } from "./worker-policy.ts";
-import { checkLegacy } from "./worker-refresh.ts";
+import { checkLegacy, retire } from "./worker-refresh.ts";
 import { stripObsolete } from "./worker-scope.ts";
+import { roleKey, sameSlot } from "./worker-slot-compare.ts";
 import { type Binding, bind, type Machine, protectedPath, stateDir } from "./worker-state.ts";
 
 export const Repo = z.object({
@@ -273,13 +267,44 @@ export function switchTemplate(config: string, p: Policy, s: InstallSlot): void 
   if (!same(existing, v)) save(path, v);
 }
 
+/** Whether the Coordinator `old` has unfinished work under its template and `template` is another. */
+export const waitsForOldTemplate = (config: string, old: InstallSlot, template: string) =>
+  old.role.role === "shape" && old.grant.profile.name !== template && journals(config, old);
+
+export const WAITING = "waiting for unfinished work under the old template";
+
+/**
+ * Whether the installed Coordinator `old` holds the Coordinator job `s` of its project: `s`
+ * brings another template while `old` has unfinished work. A replacement with another agent
+ * or device is the same role of the project, so it is held too.
+ */
+export const holds = (config: string, old: InstallSlot, s: InstallSlot) =>
+  s.role.role === "shape" &&
+  old.grant.project_id === s.grant.project_id &&
+  waitsForOldTemplate(config, old, s.grant.profile.name);
+
 export const installedSlots = (config: string): InstallSlot[] =>
   z.array(InstallSlot).parse(files.loadJson(stateDir(config), "installed.json") ?? []);
 
+/** A new role file, never over an existing one. */
+function create(path: string, v: Obj): void {
+  files.createDir(dirname(path));
+  const fd = openSync(path, "wx", 0o600);
+  try {
+    writeSync(fd, JSON.stringify(v, null, 2));
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export function install(config: string, m: Machine, p: Policy, s: InstallSlot): void {
   const v = wanted(config, p, s);
+  const olds = installedSlots(config);
+  // First of the checks on what is installed: this wait ends by itself, and the owner reads why.
+  if (olds.some((old) => holds(config, old, s))) throw new Error(WAITING);
   checkLegacy(config, m, s);
-  for (const old of installedSlots(config)) {
+  for (const old of olds) {
     const moved =
       address(old) === address(s) && JSON.stringify(binding(old)) !== JSON.stringify(binding(s));
     const busy = () =>
@@ -294,24 +319,24 @@ export function install(config: string, m: Machine, p: Policy, s: InstallSlot): 
   for (let d = dirname(path); d !== stateDir(config) && d !== dirname(d); d = dirname(d)) {
     if (existsSync(d)) protectedPath(d, true);
   }
-  if (existsSync(path)) {
+  if (!existsSync(path)) create(path, v);
+  else {
     protectedPath(path, false);
     const existing = JSON.parse(readFileSync(path, "utf8")) as Obj;
     keepProfiles(s.role.role, existing, v);
-    if (!same(existing, v)) {
-      // Written before the catalog: the same role, in the old shape.
-      if (!sameBinding(withoutCatalogFields(existing), v)) throw new Error(differs(path, s));
-      save(path, v);
-    }
-  } else {
-    files.createDir(dirname(path));
-    const fd = openSync(path, "wx", 0o600);
-    try {
-      writeSync(fd, JSON.stringify(v, null, 2));
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
+    // The grant this role was installed with last time: its entry in installed.json.
+    const prior = olds.filter((o) => roleKey(o) === roleKey(s)).at(-1);
+    if (same(existing, v)) {
+      // Nothing to write.
+    } else if (prior !== undefined && !sameSlot(prior, s)) {
+      // The server's team changed since the last pass: the owner's save is the consent. The
+      // file is made anew from the grant, the old one kept beside, as an override does.
+      retire([path]);
+      create(path, v);
+    } else if (!sameBinding(withoutCatalogFields(existing), v)) {
+      // An unchanged grant and another file: only one written before the catalog is the same role.
+      throw new Error(differs(path, s));
+    } else save(path, v);
   }
   bind(config, binding(s));
 }
