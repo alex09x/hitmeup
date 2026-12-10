@@ -24,6 +24,8 @@ export class Lanes {
   readonly roles = new Map<string, string>();
   /** Whether the worker is draining: it takes nothing new. */
   draining = false;
+  /** Whether new Runs are held back (a deploy's quiet window). Unlike a drain, the worker goes on and unsettled work is recovered. */
+  holdNew = false;
   /** Called when a lane starts, ends or names its work: the worker keeps its status snapshot current. */
   changed: () => void = () => {};
   readonly #tasks = new Set<Promise<void>>();

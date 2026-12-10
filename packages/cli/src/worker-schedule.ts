@@ -353,7 +353,7 @@ export async function pass(
     // Unsettled work first: it takes no new claim.
     for (const k of pending.filter(idle)) start(s, k, true, "*");
     if (!ready) clearDry(lanes, address(s));
-    if (!ready || blocked !== undefined || draining) continue;
+    if (!ready || blocked !== undefined || draining || lanes.holdNew) continue;
     if (waits.has(s.role.role)) continue;
     const wait = managed === undefined ? `${UNCATALOGUED}; no work is taken` : undefined;
     if (lanes.floors.get(address(s)) !== wait) {
