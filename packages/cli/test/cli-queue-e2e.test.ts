@@ -318,14 +318,16 @@ printf '%s\\0' "$file" | cmp - "$HMU_CHECK_CHANGED_PATHS"`;
     "Test Owner|owner@example.org|Test Owner|owner@example.org",
   );
   expect(g(h, origin, "show", "-s", "--format=%B", "main")).toBe("Second change\n\nTicket: site#2");
+  // Both Tickets landed, so the Request is closed: the Queue's cleaning has
+  // deleted its Run branches and no recovery ref is left.
   const held = results(origin);
-  expect(held.length).toBeGreaterThan(0);
   expect(held.some(([name]) => name.startsWith("refs/heads/hmu/queue/"))).toBe(false);
+  expect(held.some(([, sha]) => sha === secondSha || sha === firstSha)).toBe(false);
   expect(g(h, origin, "rev-parse", "main^1")).toBe(advanced);
   expect(g(h, origin, "show", "-s", "--format=%P", "main")).toBe(advanced);
   expect(g(h, origin, "rev-list", "--count", `${advanced}..main`)).toBe("1");
-  // The reviewed attempt remains available.
-  expect(held.some(([, sha]) => sha === secondSha)).toBe(true);
+  // The reviewed attempt is not main's head: the Queue made its own merge.
+  expect(g(h, origin, "rev-parse", "main")).not.toBe(secondSha);
 });
 
 const BRIEF = "Add a Team note and link to it from the landing page.";
