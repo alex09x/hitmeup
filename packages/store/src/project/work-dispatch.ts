@@ -25,22 +25,42 @@ export interface Intent {
 }
 
 /**
+ * The one decision of which open intents a role may be told about or may
+ * claim: those whose Request is not held by its group (request-groups-order.ts).
+ * `held` carries the heldByGroupTx text for the rest.
+ */
+export function splitHeldTx<T extends { request_id: string }>(
+  c: Database,
+  rows: readonly T[],
+): { workable: T[]; held: { row: T; why: string }[] } {
+  const workable: T[] = [];
+  const held: { row: T; why: string }[] = [];
+  for (const row of rows) {
+    const why = heldByGroupTx(c, row.request_id);
+    if (why === null) workable.push(row);
+    else held.push({ row, why });
+  }
+  return { workable, held };
+}
+
+/**
  * Open intents in order. The Ticket of a Request that waits for its turn in a
  * group (request-groups-order.ts) has none yet: its intent opens for a Run
  * once the Requests before it have landed.
  */
 export function workDispatchOpen(db: ProjectDb): Intent[] {
   return read(db, (c) =>
-    c
-      .query<Intent & { request_id: string }, []>(
-        `SELECT d.ticket_id AS ticket_id, d.ticket_rev AS ticket_rev, d.purpose AS purpose,
-                t.request_id AS request_id
-           FROM work_dispatch d JOIN work_tickets t ON t.id=d.ticket_id
-          WHERE d.state='open' ORDER BY d.created_at, d.id`,
-      )
-      .all()
-      .filter((i) => heldByGroupTx(c, i.request_id) === null)
-      .map(({ ticket_id, ticket_rev, purpose }) => ({ ticket_id, ticket_rev, purpose })),
+    splitHeldTx(
+      c,
+      c
+        .query<Intent & { request_id: string }, []>(
+          `SELECT d.ticket_id AS ticket_id, d.ticket_rev AS ticket_rev, d.purpose AS purpose,
+                  t.request_id AS request_id
+             FROM work_dispatch d JOIN work_tickets t ON t.id=d.ticket_id
+            WHERE d.state='open' ORDER BY d.created_at, d.id`,
+        )
+        .all(),
+    ).workable.map(({ ticket_id, ticket_rev, purpose }) => ({ ticket_id, ticket_rev, purpose })),
   );
 }
 

@@ -20,7 +20,9 @@ import { event } from "./events.ts";
 import { canReadSql, liveSql } from "./expiry.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
 import { audit } from "./principals.ts";
+import { pendingBranchIn } from "./request-groups-branch.ts";
 import { projectRetention } from "./retention.ts";
+import { splitHeldTx } from "./work-dispatch.ts";
 import { senderTx } from "./work-sender.ts";
 import { workProfile, workRepo } from "./work-setup.ts";
 import { grant, workerDeviceOwner } from "./worker-team-grants.ts";
@@ -252,7 +254,7 @@ const READY: Record<Exclude<WorkerGrant["role"], "chat-host">, string> = {
 
 /** Open intents of the Builder (?2='builder') or the Reviewer (?2='reviewer'). */
 function dispatch(): string {
-  return `SELECT d.id AS id,min(t.created_seq,r.created_seq) AS created FROM work_dispatch d
+  return `SELECT d.id AS id,min(t.created_seq,r.created_seq) AS created,r.id AS request_id FROM work_dispatch d
                 JOIN work_tickets t ON d.ticket_id=t.id JOIN work_requests r ON r.id=t.request_id
                 WHERE r.chat_id=?1 AND d.state='open' AND (d.purpose='review')=(?2='reviewer')
                 AND (d.purpose='review' OR EXISTS(SELECT 1 FROM work_profiles p JOIN work_repos repo ON repo.name=p.repo
@@ -289,9 +291,11 @@ export function workerReadyHint(
   const role = g.role === "queue" ? null : g.role;
   const sql = READY[g.role];
   return read(db, (c) => {
-    const rows = c
-      .query<{ id: string; created: number }, [string, string]>(sql)
+    const found = c
+      .query<{ id: string; created: number; request_id: string }, [string, string]>(sql)
       .all(group, role ?? repo);
+    // Builder and reviewer: an intent whose Request its group holds is no work.
+    const rows = role === "builder" || role === "reviewer" ? splitHeldTx(c, found).workable : found;
     for (const { id, created } of rows) {
       try {
         senderTx(c, db.projectId, group, { actor: g.agent_id, role, now }, created);
@@ -300,6 +304,7 @@ export function workerReadyHint(
         if (!isKind(e, "forbidden") && !isKind(e, "work_rule")) throw e;
       }
     }
-    return null;
+    // The Queue also has a group's branch to make, which no work_queue row says.
+    return g.role === "queue" ? pendingBranchIn(c, repo, group) : null;
   });
 }

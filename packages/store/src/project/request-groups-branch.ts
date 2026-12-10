@@ -52,16 +52,30 @@ const sameRepo = (a: string | null, b: string) => a !== null && a.toLowerCase() 
 
 /** The started groups of repository `repo` whose branch is not made yet, in the order they were made. */
 export function pendingBranches(db: ProjectDb, repo: string): PendingBranch[] {
-  return read(db, (c) =>
-    c
-      .query<{ id: string; code: string; branch: string }, []>(
-        `SELECT id, code, branch FROM request_groups
-          WHERE state='working' AND branch IS NOT NULL AND branch_made_at IS NULL ORDER BY seq`,
-      )
-      .all()
-      .filter((g) => sameRepo(groupRepoTx(c, g.id), repo))
-      .map(({ code, branch }) => ({ code, branch })),
+  return read(db, (c) => pendingTx(c, repo).map(({ code, branch }) => ({ code, branch })));
+}
+
+function pendingTx(c: Database, repo: string): (PendingBranch & { id: string })[] {
+  return c
+    .query<{ id: string; code: string; branch: string }, []>(
+      `SELECT id, code, branch FROM request_groups
+        WHERE state='working' AND branch IS NOT NULL AND branch_made_at IS NULL ORDER BY seq`,
+    )
+    .all()
+    .filter((g) => sameRepo(groupRepoTx(c, g.id), repo));
+}
+
+/**
+ * The code of the first group of `repo` still without its branch that has a
+ * Request in chat group `chat`; null when there is none. It tells that
+ * group's Queue there is a branch to make.
+ */
+export function pendingBranchIn(c: Database, repo: string, chat: string): string | null {
+  const has = c.query(
+    `SELECT 1 FROM request_group_items i JOIN work_requests r ON r.id=i.request_id
+      WHERE i.group_id=?1 AND r.chat_id=?2`,
   );
+  return pendingTx(c, repo).find((g) => has.get(g.id, chat) !== null)?.code ?? null;
 }
 
 /**
