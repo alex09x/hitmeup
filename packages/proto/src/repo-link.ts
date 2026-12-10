@@ -27,11 +27,12 @@ export const LANDING_ERROR =
 
 export const LandingMode = z.enum(LANDING_MODES, { error: LANDING_ERROR });
 
-export const GITHUB_LINK_ERROR = "Enter a GitHub repository as https://github.com/<owner>/<name>.";
+export const GITHUB_LINK_ERROR =
+  "Enter a GitHub repository as owner/name or as https://github.com/<owner>/<name>.";
 
 const OWNER = "[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?";
 const NAME = "[A-Za-z0-9._-]{1,100}?";
-const LINK = new RegExp(`^https://github\\.com/(${OWNER})/(${NAME})(?:\\.git)?/?$`, "i");
+const LINK = new RegExp(`^(?:https://github\\.com/)?(${OWNER})/(${NAME})(?:\\.git)?/?$`, "i");
 
 /** The owner and name of a GitHub repository link and its one canonical form. */
 export interface GitHubRepo {
@@ -42,8 +43,8 @@ export interface GitHubRepo {
 }
 
 /**
- * Read `s`: `https://github.com/<owner>/<name>`, with `.git` or a trailing
- * slash or both. Any other host, scheme, port, user, query, fragment or path
+ * Read `s`: `https://github.com/<owner>/<name>` or `<owner>/<name>`, with
+ * `.git` or a trailing slash or both. Any other host, scheme, port, user, query, fragment or path
  * is not a link. GitHub ignores the case of owners and names, so both come
  * out in lower case: the case variants of one repository have one link.
  */

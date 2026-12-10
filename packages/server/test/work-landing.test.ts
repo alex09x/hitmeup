@@ -12,6 +12,7 @@
 // mode a person chooses when accepting a Ticket (no Rust counterpart).
 
 import { expect, test } from "bun:test";
+import { GITHUB_LINK_ERROR } from "@hitmeup/proto";
 import {
   queueEffectiveLanding,
   queueOwnLanding,
@@ -66,11 +67,18 @@ test("an existing binding switches to a GitHub link with a folder, keeping its T
   });
   const cleared = await ok(send(t, "PUT", t.alex, LINK, { github: null, folder: null }));
   expect([cleared.github, cleared.folder, cleared.landing]).toEqual([null, null, "pr_green"]);
-  await expectError(
+  const bad = await expectError(
     await send(t, "PUT", t.alex, LINK, { github: "https://gitlab.com/a/b" }),
     400,
     "request.invalid",
   );
+  expect(String(bad.error.message)).toContain(GITHUB_LINK_ERROR);
+  expect(String(bad.error.message)).toContain("`github`");
+  expect(String(bad.error.message)).not.toContain("deserialize");
+  // owner/name is saved as the canonical https link.
+  expect(await ok(send(t, "PUT", t.alex, LINK, { github: "Acme/Shop.git/" }))).toMatchObject({
+    github: "https://github.com/acme/shop",
+  });
   await expectError(
     await send(t, "PUT", t.alex, "/repos/nope/link", { landing: "branch" }),
     404,

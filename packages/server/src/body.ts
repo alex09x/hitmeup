@@ -89,6 +89,11 @@ export async function jsonBody<S extends z.ZodType>(
     const first = parsed.error.issues[0];
     const where =
       first === undefined || first.path.length === 0 ? "" : ` at \`${first.path.join(".")}\``;
+    // A message written for the field (a custom check) is the whole answer,
+    // short, with the field named; a type mismatch keeps the serde-style text.
+    if (first?.code === "custom" && first.path.length > 0) {
+      throw invalid(`${first.message} (field \`${first.path.join(".")}\`)`);
+    }
     throw invalid(
       `Failed to deserialize the JSON body into the target type: ${first?.message ?? "invalid"}${where}`,
     );

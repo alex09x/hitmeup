@@ -53,6 +53,20 @@ describe("the GitHub repository link", () => {
     });
   });
 
+  test("owner/name gives the same canonical link as the https forms", () => {
+    for (const s of [
+      "owner/name",
+      "owner/name.git",
+      "Owner/Name/",
+      "https://github.com/owner/name.git",
+      "https://github.com/Owner/Name/",
+    ]) {
+      expect(parseGitHubRepo(s)?.link).toBe("https://github.com/owner/name");
+    }
+    expect(GITHUB_LINK_ERROR).toContain("owner/name");
+    expect(GITHUB_LINK_ERROR).toContain("https://github.com/<owner>/<name>");
+  });
+
   test("owner and name are case-insensitive: one canonical, lower-case link", () => {
     for (const s of [
       "https://github.com/Alex09x/Prod-Code.git",
@@ -84,8 +98,14 @@ describe("the GitHub repository link", () => {
   test("other hosts, schemes and shapes are refused with one text", () => {
     for (const s of [
       "",
-      "alex09x/prod-code",
       "http://github.com/o/n",
+      "a/b/c",
+      "owner",
+      "gitlab.com/o/n",
+      "../n",
+      "o/..",
+      "o/.git",
+      "github.com/o/n",
       "git@github.com:o/n.git",
       "ssh://git@github.com/o/n.git",
       "https://gitlab.com/o/n",

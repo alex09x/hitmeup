@@ -90,6 +90,28 @@ test("the issue settings are shown and saved, and a refused save shows its error
   expect(bad.textContent).toContain("Trusted authors are GitHub logins.");
 });
 
+test("owner/name is sent as typed and the server's short message shows at the form", async () => {
+  expect(linkBody(" acme/web ", "", "direct").github).toBe("acme/web");
+  const msg = "Enter a GitHub repository as owner/name or as https://github.com/<owner>/<name>. (field `github`)";
+  const refused = {role: "owner", project: "site", scope: "/projects/site", signal: new AbortController().signal,
+    refresh: async () => {},
+    api: async (_: string, init?: any) => {
+      if (init?.method === "PUT") { if (init.body.github === "acme/web") return {}; throw new Error(msg); }
+      return {items: [{name: "work", url: "/x", base: "main", landing: "direct"}]};
+    }};
+  const root = await repoLinks(refused);
+  const [github] = root.querySelectorAll("input");
+  github.value = "nonsense";
+  root.querySelector("button").click();
+  await tick();
+  expect(root.textContent).toContain(msg);
+  expect(root.textContent).not.toContain("deserialize");
+  github.value = "acme/web";
+  root.querySelector("button").click();
+  await tick();
+  expect(root.textContent).toContain("Repository settings saved.");
+});
+
 test("an empty field clears the link or the folder", () => {
   expect(linkBody(" ", "", "direct")).toEqual({github: null, folder: null, landing: "direct"});
 });
