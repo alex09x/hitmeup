@@ -14,7 +14,7 @@
 // profile's checks each in a clean copy of the result, and where a Run's
 // files are.
 
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { activity, delegation, type usage } from "@hitmeup/proto";
 import { at } from "./json.ts";
@@ -26,6 +26,7 @@ import { type Follow, runAcp, type Want } from "./runner-acp.ts";
 import { ranFact, skippedFact } from "./runner-check-fact.ts";
 import {
   expandChanged,
+  isFullOnly,
   LEFT_EMPTY_TAIL,
   leftFact,
   namesChanged,
@@ -336,9 +337,9 @@ export class Job {
     let broken = false;
     const affected = testScope(this.handoff) === "affected";
     for (const [step, argv] of list.entries()) {
-      // Affected mode: a check that does not name the changed paths is for the full test,
+      // Affected mode: a check the profile marks full test only is for the full test,
       // whether or not an earlier check failed.
-      if (affected && !namesChanged(argv)) {
+      if (affected && isFullOnly(this.handoff, step)) {
         out.push(leftFact(argv));
         continue;
       }
@@ -356,8 +357,10 @@ export class Job {
       const paths = join(scope, "changed-paths.nul");
       await changedPaths(git, m, base, head, paths);
       let command = argv;
-      if (affected) {
-        const touched = readPaths(paths);
+      const touched = readPaths(paths);
+      const listing = join(scope, "changed.txt");
+      writeFileSync(listing, touched.map((p) => `${p}\n`).join(""));
+      if (affected && namesChanged(argv)) {
         if (touched.length === 0) {
           discard(scope);
           out.push(leftFact(argv, LEFT_EMPTY_TAIL));
@@ -367,6 +370,8 @@ export class Job {
       }
       const inputs: [string, string][] = [
         ["HMU_CHECK_CHANGED_PATHS", resolve(paths)],
+        ["HMU_CHECK_CHANGED", resolve(listing)],
+        ["HMU_CHECK_SCOPE", affected ? "affected" : "full"],
         ["HMU_CHECK_BASE", base],
         ["HMU_CHECK_HEAD", head],
         ...more,

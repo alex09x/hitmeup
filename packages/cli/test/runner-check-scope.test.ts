@@ -17,6 +17,7 @@ import { EXIT_OK } from "../src/index.ts";
 import {
   CHANGED_PLACEHOLDER,
   expandChanged,
+  isFullOnly,
   LEFT_TAIL,
   leftFact,
   namesChanged,
@@ -56,6 +57,23 @@ describe("the placeholder", () => {
   });
 });
 
+describe("full test only checks", () => {
+  test("only a position listed in full_only is left; absent or empty means none", () => {
+    const h = (full_only?: number[]) => ({ profile: { checks: [["a"], ["b"]], full_only } });
+    expect([0, 1].map((i) => isFullOnly(h([1]), i))).toEqual([false, true]);
+    expect([0, 1].map((i) => isFullOnly(h(), i))).toEqual([false, false]);
+    expect([0, 1].map((i) => isFullOnly(h([]), i))).toEqual([false, false]);
+    expect(isFullOnly({}, 0)).toBe(false);
+  });
+
+  test("the agent text no longer says that unnamed checks are left", () => {
+    const note = scopeNote({ test_scope: "affected" });
+    expect(note).toContain("HMU_CHECK_SCOPE=affected");
+    expect(note).toContain("HMU_CHECK_CHANGED");
+    expect(note).not.toContain("only the checks that name");
+  });
+});
+
 describe("the scope in the hand-off and the prompts", () => {
   test("a hand-off without a scope is full", () => {
     expect([
@@ -89,41 +107,45 @@ describe("the scope in the hand-off and the prompts", () => {
 const checks = [["echo", "seen:", CHANGED_PLACEHOLDER], ["true"]];
 
 describe("the checks of a Run", () => {
-  test("affected: the check with the placeholder runs once with the touched paths, the other is left", async () => {
+  test("affected: the check with the placeholder gets the touched paths, the plain one runs as written", async () => {
     const h = await Harness.start();
     h.testScope("affected");
     await shop(h, agent(h.dir, "agent-page", "echo '<h1>web</h1>' > index.html"), checks);
     const [code, out] = await pass(h);
     expect(code).toBe(EXIT_OK);
     expect(out).toContain("ended; the Ticket is in review");
-    const [ran, left] = factsOf(await ticket(h));
+    const [ran, plain] = factsOf(await ticket(h));
     // The stored argv is the profile's; the command that ran has the paths.
     expect([ran?.argv, ran?.exit, ran?.tail]).toEqual([checks[0], 0, "seen: index.html"]);
     expect("skipped" in (ran ?? {})).toBe(false);
-    expect([left?.argv, left?.exit, left?.skipped, left?.left, left?.tail]).toEqual([
+    expect([plain?.argv, plain?.exit, plain?.skipped, plain?.left]).toEqual([
       checks[1],
-      null,
-      true,
-      true,
-      LEFT_TAIL,
+      0,
+      undefined,
+      undefined,
     ]);
   });
 
-  test("affected: after a failed check, a check without the placeholder is still left, not skipped", async () => {
+  test("affected: a plain check gets HMU_CHECK_SCOPE and a readable HMU_CHECK_CHANGED listing", async () => {
     const h = await Harness.start();
     h.testScope("affected");
-    const red = [
-      ["sh", "-c", "exit 1", CHANGED_PLACEHOLDER],
-      ["true"],
-      ["echo", CHANGED_PLACEHOLDER],
-    ];
+    const probe = [["sh", "-c", 'echo "$HMU_CHECK_SCOPE"; cat "$HMU_CHECK_CHANGED"']];
+    await shop(h, agent(h.dir, "agent-page", "echo '<h1>web</h1>' > index.html"), probe);
+    await pass(h);
+    const [plain] = factsOf(await ticket(h));
+    expect([plain?.argv, plain?.exit, plain?.left]).toEqual([probe[0], 0, undefined]);
+    expect(String(plain?.tail).split("\n")).toEqual(["affected", "index.html"]);
+  });
+
+  test("affected: after a failed check, a plain check is skipped like any other", async () => {
+    const h = await Harness.start();
+    h.testScope("affected");
+    const red = [["sh", "-c", "exit 1", CHANGED_PLACEHOLDER], ["true"]];
     await shop(h, agent(h.dir, "agent-page", "echo '<h1>web</h1>' > index.html"), red);
     await pass(h);
-    const [bad, plain, after] = factsOf(await ticket(h));
+    const [bad, plain] = factsOf(await ticket(h));
     expect(bad?.exit).toBe(1);
-    expect([plain?.left, plain?.tail]).toEqual([true, LEFT_TAIL]);
-    // A check that names the paths is skipped after the failure, as before.
-    expect([after?.skipped, after?.left]).toEqual([true, undefined]);
+    expect([plain?.skipped, plain?.left]).toEqual([true, undefined]);
   });
 
   test("the scope the checks ran in is kept with them", async () => {
@@ -147,5 +169,14 @@ describe("the checks of a Run", () => {
       [0, false, false],
     ]);
     expect(facts[0]?.tail).toBe(`seen: ${CHANGED_PLACEHOLDER}`);
+  });
+
+  test("full: a check gets HMU_CHECK_SCOPE=full", async () => {
+    const h = await Harness.start();
+    h.testScope("full");
+    const probe = [["sh", "-c", 'echo "$HMU_CHECK_SCOPE"']];
+    await shop(h, agent(h.dir, "agent-page", "echo '<h1>web</h1>' > index.html"), probe);
+    await pass(h);
+    expect(factsOf(await ticket(h))[0]?.tail).toBe("full");
   });
 });

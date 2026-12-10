@@ -11,8 +11,10 @@
 // The Ticket test scope as the Runner applies it to a profile's checks. In
 // `affected` mode a check that names the changed paths through the
 // placeholder runs once, with the paths the change touches in its place; a
-// check without it is left for the full test and recorded so. In `full`
-// mode (and with a server that sends no scope) every check runs as written.
+// check without it runs as written and narrows itself from HMU_CHECK_SCOPE and
+// HMU_CHECK_CHANGED. Only a check the profile marks `full_only` is left for the
+// full test and recorded so. In `full` mode (and with a server that sends no
+// scope) every check runs as written.
 
 import { readFileSync } from "node:fs";
 import { activity } from "@hitmeup/proto";
@@ -22,7 +24,7 @@ import { at } from "./json.ts";
 export const CHANGED_PLACEHOLDER = "{changed_paths}";
 
 /** What a left check's tail says. */
-export const LEFT_TAIL = "Left for the full test: this check does not name the changed paths";
+export const LEFT_TAIL = "Left for the full test: the profile marks this check full test only";
 
 /** What a left check's tail says when the change touches no path. */
 export const LEFT_EMPTY_TAIL = "Left for the full test: the change touches no path";
@@ -42,6 +44,12 @@ export function expandChanged(argv: string[], paths: string[]): string[] {
   return argv.flatMap((a) => (a === CHANGED_PLACEHOLDER ? paths : [a]));
 }
 
+/** Whether the profile of the hand-off marks the check at `position` as full test only (absent or empty: none). */
+export function isFullOnly(handoff: unknown, position: number): boolean {
+  const list = at(at(handoff, "profile"), "full_only");
+  return Array.isArray(list) && list.includes(position);
+}
+
 /** The paths of a NUL-terminated listing file, in order. */
 export function readPaths(file: string): string[] {
   return readFileSync(file, "utf8")
@@ -53,7 +61,7 @@ export function readPaths(file: string): string[] {
 export function scopeNote(handoff: unknown): string {
   const s = at(handoff, "test_scope");
   if (s === "affected")
-    return `Check scope: affected. The Runner runs only the checks that name the changed paths (${CHANGED_PLACEHOLDER}), restricted to the paths the change touches; the other checks are recorded as left_for_full_test: they give no result for this Ticket and run in the full test.\n`;
+    return `Check scope: affected. The Runner runs the profile's checks. A check that names the changed paths (${CHANGED_PLACEHOLDER}) gets only the paths the change touches; every check gets HMU_CHECK_SCOPE=affected and HMU_CHECK_CHANGED, a file with the changed paths one per line, and narrows itself. Only a check the profile marks full test only is recorded as left_for_full_test: it gives no result for this Ticket and runs in the full test.\n`;
   if (s === "full") return "Check scope: full. The Runner runs every check of the profile.\n";
   return "";
 }
