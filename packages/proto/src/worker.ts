@@ -169,6 +169,17 @@ export const Refusal = z.strictObject({
   why: line(300),
 });
 
+/**
+ * A role this machine leaves out because it cannot install it (no Rust
+ * counterpart): the reason, in a line, for the owner to read beside the team.
+ */
+export const Unavailable = z.strictObject({
+  project_id: labelSchema,
+  repo: labelSchema,
+  role: labelSchema,
+  why: line(300),
+});
+
 /** Bounded metadata a machine publishes. */
 export const WorkerReport = z.strictObject({
   recipes: z.array(Recipe).max(64),
@@ -185,8 +196,11 @@ export const WorkerReport = z.strictObject({
   waits: z.array(LimitWait).max(32).optional(),
   /** The folders of GitHub projects this machine refused to bind, with the reasons. */
   refused: z.array(Refusal).max(64).optional(),
+  /** The roles this machine could not install, with the reasons; absent when none. */
+  unavailable: z.array(Unavailable).max(256).optional(),
 });
 
+export type Unavailable = z.infer<typeof Unavailable>;
 export type Price = z.infer<typeof Price>;
 export type ModelOffer = z.infer<typeof ModelOffer>;
 export type Recipe = z.infer<typeof Recipe>;

@@ -77,9 +77,11 @@ function machineReport(
   blocked: string | undefined,
   c: Cached | undefined,
   refused: { project_id: string; repo: string; why: string }[] = [],
+  unavailable: { project_id: string; repo: string; role: string; why: string }[] = [],
 ) {
   const r = policyReport(p);
   if (refused.length > 0) r.refused = refused;
+  if (unavailable.length > 0) r.unavailable = unavailable;
   addLimits(r, config, c, p, Date.now());
   addWaits(r, config, c, p.trust, Date.now());
   const running = lanes.agentLanes();
@@ -132,7 +134,16 @@ export async function pass(
   const managed = catalog !== undefined && active(catalog) ? catalog : undefined;
   try {
     await c.call("PUT", "/v1/worker/report", {
-      body: machineReport(config, p, limits, lanes, blocked, managed, locks.refusals()),
+      body: machineReport(
+        config,
+        p,
+        limits,
+        lanes,
+        blocked,
+        managed,
+        locks.refusals(),
+        locks.unavailables(),
+      ),
     });
   } catch (e) {
     throw api(e);
@@ -221,10 +232,21 @@ export async function pass(
     jobs = await installSlots(env, m, p, locks, jobs);
   } finally {
     // A folder the machine refused is told to the server, so its owner reads why there.
-    if (locks.refusalsChanged()) {
+    const refusedNow = locks.refusalsChanged();
+    const unavailableNow = locks.unavailableChanged();
+    if (refusedNow || unavailableNow) {
       await c
         .call("PUT", "/v1/worker/report", {
-          body: machineReport(config, p, limits, lanes, blocked, managed, locks.refusals()),
+          body: machineReport(
+            config,
+            p,
+            limits,
+            lanes,
+            blocked,
+            managed,
+            locks.refusals(),
+            locks.unavailables(),
+          ),
         })
         .catch((e) => {
           throw api(e);

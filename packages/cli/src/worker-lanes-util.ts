@@ -89,12 +89,19 @@ function lease(config: string, addr: string, kind: string, exclusive: boolean): 
 export const nativeLease = (config: string, addr: string, kind: string) =>
   lease(config, addr, kind, kind !== "host");
 
+const unavailableKey = (s: InstallSlot) => `${s.grant.project_id}\0${address(s)}\0${s.role.role}`;
+
 /** The leases of the roles the worker runs; all released when the worker ends (dispose). */
 export class Managed implements Disposable {
   readonly #held = new Map<string, FileLock>();
   readonly #reported = new Map<string, string>();
   readonly #refused = new Map<string, { project_id: string; repo: string; why: string }>();
   #refusedSaid = "[]";
+  readonly #unavailable = new Map<
+    string,
+    { project_id: string; repo: string; role: string; why: string }
+  >();
+  #unavailableSaid = "[]";
 
   /** Release every lease: the worker ends (a process that goes on, as a test's, must not keep them). */
   [Symbol.dispose](): void {
@@ -126,6 +133,8 @@ export class Managed implements Disposable {
     for (const [k, r] of this.#refused)
       if (!jobs.some((s) => s.grant.project_id === r.project_id && s.grant.repo.name === r.repo))
         this.#refused.delete(k);
+    for (const k of this.#unavailable.keys())
+      if (!jobs.some((s) => unavailableKey(s) === k)) this.#unavailable.delete(k);
     for (const a of this.#reported.keys())
       if (!jobs.some((s) => address(s) === a)) this.#reported.delete(a);
   }
@@ -147,6 +156,35 @@ export class Managed implements Disposable {
     const now = JSON.stringify(this.refusals());
     if (now === this.#refusedSaid) return false;
     this.#refusedSaid = now;
+    return true;
+  }
+
+  /** The role of `s` cannot be installed (`why`) or is installed again (none). */
+  unavail(s: InstallSlot, why: string | undefined): void {
+    const k = unavailableKey(s);
+    if (why === undefined) this.#unavailable.delete(k);
+    else
+      this.#unavailable.set(k, {
+        project_id: s.grant.project_id,
+        repo: s.grant.repo.name,
+        role: s.role.role,
+        why: why
+          .replace(/\p{Cc}+/gu, " ")
+          .trim()
+          .slice(0, 300),
+      });
+  }
+
+  /** The roles left out, for the machine's report. */
+  unavailables(): { project_id: string; repo: string; role: string; why: string }[] {
+    return [...this.#unavailable.values()];
+  }
+
+  /** Whether the unavailable roles changed since the last time this was asked and said yes. */
+  unavailableChanged(): boolean {
+    const now = JSON.stringify(this.unavailables());
+    if (now === this.#unavailableSaid) return false;
+    this.#unavailableSaid = now;
     return true;
   }
 

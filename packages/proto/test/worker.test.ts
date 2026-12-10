@@ -119,6 +119,39 @@ describe("worker reports", () => {
   });
 });
 
+describe("the roles a machine reports as unavailable", () => {
+  const report = (unavailable?: unknown) =>
+    WorkerReport.safeParse({
+      recipes: [],
+      templates: [],
+      slot: 1,
+      active: null,
+      ...(unavailable === undefined ? {} : { unavailable }),
+    });
+  const entry = { project_id: "shop", repo: "web", role: "build", why: "not a git repository" };
+
+  test("a list round-trips through the wire form; a report without it still reads", () => {
+    const r = report([entry]);
+    expect(r.success).toBe(true);
+    const wire = reportToWire(r.data as WorkerReport) as { unavailable: unknown[] };
+    expect(wire.unavailable).toEqual([entry]);
+    expect(WorkerReport.parse(wire)).toEqual(r.data as WorkerReport);
+    const none = report();
+    expect(none.success).toBe(true);
+    expect((reportToWire(none.data as WorkerReport) as Record<string, unknown>).unavailable).toBe(
+      undefined,
+    );
+  });
+
+  test("an over-long or multi-line reason, a bad label and an unknown field are refused", () => {
+    expect(report([{ ...entry, why: "x".repeat(300) }]).success).toBe(true);
+    expect(report([{ ...entry, why: "x".repeat(301) }]).success).toBe(false);
+    expect(report([{ ...entry, why: "a\nb" }]).success).toBe(false);
+    expect(report([{ ...entry, role: "a b" }]).success).toBe(false);
+    expect(report([{ ...entry, extra: 1 }]).success).toBe(false);
+  });
+});
+
 describe("the weekly limits a machine reports per provider", () => {
   const report = (limits: unknown) =>
     WorkerReport.safeParse({

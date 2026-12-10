@@ -37,6 +37,30 @@ import { challenge, enrollMachine, machineSession, proof, report, request } from
 const callerOf = (s: ReturnType<typeof testServer>, token: string) =>
   workerCaller(new Headers({ authorization: `Bearer ${token}` }), s.state);
 
+test("a report with unavailable roles is stored, and one without is still accepted", async () => {
+  const s = testServer();
+  const [human] = login(s, "owner");
+  const k = key(8);
+  const id = await enrollMachine(s, human, k);
+  const token = await machineSession(s, id, k);
+  const unavailable = [
+    { project_id: "shop", repo: "web", role: "build", why: "waiting for unfinished work" },
+  ];
+  const body = { ...report(), unavailable };
+  expect((await request(s, "PUT", "/v1/worker/report", token, body)).status).toBe(204);
+  const kept = worker(s.db, id);
+  expect(kept?.report == null ? null : reportToWire(kept.report)).toEqual(body);
+  const listed = (await (await getAuth(s, "/v1/me/workers", human)).json()) as Json;
+  expect((listed.items?.[0] as { report?: Json } | undefined)?.report?.unavailable).toEqual(
+    unavailable,
+  );
+  const long = { ...body, unavailable: [{ ...unavailable[0], why: "x".repeat(301) }] };
+  expect((await request(s, "PUT", "/v1/worker/report", token, long)).status).toBe(400);
+  expect((await request(s, "PUT", "/v1/worker/report", token, report())).status).toBe(204);
+  const after = worker(s.db, id);
+  expect(after?.report?.unavailable).toBeUndefined();
+});
+
 test("enrollment, reports and credential separation", async () => {
   const s = testServer();
   const [human, owner] = login(s, "owner");

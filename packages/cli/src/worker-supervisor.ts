@@ -155,10 +155,12 @@ export async function installSlots(
     } catch (e) {
       const why = (e as Error).message;
       locks.release(s);
+      locks.unavail(s, why);
       if (locks.status(address(s), why)) env.out(`${address(s)} unavailable: ${why}\n`);
       failure = local(why);
       continue;
     }
+    locks.unavail(s, undefined);
     if (locks.status(address(s), undefined)) env.out(`${address(s)} available.\n`);
     // The role's earlier entries go once its new grant is installed.
     installed = [...installed.filter((old) => roleKey(old) !== roleKey(s)), s];
