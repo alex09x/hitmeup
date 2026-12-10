@@ -47,17 +47,71 @@ function setup() {
   return { state, dir };
 }
 
-test("the end of a Run calls prod-code drop with the Run folder before deleting it", async () => {
+const OPTS = { repos: {} } as never;
+
+function checkout(dir: string, name: string, marker = ".git") {
+  mkdirSync(join(dir, name, marker), { recursive: true });
+}
+
+test("the end of a Run drops the tree checkout, not the Run folder, before deleting it", async () => {
   const f = fake("exit 0");
   const { state, dir } = setup();
+  checkout(dir, "tree");
   const lines: string[] = [];
-  await clean(git, { repos: {} } as never, state, handoff, {
-    bin: f.bin,
-    log: (l) => lines.push(l),
-  });
-  expect(readFileSync(f.record, "utf8")).toBe(`drop --path ${dir}\npresent\n`);
+  await clean(git, OPTS, state, handoff, { bin: f.bin, log: (l) => lines.push(l) });
+  expect(readFileSync(f.record, "utf8")).toBe(`drop --path ${dir}/tree\npresent\n`);
   expect(existsSync(dir)).toBe(false);
   expect(lines).toEqual([]);
+});
+
+test("every checkout is dropped once; a plain subfolder is not", async () => {
+  const f = fake("exit 0");
+  const { state, dir } = setup();
+  checkout(dir, "tree");
+  checkout(dir, "extra");
+  mkdirSync(join(dir, "plain"));
+  writeFileSync(join(dir, "plain", "f"), "x");
+  await clean(git, OPTS, state, handoff, { bin: f.bin, log: () => {} });
+  const calls = readFileSync(f.record, "utf8")
+    .split("\n")
+    .filter((l) => l.startsWith("drop"));
+  expect(calls).toEqual([`drop --path ${dir}/extra`, `drop --path ${dir}/tree`]);
+});
+
+test("removed answers give one count line and no warning", async () => {
+  const f = fake("echo '10.0.0.1: removed'\necho '10.0.0.2: no such copy'\nexit 0");
+  const lines: string[] = [];
+  await dropCopies("/runs/x/tree", { bin: f.bin, log: (l) => lines.push(l) });
+  expect(lines).toEqual(["runner: prod-code drop /runs/x/tree: 1 removed, 0 busy, 1 no such copy"]);
+});
+
+test("all nodes without a copy: a warning naming the checkout", async () => {
+  const f = fake("echo '10.0.0.1: no such copy'\necho '10.0.0.2: no such copy'\nexit 0");
+  const lines: string[] = [];
+  await dropCopies("/runs/x/tree", { bin: f.bin, log: (l) => lines.push(l) });
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain("warning");
+  expect(lines[0]).toContain("/runs/x/tree");
+  expect(lines[0]).toContain("0 removed, 0 busy, 2 no such copy");
+});
+
+test("busy is repeated once with --wait 30 and the second counts are logged", async () => {
+  const f = fake(
+    `if [ "$4" = "--wait" ]; then echo '10.0.0.1: removed'; exit 0; fi\necho '10.0.0.1: busy'\nexit 1`,
+  );
+  const lines: string[] = [];
+  await dropCopies("/runs/x/tree", { bin: f.bin, log: (l) => lines.push(l) });
+  const calls = readFileSync(f.record, "utf8").trim().split("\n");
+  expect(calls).toEqual(["drop --path /runs/x/tree", "drop --path /runs/x/tree --wait 30"]);
+  expect(lines).toEqual(["runner: prod-code drop /runs/x/tree: 1 removed, 0 busy, 0 no such copy"]);
+});
+
+test("a still-busy second answer does not loop a third time", async () => {
+  const f = fake("echo '10.0.0.1: busy'\nexit 1");
+  const lines: string[] = [];
+  await dropCopies("/runs/x/tree", { bin: f.bin, log: (l) => lines.push(l) });
+  expect(readFileSync(f.record, "utf8").trim().split("\n")).toHaveLength(2);
+  expect(lines).toEqual(["runner: prod-code drop /runs/x/tree: 0 removed, 1 busy, 0 no such copy"]);
 });
 
 test("no prod-code: one skipped line, the Run folder is still removed", async () => {
