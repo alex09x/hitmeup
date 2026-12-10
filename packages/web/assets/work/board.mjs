@@ -214,13 +214,16 @@ export function drawBoard(ctx, data, groups) {
   // leave at the reset time and are kept in place by updateBoard.
   const held=el("div","stack held");held.dataset.key="held";
   showHeld(held,data.held,"note held-note");
+  // Work that stands because a role of the team is unavailable, with the reason.
+  const blockers=el("div","stack blockers");blockers.dataset.key="blockers";
+  for(const b of data.blockers||[])blockers.append(el("p","note blocker",b.text));
   const shownCancelled=showCancelled.get(ctx.project)===true;
   const toggle=el("label","check cancelled-toggle");
   const box=el("input","");
   box.type="checkbox";box.checked=shownCancelled;
   box.setAttribute("aria-label","Show cancelled");
   toggle.append(box," Show cancelled");
-  const section = el("section","board-view",el("div","spread",el("div","stack",el("div","h3",ctx.project),el("h1","h1","Work board")),waits),held,composer(ctx,groups,data.planner_places,data.work_group_hints),toggle);
+  const section = el("section","board-view",el("div","spread",el("div","stack",el("div","h3",ctx.project),el("h1","h1","Work board")),waits),held,blockers,composer(ctx,groups,data.planner_places,data.work_group_hints),toggle);
   box.addEventListener("change",()=>{
     setShowCancelled(ctx.project,box.checked);
     const now=snapshots.get(section);
@@ -295,6 +298,8 @@ export function updateBoard(root,fresh,oldData,data,ctx){
   // The held notes appear and go in place; the draft above is not touched.
   const heldHost=root.querySelector(".held"),heldFresh=fresh.querySelector(".held");
   if(heldHost&&heldFresh)sync(heldHost,heldFresh);
+  const blockHost=root.querySelector(".blockers"),blockFresh=fresh.querySelector(".blockers");
+  if(blockHost&&blockFresh)sync(blockHost,blockFresh);
   // The groups repaint in place: their handlers stay on the mounted section.
   const groupsHost=root.querySelector(".groups"),groupsFresh=fresh.querySelector(".groups");
   if(groupsHost&&groupsFresh)sync(groupsHost,groupsFresh);

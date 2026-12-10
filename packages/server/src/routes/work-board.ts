@@ -39,6 +39,7 @@ import { type InProject, isAdmin } from "../projects.ts";
 import { type AppState, now as stNow } from "../state.ts";
 import * as work from "../work/core.ts";
 import { limitWaits } from "../work/limit-wait.ts";
+import { unavailableRoles } from "../work/role-unavailable.ts";
 import { routeView } from "../work/runs-view.ts";
 import { dependencyWait, name, openCriteria, peer, requestView, shapeView } from "../work/view.ts";
 import { inProjectAs } from "./reading.ts";
@@ -98,6 +99,8 @@ export function board(c: Context, st: AppState): Response {
   });
   const b = boardView(ip, now, requests);
   b.held = held(st.db, ip, now);
+  // A role its machine cannot install: work stands, and the board says why.
+  b.blockers = unavailableRoles(st.db, ip);
   // The groups of Requests: only the Requests the caller may see, and no group left empty by that.
   const seen = new Set(all.map(([r]) => r.id));
   b.request_groups = requestGroups(ip.db).flatMap((g) => {
