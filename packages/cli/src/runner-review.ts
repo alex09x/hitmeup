@@ -15,6 +15,7 @@
 import { review } from "@hitmeup/proto";
 import { at } from "./json.ts";
 import { scopeNote } from "./runner-check-scope.ts";
+import { hasTestResult, RESULT_MARK } from "./runner-check-tests.ts";
 import { toolHintsSection } from "./runner-hints.ts";
 import { tsTestSection } from "./runner-review-ts.ts";
 import { hasRules, rulesSection, runRulesLast } from "./runner-rules.ts";
@@ -57,6 +58,7 @@ const UNTOUCHED =
   "Do not mark a criterion not_met, and do not return the Ticket, for something that lives in files the candidate did not touch. The changed-path list is given and it is complete.\n";
 const CHECK_YOURSELF =
   "The hand-off has the check output of this candidate. Decide the criteria that this output can answer (for example that named tests ran and passed) yourself. Do not mark them cannot_check or not_met for a missing report.\n";
+const TESTS_EVIDENCE = `A check's tail ends with a line "${RESULT_MARK}": the Runner's own result of the tests that check ran, built from its output (test files that passed, test files that failed, neighbor tests skipped). It is evidence. Close a criterion of the form 'existing tests still pass', or one that names test files listed in it, from this result: met when the listed files passed and none failed, not_met when a listed file failed (name it in the reason). Do not give cannot_check for it and do not ask for a person. A test the result lists as skipped, or does not list at all, has no result: for those only, give cannot_check, or judge by your own run of that test.\n`;
 const NEWEST_REPORT =
   "The hand-off carries fix_report: the report of a fix round that changed no code and resubmitted this same candidate. It is the newest report. Read it first.\n";
 
@@ -89,6 +91,7 @@ export function reviewPrompt(
   const rounds =
     UNTOUCHED +
     (Array.isArray(checks) && checks.length > 0 ? CHECK_YOURSELF : "") +
+    (hasTestResult(checks) ? TESTS_EVIDENCE : "") +
     (at(h, "fix_report") === undefined ? "" : NEWEST_REPORT);
   const preserve = ids.includes(review.PRESERVE_BASE_ID)
     ? "For preserve_base, decide from the base diffs in criteria[].conflicts for that criterion. The Runner made them from the real Git commits. Each base diff is complete for its named paths. Use the base diffs directly even when the patch for the change is unavailable. Do not try to reconstruct the base diffs or ask for Git metadata. A removed base line must be allowed by the Ticket. Give cannot_check for preserve_base only if the base diffs are unavailable.\n"

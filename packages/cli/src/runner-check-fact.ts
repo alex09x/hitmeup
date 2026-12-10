@@ -15,6 +15,8 @@
 // page finds it without matching command text. A skipped check had no entry.
 
 import { activity } from "@hitmeup/proto";
+import { skippedNote } from "./runner-check-neighbors.ts";
+import { testFilesOf, testResult } from "./runner-check-tests.ts";
 import type { Done } from "./runner-exec.ts";
 
 /** What a skipped check's tail says. */
@@ -32,15 +34,34 @@ export function skippedFact(argv: string[]): Record<string, unknown> {
   };
 }
 
-/** A check that ran as entry `entry` of the Run's list and ended as `done`. */
-export function ranFact(argv: string[], entry: number, done: Done): Record<string, unknown> {
+/**
+ * A check that ran as entry `entry` of the Run's list and ended as `done`.
+ * `ran` is the command as it ran (the changed paths expanded) and `skipped`
+ * the neighbor tests it left out; the tail ends with the test result built
+ * from the output, when the command named test files.
+ */
+export function ranFact(
+  argv: string[],
+  entry: number,
+  done: Done,
+  ran: string[] = argv,
+  skipped: string[] = [],
+): Record<string, unknown> {
+  const exit = done.stopped === undefined ? (done.exit ?? null) : null;
+  // A failed check keeps more of what it said: the next Run is told it.
+  let tail = done.stopped ?? done.tail(done.ok() ? 600 : 2000);
+  if (skipped.length > 0) tail = `${tail}\n${skippedNote(skipped)}`;
+  const files = testFilesOf(ran);
+  const result =
+    files.length + skipped.length > 0
+      ? testResult(`${done.out}\n${done.err}`, exit, files, skipped)
+      : "";
   return {
     argv,
     entry,
     shown: activity.shown(argv),
-    exit: done.stopped === undefined ? (done.exit ?? null) : null,
+    exit,
     secs: Math.round(done.secs * 10) / 10,
-    // A failed check keeps more of what it said: the next Run is told it.
-    tail: done.stopped ?? done.tail(done.ok() ? 600 : 2000),
+    tail: result === "" ? tail : `${tail}\n${result}`,
   };
 }

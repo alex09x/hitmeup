@@ -14,6 +14,7 @@
 
 import { readFileSync } from "node:fs";
 import { at } from "./json.ts";
+import { hasTestResult } from "./runner-check-tests.ts";
 
 const TEST_FILE = /^(?:.*\/)?(?:tests?\/.*\.(?:ts|tsx|mjs|js)|[^/]*\.test\.(?:ts|mjs))$/;
 const NAMED = /[A-Za-z0-9_@.][A-Za-z0-9_@./-]*\.(?:ts|tsx|mjs|js)\b/g;
@@ -94,6 +95,9 @@ export function tsTestSection(h: unknown, changed: string[], noResult = false): 
     "This is a TypeScript (Bun) repository. Run `bun install --frozen-lockfile` once per copy of the repository on the node, before the first `bun test`; do not run it again for the same copy. " +
     "Then run only the test files the candidate changed or the Ticket names. " +
     `${command}\n` +
-    "Never run the whole suite or a bare `bun test`, and do not widen the run to other test files.\n"
+    "Never run the whole suite or a bare `bun test`, and do not widen the run to other test files.\n" +
+    (hasTestResult(at(at(h, "candidate"), "checks"))
+      ? "A check's test result in the evidence above already covers the test files it lists as passed or failed: do not rerun them, and do not give cannot_check for them. Run only a test file the result lists as skipped or does not list.\n"
+      : "")
   );
 }

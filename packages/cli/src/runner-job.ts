@@ -24,7 +24,7 @@ import { Feed } from "./run-activity.ts";
 import { report, Spent } from "./run-usage.ts";
 import { type Follow, runAcp, type Want } from "./runner-acp.ts";
 import { ranFact, skippedFact } from "./runner-check-fact.ts";
-import { listFiles, skippedNote, withNeighbors } from "./runner-check-neighbors.ts";
+import { listFiles, withNeighbors } from "./runner-check-neighbors.ts";
 import {
   expandChanged,
   isFullOnly,
@@ -383,10 +383,7 @@ export class Job {
       const [entry, done] = await this.watched(command, dir, timeoutMs, inputs);
       discard(scope);
       broken = !done.ok();
-      const fact = ranFact(argv, entry, done);
-      if (skippedNeighbors.length > 0)
-        fact.tail = `${String(fact.tail)}\n${skippedNote(skippedNeighbors)}`;
-      out.push(fact);
+      out.push(ranFact(argv, entry, done, command, skippedNeighbors));
     }
     return out;
   }
