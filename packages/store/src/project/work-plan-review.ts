@@ -23,6 +23,7 @@ import { now as clock, type ProjectDb } from "./index.ts";
 import { heldByGroupTx } from "./request-groups-order.ts";
 import { effectivePlanApprovalTx } from "./settings.ts";
 import { atRev, type By, type Request, requestTx } from "./work.ts";
+import { lostReviews, noteLost, reviewHeld } from "./work-plan-review-limits.ts";
 import { ROLE_REVIEWER } from "./work-run-assignment.ts";
 import { deviceTx } from "./work-runs.ts";
 import { rule, senderTx } from "./work-sender.ts";
@@ -106,12 +107,14 @@ export function plannerTx(c: Database, id: string): Planner | null {
  * approved by a reviewer (`plan_approval` is `auto`), a person has nothing
  * pending on the Request, it is not being cancelled or held by a group, and
  * no review of this spec revision is running (its lease unexpired) or done.
+ * A draft whose returns used up `plan_review_rounds`, or whose reviews failed
+ * or expired MAX_FAILURES times, waits for a person instead.
  */
 function awaitingIds(c: Database, now: number, only: string | null): string[] {
   if (effectivePlanApprovalTx(c) !== "auto") return [];
   return c
-    .query<{ id: string }, [number, string | null]>(
-      `SELECT r.id AS id FROM work_requests r JOIN work_shapes s ON s.request_id=r.id
+    .query<{ id: string; spec: number }, [number, string | null]>(
+      `SELECT r.id AS id, r.spec_rev AS spec FROM work_requests r JOIN work_shapes s ON s.request_id=r.id
          WHERE r.state='shaping' AND s.status='draft' AND r.spec_rev>0
            AND r.cancel_pending=0 AND r.approval<>'pending' AND (?2 IS NULL OR r.id=?2)
            AND NOT EXISTS(SELECT 1 FROM work_plan_reviews p WHERE p.request_id=r.id
@@ -120,8 +123,9 @@ function awaitingIds(c: Database, now: number, only: string | null): string[] {
          ORDER BY r.updated_at, r.id`,
     )
     .all(now, only)
+    .filter(({ id, spec }) => reviewHeld(c, id, spec) === null && heldByGroupTx(c, id) === null)
     .map(({ id }) => id)
-    .filter((id) => heldByGroupTx(c, id) === null && plannerTx(c, id) !== null);
+    .filter((id) => plannerTx(c, id) !== null);
 }
 
 /** The Requests whose draft plan waits for a plan review now, the oldest change first. */
@@ -234,11 +238,14 @@ function replay(
 }
 
 /** Expire the running reviews of Request `request` whose lease ended by `now`. */
-function expireLapsed(c: Database, request: string, now: number): void {
+function expireLapsed(c: Database, request: string, by: By): void {
+  const spec = requestTx(c, request)?.spec_rev ?? 0;
+  const before = lostReviews(c, request, spec);
   c.query(
     `UPDATE work_plan_reviews SET state='expired', ended_at=?2
        WHERE request_id=?1 AND state='running' AND lease_until<=?2`,
-  ).run(request, now);
+  ).run(request, by.now);
+  noteLost(c, request, before, by);
 }
 
 /** Replay of the claim `key`, when the same claim was made before. */
@@ -278,7 +285,7 @@ export function workPlanReviewClaim(
       const r = requestTx(tx, req);
       if (r === null) throw new StoreError({ kind: "not_found" });
       atRev(r.rev, rev);
-      expireLapsed(tx, r.id, by.now);
+      expireLapsed(tx, r.id, by);
       if (awaitingIds(tx, by.now, r.id).length === 0) return null;
       authorized(tx, db, r, by);
       const planner = plannerTx(tx, r.id);
@@ -352,8 +359,9 @@ export function workPlanReviewOverdue(db: ProjectDb, now: number): PlanReview[] 
 }
 
 /**
- * Expire review `id` if its lease ended; whether it did. The Request is
- * untouched: its draft waits for a review again.
+ * Expire review `id` if its lease ended; whether it did. The Request's
+ * draft waits for a review again, unless this was the last of its
+ * MAX_FAILURES reviews: it then waits for a person, with a journal entry.
  */
 export function workPlanReviewExpire(db: ProjectDb, id: string): boolean {
   return write(db, (c) =>
@@ -361,10 +369,12 @@ export function workPlanReviewExpire(db: ProjectDb, id: string): boolean {
       const now = clock(db);
       const run = findPlanReview(tx, id);
       if (run === null || run.state !== "running" || run.lease_until > now) return false;
+      const before = lostReviews(tx, run.request_id, run.spec_rev);
       tx.query("UPDATE work_plan_reviews SET state='expired', ended_at=?2 WHERE id=?1").run(
         id,
         now,
       );
+      noteLost(tx, run.request_id, before, { actor: run.agent_id, role: null, now });
       return true;
     }),
   );

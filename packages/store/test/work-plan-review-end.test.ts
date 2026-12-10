@@ -1,0 +1,200 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// How a plan review ends: approve, return and person, an approval that cannot
+// be accepted, and the repeat of an end.
+
+import { expect, test } from "bun:test";
+import { workRequest, workTickets } from "../src/project/work.ts";
+import { workPlanReview, workPlanReviewPending } from "../src/project/work-plan-review.ts";
+import {
+  type PlanReviewEnd,
+  workPlanCall,
+  workPlanReviewEnd,
+} from "../src/project/work-plan-review-end.ts";
+import { workShape } from "../src/project/work-shape.ts";
+import {
+  by,
+  claim,
+  draft,
+  journal,
+  longSessions,
+  QUESTION,
+  refusal,
+  reply,
+  review,
+  world,
+} from "./work-plan-review-support.ts";
+
+test("approve makes the Tickets (the first Ready), builds the Request and journals the reviewer and its reason", () => {
+  const { w, planner, reviewer } = world();
+  draft(w, "RA", planner);
+  const out = JSON.parse(
+    review(w, "RA", "P1", reviewer, {
+      kind: "approve",
+      why: "Every point of the Request is covered.",
+    }),
+  );
+  expect(out).toMatchObject({ request_state: "building", verdict: "approve", waits: null });
+
+  const r = workRequest(w.db, "RA");
+  expect([r?.state, r?.accepted_spec_rev, r?.next_ticket]).toEqual(["building", 1, 3]);
+  expect(workTickets(w.db, "RA").map((t) => [t.n, t.title, t.state])).toEqual([
+    [1, "Write the page", "ready"],
+    [2, "Add the style", "backlog"],
+  ]);
+  expect(workShape(w.db, "RA")?.status).toBe("accepted");
+  expect(workPlanReview(w.db, "P1")).toMatchObject({ state: "done", verdict: "approve" });
+
+  // The entry names the reviewer agent and holds its reason.
+  const [entry, ...rest] = journal(w, "RA", "plan_approved");
+  expect(rest).toEqual([]);
+  expect(entry?.actor_id).toBe("REV");
+  expect(entry?.note).toContain("rev");
+  expect(entry?.note).toContain("Every point of the Request is covered.");
+  expect(entry?.to_state).toBe("building");
+  expect(workPlanReviewPending(w.db)).toEqual([]);
+});
+
+test("return sends the draft back as ready with the remarks as feedback, apart from the person's returns", () => {
+  const { w, planner, reviewer } = world();
+  draft(w, "RA", planner);
+  const out = JSON.parse(
+    review(w, "RA", "P1", reviewer, { kind: "return", remarks: "The style Ticket has no check." }),
+  );
+  expect(out).toMatchObject({ request_state: "shaping", verdict: "return", waits: null });
+  expect(workShape(w.db, "RA")).toMatchObject({
+    status: "ready",
+    feedback: "The style Ticket has no check.",
+    returns: 0,
+  });
+  expect(workRequest(w.db, "RA")?.state).toBe("shaping");
+  expect(workTickets(w.db, "RA")).toEqual([]);
+  const [entry] = journal(w, "RA", "plan_review_return");
+  expect(entry?.actor_id).toBe("REV");
+  expect(entry?.note).toContain("The style Ticket has no check.");
+  // One return of three: no limit entry yet.
+  expect(journal(w, "RA", "plan_review_person")).toEqual([]);
+});
+
+test("person keeps the Request in Shaping with the question stored and a journal entry", () => {
+  const { w, planner, reviewer } = world();
+  draft(w, "RA", planner);
+  const out = JSON.parse(review(w, "RA", "P1", reviewer, { kind: "person", question: QUESTION }));
+  expect(out).toMatchObject({ request_state: "shaping", verdict: "person", waits: "person" });
+  expect(workRequest(w.db, "RA")?.state).toBe("shaping");
+  expect(workShape(w.db, "RA")?.status).toBe("draft");
+  expect(workTickets(w.db, "RA")).toEqual([]);
+  expect(JSON.parse(workPlanReview(w.db, "P1")?.question ?? "null")).toEqual(QUESTION);
+  expect(workPlanCall(w.db, "RA")).toMatchObject({
+    review_id: "P1",
+    agent_id: "REV",
+    question: QUESTION,
+  });
+  const [entry] = journal(w, "RA", "plan_person_call");
+  expect(entry?.note).toContain(QUESTION.text);
+  // Not offered to a reviewer again while a person has the question.
+  expect(workPlanReviewPending(w.db)).toEqual([]);
+});
+
+test("a person question with one option or a missing reason fails the review instead", () => {
+  const { w, planner, reviewer } = world();
+  draft(w, "RA", planner);
+  const out = JSON.parse(
+    review(w, "RA", "P1", reviewer, {
+      kind: "person",
+      question: { ...QUESTION, options: ["Only"] },
+    }),
+  );
+  expect(out.verdict).toBeNull();
+  expect(workPlanReview(w.db, "P1")?.state).toBe("failed");
+  expect(workPlanCall(w.db, "RA")).toBeNull();
+  // A failed review leaves the draft waiting for another one.
+  expect(workPlanReviewPending(w.db).map((r) => r.id)).toEqual(["RA"]);
+});
+
+test("an approval that cannot be accepted now leaves the draft for a person with the reason", () => {
+  const { w, planner, reviewer } = world();
+  draft(w, "RA", planner);
+  // The repository moved on after the plan was drafted.
+  w.sql((c) => c.run("UPDATE work_repos SET base='trunk'"));
+  const out = JSON.parse(
+    review(w, "RA", "P1", reviewer, { kind: "approve", why: "Looks complete." }),
+  );
+  expect(out).toMatchObject({ request_state: "shaping", verdict: "approve", waits: "person" });
+  expect(workRequest(w.db, "RA")?.state).toBe("shaping");
+  expect(workShape(w.db, "RA")?.status).toBe("draft");
+  expect(workTickets(w.db, "RA")).toEqual([]);
+  expect(journal(w, "RA", "plan_approved")).toEqual([]);
+  const [entry] = journal(w, "RA", "plan_review_person");
+  expect(entry?.note).toContain("repository or approved profiles changed");
+  expect(workPlanReviewPending(w.db)).toEqual([]);
+});
+
+test("a repeated end returns the saved outcome; another digest, another key or a wrong fence is refused", () => {
+  const { w, planner, reviewer } = world();
+  draft(w, "RA", planner);
+  const fence = claim(w, "RA", "P1", reviewer);
+  const end: PlanReviewEnd = { kind: "approve", why: "Complete." };
+  const first = workPlanReviewEnd(
+    w.db,
+    "P1",
+    fence,
+    by("REV"),
+    reply(w, "RA", reviewer, "k1"),
+    end,
+  );
+
+  expect(workPlanReviewEnd(w.db, "P1", fence, by("REV"), reply(w, "RA", reviewer, "k1"), end)).toBe(
+    first,
+  );
+  expect(workTickets(w.db, "RA")).toHaveLength(2);
+  expect(journal(w, "RA", "plan_approved")).toHaveLength(1);
+
+  expect(
+    refusal(() =>
+      workPlanReviewEnd(w.db, "P1", fence, by("REV"), reply(w, "RA", reviewer, "k1", "other"), end),
+    ),
+  ).toBe("idempotency_key_reused");
+  expect(
+    refusal(() =>
+      workPlanReviewEnd(w.db, "P1", fence, by("REV"), reply(w, "RA", reviewer, "k2"), end),
+    ),
+  ).toBe("run_gone");
+  expect(
+    refusal(() =>
+      workPlanReviewEnd(w.db, "P1", fence + 1, by("REV"), reply(w, "RA", reviewer, "k1"), end),
+    ),
+  ).toBe("run_gone");
+  expect(workTickets(w.db, "RA")).toHaveLength(2);
+});
+
+test("only the holder of a live review may end it", () => {
+  const { w, planner, reviewer } = world();
+  const other = w.who("REV2", "reviewer", "claude", 6);
+  draft(w, "RA", planner);
+  const fence = claim(w, "RA", "P1", reviewer);
+  const end: PlanReviewEnd = { kind: "approve", why: "Complete." };
+  expect(
+    refusal(() =>
+      workPlanReviewEnd(w.db, "P1", fence, by("REV2"), reply(w, "RA", other, "k1"), end),
+    ),
+  ).toBe("run_gone");
+  // A review whose lease lapsed cannot end either.
+  longSessions(w);
+  w.db.clock = () => 100_000_000;
+  expect(
+    refusal(() =>
+      workPlanReviewEnd(w.db, "P1", fence, by("REV"), reply(w, "RA", reviewer, "k2"), end),
+    ),
+  ).toBe("run_gone");
+  expect(workRequest(w.db, "RA")?.state).toBe("shaping");
+  expect(workTickets(w.db, "RA")).toEqual([]);
+});

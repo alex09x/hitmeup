@@ -51,6 +51,10 @@ export function effectiveTx<K extends settings.Key>(c: Database, key: K): settin
 export const effectivePlanApprovalTx = (c: Database): "auto" | "person" =>
   effectiveTx(c, "plan_approval");
 
+/** How many returns of its plan a reviewer may make per Request: the project's override over the global value. */
+export const effectivePlanReviewRoundsTx = (c: Database): number =>
+  effectiveTx(c, "plan_review_rounds");
+
 /** Every effective value of the project, with its source and the global value. */
 export function projectRows(db: ProjectDb): settings.ProjectRow[] {
   return read(db, (c) => {
