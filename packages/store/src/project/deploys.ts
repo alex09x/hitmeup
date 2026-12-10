@@ -19,6 +19,13 @@
 //     `ci_base` decides: green at that very commit moves the row to `running`
 //     for the worker; red, or no report of that commit yet, ends the row as
 //     `refused` with the reason and the worker is given nothing to run.
+//   reportDeploy: the worker that holds the claim reports the steps it ran and
+//     the outcome. `deployed` closes the row. `failed` and `rolled_back` close it
+//     and, in the same transaction, open one urgent Request "Fix the deploy"
+//     (the commit and the bounded log in its text) and keep its id on the row;
+//     nobody is notified. While a Request opened so is still open, a further
+//     failure is journaled and opens no second one. A repeated report changes
+//     nothing; a report from a worker that does not hold the claim is refused.
 //   listDeploys: the journal, newest first.
 // When a deploy is due, by trigger (the commit is the head the CI watcher last
 // reported for the repository, and it is never the last deployed commit):
@@ -37,9 +44,19 @@ import { read, write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { immediate } from "../tx.ts";
 import { baseTx, ciReason } from "./ci-base.ts";
+import {
+  checkReport,
+  composeLog,
+  composeReason,
+  type DeployReport,
+  FIX_TITLE,
+  fixText,
+} from "./deploy-report.ts";
 import { now, type ProjectDb } from "./index.ts";
 import { lastReleaseTx } from "./request-groups-release.ts";
 import { effectiveTx } from "./settings.ts";
+import { type By, type Post, type Request, requestTx } from "./work.ts";
+import { newRequestTx } from "./work-requests.ts";
 
 export const DEPLOY_STATES = [
   "waiting",
@@ -220,6 +237,83 @@ export function claimDeploy(db: ProjectDb, id: string, by: string): DeployClaim 
         by,
       );
       return { applied: true, deploy: deployTx(tx, id) as Deploy };
+    }),
+  );
+}
+
+/**
+ * What opens the "Fix the deploy" Request of a failure: who asks, the Request's
+ * identity and group, and its first line. The store writes the Request's text
+ * (and the line's body) itself, and no one is notified by the line.
+ */
+export interface DeployFix {
+  by: By;
+  request: { id: string; code: string; chat_id: string };
+  post: Post;
+}
+
+/** What a report did. */
+export interface DeployReportResult {
+  /** True when this call closed the row; false for a repeated report. */
+  applied: boolean;
+  deploy: Deploy;
+  /** The "Fix the deploy" Request of the row: the one this report opened, or the one a repeat finds. */
+  request: Request | null;
+}
+
+/** Whether a "Fix the deploy" Request that a deploy opened is still open. */
+function fixOpenTx(c: Database): boolean {
+  return (
+    c
+      .query<{ x: number }, []>(
+        `SELECT EXISTS(SELECT 1 FROM deploys d JOIN work_requests r ON r.id=d.fix_request_id
+          WHERE r.state NOT IN ('done','cancelled')) AS x`,
+      )
+      .get()?.x === 1
+  );
+}
+
+/**
+ * Worker `worker`, which holds deploy `id`, reports how it ended. The row is
+ * closed with the outcome, the reason, the bounded log and the finish time. A
+ * failure (`failed`, `rolled_back`) also opens one urgent Request "Fix the
+ * deploy" with `fix` in the same transaction, unless one it opened is still open
+ * (or `fix` is null). A deploy that is not running any more answers as it is
+ * (a repeat changes nothing). A worker that does not hold the claim is refused.
+ */
+export function reportDeploy(
+  db: ProjectDb,
+  id: string,
+  worker: string,
+  rep: DeployReport,
+  fix: DeployFix | null,
+): DeployReportResult {
+  checkReport(rep);
+  const at = now(db);
+  return write(db, (c) =>
+    immediate(c, (tx): DeployReportResult => {
+      const d = deployTx(tx, id);
+      if (d === null) throw new StoreError({ kind: "not_found" });
+      if (d.claimed_by !== worker) throw new StoreError({ kind: "forbidden" });
+      if (d.state !== "running") {
+        const prior = d.fix_request_id === null ? null : requestTx(tx, d.fix_request_id);
+        return { applied: false, deploy: d, request: prior };
+      }
+      const log = composeLog(rep.steps);
+      const reason = composeReason(rep);
+      let opened: Request | null = null;
+      if (rep.outcome !== "deployed" && fix !== null && !fixOpenTx(tx)) {
+        const text = fixText(d, rep.outcome, reason, log);
+        const post: Post = { ...fix.post, msg: { ...fix.post.msg, body: text }, recipients: [] };
+        const request = { ...fix.request, title: FIX_TITLE, text, priority: "urgent" as const };
+        const note = `deploy of ${d.commit_sha} ${rep.outcome}`;
+        opened = newRequestTx(db, tx, request, fix.by, post, note);
+      }
+      tx.query(
+        `UPDATE deploys SET state=?2, reason=?3, log=?4, finished_at=?5, fix_request_id=?6
+          WHERE id=?1`,
+      ).run(id, rep.outcome, reason, log, at, opened?.id ?? null);
+      return { applied: true, deploy: deployTx(tx, id) as Deploy, request: opened };
     }),
   );
 }
