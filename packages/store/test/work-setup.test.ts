@@ -15,9 +15,15 @@
 
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { join } from "node:path";
+import { close, open } from "../src/conn.ts";
+import { currentVersion, run } from "../src/migrate.ts";
+import { openProject } from "../src/project/index.ts";
 import { insertPrincipal } from "../src/project/principals.ts";
 import {
   workAllowRunner,
+  workProfile,
+  workProfiles,
   workRepos,
   workRevokeRunner,
   workSetProfile,
@@ -26,7 +32,7 @@ import {
 import { workMoveTicket, workNewTicket } from "../src/project/work-tickets.ts";
 import { PROJECT } from "../src/schema/index.ts";
 import { ALL, lineIn, move, newBoard } from "./board-support.ts";
-import { thrown } from "./support.ts";
+import { tempDir, thrown } from "./support.ts";
 
 test("a mode migration preserves historical runs and records new runs as plain", () => {
   const db = new Database(":memory:");
@@ -49,6 +55,55 @@ test("a mode migration preserves historical runs and records new runs as plain",
 });
 
 const AUTHOR = { name: "Test Owner", email: "owner@example.org" };
+
+test("opening a v109 project preserves its profile and digest and defaults full_only", () => {
+  const path = join(tempDir(), "project.db");
+  const checks = '[["true"]]';
+  const legacyDigest = "85bdda0f69914abeb92f9054bc777a8e52ba68002f2dc348b22e731ba595ee86";
+  const before = open(path);
+  try {
+    run(
+      before,
+      path,
+      PROJECT.filter(([version]) => version <= 109),
+    );
+    expect(currentVersion(before)).toBe(109);
+    before.run(`INSERT INTO meta(key, value) VALUES ('project_id', 'P');
+      INSERT INTO principals(id, name, kind, role, created_at)
+      VALUES ('O', 'olga', 'human', 'owner', 1);
+      INSERT INTO work_repos(name, url, base, set_by, set_at)
+      VALUES ('web', '/srv/web.git', 'main', 'O', 2);`);
+    before.run(
+      `INSERT INTO work_profiles(name, rev, repo, checks, timeout_s, sha256, set_by, set_at)
+       VALUES ('web', 1, 'web', ?1, 60, ?2, 'O', 3)`,
+      [checks, legacyDigest],
+    );
+  } finally {
+    before.close();
+  }
+  const db = openProject(path, "P");
+  try {
+    expect(currentVersion(db.writer)).toBeGreaterThanOrEqual(110);
+    expect(workProfile(db, "web", 1)).toMatchObject({
+      checks,
+      full_only: [],
+      sha256: legacyDigest,
+    });
+    const marked = workSetProfile(db, "web", "web", checks, 60, "O", 4, [0]);
+    expect(marked).toMatchObject({
+      rev: 2,
+      full_only: [0],
+      sha256: "8dcd8e921f836d4a54d24703bf4628f80c413d29c439e2bbc784348aded6ba51",
+    });
+    expect(workProfile(db, "web", null)).toEqual(marked);
+    expect(workProfiles(db)).toEqual([marked]);
+    expect(workSetProfile(db, "web", "web", checks, 60, "O", 5).full_only).toEqual([]);
+    expect(workProfile(db, "web", 2)).toEqual(marked);
+    expect(workProfile(db, "web", 1)?.full_only).toEqual([]);
+  } finally {
+    close(db);
+  }
+});
 
 test("only a person who administers the project sets what runs", () => {
   const b = newBoard();

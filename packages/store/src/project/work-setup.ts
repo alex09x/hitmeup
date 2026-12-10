@@ -58,6 +58,8 @@ export interface Profile {
   repo: string;
   /** JSON list of commands, each a list of arguments. */
   checks: string;
+  /** Zero-based positions of checks reserved for the full test. */
+  full_only: number[];
   /** The time limit of one command, seconds. */
   timeout_s: number;
   /** Digest of this revision's content (hex). */
@@ -76,11 +78,17 @@ export interface Runner {
   family: string | null;
 }
 
-const PROFILE = "name, rev, repo, checks, timeout_s, sha256, set_by, set_at";
+const PROFILE = "name, rev, repo, checks, timeout_s, sha256, set_by, set_at, full_only";
 const RUNNER = "agent_id, device_id, allowed_by, allowed_at, revoked_at, family";
 const REPO = "name, url, base, set_by, set_at, author_name, author_email";
 
 type RepoRow = Omit<Repo, "author"> & { author_name: string | null; author_email: string | null };
+type ProfileRow = Omit<Profile, "full_only"> & { full_only: string };
+
+const profileRow = ({ full_only, ...p }: ProfileRow): Profile => ({
+  ...p,
+  full_only: JSON.parse(full_only) as number[],
+});
 
 const repoRow = ({ author_name, author_email, ...r }: RepoRow): Repo => ({
   ...r,
@@ -114,20 +122,24 @@ export function repoTx(c: Database, name: string): Repo | null {
 }
 
 /** The newest revision of profile `name`. */
-export const profileTx = (c: Database, name: string) =>
-  c
-    .query<Profile, [string]>(
+export function profileTx(c: Database, name: string): Profile | null {
+  const row = c
+    .query<ProfileRow, [string]>(
       `SELECT ${PROFILE} FROM work_profiles WHERE name=?1 ORDER BY rev DESC LIMIT 1`,
     )
     .get(name);
+  return row === null ? null : profileRow(row);
+}
 
 /** Revision `rev` of profile `name`. */
-export const profileRevisionTx = (c: Database, name: string, rev: number) =>
-  c
-    .query<Profile, [string, number]>(
+export function profileRevisionTx(c: Database, name: string, rev: number): Profile | null {
+  const row = c
+    .query<ProfileRow, [string, number]>(
       `SELECT ${PROFILE} FROM work_profiles WHERE name=?1 AND rev=?2`,
     )
     .get(name, rev);
+  return row === null ? null : profileRow(row);
+}
 
 /**
  * The live Runner record of `agentId`'s device `deviceId`: allowed to run,
@@ -231,6 +243,7 @@ export function workSetProfile(
   timeoutS: number,
   by: string,
   now: number,
+  fullOnly: readonly number[] = [],
 ): Profile {
   return write(db, (c) =>
     immediate(c, (tx) => {
@@ -244,7 +257,7 @@ export function workSetProfile(
           )
           .get(name)?.n ?? 1;
       const digest = profileDigest(name, rev, r.name, checks, timeoutS);
-      tx.query(`INSERT INTO work_profiles(${PROFILE}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)`).run(
+      tx.query(`INSERT INTO work_profiles(${PROFILE}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)`).run(
         name,
         rev,
         r.name,
@@ -253,6 +266,7 @@ export function workSetProfile(
         digest,
         by,
         now,
+        JSON.stringify(fullOnly),
       );
       const out = profileTx(tx, name);
       if (out === null) throw new StoreError({ kind: "not_found" });
@@ -270,11 +284,12 @@ export function workProfile(db: ProjectDb, name: string, rev: number | null): Pr
 export function workProfiles(db: ProjectDb): Profile[] {
   return read(db, (c) =>
     c
-      .query<Profile, []>(
+      .query<ProfileRow, []>(
         `SELECT ${PROFILE} FROM work_profiles p WHERE rev =
                    (SELECT MAX(rev) FROM work_profiles WHERE name = p.name) ORDER BY name`,
       )
-      .all(),
+      .all()
+      .map(profileRow),
   );
 }
 

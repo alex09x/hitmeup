@@ -63,6 +63,20 @@ test("the Team shows the last Run's model and the models with their prices", asy
   expect(text).toContain("Model of the last Run · claude claude-sonnet-5-5, effort medium, chosen by Jev (confidence 0.77) · 41 % of the week left");
 });
 
+test("the Team labels only the selected checks as full test only", async () => {
+  const data = {places: [], seats: [], profiles: [
+    {name: "web", rev: 2, checks: [["bun", "test"], ["bun", "run", "check"]], full_only: [1]},
+  ]};
+  const root = await team({api: async () => data, scope: "/v1/projects/p", project: "p",
+    link: () => "#", readSignal: undefined});
+  const panel = root.children.find((node: Element) => node.dataset.key?.startsWith("check-profiles:"));
+  expect(panel.textContent).toContain("web · revision 2");
+  const list = panel.children.find((node: Element) => node.tagName === "ul");
+  expect(list.children.map((node: Element) => node.textContent)).toEqual([
+    "'bun' 'test'", "'bun' 'run' 'check' · Full test only",
+  ]);
+});
+
 test("a worker team's seat says Jev picks the model, not the recipe it was set up with", async () => {
   const data = {places: [], seats: [{role: "builder", key: "b", agent: "codex-builds", state: "Worker connected",
     method: "Runner", family: "openai", worker_managed: true, provider: {tool: "codex", model: "gpt-6.1-terra"},

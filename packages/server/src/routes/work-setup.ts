@@ -12,7 +12,7 @@
 // and every member may read (hitmeup-server routes/work_setup.rs):
 // - `PUT /v1/projects/{p}/repos/{name}` `{url, base, author?}`, `GET …/repos`,
 //   `PUT …/repos/{name}/author` (the owner only);
-// - `PUT …/profiles/{name}` `{repo, checks, timeout_s?}` (a new revision
+// - `PUT …/profiles/{name}` `{repo, checks, full_only?, timeout_s?}` (a new revision
 //   each time), `GET …/profiles`, `GET …/profiles/{name}`;
 // - `PUT …/runners/{agent}/{device}` `{family?}`, `DELETE` of the same,
 //   `GET …/runners`.
@@ -119,6 +119,7 @@ export function profileView(p: Profile): Record<string, unknown> {
     rev: p.rev,
     repo: p.repo,
     checks,
+    full_only: p.full_only,
     timeout_s: p.timeout_s,
     sha256: p.sha256,
     set_at: rfc3339(p.set_at),
@@ -181,12 +182,20 @@ export async function repos(c: Context, st: AppState): Promise<Response> {
   return c.json({ items: workRepos(ip.db).map((r) => repoView(ip, r)) });
 }
 
-const ProfileReq = z.object({
-  repo: z.string(),
-  /** The commands, each a list of arguments. */
-  checks: z.array(z.array(z.string())),
-  timeout_s: z.number().int().nullish(),
-});
+const ProfileReq = z
+  .object({
+    repo: z.string(),
+    /** The commands, each a list of arguments. */
+    checks: z.array(z.array(z.string())),
+    full_only: z.array(z.number().int().nonnegative()).default([]),
+    timeout_s: z.number().int().nullish(),
+  })
+  .refine(
+    ({ checks, full_only }) =>
+      full_only.every((position) => position < checks.length) &&
+      new Set(full_only).size === full_only.length,
+    { path: ["full_only"], message: "Use distinct zero-based positions within checks." },
+  );
 
 export function validateChecks(checks: readonly (readonly string[])[], timeout: number): void {
   if (timeout < 10 || timeout > 7200) throw invalid("`timeout_s` is 10 to 7200.");
@@ -224,6 +233,7 @@ export async function setProfile(c: Context, st: AppState): Promise<Response> {
       timeout,
       ip.me.id,
       stNow(st),
+      req.full_only,
     );
     notify(st.hub, ip.project.id);
     return c.json(profileView(p));

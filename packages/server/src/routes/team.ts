@@ -19,8 +19,7 @@ import { agentOwner } from "@hitmeup/store/src/project/agents.ts";
 import { listPrincipals, principalByAccount } from "@hitmeup/store/src/project/principals.ts";
 import { workBoardShapeRunning, workWebDirectory } from "@hitmeup/store/src/project/work-places.ts";
 import { workRunRoute } from "@hitmeup/store/src/project/work-run-route.ts";
-import type { Runner } from "@hitmeup/store/src/project/work-setup.ts";
-import { workRunners } from "@hitmeup/store/src/project/work-setup.ts";
+import { type Runner, workProfiles, workRunners } from "@hitmeup/store/src/project/work-setup.ts";
 import {
   type RunSource,
   workQueueForTeam,
@@ -39,6 +38,7 @@ import { inProject } from "./projects.ts";
 import { managed } from "./team-managed.ts";
 import { markOwnerSeat, workGroups } from "./team-seat.ts";
 import { visible } from "./work-board.ts";
+import { profileView } from "./work-setup.ts";
 
 type Json = Record<string, unknown>;
 
@@ -214,5 +214,9 @@ function view(ip: InProject, now: number): Json {
     }
   }
   const places = workWebDirectory(ip.db, ip.project.id, by(ip, now));
-  return { seats, places: places.map((p) => ({ name: p.name, planner: p.coordinator })) };
+  return {
+    seats,
+    places: places.map((p) => ({ name: p.name, planner: p.coordinator })),
+    profiles: workProfiles(ip.db).map(profileView),
+  };
 }

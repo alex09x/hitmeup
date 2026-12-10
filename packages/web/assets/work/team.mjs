@@ -90,6 +90,20 @@ function addAgent(ctx){
   if(kept)showKept(kept);
   return details;
 }
+function checkProfiles(profiles){
+  const panel=el("details","panel",el("summary","h3","Check profiles"));
+  panel.dataset.key="check-profiles:"+JSON.stringify(profiles);
+  for(const profile of profiles){
+    const list=el("ul","");
+    for(const [position,argv] of profile.checks.entries()){
+      const marker=profile.full_only?.includes(position)?el("span","note"," · Full test only"):null;
+      list.append(el("li","",el("code","mono",argv.map(quote).join(" ")),marker));
+    }
+    panel.append(el("h3","h3",profile.name+" · revision "+profile.rev),
+      profile.checks.length?list:el("p","note","No checks."));
+  }
+  return panel;
+}
 export async function team(ctx){
   const data=await ctx.api(ctx.scope+"/team",{signal:ctx.readSignal});
   const root=el("div","settings-stack");
@@ -123,6 +137,7 @@ export async function team(ctx){
     for(const s of rows)card.append(seat(ctx,s));
     root.append(card);
   }
+  if(data.profiles?.length)root.append(checkProfiles(data.profiles));
   root.append(addAgent(ctx));return root;
 }
 

@@ -174,17 +174,42 @@ test("a runner takes only what the project set and its machine allowed", async (
   none = await ok(claim(t, plain, "k2", changed));
   expect(none.run).toBeNull();
   // The project sets the profile again: the revision the machine allowed is not the project's any more.
-  const p2 = { repo: "web", checks: [["true"], ["test", "-f", "index.html"]] };
+  const p2 = { repo: "web", checks: [["true"], ["test", "-f", "index.html"]], full_only: [1] };
   const newer = await ok(send(t, "PUT", t.alex, "/profiles/web", p2));
   expect(newer.rev).toBe(2);
   expect((await ok(claim(t, plain, "k3", list))).run).toBeNull();
   const h = await ok(claim(t, plain, "k4", allowed(newer)));
-  expect((h.profile as Json).rev).toBe(2);
+  expect(h.profile).toMatchObject({ rev: 2, full_only: [1] });
   // Facts that are not the profile's commands are no facts.
   await expectError(await end(t, plain, h.run as Json, "e1", 0), 400, "request.invalid");
   // The device loses its right while it runs: its Run is gone.
   await ok(call(t.srv, "DELETE", `${BASE}${path}`, t.alex));
   await expectError(await renew(t, plain, h.run as Json), ...GONE);
+});
+
+test("full-only markers round-trip, validate, and follow the Runner's pinned revision", async () => {
+  const t = await team();
+  const initial = await ready(t);
+  const path = "/profiles/web";
+  const body = { repo: "web", checks: [["true"]] };
+  expect(initial.full_only).toEqual([]);
+  expect((await get(t, t.alex, path)).full_only).toEqual([]);
+  const [builder] = await runner(t, "builder", 1);
+  const h = await ok(claim(t, builder, "unmarked", allowed(initial)));
+  expect(h.profile).toEqual(initial);
+  for (const full_only of [[1], [-1], [0.5], ["0"], [0, 0]]) {
+    const res = await send(t, "PUT", t.alex, path, { ...body, full_only });
+    await expectError(res, 400, "request.invalid");
+  }
+  const marked = await ok(send(t, "PUT", t.alex, path, { ...body, full_only: [0] }));
+  expect(marked).toMatchObject({ rev: 2, full_only: [0] });
+  expect(await get(t, t.alex, path)).toMatchObject(marked);
+  expect((await get(t, t.alex, "/profiles")).items).toEqual([marked]);
+  expect((await get(t, t.alex, "/team")).profiles).toEqual([marked]);
+  const replay = await ok(claim(t, builder, "unmarked", allowed(initial)));
+  expect(replay.profile).toEqual(initial);
+  const cleared = await ok(send(t, "PUT", t.alex, path, body));
+  expect(cleared).toMatchObject({ rev: 3, full_only: [] });
 });
 
 test("a repository without an author: the claim runs, its build's end pins the machine's identity", async () => {

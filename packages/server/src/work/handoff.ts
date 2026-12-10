@@ -198,6 +198,7 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
     ticket,
     request: requestBrief(req),
     repo: { name: r.repo, url: r.repo_url, base: r.base },
+    // The check commands and their full-test-only positions come from the Run's pinned revision.
     profile: profileView(profile),
     ...(testScope === undefined ? {} : { test_scope: testScope }),
     ...rulesBlock(ip.db),
