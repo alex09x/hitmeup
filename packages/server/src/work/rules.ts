@@ -11,7 +11,7 @@
 // The rules block of every hand-off: the builder and fixer, the reviewer, the
 // planner, the Queue and the coordinator all get the current rules of the
 // project from here, so the roles do not drift apart. The server hands only
-// the KYB keys; the runner on the machine fetches the entries. A project with
+// the entry keys; the runner on the machine fetches the entries. A project with
 // no rules (or rules with no text and no keys) gets no block, and an older
 // runner ignores the key.
 

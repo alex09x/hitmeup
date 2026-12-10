@@ -7,6 +7,6 @@
  * Project: https://hitmeup.sh
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
--- The KYB entries of the project's rules the machine could not fetch for a
+-- The knowledge-base entries of the project's rules the machine could not fetch for a
 -- coordinator job, each with its reason: kept whole, apart from the job's note.
 ALTER TABLE work_ask_jobs ADD COLUMN rules_missing TEXT;

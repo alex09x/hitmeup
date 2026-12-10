@@ -41,7 +41,7 @@ test("a project with rules shows the text, the named keys and the revisions with
   const s = server(saved, [saved, rev(1, "Old.", [], "sam")]);
   const root = await rulesSettings({api: s.api, scope: "/projects/p", role: "owner"});
   expect((byLabel(root, "Rules") as any).value).toBe("Run bun test.");
-  expect((byLabel(root, "KYB keys") as any).value).toBe("release-runbook deploy-notes");
+  expect((byLabel(root, "Entry keys") as any).value).toBe("release-runbook deploy-notes");
   expect(keyed(root, "rules-key:release-runbook")).toBeTruthy();
   expect(keyed(root, "rules-key:deploy-notes")).toBeTruthy();
   const list = keyed(root, "rules-revisions").textContent;
@@ -52,7 +52,7 @@ test("a project with rules shows the text, the named keys and the revisions with
 test("a project without rules shows an empty editor and no revisions", async () => {
   const root = await rulesSettings({api: server(none, []).api, scope: "/projects/p", role: "admin"});
   expect((byLabel(root, "Rules") as any).value).toBe("");
-  expect((byLabel(root, "KYB keys") as any).value).toBe("");
+  expect((byLabel(root, "Entry keys") as any).value).toBe("");
   expect(root.textContent).toContain("No rules saved yet");
   expect(keyed(root, "rules-revisions").textContent).toBe("No revisions yet.");
   expect(button(root, "Save rules")).toBeTruthy();
@@ -61,18 +61,20 @@ test("a project without rules shows an empty editor and no revisions", async () 
 test("a member reads the rules and has no edit controls", async () => {
   const root = await rulesSettings({api: server(saved, [saved]).api, scope: "/projects/p", role: "member"});
   expect(root.textContent).toContain("Run bun test.");
-  expect(byLabel(root, "Rules")).toBeUndefined(); expect(byLabel(root, "KYB keys")).toBeUndefined();
+  expect(byLabel(root, "Rules")).toBeUndefined(); expect(byLabel(root, "Entry keys")).toBeUndefined();
   expect(button(root, "Save rules")).toBeUndefined();
   expect(keyed(root, "rules-key:release-runbook")).toBeTruthy();
 });
 
-test("a key opens to the command that reads it and says the machine fetches it fresh before each Run", async () => {
+test("a key opens to say the machine's rules source reads it and the machine fetches it fresh before each Run", async () => {
   // Even if a server sent fetched text, the page does not show it.
   const odd = {...saved, entries: [{key: "release-runbook", status: "found", text: "Step 1: tag."}]};
   const open = await rulesSettings({api: server(odd, [saved]).api, scope: "/projects/p", role: "member"});
   for (const key of saved.keys) {
     const t = keyed(open, "rules-key:" + key).textContent;
-    expect(t).toContain("kyb get " + key);
+    expect(t).toContain("The knowledge-base entry is read on the machine by its configured rules source.");
+    expect(t).not.toContain(" get " + key);
+    expect(t).not.toContain("Read it with");
     expect(t).toContain("fetches it fresh before each Run");
   }
   expect(open.textContent).not.toContain("Step 1: tag.");
@@ -86,7 +88,7 @@ test("an owner saves the text and keys against the revision seen, and the page r
   page.body.append(root);
   (byLabel(root, "Rules") as any).value = "New text.";
   expect(holdsDraft(root)).toBe(true);
-  (byLabel(root, "KYB keys") as any).value = "a-key, b-key\nc-key";
+  (byLabel(root, "Entry keys") as any).value = "a-key, b-key\nc-key";
   await (button(root, "Save rules") as any).dispatch("click");
   const put = s.calls.find(c => c[1].method === "PUT")!;
   expect(put[0]).toBe("/projects/p/rules");

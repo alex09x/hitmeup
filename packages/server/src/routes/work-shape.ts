@@ -240,7 +240,7 @@ const Done = z.object({
   failed: z.string().nullish(),
   /** How the machine chose the model (display data). */
   route: RouteShape.nullish(),
-  /** The Run's report from its machine: each KYB entry of the rules that is missing, and why. */
+  /** The Run's report from its machine: each knowledge-base entry of the rules that is missing, and why. */
   report: z.string().nullish(),
 });
 

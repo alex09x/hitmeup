@@ -61,11 +61,11 @@ const link = z
   .max(500)
   .regex(/^https:\/\/[^\s]+$/, "Give an https link.");
 
-/** The KYB entries of the project's rules the Queue could not fetch, each with its reason: kept whole. */
+/** The knowledge-base entries of the project's rules the Queue could not fetch, each with its reason: kept whole. */
 const rulesMissing = z
   .string()
   .refine((t) => [...t].length <= RULES_MISSING_MAX, {
-    error: `The note on missing KYB entries is up to ${RULES_MISSING_MAX} characters.`,
+    error: `The note on missing knowledge-base entries is up to ${RULES_MISSING_MAX} characters.`,
   })
   .nullish();
 
@@ -125,13 +125,13 @@ export const Action = z.discriminatedUnion("action", [
 ]);
 export type Action = z.infer<typeof Action>;
 
-/** The note on missing KYB entries of action `a`, as kept: one bounded text, or undefined. */
+/** The note on missing knowledge-base entries of action `a`, as kept: one bounded text, or undefined. */
 const missingOf = (a: { rules_missing?: string | null | undefined }) => {
   const t = a.rules_missing?.trim() ?? "";
   return t === "" ? undefined : cut(t, RULES_MISSING_MAX);
 };
 
-/** `w` with the note on missing KYB entries of `a` (only when there is one: Rust has no such field). */
+/** `w` with the note on missing knowledge-base entries of `a` (only when there is one: Rust has no such field). */
 function withMissing(
   w: Record<string, unknown>,
   a: { rules_missing?: string | null | undefined },
@@ -141,7 +141,7 @@ function withMissing(
   return w;
 }
 
-/** Facts JSON `facts` with the note on missing KYB entries of `a`, when there is one. */
+/** Facts JSON `facts` with the note on missing knowledge-base entries of `a`, when there is one. */
 function factsWithMissing(
   facts: string | null,
   a: { rules_missing?: string | null | undefined },
@@ -278,7 +278,7 @@ export function prepare(ip: InProject, q: Entry, a: Action): Step {
         kind: "red",
         why: bounded(a.why, 2000, "why", false),
         manual: a.manual,
-        // The KYB entries of the rules that were missing stay with the refusal too.
+        // The knowledge-base entries of the rules that were missing stay with the refusal too.
         facts: factsWithMissing(keep ? factsOf(checks, a.conflicts, null) : null, a),
       };
     }
@@ -326,7 +326,7 @@ export function prepare(ip: InProject, q: Entry, a: Action): Step {
       }
       let facts = factsOf(checks, conflicts, reviewId !== null ? c : null);
       if (by !== null) facts = JSON.stringify({ ...JSON.parse(facts), checked_by: by });
-      // The KYB entries of the rules the Queue could not fetch, each with its reason.
+      // The knowledge-base entries of the rules the Queue could not fetch, each with its reason.
       facts = factsWithMissing(facts, a) ?? facts;
       return reviewId === null
         ? { kind: "intent", old, head, checks: facts }

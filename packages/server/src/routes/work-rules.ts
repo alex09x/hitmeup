@@ -18,7 +18,7 @@
 // - `GET …/rules/revisions`: `{current, revisions}`, newest first, each with
 //   its author and time.
 // The bodies are the schemas of `@hitmeup/proto` (rules.ts), so a limit
-// breaks with the text written there. The server stores only the KYB keys.
+// breaks with the text written there. The server stores only the entry keys.
 
 import { ApiError, SaveRulesRequest } from "@hitmeup/proto";
 import { rulesCurrent, rulesRevisions, rulesSave } from "@hitmeup/store/src/project/rules.ts";

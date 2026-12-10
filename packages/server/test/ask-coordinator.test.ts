@@ -178,13 +178,14 @@ test("a human message of B is not a question: it starts no job", async () => {
   a.srv.stop();
 });
 
-test("the end keeps every missing KYB key with a reason in its own field, reply or failure", async () => {
+test("the end keeps every missing entry key with a reason in its own field, reply or failure", async () => {
   const keys = Array.from({ length: RULES_KEYS_MAX }, (_, i) =>
     `long-${String(i).padStart(2, "0")}-`.padEnd(RULES_KEY_MAX, "a"),
   );
-  const note = `KYB entries named by the project's rules that are missing from this Run:\n${keys
-    .map((k) => `- ${k}: ${"y".repeat(300)}\n`)
-    .join("")}`.trimEnd();
+  const note =
+    `Knowledge-base entries named by the project's rules that are missing from this Run:\n${keys
+      .map((k) => `- ${k}: ${"y".repeat(300)}\n`)
+      .join("")}`.trimEnd();
   const { a, b } = await onePair();
   const coordinator = await tokenOf(a, await device(a, "coord", ["coordinator"], 31));
   await sendAsk(a, b, "k1");
@@ -243,6 +244,9 @@ test("the end keeps every missing KYB key with a reason in its own field, reply 
   });
   expect(over.status).toBeGreaterThanOrEqual(400);
   expect(over.status).toBeLessThan(500);
+  expect(await over.text()).toContain(
+    `The note on missing knowledge-base entries is up to ${RULES_MISSING_MAX} characters.`,
+  );
   a.srv.stop();
 });
 

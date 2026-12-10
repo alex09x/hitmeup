@@ -11,7 +11,7 @@
 // The release of a group (no Rust counterpart). A merged group whose issues
 // are all closed ends in one of two ways:
 //   the setting `release_after_group_merge` is on: the group is `releasing`, and one
-//     release Run (an agent, under the KYB entries of `release_rules_keys`)
+//     release Run (an agent, under the knowledge-base entries of `release_rules_keys`)
 //     is claimed, carries the release out and reports the steps it did;
 //     success ends the group as `done` with `released_at`; failure leaves it
 //     `waiting_for_person` with the reason, and a person's retry sends it

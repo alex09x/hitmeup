@@ -14,7 +14,7 @@
 //   whose project has `release_after_group_merge` on and that no Run holds,
 //   with the Requests and issues of the group, the steps already recorded, the
 //   run time limit of the release role and the rules (the project's text with
-//   the KYB keys of `release_rules_keys`);
+//   the entry keys of `release_rules_keys`);
 // - `POST /v1/worker/projects/{p}/groups/{code}/release/start`: the machine
 //   claims the group for its Run (`applied: false` when a Run holds it);
 // - `POST /v1/worker/projects/{p}/groups/{code}/release` `{ok, steps, why?}`:
@@ -42,7 +42,7 @@ import { workerCaller, workerLive } from "./auth.ts";
 import { adminOf } from "./groupers.ts";
 
 /**
- * The rules block of a release job: the project's rules text, and as the KYB
+ * The rules block of a release job: the project's rules text, and as the knowledge-base
  * keys the entries the setting `release_rules_keys` names (the machine fetches
  * every one; a job whose entry cannot be fetched starts no Run).
  */

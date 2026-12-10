@@ -31,7 +31,7 @@ export interface AskJob {
   agent_id: string | null;
   lease_until: number;
   note: string | null;
-  /** The KYB entries of the rules the machine could not fetch, each with its reason; whole. */
+  /** The knowledge-base entries of the rules the machine could not fetch, each with its reason; whole. */
   rules_missing: string | null;
   created_at: number;
   updated_at: number;

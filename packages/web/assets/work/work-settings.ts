@@ -34,7 +34,7 @@ const ABOUT: Record<string, {label: string; unit?: string; choices?: string[]; h
   run_limit_grouper_s: {label: "Run time limit: grouper", unit: "seconds"},
   run_limit_release_s: {label: "Run time limit: release", unit: "seconds"},
   release_after_group_merge: {label: "Release after a group merge"},
-  release_rules_keys: {label: "KYB keys of the release rules"},
+  release_rules_keys: {label: "Knowledge-base entry keys of the release rules"},
   chain_rules: {label: "Chain rules"},
   chain_depth_max: {label: "Deepest chain"},
   agent_tool_hints: {label: "Agent tool hints", help: "Advice added to the prompts of builder and reviewer agents: which code tools to use, where to build, how to run tests. Empty adds nothing."},

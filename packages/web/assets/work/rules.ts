@@ -7,7 +7,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 // Project settings › Rules: the text every agent of the project gets with its
-// card, the KYB entry keys it names, and the history of both. An owner or
+// card, the knowledge-base entry keys it names, and the history of both. An owner or
 // admin edits and saves; anyone who sees the project reads.
 import {el, button, status, message} from "./worker-ui.mjs";
 import type {WorkerContext} from "./worker-ui.ts";
@@ -22,7 +22,7 @@ function editor(ctx: WorkerContext, rules: Rules): HTMLElement {
   const note = status(), text = el("textarea", "field work-text") as HTMLTextAreaElement;
   const keys = el("input", "field") as HTMLInputElement;
   text.value = rules.text; keys.value = rules.keys.join(" ");
-  text.setAttribute("aria-label", "Rules"); keys.setAttribute("aria-label", "KYB keys");
+  text.setAttribute("aria-label", "Rules"); keys.setAttribute("aria-label", "Entry keys");
   let saving = false, base = rules.revision;
   const save = button("Save rules", "btn btn--primary", async () => {
     if (saving) return;
@@ -42,7 +42,7 @@ function editor(ctx: WorkerContext, rules: Rules): HTMLElement {
     finally { saving = save.disabled = false; }
   });
   const form = el("div", "stack", el("label", "stack", "How to build and check, what done means, how to release, what to do after landing", text),
-    el("label", "stack", "Named KYB entry keys, separated by spaces or commas", keys), save, note);
+    el("label", "stack", "Named knowledge-base entry keys, separated by spaces or commas", keys), save, note);
   const kept = trackFields({key: JSON.stringify(["rules", ctx.scope]), label: "Project rules", fields: {text, keys}, rev: rules.revision,
     signal: ctx.signal, project: (ctx as any).project, roles: ["owner", "admin"],
     blocker: () => saving ? "The rules are being saved. Wait until it ends." : null});
@@ -65,7 +65,7 @@ export async function rulesSettings(ctx: WorkerContext): Promise<HTMLElement> {
     if (canEdit) root.append(editor(ctx, {...rules, keys: rules.keys || []}));
     else root.append(el("pre", "work-text", rules.text || "No rules saved."),
       el("p", "note", "Only an owner or an admin of the project changes the rules."));
-    root.append(el("h3", "h3", "KYB entries"), keyList(rules.keys || []),
+    root.append(el("h3", "h3", "Knowledge-base entries"), keyList(rules.keys || []),
       el("h3", "h3", "Revisions"), revisionList(history.revisions || [], rules.revision));
   } catch (e) { root.append(el("p", "error", message(e))); }
   return root;

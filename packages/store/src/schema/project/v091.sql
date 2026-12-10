@@ -7,8 +7,8 @@
  * Project: https://hitmeup.sh
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
--- The rules of the project: one editable text and the KYB entry keys it names
--- (a JSON array of slugs; the server never reads KYB), and the history of
+-- The rules of the project: one editable text and the knowledge-base entry keys it names
+-- (a JSON array of slugs; the server never reads the entries), and the history of
 -- their changes. A project with no row has no rules.
 -- project_rules: the current rules (one row, id 1); revision is the number of
 -- the last revision.

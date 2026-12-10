@@ -10,7 +10,7 @@
 
 // The release of a group (no Rust counterpart): when the work setting
 // `release_after_group_merge` is on, one agent Run after the group's merge
-// carries out the release rules (version, CHANGELOG, tag, rollout, as the KYB
+// carries out the release rules (version, CHANGELOG, tag, rollout, as the knowledge-base
 // entries of the setting `release_rules_keys` say; no text is read for words)
 // and reports the
 // steps it did. The steps are kept, so a retry after a failure does not do them

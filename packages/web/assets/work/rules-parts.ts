@@ -6,7 +6,7 @@
  * Project: https://hitmeup.sh
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
-// The read-only parts of the project Rules page: the named KYB keys, each of
+// The read-only parts of the project Rules page: the named entry keys, each of
 // which opens, and the list of revisions.
 import {el} from "./worker-ui.mjs";
 import {journalTime} from "./ui.mjs";
@@ -18,15 +18,15 @@ export function parseKeys(text: string): string[] {
   return text.split(/[\s,]+/).filter(Boolean);
 }
 
-/// The named keys; each opens to show the command that reads it. The server
+/// The named keys; each opens to say where the entry is read. The server
 /// never holds the fetched text, so the page only says when it is fetched.
 export function keyList(keys: string[]): HTMLElement {
   const root = el("div", "stack");
   root.dataset.key = "rules-keys";
-  if (!keys.length) { root.append(el("p", "note", "No KYB keys are named.")); return root; }
+  if (!keys.length) { root.append(el("p", "note", "No entry keys are named.")); return root; }
   for (const key of keys) {
     const item = el("details", "panel", el("summary", "mono", key),
-      el("p", "note", "Read it with: "), el("code", "work-text mono", "kyb get " + key),
+      el("p", "note", "The knowledge-base entry is read on the machine by its configured rules source."),
       el("p", "note", "The machine fetches it fresh before each Run; the server does not keep the text."));
     item.dataset.key = "rules-key:" + key;
     root.append(item);

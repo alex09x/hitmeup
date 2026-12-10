@@ -10,7 +10,7 @@
 
 // The rules of the project in the hand-off of every role: a build, a fix, a
 // review, a Shape Run, a Queue entry and a coordinator job carry the same
-// block (revision, text, KYB keys) when the project has rules, none when it
+// block (revision, text, entry keys) when the project has rules, none when it
 // has none, and a change between two claims shows in the next claim.
 
 import { expect, test } from "bun:test";
@@ -23,8 +23,8 @@ import { allowed, claim, ready, runner, tokenOf, webProfile } from "./runs.ts";
 import { ask, coordinator, draft, finish, report } from "./shape.ts";
 import { type Json, ok, type Team, team } from "./team.ts";
 
-const FIRST = { base: 0, text: "Run bun test.", keys: ["prod-code-release-runbook"] };
-const SECOND = { base: 1, text: "Run bun test, then bun run check.", keys: ["kyb-a", "kyb-b"] };
+const FIRST = { base: 0, text: "Run bun test.", keys: ["release-runbook"] };
+const SECOND = { base: 1, text: "Run bun test, then bun run check.", keys: ["entry-a", "entry-b"] };
 
 /** Save `body` as the rules of `t`'s project, as alex. */
 const save = (t: Team, body: Json) => ok(send(t, "PUT", t.alex, "/rules", body));
@@ -86,7 +86,7 @@ test("a Shape Run carries the rules, and none before there are any", async () =>
   expect(q.rules).toEqual(block(FIRST, 1));
 });
 
-test("a Shape Run's end keeps the report that names a missing KYB entry and why", async () => {
+test("a Shape Run's end keeps the report that names a missing knowledge-base entry and why", async () => {
   const t = await team();
   const r = await site(t);
   const list = allowed(await webProfile(t));
@@ -94,13 +94,13 @@ test("a Shape Run's end keeps the report that names a missing KYB entry and why"
   await save(t, FIRST);
   const h = await ok(ask(t, c, "shape1", list));
   const said =
-    "KYB entries named by the project's rules that are missing from this Run:\n- prod-code-release-runbook: kyb get exited with status 1: entry not found";
+    "Knowledge-base entries named by the project's rules that are missing from this Run:\n- release-runbook: kb get exited with status 1: entry not found";
   const end = await ok(finish(t, c, h, "end1", { ...draft(), report: said }));
   expect(end.shape).toBe("draft");
   expect(end.report).toBe(said);
   const lines = await thread(t, t.alex, r.thread_id);
   const line = lines.find((b) => b.includes("Run report:"));
-  expect(line).toContain("prod-code-release-runbook");
+  expect(line).toContain("release-runbook");
   expect(line).toContain("entry not found");
   // The same end again is answered as then, with its report.
   expect((await ok(finish(t, c, h, "end1", { ...draft(), report: said }))).report).toBe(said);

@@ -14,7 +14,7 @@
 
 import { z } from "zod";
 import { CHAIN_DEPTH_LIMITS, ChainRules } from "./chain.ts";
-import { KybKey, RULES_KEYS_ERROR, RULES_KEYS_MAX, RULES_KEYS_UNIQUE_ERROR } from "./rules.ts";
+import { EntryKey, RULES_KEYS_ERROR, RULES_KEYS_MAX, RULES_KEYS_UNIQUE_ERROR } from "./rules.ts";
 
 const seconds = (min: number, max: number, dflt: number) =>
   z.number().int().min(min).max(max).default(dflt);
@@ -66,13 +66,13 @@ export const SCHEMAS = {
   run_limit_release_s: runLimit(),
   /**
    * Whether a release follows a group's merge. Off (the default): the group
-   * ends as merged and no Run starts. On: one release Run starts with the KYB
+   * ends as merged and no Run starts. On: one release Run starts with the knowledge-base
    * entries of `release_rules_keys`. No text of the rules is read for words.
    */
   release_after_group_merge: z.boolean().default(false),
-  /** The KYB keys that hold the project's release rules (version, CHANGELOG, tag, rollout). */
+  /** The entry keys that hold the project's release rules (version, CHANGELOG, tag, rollout). */
   release_rules_keys: z
-    .array(KybKey)
+    .array(EntryKey)
     .max(RULES_KEYS_MAX, { error: RULES_KEYS_ERROR })
     .refine((ks) => new Set(ks).size === ks.length, { error: RULES_KEYS_UNIQUE_ERROR })
     .default(() => []),

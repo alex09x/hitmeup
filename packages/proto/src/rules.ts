@@ -8,7 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// Project Rules: an editable text and the KYB entry keys it names, kept in
+// Project Rules: an editable text and the knowledge-base entry keys it names, kept in
 // revisions, and the block of them (with the resolved entries) that goes
 // into a handoff. The server stores only the keys; the machine resolves them.
 
@@ -17,41 +17,41 @@ import { TEXT_MAX } from "./shape-limits.ts";
 
 /** The longest rules text, in characters: as long as a spec. */
 export const RULES_TEXT_MAX = 64_000;
-/** The most KYB keys one project's rules name. */
+/** The most entry keys one project's rules name. */
 export const RULES_KEYS_MAX = 32;
-/** The longest KYB key, in characters. */
+/** The longest entry key, in characters. */
 export const RULES_KEY_MAX = 128;
 /** The longest author name of a revision. */
 export const RULES_AUTHOR_MAX = 128;
-/** The longest reason a KYB entry is missing. */
+/** The longest reason a knowledge-base entry is missing. */
 export const RULES_REASON_MAX = TEXT_MAX;
 /**
- * The most characters of the note on missing KYB entries an outcome of the
+ * The most characters of the note on missing knowledge-base entries an outcome of the
  * Queue or of a coordinator job carries. It holds every allowed key (32 keys
  * of 128 characters take 4,256 with their line marks) with a reason each;
  * the runner shortens the reasons evenly to fit, and never drops a key.
  */
 export const RULES_MISSING_MAX = 16_000;
-/** The longest fetched text of one KYB entry in a handoff. */
+/** The longest fetched text of one knowledge-base entry in a handoff. */
 export const RULES_ENTRY_MAX = 64_000;
 
 /** The error texts of the limits. */
 export const RULES_TEXT_ERROR = `Rules are up to ${RULES_TEXT_MAX} characters.`;
-export const RULES_KEYS_ERROR = `Rules name at most ${RULES_KEYS_MAX} KYB keys.`;
+export const RULES_KEYS_ERROR = `Rules name at most ${RULES_KEYS_MAX} knowledge-base entry keys.`;
 export const RULES_KEY_ERROR =
-  "A KYB key is lowercase letters, digits and dashes, starting with a letter or digit, up to 128 characters.";
-export const RULES_KEYS_UNIQUE_ERROR = "Each KYB key is named once.";
+  "An entry key is lowercase letters, digits and dashes, starting with a letter or digit, up to 128 characters.";
+export const RULES_KEYS_UNIQUE_ERROR = "Each entry key is named once.";
 
 const KEY_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 
-/** Whether `s` is a simple KYB entry key (a slug such as `prod-code-release-runbook`). */
-export function kybKey(s: string): boolean {
+/** Whether `s` is a simple knowledge-base entry key (a slug such as `release-runbook`). */
+export function entryKey(s: string): boolean {
   return [...s].length <= RULES_KEY_MAX && KEY_RE.test(s) && !s.includes("--");
 }
 
-/** One KYB key. */
-export const KybKey = z.string().refine(kybKey, { error: RULES_KEY_ERROR });
-export type KybKey = z.infer<typeof KybKey>;
+/** One knowledge-base entry key. */
+export const EntryKey = z.string().refine(entryKey, { error: RULES_KEY_ERROR });
+export type EntryKey = z.infer<typeof EntryKey>;
 
 const rulesText = z
   .string()
@@ -60,11 +60,11 @@ const rulesText = z
 
 /** The named keys: a list, in the order a person wrote it, without repeats. */
 const rulesKeys = z
-  .array(KybKey)
+  .array(EntryKey)
   .max(RULES_KEYS_MAX, { error: RULES_KEYS_ERROR })
   .refine((ks) => new Set(ks).size === ks.length, { error: RULES_KEYS_UNIQUE_ERROR });
 
-/** The rules of a project: the text and the KYB keys it names. */
+/** The rules of a project: the text and the entry keys it names. */
 export const Rules = z.strictObject({
   text: rulesText.default(""),
   keys: rulesKeys.default(() => []),
@@ -110,26 +110,26 @@ export const SaveRulesRequest = z.strictObject({
 });
 export type SaveRulesRequest = z.infer<typeof SaveRulesRequest>;
 
-/** How a named KYB entry stands in a handoff. */
+/** How a named knowledge-base entry stands in a handoff. */
 export const RulesEntryStatus = z.enum(["found", "missing"]);
 export type RulesEntryStatus = z.infer<typeof RulesEntryStatus>;
 
 const entryText = z.string().refine((s) => [...s].length <= RULES_ENTRY_MAX, {
-  error: `A KYB entry is up to ${RULES_ENTRY_MAX} characters in a handoff.`,
+  error: `A knowledge-base entry is up to ${RULES_ENTRY_MAX} characters in a handoff.`,
 });
 const entryReason = z.string().refine((s) => s.trim() !== "" && [...s].length <= RULES_REASON_MAX, {
-  error: `A missing KYB entry says why, in up to ${RULES_REASON_MAX} characters.`,
+  error: `A missing knowledge-base entry says why, in up to ${RULES_REASON_MAX} characters.`,
 });
 
 /** An entry the machine fetched: its key and its text. */
 export const RulesEntryFound = z.strictObject({
-  key: KybKey,
+  key: EntryKey,
   status: z.literal("found"),
   text: entryText,
 });
-/** An entry it could not fetch: its key and why (not found, kyb failed, timed out). */
+/** An entry it could not fetch: its key and why (not found, the fetch failed, timed out). */
 export const RulesEntryMissing = z.strictObject({
-  key: KybKey,
+  key: EntryKey,
   status: z.literal("missing"),
   reason: entryReason,
 });

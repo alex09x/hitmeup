@@ -9,12 +9,12 @@
  */
 
 // The release of a group over HTTP: after the merge and the closed issues the
-// machine of an admin is given one release job (rules with their KYB keys, the
+// machine of an admin is given one release job (rules with their entry keys, the
 // group's Requests and issues, the release role's time limit), claims it once,
 // and reports. Success ends the group as released; failure leaves it waiting
 // for a person with the reason, and the person's retry keeps the recorded
 // steps. A project whose setting `release_after_group_merge` is off ends the
-// group as merged; the KYB keys of the job are those of `release_rules_keys`.
+// group as merged; the entry keys of the job are those of `release_rules_keys`.
 
 import { expect, test } from "bun:test";
 import { write } from "@hitmeup/store/src/conn.ts";
@@ -30,7 +30,7 @@ const H2 = "b".repeat(40);
 const RULES = {
   base: 0,
   text: "Release: bump the version, CHANGELOG, tag.",
-  keys: ["release-kyb"],
+  keys: ["release-runbook"],
 };
 
 /** Group g1 through its review, CI and merge, with the issue still to close. */
@@ -53,12 +53,12 @@ async function stand(rules: Json | null, on = true) {
     c.run("UPDATE work_requests SET state='done'");
   });
   if (rules !== null) await ok(call(t.srv, "PUT", "/v1/projects/shop/rules", t.alex, rules));
-  // The project's explicit setting decides whether a release follows the merge, and which KYB keys hold its rules.
+  // The project's explicit setting decides whether a release follows the merge, and which entry keys hold its rules.
   const set = (key: string, value: unknown) =>
     ok(call(t.srv, "PUT", `/v1/projects/shop/settings/${key}`, t.alex, { value }));
   if (on) {
     await set("release_after_group_merge", true);
-    await set("release_rules_keys", ["release-kyb"]);
+    await set("release_rules_keys", ["release-runbook"]);
   }
   const send = (report: Json) =>
     ok(post(t, lander, "/queue/groups/g1/report", { repo: "web", report }));
@@ -101,7 +101,7 @@ test("c1: after the merge one release job holds the rules, Requests, issues and 
     merge_sha: H2,
     issues: [41],
     attempt: 1,
-    rules: { text: RULES.text, keys: ["release-kyb"] },
+    rules: { text: RULES.text, keys: ["release-runbook"] },
   });
   expect(typeof job?.run_limit_s).toBe("number");
   expect((job?.requests as Json[]).map((r) => r.code)).toEqual(["site"]);

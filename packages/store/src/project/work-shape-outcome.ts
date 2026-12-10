@@ -57,7 +57,7 @@ export interface ShapeReply {
   session: string;
   post: Post | null;
   max: number;
-  report?: string | null; // From the machine: missing KYB entries and why; kept in the outcome, posted.
+  report?: string | null; // From the machine: missing knowledge-base entries and why; kept in the outcome, posted.
 }
 
 const gone = () => new StoreError({ kind: "run_gone" });

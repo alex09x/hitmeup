@@ -8,7 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The Queue's note on the KYB entries of the project's rules it could not
+// The Queue's note on the knowledge-base entries of the project's rules it could not
 // fetch is kept with the outcome it records: in the facts of a landing
 // intent and of a refusal, even when the checks printed nothing.
 
@@ -22,7 +22,7 @@ import { allowed, ready, runner } from "./runs.ts";
 import { type Json, ok, team } from "./team.ts";
 
 const NOTE =
-  "KYB entries named by the project's rules that are missing from this Run:\n- gone: kyb get exited with status 1: entry gone does not exist";
+  "Knowledge-base entries named by the project's rules that are missing from this Run:\n- gone: kb get exited with status 1: entry gone does not exist";
 
 /** The facts the Queue kept with entry `id`. */
 const factsOf = (t: Awaited<ReturnType<typeof team>>, id: unknown) =>
@@ -53,9 +53,10 @@ test("32 missing keys of 128 characters each are stored whole, one reason each",
   const keys = Array.from({ length: RULES_KEYS_MAX }, (_, i) =>
     `long-${String(i).padStart(2, "0")}-`.padEnd(RULES_KEY_MAX, "a"),
   );
-  const note = `KYB entries named by the project's rules that are missing from this Run:\n${keys
-    .map((k) => `- ${k}: ${"y".repeat(300)}\n`)
-    .join("")}`.trimEnd();
+  const note =
+    `Knowledge-base entries named by the project's rules that are missing from this Run:\n${keys
+      .map((k) => `- ${k}: ${"y".repeat(300)}\n`)
+      .join("")}`.trimEnd();
   expect([...note].length).toBeGreaterThan(4000);
   const t = await team();
   const list = allowed(await ready(t));
@@ -70,7 +71,7 @@ test("32 missing keys of 128 characters each are stored whole, one reason each",
   // Over the limit the step is refused, not cut: no key is lost silently.
   expect(() =>
     Action.parse({ action: "red", why: "no", rules_missing: "x".repeat(RULES_MISSING_MAX + 1) }),
-  ).toThrow();
+  ).toThrow(`The note on missing knowledge-base entries is up to ${RULES_MISSING_MAX} characters.`);
 });
 
 test("a refusal with no failed check keeps the note too", async () => {

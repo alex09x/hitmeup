@@ -13,13 +13,13 @@
 // schemas, and the change event a save sends.
 
 import { expect, test } from "bun:test";
-import { RULES_KEY_ERROR, RULES_TEXT_ERROR, RULES_TEXT_MAX } from "@hitmeup/proto";
+import { RULES_KEYS_MAX, RULES_TEXT_ERROR, RULES_TEXT_MAX } from "@hitmeup/proto";
 import { subscribe } from "../src/hub.ts";
 import { get, send } from "./board.ts";
 import { expectError } from "./support.ts";
 import { call, login, ok, team } from "./team.ts";
 
-const RULES = { base: 0, text: "Run bun test.", keys: ["prod-code-release-runbook"] };
+const RULES = { base: 0, text: "Run bun test.", keys: ["release-runbook"] };
 
 test("a project without rules reads as revision 0, for a member too", async () => {
   const t = await team();
@@ -105,8 +105,13 @@ test("invalid bodies get the error texts of the proto schemas", async () => {
     expect(String(e.error.message)).toContain(text);
   };
   await bad({ base: 0, text: "x".repeat(RULES_TEXT_MAX + 1), keys: [] }, RULES_TEXT_ERROR);
-  await bad({ base: 0, text: "", keys: ["Bad Key"] }, RULES_KEY_ERROR);
-  await bad({ base: 0, text: "", keys: ["a", "a"] }, "Each KYB key is named once.");
+  await bad(
+    { base: 0, text: "", keys: ["Bad Key"] },
+    "An entry key is lowercase letters, digits and dashes, starting with a letter or digit, up to 128 characters.",
+  );
+  await bad({ base: 0, text: "", keys: ["a", "a"] }, "Each entry key is named once.");
+  const many = Array.from({ length: RULES_KEYS_MAX + 1 }, (_, i) => `key-${i}`);
+  await bad({ base: 0, text: "", keys: many }, "Rules name at most 32 knowledge-base entry keys.");
   expect((await get(t, t.alex, "/rules")).revision).toBe(0);
 });
 

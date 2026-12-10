@@ -8,16 +8,19 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// Project Rules: limits, KYB key checks, revisions and the handoff block.
+// Project Rules: limits, entry key checks, revisions and the handoff block.
 
 import { describe, expect, test } from "bun:test";
 import {
+  entryKey,
   HandoffRules,
-  kybKey,
   ReadRulesRequest,
+  RULES_ENTRY_MAX,
   RULES_KEY_ERROR,
   RULES_KEYS_ERROR,
   RULES_KEYS_MAX,
+  RULES_KEYS_UNIQUE_ERROR,
+  RULES_REASON_MAX,
   RULES_TEXT_ERROR,
   RULES_TEXT_MAX,
   Rules,
@@ -45,10 +48,10 @@ describe("rules text", () => {
   });
 });
 
-describe("KYB keys", () => {
+describe("entry keys", () => {
   test("simple slugs are keys", () => {
-    for (const k of ["prod-code-release-runbook", "a", "lesson-2026", "9x"]) {
-      expect(kybKey(k)).toBe(true);
+    for (const k of ["release-runbook", "a", "deploy-2026", "9x"]) {
+      expect(entryKey(k)).toBe(true);
     }
   });
   test("malformed keys are refused with a clear text", () => {
@@ -64,11 +67,14 @@ describe("KYB keys", () => {
       "a".repeat(129),
     ];
     for (const k of bad) {
-      expect(kybKey(k)).toBe(false);
+      expect(entryKey(k)).toBe(false);
       const r = Rules.safeParse({ keys: [k] });
       expect(r.success).toBe(false);
       expect(messages(r)).toContain(RULES_KEY_ERROR);
     }
+    expect(RULES_KEY_ERROR).toBe(
+      "An entry key is lowercase letters, digits and dashes, starting with a letter or digit, up to 128 characters.",
+    );
   });
   test("too many keys are refused", () => {
     const ok = Array.from({ length: RULES_KEYS_MAX }, (_, i) => `key-${i}`);
@@ -76,9 +82,13 @@ describe("KYB keys", () => {
     const r = Rules.safeParse({ keys: [...ok, "one-more"] });
     expect(r.success).toBe(false);
     expect(messages(r)).toContain(RULES_KEYS_ERROR);
+    expect(RULES_KEYS_ERROR).toBe("Rules name at most 32 knowledge-base entry keys.");
   });
   test("a key named twice is refused", () => {
-    expect(Rules.safeParse({ keys: ["a", "a"] }).success).toBe(false);
+    const r = Rules.safeParse({ keys: ["a", "a"] });
+    expect(r.success).toBe(false);
+    expect(messages(r)).toContain("Each entry key is named once.");
+    expect(RULES_KEYS_UNIQUE_ERROR).toBe("Each entry key is named once.");
   });
 });
 
@@ -98,7 +108,7 @@ describe("requests and revisions", () => {
       author: "alex",
       at: "2026-12-08T10:00:00Z",
       text: "Build with bun.",
-      keys: ["prod-code-release-runbook"],
+      keys: ["release-runbook"],
     };
     const parsed: RulesRevision = RulesRevision.parse(rev);
     expect(parsed).toEqual(rev);
@@ -120,12 +130,12 @@ describe("the handoff rules block", () => {
   test("a missing entry parses with its reason", () => {
     const r = HandoffRules.parse({
       ...base,
-      entries: [{ key: "deploy", status: "missing", reason: "kyb: entry not found" }],
+      entries: [{ key: "deploy", status: "missing", reason: "kb: entry not found" }],
     });
     expect(r.entries[0]).toEqual({
       key: "deploy",
       status: "missing",
-      reason: "kyb: entry not found",
+      reason: "kb: entry not found",
     });
   });
   test("found and missing together, and no entries yet", () => {
@@ -146,5 +156,21 @@ describe("the handoff rules block", () => {
     expect(entries({ key: "deploy", status: "missing", reason: " " })).toBe(false);
     expect(entries({ key: "runbook", status: "found", text: "x", reason: "y" })).toBe(false);
     expect(entries({ key: "other", status: "found", text: "x" })).toBe(false);
+  });
+  test("an entry or a reason over its limit is refused with the generic text", () => {
+    const long = HandoffRules.safeParse({
+      ...base,
+      entries: [{ key: "runbook", status: "found", text: "x".repeat(RULES_ENTRY_MAX + 1) }],
+    });
+    expect(messages(long)).toContain(
+      `A knowledge-base entry is up to ${RULES_ENTRY_MAX} characters in a handoff.`,
+    );
+    const why = HandoffRules.safeParse({
+      ...base,
+      entries: [{ key: "deploy", status: "missing", reason: "x".repeat(RULES_REASON_MAX + 1) }],
+    });
+    expect(messages(why)).toContain(
+      `A missing knowledge-base entry says why, in up to ${RULES_REASON_MAX} characters.`,
+    );
   });
 });

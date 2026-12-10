@@ -8,10 +8,10 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The rules of a project and their revisions: the current text and the KYB
+// The rules of a project and their revisions: the current text and the knowledge-base
 // keys it names, and an append-only history of who saved what and when.
 // Saving the same text and keys again adds no revision. The store keeps only
-// the keys; it never reads KYB. Who may save is checked by the caller.
+// the keys; it never reads the entries. Who may save is checked by the caller.
 
 import type { Database } from "bun:sqlite";
 import type { Rules, RulesRevision } from "@hitmeup/proto";

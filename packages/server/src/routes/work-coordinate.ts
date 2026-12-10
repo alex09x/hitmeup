@@ -134,11 +134,11 @@ const End = z.object({
   fence: z.number().int(),
   reply: z.string().nullish(),
   failed: z.string().nullish(),
-  /** The KYB entries of the rules the machine could not fetch, each with its reason: kept whole. */
+  /** The knowledge-base entries of the rules the machine could not fetch, each with its reason: kept whole. */
   rules_missing: z
     .string()
     .refine((t) => [...t].length <= RULES_MISSING_MAX, {
-      error: `The note on missing KYB entries is up to ${RULES_MISSING_MAX} characters.`,
+      error: `The note on missing knowledge-base entries is up to ${RULES_MISSING_MAX} characters.`,
     })
     .nullish(),
 });
