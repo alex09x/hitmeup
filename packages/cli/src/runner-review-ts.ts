@@ -1,0 +1,82 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// What a reviewer on the `ts` profile is told about tests: install the
+// dependencies once per copy of the repository, then run only the test files
+// the candidate changed or the Ticket names. The Runner does not run either.
+
+import { readFileSync } from "node:fs";
+import { at } from "./json.ts";
+
+const TEST_FILE = /^(?:.*\/)?(?:tests?\/.*\.(?:ts|tsx|mjs|js)|[^/]*\.test\.(?:ts|mjs))$/;
+const NAMED = /[A-Za-z0-9_@.][A-Za-z0-9_@./-]*\.(?:ts|tsx|mjs|js)\b/g;
+
+/** Whether the repository-relative `path` is a test file. */
+export function isTestFile(path: string): boolean {
+  return TEST_FILE.test(path);
+}
+
+/** The paths a candidate changed, from the changed-path JSON-lines file; deleted ones are left out. */
+export function changedPaths(file: string): string[] {
+  const out: string[] = [];
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    if (line === "") continue;
+    try {
+      const status = at(JSON.parse(line), "status");
+      const path = at(JSON.parse(line), "path");
+      if (typeof path === "string" && !(typeof status === "string" && status.startsWith("D")))
+        out.push(path);
+    } catch {
+      // A line that is not JSON names no path.
+    }
+  }
+  return out;
+}
+
+/** Test files named in the Ticket text and criteria of hand-off `h`. */
+export function namedTests(h: unknown): string[] {
+  const ticket = at(h, "ticket");
+  const texts: unknown[] = [at(ticket, "text")];
+  const criteria = at(ticket, "criteria");
+  if (Array.isArray(criteria)) for (const c of criteria) texts.push(at(c, "text"));
+  const found: string[] = [];
+  for (const t of texts) {
+    if (typeof t !== "string") continue;
+    for (const m of t.matchAll(NAMED)) {
+      const p = m[0].replace(/^\.\//, "");
+      if (isTestFile(p)) found.push(p);
+    }
+  }
+  return found;
+}
+
+const quote = (p: string) =>
+  /^[A-Za-z0-9_@./-]+$/.test(p) ? p : `'${p.replaceAll("'", "'\\''")}'`;
+
+/** The test files to run: changed test files first, then the ones the Ticket names, without repeats. */
+export function testsToRun(h: unknown, changed: string[]): string[] {
+  return [...new Set([...changed.filter(isTestFile), ...namedTests(h)])];
+}
+
+/** The prompt section for hand-off `h` on the `ts` profile; empty for any other profile. */
+export function tsTestSection(h: unknown, changed: string[]): string {
+  if (at(at(h, "profile"), "name") !== "ts") return "";
+  const files = testsToRun(h, changed);
+  const command =
+    files.length > 0
+      ? `Run exactly this command: bun test ${files.map(quote).join(" ")}`
+      : "The change has no test file and the Ticket names none. Run no tests, and judge a test criterion by reading the code.";
+  return (
+    "This is a TypeScript (Bun) repository. Run `bun install --frozen-lockfile` once per copy of the repository on the node, before the first `bun test`; do not run it again for the same copy. " +
+    "Then run only the test files the candidate changed or the Ticket names. " +
+    `${command}\n` +
+    "Never run the whole suite or a bare `bun test`, and do not widen the run to other test files.\n"
+  );
+}

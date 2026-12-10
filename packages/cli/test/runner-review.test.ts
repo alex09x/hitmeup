@@ -270,4 +270,60 @@ describe("a verdict given as the last message", () => {
     expect(plain).not.toContain("fix_report");
     expect(plain).not.toContain("newest report");
   });
+
+  describe("the ts profile", () => {
+    const head = "a".repeat(40);
+    const ts = {
+      ...handoff,
+      profile: { name: "ts" },
+      ticket: {
+        text: "Extend packages/cli/test/named.test.ts too.",
+        criteria: [{ id: "c1", text: "it opens" }],
+      },
+    };
+    const changed = [
+      "packages/cli/src/a.ts",
+      "packages/cli/test/a.test.ts",
+      "packages/store/tests/b.ts",
+    ];
+    const check = { argv: ["true"], shown: "true", status: "passed", exit: 0 };
+
+    test("install once per copy, then a ready bun test of only the named and changed test files", () => {
+      const p = reviewPrompt(ts, "/r/v.json", head, ["c1"], "", "", changed);
+      expect(p).toContain("`bun install --frozen-lockfile` once per copy of the repository");
+      expect(p).toContain("before the first `bun test`");
+      expect(p).toContain(
+        "bun test packages/cli/test/a.test.ts packages/store/tests/b.ts packages/cli/test/named.test.ts",
+      );
+      expect(p).not.toContain("packages/cli/src/a.ts");
+      expect(p).toContain("Never run the whole suite or a bare `bun test`");
+    });
+
+    test("the section is there with and without Runner check evidence", () => {
+      const withChecks = { ...ts, candidate: { checks: [check] } };
+      for (const h of [ts, withChecks]) {
+        const p = reviewPrompt(h, "/r/v.json", head, ["c1"], "", "", changed);
+        expect(p).toContain("bun install --frozen-lockfile");
+      }
+    });
+
+    test("with no test file anywhere no test command is given", () => {
+      const h = { ...ts, ticket: { criteria: [{ id: "c1", text: "it opens" }] } };
+      const p = reviewPrompt(h, "/r/v.json", head, ["c1"], "", "", ["packages/cli/src/a.ts"]);
+      expect(p).toContain("bun install --frozen-lockfile");
+      expect(p).not.toContain("Run exactly this command");
+    });
+
+    test("another profile, or none, gets the prompt it had before", () => {
+      const before = reviewPrompt(handoff, "/r/v.json", head, ["c1"], "");
+      const other = { ...handoff, profile: { name: "rust" } };
+      expect(reviewPrompt(other, "/r/v.json", head, ["c1"], "", "", changed)).toBe(
+        reviewPrompt(other, "/r/v.json", head, ["c1"], ""),
+      );
+      expect(reviewPrompt(handoff, "/r/v.json", head, ["c1"], "", "", changed)).toBe(before);
+      expect(reviewPrompt(other, "/r/v.json", head, ["c1"], "", "", changed)).not.toContain(
+        "bun install",
+      );
+    });
+  });
 });

@@ -33,6 +33,7 @@ import {
   verdictFollow,
   verdictTaken,
 } from "./runner-review.ts";
+import { changedPaths } from "./runner-review-ts.ts";
 import { hasRules, rulesSection, runRulesLast } from "./runner-rules.ts";
 import {
   approved,
@@ -225,6 +226,7 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
       ids,
       changesPrompt(base, head, ev.paths, ev.patch, ocr),
       after,
+      changedPaths(ev.paths),
     );
     const [argv, stdin] = withPrompt(job, words);
     const more: [string, string][] = [

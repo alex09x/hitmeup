@@ -15,6 +15,7 @@
 import { review } from "@hitmeup/proto";
 import { at } from "./json.ts";
 import { scopeNote } from "./runner-check-scope.ts";
+import { tsTestSection } from "./runner-review-ts.ts";
 import { hasRules, rulesSection, runRulesLast } from "./runner-rules.ts";
 
 export const VERDICT = "verdict.json";
@@ -69,6 +70,7 @@ export function reviewPrompt(
   ids: string[],
   changes: string,
   more = "",
+  changed: string[] = [],
 ): string {
   const checks = at(at(h, "candidate"), "checks");
   const evidence =
@@ -93,7 +95,7 @@ export function reviewPrompt(
       ? "Judge the candidate also by the project's rules above where they say what done means.\n\n"
       : "") +
     "Review in this checkout. Use the code tools you have on it (for example prod-code: navigation, a build or a focused test on its build node). Do not change other workspaces.\n" +
-    `${changes}${evidence}${preserve}${rounds}` +
+    `${changes}${evidence}${tsTestSection(h, changed)}${preserve}${rounds}` +
     `Write a JSON verdict to ${file}. If you cannot write that file, give the verdict as your last message: the JSON only, with no other text. Use this shape:\n` +
     `{"criteria":${JSON.stringify(example)},"findings":[{"path":"index.html","line":1,"text":"Add the main heading."}]}\n` +
     `Give exactly these ids: ${ids.join(", ")}. Give one outcome per criterion: met, not_met (with reason), or cannot_check. Each reason is at most ${review.REASON_MAX} characters; a longer one makes the verdict invalid. Use repository-relative paths and positive line numbers. Then stop.\n` +
