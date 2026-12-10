@@ -468,6 +468,17 @@ describe("the Coordinator's result", () => {
     );
   });
 
+  test("the prompt forbids whole-project 'all existing tests pass' criteria and allows named test files", () => {
+    const p = shapePrompt("d", "r", '"web"');
+    expect(p).toContain(
+      "Do not write a criterion that all existing tests of the project pass: the full suite is run by CI or at the end of the group.",
+    );
+    expect(p).toContain(
+      "A criterion may name concrete test files or a behaviour; the Runner's check runs the named files and the tests next to the changed code.",
+    );
+    expect(p).toContain("a test criterion names the test files or the behaviour");
+  });
+
   test("the prompt offers an answer only to a Request that came from another project", () => {
     expect(shapePrompt("d", "r", '"web"')).not.toContain('"kind":"answer"');
     expect(shapePrompt("d", "r", '"web"', undefined, true)).toContain('"kind":"answer"');
