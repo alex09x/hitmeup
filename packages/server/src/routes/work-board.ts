@@ -36,6 +36,7 @@ import { checkPost, readFloor } from "../messaging/rights.ts";
 import { type InProject, isAdmin } from "../projects.ts";
 import { type AppState, now as stNow } from "../state.ts";
 import * as work from "../work/core.ts";
+import { limitWaits } from "../work/limit-wait.ts";
 import { routeView } from "../work/runs-view.ts";
 import { dependencyWait, name, openCriteria, peer, requestView, shapeView } from "../work/view.ts";
 import { inProjectAs } from "./reading.ts";
@@ -82,6 +83,7 @@ export function board(c: Context, st: AppState): Response {
     .filter(([r]) => r.origin === null && (r.state === "inbox" || r.state === "shaping"))
     .map(([r]): [string, string, number] => [r.id, r.chat_id, r.created_seq]);
   const planners = existingPlanners(ip.db, shaping);
+  const limit = limitWaits(st.db, ip, now);
   const requests = all.map(([r, chat, tickets]) => {
     const v = requestView(ip.db, r, chat, work.person(ip));
     v.route = routeView(workRequestRoute(ip.db, r.id));
@@ -89,7 +91,7 @@ export function board(c: Context, st: AppState): Response {
       v.coordinator = planners.has(r.id);
     if (r.state === "shaping") v.shape_running = workBoardShapeRunning(ip.db, r.id, now);
     const floor = readFloor(ip, chat);
-    v.tickets = tickets.map((t) => ticketCard(ip, t, floor, now, landings.get(t.id)));
+    v.tickets = tickets.map((t) => ticketCard(ip, t, floor, now, landings.get(t.id), limit));
     return v;
   });
   const b = boardView(ip, now, requests);

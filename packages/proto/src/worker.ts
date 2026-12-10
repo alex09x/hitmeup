@@ -138,6 +138,27 @@ export const Limit = z.strictObject({
     .default(() => []),
 });
 
+/** One agent a wait is for, with the provider whose week holds it back. */
+export const WaitAgent = z.strictObject({
+  agent: line(80),
+  provider: line(80),
+  /** Unix seconds when its week resets; absent when the week reports none. */
+  resets_at: unix.optional(),
+});
+
+/**
+ * A role that takes no new Run because every agent it may use is under its
+ * weekly threshold. `family` is set for a review held for the Tickets that a
+ * builder of that family made (lower-cased).
+ */
+export const LimitWait = z.strictObject({
+  role: labelSchema,
+  family: line(80).optional(),
+  agents: z.array(WaitAgent).min(1).max(32),
+  /** The earliest known reset, unix seconds. */
+  resets_at: unix.optional(),
+});
+
 /**
  * A team's working folder this machine refused to bind (no Rust counterpart):
  * the reason, in a line, for the owner to read beside the team.
@@ -160,6 +181,8 @@ export const WorkerReport = z.strictObject({
   blocked: line(200).optional(),
   /** The weekly limits of the providers its recipes use. */
   limits: z.array(Limit).max(8).optional(),
+  /** The roles that wait for a weekly limit now; absent when none does. */
+  waits: z.array(LimitWait).max(32).optional(),
   /** The folders of GitHub projects this machine refused to bind, with the reasons. */
   refused: z.array(Refusal).max(64).optional(),
 });
@@ -171,6 +194,8 @@ export type Template = z.infer<typeof Template>;
 export type Parallel = z.infer<typeof Parallel>;
 export type WorkerReport = z.infer<typeof WorkerReport>;
 export type Limit = z.infer<typeof Limit>;
+export type WaitAgent = z.infer<typeof WaitAgent>;
+export type LimitWait = z.infer<typeof LimitWait>;
 export type LimitRecipe = z.infer<typeof LimitRecipe>;
 
 /** A report as the Rust server writes it: empty labels and lists left out. */

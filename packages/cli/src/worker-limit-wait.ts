@@ -37,6 +37,44 @@ function said(config: string): Record<string, string[]> {
   }
 }
 
+/** A wait as the machine report carries it (the server shows it on the Tickets it holds back). */
+function reported(role: string, w: Waiting, family?: string) {
+  return {
+    role,
+    ...(family === undefined ? {} : { family }),
+    agents: w.agents.map((a) => ({
+      agent: a.agent,
+      provider: a.provider,
+      ...(a.resets_at === null ? {} : { resets_at: a.resets_at }),
+    })),
+    ...(w.resets_at === null ? {} : { resets_at: w.resets_at }),
+  };
+}
+
+/**
+ * Add the waits that hold now to a machine report; says nothing and keeps
+ * nothing, so every report states what the next pass would decide. Without a
+ * catalog no role waits for a limit.
+ */
+export function addWaits(
+  report: Record<string, unknown>,
+  config: string,
+  catalog: Cached | undefined,
+  trust: Trust,
+  now: number,
+): void {
+  if (catalog === undefined) return;
+  const out: ReturnType<typeof reported>[] = [];
+  for (const role of ["shape", "build", "review"]) {
+    const w = limitWait(config, catalog, trust, role, now);
+    if (w !== undefined) out.push(reported(role, w));
+  }
+  if (!out.some((w) => w.role === "review"))
+    for (const [family, w] of reviewHeld(config, catalog, trust, now))
+      out.push(reported("review", w, family));
+  if (out.length > 0) report.waits = out.slice(0, 32);
+}
+
 /**
  * The roles that wait for a weekly limit now; says each start and end once.
  * `catalog` undefined (none set, or none on): no role waits for a limit.

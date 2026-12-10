@@ -24,6 +24,7 @@ import { worker } from "@hitmeup/store/src/server/workers.ts";
 import type { InProject } from "../projects.ts";
 import { rfc3339 } from "../secret.ts";
 import { by } from "../work/core.ts";
+import type { Waits as LimitWaits } from "../work/limit-wait.ts";
 import { routeView } from "../work/runs-view.ts";
 import { name, ticketView } from "../work/view.ts";
 
@@ -69,6 +70,7 @@ export function ticketCard(
   floor: number,
   now: number,
   landing: [string, string] | undefined,
+  limit?: LimitWaits,
 ): Json {
   const card = ticketView(ip.db, t, floor);
   card.route = routeView(workTicketRoute(ip.db, t.id));
@@ -84,6 +86,11 @@ export function ticketCard(
       activity_source: a.source,
       started_at: run.created_at,
     };
+  }
+  // Waiting only for a weekly limit: the Ticket stays in its column, the card says on whom.
+  if (card.active_run === undefined && limit !== undefined) {
+    const w = limit.of(t);
+    if (w !== null) card.limit_wait = w;
   }
   if (landing !== undefined) card.landing = { branch: landing[0], head: landing[1] };
   if (t.state === "queue") card.queue_branch = workBoardQueueBranch(ip.db, t.id);

@@ -11,7 +11,7 @@ import {el, anchor, hue, errorBox,commitId} from "./ui.mjs";
 import {sync} from "./reconcile.mjs";
 import {arrive,rememberGrid,updateLanes,queueFlight} from "./motion.mjs";
 import {trackFields,showKept} from "./form-drafts.mjs";
-import {showHeld} from "./route-text.mjs";
+import {showHeld,limitWaitText} from "./route-text.mjs";
 import {seatReasonText} from "./owner-seat.mjs";
 import {waitBadge} from "./ask-panel.mjs";
 import {limitLane,toggleLane} from "./lane-limit.mjs";
@@ -110,6 +110,8 @@ function card(item, req, ctx) {
   const style = wait ? "you" : ({running:"run",review:"review",done:"done"})[item.state] || "wait";
   // In the Done lane "Done" says nothing new; a cancelled card still says so.
   if (item.state!=="done") node.append(el("span","state state--"+style,el("span","state__dot"),el("span","state__text",message)));
+  // Only a weekly limit holds it back: it stays in its column and says on whom.
+  if (item.limit_wait && !ended) node.append(el("small","note limit-wait",limitWaitText(item.limit_wait)));
   // The card says only whether the work goes on (it pulses) or waits; the
   // agent, the model and every command are in the Ticket and the Request.
   return {column:endStates.includes(item.state)?"done":item.state,node};

@@ -33,7 +33,7 @@ import { serveIntakes } from "./worker-intake.ts";
 import { ISSUES_EVERY_MS, issueRepos, pollIssues } from "./worker-issues.ts";
 import { Lanes } from "./worker-lane-set.ts";
 import { Managed, runningOf, SWEEP_EVERY_MS, seated, sweep, Wake } from "./worker-lanes-util.ts";
-import { limitWaits } from "./worker-limit-wait.ts";
+import { addWaits, limitWaits } from "./worker-limit-wait.ts";
 import { pollLimits } from "./worker-limits-poll.ts";
 import { migrate } from "./worker-migrate-send.ts";
 import { loadPolicy, type Policy, report as policyReport } from "./worker-policy.ts";
@@ -78,6 +78,7 @@ function machineReport(
   const r = policyReport(p);
   if (refused.length > 0) r.refused = refused;
   addLimits(r, config, c, p, Date.now());
+  addWaits(r, config, c, p.trust, Date.now());
   const running = lanes.agentLanes();
   r.running = running;
   r.parallel = { max: limits.max, tools: limits.tools };

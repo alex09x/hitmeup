@@ -221,6 +221,17 @@ export function heldText(h: Held): string {
   return (h.machine || "A machine") + " holds back " + name + ": " + left + under + ". New Runs do not go to " + name + " " + until + ".";
 }
 
+export interface LimitWaitNote { role?: string; agents?: {agent: string; provider?: string | null; resets_at?: number | null}[]; resets_at?: number | null }
+
+/// A Ticket that waits only for a weekly limit, as one line on its card: the
+/// agents (with their providers) it awaits and the first reset in the viewer's
+/// zone, or that the reset time is not known.
+export function limitWaitText(w: LimitWaitNote): string {
+  const who = (w.agents || []).map(a => a.provider ? a.agent + " (" + toolName(a.provider) + ")" : a.agent).join(", ") || "an agent";
+  const when = number(w.resets_at) ? "resets " + local(w.resets_at) : "reset time not known";
+  return "Waits for " + who + " under its weekly limit · " + when;
+}
+
 /// The notes to show now: a provider whose reset time passed is not held.
 export function heldNow(held: Held[] | null | undefined, nowMs: number): Held[] {
   return (held || []).filter(h => !(number(h.resets_at) && h.resets_at * 1000 <= nowMs));
