@@ -154,6 +154,7 @@ For every Run of every role (plan, build, review, chat) the worker asks Jev (Typ
   "jev": {"key_file": "~/hitmeup/jev-key.json", "key_field": "/jev/typesafeApiKey"},
   "worktrees": "/Volumes/disk/hitmeup",
   "worktrees_keep_days": 7,
+  "queue_prune_minutes": 30,
   "free_space_floor_gb": 10,
   "codex": "/opt/homebrew/bin/codex"
 }
@@ -172,6 +173,7 @@ The worker runs plan, build and review Runs side by side, in one project and acr
 - Each Run of a role works in a lane of its own (`<role state>/lanes/<n>`, lane 0 being the role's own folder) with its own claim and session. Unsettled work of any lane is settled before new work is claimed.
 - `"worktrees": "/Volumes/disk/hitmeup"` puts every repository's one clone and every Run's checkouts on that folder's disk: `<folder>/<project>/<repo>/clone` and `<folder>/<project>/<repo>/runs/<run-id>`. The clone is shared by all roles, lanes and the Queue. A Run's checkouts (the agent's, each check's, a review's) are git worktrees of it, made with `git worktree add` and removed with `git worktree remove` when the Run is settled; so all a Run builds is on that disk. A plan's copy stays a plain folder with no repository. When the folder is not there (its disk is not mounted), the worker claims nothing and says why; the free-space floor reads that folder's volume. Without the parameter the clone and the Runs stay under the worker's state, one clone for each role.
 - Once a day the worker sweeps that folder: a Run folder not changed for `worktrees_keep_days` (default 7; a Run that never settled, a worker stopped in the middle) goes with its worktrees, and each clone drops leftover fetch refs, prunes worktree records and runs `git gc` for objects older than those days.
+- The Queue role of each granted project cleans up by itself: at the worker's first pass and then every `queue_prune_minutes` (default 30, 1..1440; a value outside it is a config error) it runs a prune-only pass in its slot, which deletes the `hmu/<ticket>/<run>` branches of closed Requests and reports them cleaned. The pass claims no queue entry. It is skipped while the role's Queue lane is running (that pass prunes itself) and while the worker drains; a failure is printed and tried again at the next interval, and never fails the worker.
 - The Team shows each machine as "3 of 10 agents working".
 
 ## See what the agent of a Run does

@@ -204,18 +204,8 @@ function router(env: Env, s: InstallSlot): Router {
   };
 }
 
-/** Drive one lane of role `s`: its Runner (or host) once, in the role's scope. */
-export async function drive(
-  env: Env,
-  s: InstallSlot,
-  lane: number,
-  root: string | undefined,
-  recovery: boolean,
-  delegated: boolean,
-  stop: Stop,
-  named?: (id: string | undefined) => void,
-): Promise<void> {
-  const addr = address(s);
+/** The scope of role `s` for a lane: its slot (key, policy, state, chooser) and the env the lane runs with. */
+function laneOf(env: Env, s: InstallSlot, recovery: boolean) {
   const key = agentReference(env.configDir, s.grant.project, s.role.agent);
   if (key === undefined) throw local("Missing worker binding.");
   if (key.device_id !== s.role.device_id || key.agent_id !== s.role.agent_id)
@@ -234,6 +224,22 @@ export async function drive(
     chat: (cfg: Parameters<typeof chatRun>[1], prompt: string, cancel: Promise<string>) =>
       chatRun(env.configDir, cfg, prompt, cancel, env.var),
   };
+  return { lenv, slot };
+}
+
+/** Drive one lane of role `s`: its Runner (or host) once, in the role's scope. */
+export async function drive(
+  env: Env,
+  s: InstallSlot,
+  lane: number,
+  root: string | undefined,
+  recovery: boolean,
+  delegated: boolean,
+  stop: Stop,
+  named?: (id: string | undefined) => void,
+): Promise<void> {
+  const addr = address(s);
+  const { lenv, slot } = laneOf(env, s, recovery);
   const run = (): Promise<void> => {
     switch (s.role.role) {
       case "chat":
@@ -250,6 +256,21 @@ export async function drive(
     inLane(
       { lane, ...(root === undefined ? {} : { root }), ...(named === undefined ? {} : { named }) },
       run,
+    ),
+  );
+}
+
+/** The prune-only pass of a Queue role: the Run branches of closed Requests, with no queue entry taken. */
+export async function drivePrune(
+  env: Env,
+  s: InstallSlot,
+  root: string | undefined,
+  stop: Stop,
+): Promise<void> {
+  const { lenv, slot } = laneOf(env, s, false);
+  await within(slot, () =>
+    inLane({ lane: 0, ...(root === undefined ? {} : { root }) }, () =>
+      serveQueue(lenv, address(s), true, stop, true),
     ),
   );
 }

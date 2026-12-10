@@ -47,6 +47,7 @@ export const Routing = z.strictObject({
   free_space_floor_gb: z.number().optional(),
   worktrees: z.string().optional(),
   worktrees_keep_days: z.number().int().optional(),
+  queue_prune_minutes: z.number().int().optional(),
   jev: Jev.default(() => ({
     key_field: "/jev/typesafeApiKey",
     endpoint: "https://api.typesafe.ai/v1/systemone",
@@ -108,6 +109,11 @@ export function loadRouting(config: string): Routing | undefined {
     (r.worktrees_keep_days < 1 || r.worktrees_keep_days > 365)
   )
     throw bad("worktrees_keep_days is 1..365.");
+  if (
+    r.queue_prune_minutes !== undefined &&
+    (r.queue_prune_minutes < 1 || r.queue_prune_minutes > 1440)
+  )
+    throw bad("queue_prune_minutes is 1..1440.");
   if (r.jev.timeout_ms < 100 || r.jev.timeout_ms > 60_000)
     throw bad("jev.timeout_ms is 100..60000.");
   if (
@@ -145,6 +151,8 @@ const GB = 1024 * 1024 * 1024;
 export const MAX = 4;
 export const FLOOR_GB = 10;
 export const KEEP_DAYS = 7;
+/** Minutes between the prune-only passes of a Queue role. */
+export const PRUNE_MINUTES = 30;
 
 export interface Limits {
   max: number;
@@ -153,17 +161,26 @@ export interface Limits {
   /** The `worktrees` folder, expanded. */
   worktrees?: string;
   keepDays: number;
+  /** Minutes between the prune-only passes of each Queue role. */
+  pruneMinutes: number;
 }
 
 /** The routing file's limits; the catalog's limits of parallel Runs in place of its `parallel` once set. */
 export function loadLimits(config: string, v: (k: string) => string | undefined): Limits {
   const r = loadRouting(config);
-  const limits: Limits = { max: MAX, tools: {}, floorBytes: FLOOR_GB * GB, keepDays: KEEP_DAYS };
+  const limits: Limits = {
+    max: MAX,
+    tools: {},
+    floorBytes: FLOOR_GB * GB,
+    keepDays: KEEP_DAYS,
+    pruneMinutes: PRUNE_MINUTES,
+  };
   if (r !== undefined) {
     limits.max = r.parallel?.max ?? MAX;
     limits.tools = r.parallel?.tools ?? {};
     limits.floorBytes = (r.free_space_floor_gb ?? FLOOR_GB) * GB;
     limits.keepDays = r.worktrees_keep_days ?? KEEP_DAYS;
+    limits.pruneMinutes = r.queue_prune_minutes ?? PRUNE_MINUTES;
     if (r.worktrees !== undefined) {
       const w = expand(r.worktrees, v);
       if (w === undefined || !isAbsolute(w))

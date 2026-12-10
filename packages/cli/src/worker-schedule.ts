@@ -43,7 +43,7 @@ import { migrate } from "./worker-migrate-send.ts";
 import { loadPolicy, type Policy, report as policyReport } from "./worker-policy.ts";
 import { sayLost } from "./worker-slot-lost.ts";
 import { stateDir } from "./worker-state.ts";
-import { directory, drive, eligibleSlots, installSlots } from "./worker-supervisor.ts";
+import { directory, drive, drivePrune, eligibleSlots, installSlots } from "./worker-supervisor.ts";
 
 export { Lanes };
 
@@ -300,6 +300,21 @@ export async function pass(
     );
     started += 1;
   };
+  // A Queue role with no work still cleans the Run branches of closed Requests: at the
+  // worker's start and then each `queue_prune_minutes`; a failure waits for the next time.
+  const prune = (s: InstallSlot) => {
+    const at = lanes.pruned.get(address(s));
+    if (at !== undefined && Date.now() - at < limits.pruneMinutes * 60_000) return;
+    lanes.pruned.set(address(s), Date.now());
+    const root = lanes.worktrees === undefined ? undefined : join(lanes.worktrees, s.grant.project);
+    lanes.spawn(`${address(s)}\0${0}`, undefined, async () => {
+      try {
+        await drivePrune(env, s, root, stop);
+      } catch (e) {
+        env.out(`${address(s)}: Run branch cleaning waits. ${(e as Error).message}\n`);
+      }
+    });
+  };
   // A drain takes nothing new; the lanes of unsettled work (recovery) still start.
   const draining = stop.isDraining;
   const room = () =>
@@ -312,6 +327,7 @@ export async function pass(
     if (s.role.role === "queue") {
       if (idle(0) && ((ready && !draining) || pending.length > 0))
         start(s, 0, pending.length > 0, undefined);
+      else if (idle(0) && !draining) prune(s);
       continue;
     }
     if (s.role.role === "chat") {

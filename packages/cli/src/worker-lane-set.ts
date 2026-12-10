@@ -34,6 +34,8 @@ export class Lanes {
   readonly lost = new Map<string, string>();
   readonly floors = new Map<string, string>();
   swept: number | undefined;
+  /** When each Queue role (`addr`) last had its prune-only pass scheduled. */
+  readonly pruned = new Map<string, number>();
   limitsRead: number | undefined;
   /** When the worker last read the Claude week (its own time, so Codex's does not delay it). */
   claudeRead: number | undefined;
