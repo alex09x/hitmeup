@@ -58,13 +58,21 @@ export const Trust = z.strictObject({
   agents: z.record(z.string(), z.string()).default(() => ({})),
   /** Allowed agents the server was not told of yet, with the command revision shown (0: not known). */
   unreported: z.record(z.string(), z.number().int()).default(() => ({})),
+  /** Project name (lower case) → the digest of the argv set of its deploy rule the owner approved. */
+  deploy: z.record(z.string(), z.string()).default(() => ({})),
 });
 export type Trust = z.infer<typeof Trust>;
 
 export const Policy = z.strictObject({
   recipes: z.partialRecord(Role, Recipe).default(() => ({})),
   named: z.partialRecord(Role, z.record(z.string(), Recipe)).default(() => ({})),
-  trust: Trust.default(() => ({ folders: [], namespaces: [], agents: {}, unreported: {} })),
+  trust: Trust.default(() => ({
+    folders: [],
+    namespaces: [],
+    agents: {},
+    unreported: {},
+    deploy: {},
+  })),
   templates: z.record(z.string(), Template).default(() => ({})),
 });
 export type Policy = z.infer<typeof Policy>;
@@ -126,6 +134,7 @@ function wire(p: Policy): unknown {
   };
   if (Object.keys(p.trust.agents).length > 0) trust.agents = p.trust.agents;
   if (Object.keys(p.trust.unreported).length > 0) trust.unreported = p.trust.unreported;
+  if (Object.keys(p.trust.deploy).length > 0) trust.deploy = p.trust.deploy;
   return {
     recipes: map(p.recipes, recipe),
     named: map(p.named, (m) => map(m, recipe)),

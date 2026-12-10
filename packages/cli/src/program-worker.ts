@@ -14,6 +14,7 @@ import type { Command } from "commander";
 import type { Env } from "./env.ts";
 import type { Context } from "./program.ts";
 import * as w from "./worker-cmd.ts";
+import { workerTrustDeploy } from "./worker-deploy-cmd.ts";
 import { workerDrain } from "./worker-drain-cmd.ts";
 import { workerPrune } from "./worker-prune.ts";
 import { workerServiceCommands } from "./worker-service.ts";
@@ -84,7 +85,7 @@ export function workerCommands(root: Command, env: Env, context: () => Context):
   const trust = worker
     .command("trust")
     .description(
-      "trust a repository folder, a Git host namespace, a check template, or a catalog agent's command",
+      "trust a repository folder, a Git host namespace, a check template, a catalog agent's command, or a project's deploy commands",
     );
   trust.command("folder <path>").action((path: string) => w.workerTrustFolder(env, path));
   trust
@@ -101,6 +102,15 @@ export function workerCommands(root: Command, env: Env, context: () => Context):
     )
     .option("--yes", "allow it without asking")
     .action((name: string, o: { yes?: boolean }) => w.workerTrustAgent(env, name, o.yes === true));
+  trust
+    .command("deploy <project>")
+    .description(
+      "approve the commands of the project's deploy rule on this machine, after they are shown",
+    )
+    .option("--yes", "approve them without asking")
+    .action((project: string, o: { yes?: boolean }) =>
+      workerTrustDeploy(env, project, o.yes === true),
+    );
   worker
     .command("check <name>")
     .description("start the catalog agent NAME over ACP in an empty folder and show what it offers")

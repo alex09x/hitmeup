@@ -211,7 +211,7 @@ export async function tell(c: Client, config: string, read: Cached): Promise<Cac
   try {
     trust = loadPolicy(config).trust;
   } catch {
-    trust = { folders: [], namespaces: [], agents: {}, unreported: {} };
+    trust = { folders: [], namespaces: [], agents: {}, unreported: {}, deploy: {} };
   }
   let now = read;
   const told: [string, string][] = [];
