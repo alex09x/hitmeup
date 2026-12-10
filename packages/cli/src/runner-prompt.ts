@@ -26,6 +26,10 @@ import { unchangedRules } from "./runner-unchanged.ts";
 export const conflictPrompt = (base: string, candidate: string) =>
   `\n# Resolve a conflict with the current base\nThis folder holds Git's merge of current base ${base} and candidate ${candidate}. Git's complete list of conflicted paths is in ../conflicted-paths.txt. Resolve the conflict marks and keep the intended changes from both sides. Read the original copies in ../base and ../candidate, including for binary files or deletions. Make your changes in this working folder. The Runner will commit with both parents.\n`;
 
+/** Fixed and tool-free: the repository's own instructions name the formatter. */
+export const FORMAT_RULE =
+  "- Before you end your work, run the formatter that the repository's instructions name, on the files you changed, so the checks do not fail on formatting.\n";
+
 /** The rule of a Run whose profile has no checks: the agent's own tests. */
 const NO_CHECKS =
   "- No Runner check follows when you stop: this profile has none. Before you stop, run the tests of the parts you changed, the project's format check and its lint (as the repository's instructions name them) yourself, and fix what they find. If the Ticket is an action by the project's rules (an API call, a check, a write into its repository) and changes no product code, there is no test, format check or lint to run: do the action and say in the report what you did and what came of it.\n";
@@ -106,6 +110,7 @@ export function handoffPrompt(addr: string, h: unknown, report: string, more = "
     "- Work in this checkout. Use the code tools you have on it (navigation, builds and focused tests); prefer them to slow local commands. Do not change other workspaces, and do not hand this work to other agents. Do only this Ticket.\n" +
     "- The result is the files you leave in this folder when you stop (what its .gitignore names is left out). You may use git here to look at your changes; nothing is pushed by you, and there is no remote.\n" +
     after +
+    FORMAT_RULE +
     tsBuilderTests(h) +
     `- When you are done, write what you did, what you did not do${reportMore}, and what a reviewer must know (a few plain lines) into the file ${report}${tsReportTests(h)}\n` +
     `- Then stop. Your words are a report, not a result: ${result}.\n`;
