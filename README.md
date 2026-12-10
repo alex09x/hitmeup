@@ -227,6 +227,25 @@ one who asks.` for a Ticket move (the states named are the ones of the call).
 `request_return` by any agent. The server checks `if_rev` before the table, so
 a stale revision gives `work.stale` first.
 
+## Clean up Run branches of closed Requests
+
+When a Request is closed, the Queue deletes its `hmu/<ticket>/<run>` branches
+in the working repository and on the remote. For Requests that were closed
+before that existed, run the one-off command once per working repository at
+rollout:
+
+```sh
+hmu --as PROJECT/QUEUE_AGENT queue prune
+```
+
+It makes one pass with the same listing, keep rules and deletion code as the
+Queue, then prints one line, for example
+`Run branches: removed 4, kept 2 (1 held by a landing Ticket, 1 with an open PR)`.
+A branch held by a landing Ticket, a branch that is the head of an open PR, and
+a branch that could not be deleted (or whose PR state GitHub could not tell)
+stay. A second run removes nothing more and exits 0. Group branches
+(`hmu/group/g<N>`) are never touched.
+
 ## Run as a service
 
 `hmud` and the worker can start when you log in and come back after a crash.

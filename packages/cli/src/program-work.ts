@@ -385,6 +385,12 @@ export function workCommands(root: Command, env: Env, run: Scoped, context: () =
     .option("--once", "one pass, then stop")
     .action((o: { once?: boolean }) => serveQueue(env, context().as, o.once === true));
   queue
+    .command("prune")
+    .description(
+      "once per working repository: delete the hmu/* Run branches of Requests closed earlier",
+    )
+    .action(() => serveQueue(env, context().as, true, undefined, true));
+  queue
     .command("enroll <agent>")
     .description("enroll an agent device for one repository's base branch")
     .requiredOption("--device <id>", "the device id")

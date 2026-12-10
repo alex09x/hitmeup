@@ -43,6 +43,27 @@ export interface Pruning {
   say: (text: string) => void;
   /** GitHub of the repository's link; undefined when it has none (then no PR can be open). */
   pulls: Pick<Github, "findOpenPull"> | undefined;
+  /** When given, filled with what the pass removed and kept (the one-off `queue prune` reports it). */
+  tally?: Tally;
+}
+
+/** What a pass did with the branches: how many were deleted, and how many stayed, by reason. */
+export interface Tally {
+  removed: number;
+  kept: Map<string, number>;
+}
+
+export const newTally = (): Tally => ({ removed: 0, kept: new Map() });
+
+const keep = (t: Tally | undefined, why: string) => {
+  if (t !== undefined) t.kept.set(why, (t.kept.get(why) ?? 0) + 1);
+};
+
+/** The line the one-off command prints: the number removed and the number kept, with why. */
+export function tallyLine(t: Tally): string {
+  const kept = [...t.kept.values()].reduce((a, b) => a + b, 0);
+  const why = [...t.kept].map(([r, n]) => `${n} ${r}`).join(", ");
+  return `Run branches: removed ${t.removed}, kept ${kept}${why === "" ? "" : ` (${why})`}`;
 }
 
 /** A server that predates the route has nothing to clean. */
@@ -69,14 +90,21 @@ export function pruneGithub(
   });
 }
 
-/** Delete `branch` in the store and, if it is there, on the remote. */
-async function remove(git: Git, store: string, remote: string, branch: string): Promise<void> {
+/** Delete `branch` in the store and, if it is there, on the remote; whether it was anywhere. */
+async function remove(git: Git, store: string, remote: string, branch: string): Promise<boolean> {
   const ref = `refs/heads/${branch}`;
-  if ((await git.remote(store, store, ref)) !== undefined)
+  let was = false;
+  if ((await git.remote(store, store, ref)) !== undefined) {
     await git.ok(store, ["branch", "-D", "--", branch]);
-  if (isStore(store, remote)) return;
+    was = true;
+  }
+  if (isStore(store, remote)) return was;
   const sha = await git.remote(store, remote, ref);
-  if (sha !== undefined) await git.deleteRef(store, remote, ref, sha);
+  if (sha !== undefined) {
+    await git.deleteRef(store, remote, ref, sha);
+    was = true;
+  }
+  return was;
 }
 
 /** How one Request ended: whether the server may stop listing it. */
@@ -91,17 +119,23 @@ async function pruneRequest(
   for (const b of r.branches) {
     if (!RUN_BRANCH.test(b.branch)) {
       o.say(`${r.request}: the server named a branch that is not a Run branch: ${b.branch}`);
+      keep(o.tally, "not a Run branch");
       continue;
     }
     if (b.held) {
       settled = false;
+      keep(o.tally, "held by a landing Ticket");
       continue;
     }
     try {
-      if (o.pulls !== undefined && (await o.pulls.findOpenPull(b.branch)) !== undefined) continue;
-      await remove(git, store, remote, b.branch);
+      if (o.pulls !== undefined && (await o.pulls.findOpenPull(b.branch)) !== undefined) {
+        keep(o.tally, "with an open PR");
+        continue;
+      }
+      if ((await remove(git, store, remote, b.branch)) && o.tally !== undefined) o.tally.removed++;
     } catch (e) {
       settled = false;
+      keep(o.tally, "not deleted: an error");
       o.say(
         `${r.request}: the branch ${b.branch} stays for now. ${line((e as Error).message, 400)}`,
       );

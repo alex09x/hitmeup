@@ -34,7 +34,7 @@ import { landGreen, withTicket } from "./queue-green.ts";
 import { config, noWord, prepareRuled, reconcile, staging } from "./queue-job.ts";
 import { landBranch, landPerson } from "./queue-person.ts";
 import { forChecks, queuePolicyPath, readQueuePolicy } from "./queue-policy.ts";
-import { pruneClosed, pruneGithub } from "./queue-prune.ts";
+import { newTally, pruneClosed, pruneGithub, tallyLine } from "./queue-prune.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { runGone } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
@@ -237,6 +237,23 @@ class QueueWorker {
     }
   }
 
+  /** The one-off cleanup: one pass over the closed Requests; its failures are not hidden. */
+  async pruneOnce(): Promise<void> {
+    await signedIn(this.env, this.own);
+    const tally = newTally();
+    await pruneClosed({
+      cfg: this.cfg,
+      state: this.state,
+      repo: this.repo,
+      root: this.root,
+      call: (path, body) => this.#post(path, body),
+      say: (t) => this.say(t),
+      pulls: pruneGithub(this.env, this.cfg, this.repo),
+      tally,
+    });
+    this.say(tallyLine(tally));
+  }
+
   async pass(): Promise<boolean> {
     await signedIn(this.env, this.own);
     if (await this.finishObservation()) return true;
@@ -425,12 +442,13 @@ class QueueWorker {
   }
 }
 
-/** Serve `addr` as the Queue; with `once`, one pass. */
+/** Serve `addr` as the Queue; with `once`, one pass; with `pruneOnly`, only the one-off Run branch cleanup. */
 export async function serveQueue(
   env: Env,
   addr: string | undefined,
   once: boolean,
   given?: Stop,
+  pruneOnly = false,
 ): Promise<void> {
   if (addr === undefined) throw config("Pass --as project/agent for the Queue device.");
   if (process.platform !== "darwin" && env.var("HMU_WORKER_ANY_OS") === undefined)
@@ -467,5 +485,6 @@ export async function serveQueue(
     `/v1/projects/${segment(k.project_id)}/queue`,
     stop,
   );
-  await w.run(once);
+  if (pruneOnly) await w.pruneOnce();
+  else await w.run(once);
 }
