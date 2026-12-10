@@ -30,6 +30,7 @@ import { StoreError } from "../error.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
 import { groupTx, type RequestGroup } from "./request-groups.ts";
+import { releaseRepoTx } from "./request-groups-release-tag.ts";
 import { effectiveTx, projectSettings } from "./settings.ts";
 import { atRev } from "./work.ts";
 import { rule } from "./work-sender.ts";
@@ -223,7 +224,8 @@ export function releaseReport(
       const state = report.ok ? "done" : "waiting_for_person";
       tx.query(
         `UPDATE request_groups SET state=?2, release_steps=?3, release_started_at=NULL,
-                released_at=?4, release_failed_at=?5, end_note=?6, rev=rev+1, updated_at=?7
+                released_at=?4, release_failed_at=?5, end_note=?6, rev=rev+1, updated_at=?7,
+                release_tag=COALESCE(?8, release_tag), release_repo=COALESCE(?9, release_repo)
           WHERE id=?1`,
       ).run(
         g.id,
@@ -233,6 +235,8 @@ export function releaseReport(
         report.ok ? null : at,
         note.slice(0, 4_000),
         at,
+        report.tag ?? null,
+        report.tag === undefined ? null : releaseRepoTx(tx, g.branch),
       );
       return { applied: true, state };
     }),
@@ -260,7 +264,8 @@ export function retryRelease(
         throw rule(`The release of group ${g.code} did not fail (${g.state}).`);
       tx.query(
         `UPDATE request_groups SET state='releasing', release_failed_at=NULL,
-                release_started_at=NULL, end_note=NULL, rev=rev+1, updated_at=?2 WHERE id=?1`,
+                release_started_at=NULL, end_note=NULL, release_run_url=NULL,
+                release_workflow_why=NULL, rev=rev+1, updated_at=?2 WHERE id=?1`,
       ).run(g.id, now(db));
       return groupTx(tx, g.id) as RequestGroup;
     }),

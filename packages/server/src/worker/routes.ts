@@ -54,6 +54,7 @@ export function workerRoutes(on: (method: Method, path: string, h: Handler) => v
   on("GET", "/worker/group-release-jobs", groupReleases.jobs);
   on("POST", "/worker/projects/:p/groups/:code/release/start", groupReleases.start);
   on("POST", "/worker/projects/:p/groups/:code/release", groupReleases.report);
+  on("POST", "/worker/projects/:p/release-tag", groupReleases.tagReport);
   const a = "/me/workers/:id/agents";
   on("GET", a, agents.show);
   on("POST", a, agents.create);

@@ -14,6 +14,7 @@
 // branch and the project's effective `ci_watch_interval_s`.
 
 import { ApiError, parseGitHubRepo } from "@hitmeup/proto";
+import { awaitedReleaseTags } from "@hitmeup/store/src/project/request-groups-release-tag.ts";
 import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
 import { workRepoLink } from "@hitmeup/store/src/project/work-repo-link.ts";
 import { workRepos } from "@hitmeup/store/src/project/work-setup.ts";
@@ -34,12 +35,18 @@ export function ciRepos(c: Context, st: AppState): Response {
     github: string;
     branch: string;
     ci_watch_interval_s: number;
+    release_tags: string[];
   }[] = [];
   for (const m of listMemberships(st.db, who.account_id)) {
     const ip = resolveMember(st.db, st.projects, who.account_id, m.project_id);
     if (ip === null || ip.project.state !== "active" || !isAdmin(ip.me) || ip.me.paused_at !== null)
       continue;
+    const awaited = awaitedReleaseTags(ip.db);
     for (const r of workRepos(ip.db)) {
+      // Only the tags of releases made in this repository: another repository may have a tag of the same name.
+      const release_tags = awaited
+        .filter((a) => a.repo.toLowerCase() === r.name.toLowerCase())
+        .map((a) => a.tag);
       const github = workRepoLink(ip.db, r.name)?.github;
       if (github === null || github === undefined || parseGitHubRepo(github) === undefined)
         continue;
@@ -50,6 +57,7 @@ export function ciRepos(c: Context, st: AppState): Response {
         github,
         branch: r.base,
         ci_watch_interval_s: projectSettings(ip.db).ci_watch_interval_s,
+        release_tags,
       });
     }
   }

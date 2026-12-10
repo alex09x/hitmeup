@@ -290,3 +290,100 @@ test("the watcher is a lane without a tool: it counts as no agent Run", () => {
   lanes.spawn("ci-watch\0", undefined, async () => {});
   expect(lanes.agentLanes()).toBe(0);
 });
+
+// The release workflow on tags: a verdict per awaited tag, sent to the server.
+const withTags = (tags: string[]): CiRepo => ({ ...repo("rel"), release_tags: tags });
+const tagged = (s: { sent: Sent[] }) => s.sent.filter((x) => x.path.endsWith("/release-tag"));
+
+test("a successful run of an awaited tag is reported with the release link", async () => {
+  const a = fake.actions;
+  a.tags.length = 0;
+  a.tags.push("v1.4.0", "v0.9.0");
+  a.addRun({ sha: "aaa111", ref: "main" });
+  const ok = a.addRun({ sha: "t00001", ref: "v1.4.0" });
+  a.addRun({ sha: "t00002", ref: "v0.9.0", conclusion: "failure" });
+  const s = server();
+  await watchCi(s.client, config, [withTags(["v1.4.0"])], env, quiet, () => 1);
+  // Only the awaited tag is reported; v0.9.0 (no group) is not.
+  expect(tagged(s).map((x) => x.body)).toEqual([
+    {
+      repo: "web",
+      tag: "v1.4.0",
+      ok: true,
+      run_url: `https://github.com/${fake.repo}/actions/runs/${ok.id}`,
+      release_url: `https://github.com/${fake.repo}/releases/tag/v1.4.0`,
+    },
+  ]);
+  expect(tagged(s)[0]?.path).toBe("/v1/worker/projects/id-rel/release-tag");
+});
+
+test("a failed run of an awaited tag is reported with the failed jobs and the run link", async () => {
+  const a = fake.actions;
+  a.tags.length = 0;
+  a.tags.push("v2.0.0");
+  const run = a.addRun({
+    sha: "t00003",
+    ref: "v2.0.0",
+    name: "release",
+    conclusion: "failure",
+    jobs: [{ id: 801, name: "publish", status: "completed", conclusion: "failure", log: "x" }],
+  });
+  const s = server();
+  await watchCi(s.client, config, [withTags(["v2.0.0"])], env, quiet, () => 1);
+  const b = tagged(s)[0]?.body;
+  expect(b).toMatchObject({
+    repo: "web",
+    tag: "v2.0.0",
+    ok: false,
+    run_url: `https://github.com/${fake.repo}/actions/runs/${run.id}`,
+  });
+  expect(String(b?.why)).toContain("publish (failure)");
+});
+
+// The release verdict is an allow-list: success, with skipped or neutral beside it.
+const tagRuns = async (tag: string, runs: Array<[number, string]>) => {
+  const a = fake.actions;
+  a.tags.length = 0;
+  a.tags.push(tag);
+  for (const [workflowId, conclusion] of runs) {
+    a.addRun({ sha: "t10000", ref: tag, workflowId, name: `wf${workflowId}`, conclusion });
+  }
+  const s = server();
+  await watchCi(s.client, config, [withTags([tag])], env, quiet, () => 1);
+  return tagged(s).map((x) => x.body);
+};
+
+test("one success with a skipped workflow beside it publishes", async () => {
+  const out = await tagRuns("v4.0.0", [
+    [9001, "success"],
+    [9002, "skipped"],
+  ]);
+  expect(out.length).toBe(1);
+  expect(out[0]).toMatchObject({ tag: "v4.0.0", ok: true });
+});
+
+test("a success with a stale workflow beside it waits for a person", async () => {
+  const out = await tagRuns("v4.1.0", [
+    [9011, "success"],
+    [9012, "stale"],
+  ]);
+  expect(out.length).toBe(1);
+  expect(out[0]).toMatchObject({ tag: "v4.1.0", ok: false });
+});
+
+test("only skipped runs on a tag do not publish: it keeps waiting for a run", async () => {
+  expect(await tagRuns("v4.2.0", [[9021, "skipped"]])).toEqual([]);
+});
+
+test("a tag run still in progress, or no awaited tag, reports nothing", async () => {
+  const a = fake.actions;
+  a.tags.length = 0;
+  a.tags.push("v3.0.0");
+  a.addRun({ sha: "t00004", ref: "v3.0.0", status: "in_progress", conclusion: null });
+  const s = server();
+  await watchCi(s.client, config, [withTags(["v3.0.0"])], env, quiet, () => 1);
+  expect(tagged(s)).toEqual([]);
+  const none = server();
+  await watchCi(none.client, config, [repo("plain")], env, quiet, () => 1);
+  expect(tagged(none)).toEqual([]);
+});

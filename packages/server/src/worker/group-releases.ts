@@ -28,6 +28,7 @@ import {
   releaseJobs,
   releaseReport,
 } from "@hitmeup/store/src/project/request-groups-release.ts";
+import { releaseTagReport } from "@hitmeup/store/src/project/request-groups-release-tag.ts";
 import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
 import { listMemberships } from "@hitmeup/store/src/server/projects.ts";
 import type { Context } from "hono";
@@ -78,6 +79,19 @@ export function jobs(c: Context, st: AppState): Response {
 export function start(c: Context, st: AppState): Response {
   const ip = adminOf(c, st);
   const done = claimRelease(ip.db, c.req.param("code") ?? "");
+  if (done.applied) notify(st.hub, ip.project.id);
+  return c.json(done);
+}
+
+/**
+ * `POST /v1/worker/projects/{p}/release-tag` `{repo, tag, ok, run_url, release_url?, why?}`:
+ * the CI watcher's verdict on the release workflow run of a tag in a repository.
+ * A tag no group of that repository has, or a verdict already recorded, changes nothing.
+ */
+export async function tagReport(c: Context, st: AppState): Promise<Response> {
+  const req = await jsonBody(c, groups.ReleaseTagReport);
+  const ip = adminOf(c, st);
+  const done = releaseTagReport(ip.db, req.repo, req);
   if (done.applied) notify(st.hub, ip.project.id);
   return c.json(done);
 }

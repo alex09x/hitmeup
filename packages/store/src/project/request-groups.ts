@@ -66,6 +66,18 @@ export interface RequestGroup {
   release_failed_at: number | null;
   /** The release steps the release Runs reported as done. */
   release_steps: groups.ReleaseStep[];
+  /** The tag the release made, when its Run reported one. */
+  release_tag: string | null;
+  /** The repository (owner/name) the release tag is in, when the Run reported one. */
+  release_repo: string | null;
+  /** The release link, once the release workflow on the tag succeeded. */
+  release_url: string | null;
+  /** When the release workflow on the tag succeeded (the release is published). */
+  release_published_at: number | null;
+  /** The failed release workflow run, while the group waits for a person for it. */
+  release_run_url: string | null;
+  /** Why the release workflow failed. */
+  release_workflow_why: string | null;
   requests: GroupItem[];
 }
 
@@ -76,7 +88,8 @@ type GroupRow = Omit<RequestGroup, "requests" | "release_steps"> & {
 
 export const GROUP_COLS = `id, seq, code, state, reason, decision_id, batch_id, rev, created_at,
   created_by, updated_at, approved_at, approved_by, pr_url, merged_at, end_note, wait_reason,
-  released_at, release_failed_at, release_steps`;
+  released_at, release_failed_at, release_steps, release_tag, release_repo, release_url,
+  release_published_at, release_run_url, release_workflow_why`;
 
 const ITEM_SELECT = `SELECT i.group_id AS group_id, i.request_id AS request_id, r.code AS code,
   r.title AS title, r.state AS request_state, r.issue_number AS issue_number,

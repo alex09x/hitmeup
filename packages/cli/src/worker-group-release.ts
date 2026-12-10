@@ -57,6 +57,7 @@ const Answer = z.object({
   ok: z.boolean(),
   steps: z.array(Step).default([]),
   why: z.string().optional(),
+  tag: z.string().optional(),
 });
 export type Answer = z.infer<typeof Answer>;
 
@@ -91,7 +92,7 @@ export function releasePrompt(job: ReleaseJob): string {
   }
   p +=
     `\n# Answer\nWhen you stop, answer with exactly one JSON object and nothing else:\n` +
-    `{"ok": true|false, "steps": [{"name": "<short step name>", "detail": "<what came of it, e.g. the version or tag>"}], "why": "<only when ok is false: what stopped the release>"}\n` +
+    `{"ok": true|false, "steps": [{"name": "<short step name>", "detail": "<what came of it, e.g. the version or tag>"}], "why": "<only when ok is false: what stopped the release>", "tag": "<the git tag the release pushed, when it pushed one>"}\n` +
     "- steps lists every step YOU did in this run (also when you stop midway), not those recorded above.\n" +
     "- ok is true only when every step the rules ask for is done.\n";
   return p;
@@ -122,6 +123,7 @@ type Report = {
   ok: boolean;
   steps: { name: string; detail: string }[];
   why?: string;
+  tag?: string;
 };
 
 /**
@@ -159,6 +161,7 @@ function reportOf(attempt: number, a: Answer): Report {
       .slice(0, 50)
       .map((s) => ({ name: clip(s.name.trim(), 200), detail: clip(s.detail.trim(), 1_000) })),
     ...(a.ok ? {} : { why: clip((a.why ?? "").trim(), 2_000) }),
+    ...((a.tag ?? "").trim() === "" ? {} : { tag: clip((a.tag ?? "").trim(), 200) }),
   };
 }
 

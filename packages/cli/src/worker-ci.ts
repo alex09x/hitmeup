@@ -24,6 +24,7 @@ import { CI_EXCERPT_MAX, parseGitHubRepo } from "@hitmeup/proto";
 import { z } from "zod";
 import { github } from "./github.ts";
 import { actionsGithub, type GithubActions } from "./github-actions.ts";
+import { watchTags } from "./worker-ci-tags.ts";
 import { verdictOf } from "./worker-ci-verdict.ts";
 import { persist, stateDir } from "./worker-state.ts";
 
@@ -54,6 +55,8 @@ export interface CiRepo {
   branch: string;
   /** The project's effective interval (s). */
   ci_watch_interval_s: number;
+  /** The tags of the releases made in this repository whose workflow verdict is awaited. */
+  release_tags?: string[];
 }
 
 const Listed = z.object({
@@ -65,6 +68,7 @@ const Listed = z.object({
       github: z.string(),
       branch: z.string(),
       ci_watch_interval_s: z.number().positive(),
+      release_tags: z.array(z.string()).default([]),
     }),
   ),
 });
@@ -139,6 +143,12 @@ export async function watchCi(
         }),
         slug,
       );
+      // The release workflow on the awaited tags; a tag error is said and the tags are read at the next due time.
+      try {
+        sent += await watchTags(c, g.project_id, g.repo, slug, a, g.release_tags ?? []);
+      } catch (e) {
+        say(`Release tags of ${g.project}/${g.repo} not read: ${(e as Error).message}`);
+      }
       const verdict = verdictOf(await a.branchRuns(g.branch), await a.branchCommits(g.branch));
       // No run yet, or the head is still running: nothing to say; looked at again at the next tick.
       if (verdict === undefined) {

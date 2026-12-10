@@ -36,9 +36,30 @@ export const ReleaseReport = z
     ok: z.boolean(),
     steps: z.array(ReleaseStep).max(MAX_RELEASE_STEPS).default([]),
     why: z.string().trim().min(1).max(2_000).optional(),
+    /** The tag the release made: the CI watcher reads the workflow runs of this tag. */
+    tag: z.string().trim().min(1).max(200).optional(),
   })
   .refine((r) => r.ok || r.why !== undefined, { message: "A failed release gives its reason." });
 export type ReleaseReport = z.infer<typeof ReleaseReport>;
+
+/** What the CI watcher reports about the release workflow run on a tag. */
+export const ReleaseTagReport = z
+  .strictObject({
+    /** The project's repository the run was read in: the same tag of another repository is not this release. */
+    repo: z.string().trim().min(1).max(200),
+    tag: z.string().trim().min(1).max(200),
+    ok: z.boolean(),
+    /** The workflow run the verdict is of. */
+    run_url: z.string().trim().min(1).max(2_000),
+    /** The release link, for a successful run. */
+    release_url: z.string().trim().min(1).max(2_000).optional(),
+    /** Why the workflow failed, for a failed run. */
+    why: z.string().trim().min(1).max(2_000).optional(),
+  })
+  .refine((r) => (r.ok ? r.release_url !== undefined : r.why !== undefined), {
+    message: "A successful run gives the release link, a failed run its reason.",
+  });
+export type ReleaseTagReport = z.infer<typeof ReleaseTagReport>;
 
 /** The body of a retry of a failed release by a person. */
 export const RetryBody = z.strictObject({ if_rev: z.number().int().optional() });
