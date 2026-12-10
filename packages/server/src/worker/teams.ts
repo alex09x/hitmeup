@@ -28,6 +28,7 @@ import {
   RepoLinkFields,
   type WorkerReport,
 } from "@hitmeup/proto";
+import { StoreError } from "@hitmeup/store";
 import { agentOwner } from "@hitmeup/store/src/project/agents.ts";
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
 import { listPrincipals, principal } from "@hitmeup/store/src/project/principals.ts";
@@ -152,6 +153,14 @@ const Setup = z.strictObject({
   rebind_template: z.boolean().default(false),
 });
 
+// Why a setup is refused with scope.forbidden: each case names the right that is missing.
+const NOT_ADMIN_HINT =
+  "The signed-in person is not an active admin or owner of this project. Do this in Settings -> Team as the project owner, or sign in as an owner or admin.";
+const NOT_YOUR_WORKER_HINT =
+  "This worker was not enrolled by the signed-in account (or it was revoked). Use a worker enrolled by this account.";
+const SETUP_REFUSED_HINT =
+  "The project refused to set up this team for the signed-in person: an owner or admin must do it in Settings -> Team.";
+
 /** `PUT /v1/projects/{p}/worker-team`. */
 export async function set(c: Context, st: AppState): Promise<Response> {
   const who = accountCaller(c.req.raw.headers, st);
@@ -176,10 +185,10 @@ export async function set(c: Context, st: AppState): Promise<Response> {
   if (!isLive(st, who)) throw ApiError.authInvalid();
   const ip = resolve(st.db, st.projects, who.account_id, c.req.param("p") ?? "");
   if (ip.project.state !== "active" || !isAdmin(ip.me) || ip.me.paused_at !== null)
-    throw ApiError.scopeForbidden();
+    throw ApiError.scopeForbidden().withHint(NOT_ADMIN_HINT);
   const w = worker(st.db, req.worker_id);
   if (w === null || w.account_id !== who.account_id || w.revoked_at !== null)
-    throw ApiError.scopeForbidden();
+    throw ApiError.scopeForbidden().withHint(NOT_YOUR_WORKER_HINT);
   const report = w.report;
   if (report === null) throw invalid("The worker must report its recipes and templates first.");
   // The team already set up for this repository, if any: a save that names no recipe for a role
@@ -227,28 +236,31 @@ export async function set(c: Context, st: AppState): Promise<Response> {
   const rev =
     existing.find((t) => t.team.repo.name === repoName && t.team.profile.name === profileName)?.team
       .profile.rev ?? null;
-  provisionWorkerTeam(
-    ip.db,
-    {
-      owner_account: who.account_id,
-      actor: ip.me.id,
-      worker_id: w.id,
-      public_key: w.public_key,
-      group_name: group,
-      repo: repoName,
-      repo_url: url,
-      author: req.repo.author ?? null,
-      ...link(req.repo),
-      base,
-      profile: profileName,
-      profile_rev: rev,
-      checks: JSON.stringify(checks),
-      timeout_s: timeout,
-      rebind_template: req.rebind_template,
-      recipes,
-    },
-    stNow(st),
-  );
+  const setup = {
+    owner_account: who.account_id,
+    actor: ip.me.id,
+    worker_id: w.id,
+    public_key: w.public_key,
+    group_name: group,
+    repo: repoName,
+    repo_url: url,
+    author: req.repo.author ?? null,
+    ...link(req.repo),
+    base,
+    profile: profileName,
+    profile_rev: rev,
+    checks: JSON.stringify(checks),
+    timeout_s: timeout,
+    rebind_template: req.rebind_template,
+    recipes,
+  };
+  try {
+    provisionWorkerTeam(ip.db, setup, stNow(st));
+  } catch (e) {
+    if (e instanceof StoreError && e.detail.kind === "forbidden")
+      throw ApiError.scopeForbidden().withHint(SETUP_REFUSED_HINT);
+    throw e;
+  }
   notify(st.hub, ip.project.id);
   const t = workerTeams(ip.db, who.account_id, w.id).find((x) => x.team.repo.name === repoName);
   if (t === undefined) throw new Error("Missing provisioned team");

@@ -12,9 +12,9 @@
 // provision or adopt this worker's team in a project as the person signed
 // in, with role overrides and a move to another check template.
 
-import { segment } from "@hitmeup/client";
-import type { Env } from "./env.ts";
-import { api } from "./failure.ts";
+import { ClientError, segment } from "@hitmeup/client";
+import { type Env, EXIT_ERROR } from "./env.ts";
+import { api, Failure } from "./failure.ts";
 import { printJson, session } from "./io.ts";
 import { machine } from "./worker-auth.ts";
 import { locked, wrap } from "./worker-cmd.ts";
@@ -45,6 +45,24 @@ function selections(items: string[]): Map<Role, string> {
     out.set(role.data, item.slice(i + 1));
   }
   return out;
+}
+
+/** A scope.forbidden refusal of the setup, saying the missing right and what to do; code and status stay. */
+function forbidden(e: unknown, project: string): Failure | undefined {
+  if (!(e instanceof ClientError) || e.code !== "scope.forbidden") return undefined;
+  const notWorker = (e.server?.hint ?? "").includes("enrolled");
+  const right = notWorker
+    ? "a worker enrolled by the account you are signed in as"
+    : "an active admin or owner role in this project for the person signed in";
+  const todo = notWorker
+    ? "Use a worker enrolled by this account, or sign in as the account that enrolled this one."
+    : `Do this in Settings -> Team as the project owner, or sign in as an owner or admin of ${project}.`;
+  return new Failure(
+    EXIT_ERROR,
+    `scope.forbidden: adopting needs ${right}. ${todo}`,
+    e.code,
+    e.server,
+  );
 }
 
 /** Provision or adopt this worker's team in `project` as the person signed in. */
@@ -109,7 +127,7 @@ export const workerAdopt = (env: Env, project: string, o: AdoptOptions) =>
       const replaced = overrides.flatMap((r) => readyIn(env.configDir, project, r));
       const team = (await human
         .call("PUT", `${base}/worker-team`, { body: request })
-        .catch((e) => Promise.reject(api(e)))) as Record<string, unknown>;
+        .catch((e) => Promise.reject(forbidden(e, project) ?? api(e)))) as Record<string, unknown>;
       if (o.rebindTemplate) {
         const profile = Profile.safeParse(team.profile);
         if (!profile.success) throw new Error("The server's reply has no usable check profile.");
