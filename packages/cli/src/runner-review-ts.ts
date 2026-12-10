@@ -65,6 +65,21 @@ export function testsToRun(h: unknown, changed: string[]): string[] {
   return [...new Set([...changed.filter(isTestFile), ...namedTests(h)])];
 }
 
+/** The builder's rule on the `ts` profile: install once per copy, run only the tests it touched. Empty for any other profile. */
+export function tsBuilderTests(h: unknown): string {
+  if (at(at(h, "profile"), "name") !== "ts") return "";
+  return (
+    "- This is a TypeScript (Bun) repository. Run `bun install --frozen-lockfile` once per copy of the repository on the node, before the first `bun test`; do not run it again for the same copy. " +
+    "Then run only the tests of the packages and files you changed, for example `bun test packages/store` or `bun test path/to/file.test.ts`. Do not run the whole suite or a bare `bun test`.\n"
+  );
+}
+
+/** The report's list of test files, asked of a builder on the `ts` profile; empty for any other profile. */
+export function tsReportTests(h: unknown): string {
+  if (at(at(h, "profile"), "name") !== "ts") return "";
+  return ". The report must also have a section `Test files` that lists every test file you added or changed, one repository-relative path per line, or `none`; the reviewer takes exactly those files.";
+}
+
 /** The prompt section for hand-off `h` on the `ts` profile; empty for any other profile. */
 export function tsTestSection(h: unknown, changed: string[]): string {
   if (at(at(h, "profile"), "name") !== "ts") return "";

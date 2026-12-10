@@ -34,6 +34,33 @@ const handoff = (more: Record<string, unknown>) => ({
   ...more,
 });
 
+describe("the builder prompt on the ts profile", () => {
+  const ts = handoff({ profile: { name: "ts", checks: [["bun", "run", "check"]] } });
+
+  test("it tells the builder to install once and run only affected tests", () => {
+    const p = handoffPrompt("shop/builder", ts, "/r/report.md");
+    expect(p).toContain("`bun install --frozen-lockfile` once per copy of the repository");
+    expect(p).toContain("run only the tests of the packages and files you changed");
+    expect(p).toContain("Do not run the whole suite or a bare `bun test`");
+  });
+
+  test("it asks the report for a list of changed test files, or none", () => {
+    const p = handoffPrompt("shop/builder", ts, "/r/report.md");
+    expect(p).toContain("section `Test files`");
+    expect(p).toContain("every test file you added or changed");
+    expect(p).toContain("or `none`");
+  });
+
+  test("another profile gets the prompt it had before", () => {
+    for (const profile of [{ checks: [["bun", "run", "check"]] }, { name: "rust", checks: [] }]) {
+      const p = handoffPrompt("shop/builder", handoff({ profile }), "/r/report.md");
+      expect(p).not.toContain("bun install");
+      expect(p).not.toContain("Test files");
+      expect(p).toContain("must know (a few plain lines) into the file /r/report.md\n");
+    }
+  });
+});
+
 describe("the work text after a failed check", () => {
   test("it names each failed check, its exit status and the end of its output", () => {
     const p = handoffPrompt(

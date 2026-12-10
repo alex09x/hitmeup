@@ -17,6 +17,7 @@ import { at, list } from "./json.ts";
 import { arg, line } from "./msgfmt.ts";
 import { askPrompt } from "./runner-ask.ts";
 import { scopeNote } from "./runner-check-scope.ts";
+import { tsBuilderTests, tsReportTests } from "./runner-review-ts.ts";
 import { rulesSection, runRulesWin } from "./runner-rules.ts";
 import { askRules } from "./runner-run-ask.ts";
 import { unchangedRules } from "./runner-unchanged.ts";
@@ -103,7 +104,8 @@ export function handoffPrompt(addr: string, h: unknown, report: string, more = "
     "- Work in this checkout. Use the code tools you have on it (for example prod-code: navigation, builds and focused tests on its build node); they are faster than a local build. Do not change other workspaces, and do not hand this work to other agents. Do only this Ticket.\n" +
     "- The result is the files you leave in this folder when you stop (what its .gitignore names is left out). You may use git here to look at your changes; nothing is pushed by you, and there is no remote.\n" +
     after +
-    `- When you are done, write what you did, what you did not do${reportMore}, and what a reviewer must know (a few plain lines) into the file ${report}\n` +
+    tsBuilderTests(h) +
+    `- When you are done, write what you did, what you did not do${reportMore}, and what a reviewer must know (a few plain lines) into the file ${report}${tsReportTests(h)}\n` +
     `- Then stop. Your words are a report, not a result: ${result}.\n`;
   return out;
 }
