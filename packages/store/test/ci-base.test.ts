@@ -17,7 +17,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { open } from "../src/conn.ts";
+import { open, read } from "../src/conn.ts";
 import * as migrate from "../src/migrate.ts";
 import {
   type CiPlan,
@@ -25,6 +25,7 @@ import {
   ciBase,
   ciBaseReport,
   ciBases,
+  ciHolds,
   ciNext,
 } from "../src/project/ci-base.ts";
 import { closeProject, openProject } from "../src/project/index.ts";
@@ -196,4 +197,17 @@ test("a green head cancels the Request nobody took and keeps one that was taken"
   const kept = send(report("green", "e"), closing(second.thread_id));
   expect(kept).toMatchObject({ ended: true, closed: null });
   expect(ciBase(b.db, "web")).toMatchObject({ state: "green", request_id: second.id });
+});
+
+test("a red base holds every Ticket but those of its own fix main Request", () => {
+  const { b, plan, send } = world();
+  const red = send(report("red", "b"), plan("fixmain", "b"));
+  const fix = red.opened?.id ?? "";
+  // The exemption is intended: the Tickets that fix the base must land, or it stays red.
+  expect(read(b.db, (c) => ciHolds(c, "web", "main", fix))).toBeNull();
+  expect(read(b.db, (c) => ciHolds(c, "web", "main", "OTHER"))).toMatchObject({ state: "red" });
+  // Another branch is not held; a green base holds nothing.
+  expect(read(b.db, (c) => ciHolds(c, "web", "trunk", "OTHER"))).toBeNull();
+  send(report("green", "c"), { open: null, close: null });
+  expect(read(b.db, (c) => ciHolds(c, "web", "main", "OTHER"))).toBeNull();
 });

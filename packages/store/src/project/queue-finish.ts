@@ -18,6 +18,7 @@ import { write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { lookup, record } from "../ops.ts";
 import { immediate } from "../tx.ts";
+import { ciHolds, ciReason } from "./ci-base.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
 import {
   authorize,
@@ -173,11 +174,31 @@ function apply(
   switch (step.kind) {
     case "renew": {
       if (!intent(q)) before(c, q, t);
+      // The worker renews right before it pushes or merges. An entry with a landing intent
+      // (not one whose result is unknown: its push may have happened) must not land on a base
+      // that turned red since: it goes back to waiting, refusals unchanged, nothing is lost.
+      // Tickets of the "fix main" Request are not held (ciHolds): without them the base
+      // could never turn green again.
+      const red = q.phase === "landing" ? ciHolds(c, q.repo, q.branch, t.request_id) : null;
+      if (red !== null) {
+        c.query(
+          "UPDATE work_queue SET phase='waiting',device_id=NULL,lease_until=NULL WHERE id=?1",
+        ).run(q.id);
+        return ["queue", "waiting", `Not landing. ${ciReason(red)}`];
+      }
       c.query("UPDATE work_queue SET lease_until=?2 WHERE id=?1").run(q.id, now + LEASE_MS);
       return ["queue", q.phase === "landing" || q.phase === "unknown" ? q.phase : "checking", null];
     }
     case "intent": {
       before(c, q, t);
+      // The base turned red while the candidate was checked: the entry goes back to waiting.
+      const red = ciHolds(c, q.repo, q.branch, t.request_id);
+      if (red !== null) {
+        c.query(
+          "UPDATE work_queue SET phase='waiting',device_id=NULL,lease_until=NULL WHERE id=?1",
+        ).run(q.id);
+        return ["queue", "waiting", `Not landing. ${ciReason(red)}`];
+      }
       c.query(
         "UPDATE work_queue SET phase='landing',old_sha=?2,head_sha=?3,checks=?4 WHERE id=?1",
       ).run(q.id, step.old, step.head, step.checks);

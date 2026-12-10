@@ -19,9 +19,10 @@ import { read } from "../conn.ts";
 import { isKind, StoreError } from "../error.ts";
 import type { OpRecord } from "../ops.ts";
 import { deviceLive } from "./agent-sessions.ts";
+import { ciHolds, ciReason, ciRed } from "./ci-base.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
 import { roster } from "./queue-policy.ts";
-import { type By, changedTx, logTx, type Ticket } from "./work.ts";
+import { type By, changedTx, logTx, type Ticket, ticketTx } from "./work.ts";
 import { deviceTx, runTx } from "./work-runs.ts";
 import { senderTx } from "./work-sender.ts";
 import { repoTx } from "./work-setup.ts";
@@ -262,6 +263,8 @@ function attention(db: ProjectDb, ticket: Ticket): Attention {
       const free = available(c, q.repo, q.url, q.branch) !== null;
       const held = q.until !== null && q.until > now;
       if (q.refusals >= 3) return only("refused_person");
+      if (!intent(q) && ciHolds(c, q.repo, q.branch, ticket.request_id) !== null)
+        return only("base_red");
       if (q.phase === "checking" && held && free) return only("checking");
       if ((q.phase === "waiting" || q.phase === "checking") && !free) return only("no_device");
       if (q.phase === "waiting" || q.phase === "checking") return only("waiting");
@@ -282,8 +285,15 @@ function attention(db: ProjectDb, ticket: Ticket): Attention {
   });
 }
 
+/** What the Queue reports of Ticket `ticket`: while the base is red, why it waits; else the remote's problem. */
 export const queueProblem = (db: ProjectDb, ticket: string) =>
-  read(db, (c) => liveTicket(c, ticket)?.problem ?? null);
+  read(db, (c) => {
+    const q = liveTicket(c, ticket);
+    if (q === null) return null;
+    const t = intent(q) ? null : ticketTx(c, ticket);
+    const red = t === null ? null : ciHolds(c, q.repo, q.branch, t.request_id);
+    return red === null ? q.problem : ciReason(red);
+  });
 
 /**
  * What the Queue kept of its last refusal of Ticket `t`'s candidate: the candidate's id and
@@ -309,15 +319,42 @@ export function queueRefusal(
   });
 }
 
-/** The next open entry of `repo`: one in flight first, then the oldest waiting. */
+const blocked = (q: Entry, repo: string, now: number) =>
+  q.repo !== repo || (q.until !== null && q.until > now) || q.refusals >= 3;
+
+/**
+ * The entry a claim of `repo` takes among its open `rows`, in queue order (one in flight first,
+ * then the oldest waiting), or null. The first entry decides, as ever. While the base is red an
+ * ordinary first entry without a landing intent is skipped (it stays waiting, untouched, and is
+ * claimed when the base is green again) and the first claimable entry of the "fix main" Request
+ * is taken instead, wherever it stands: it is what turns the state green. An entry with a landing
+ * intent is settled, not abandoned.
+ */
+export function pick(c: Database, rows: Entry[], repo: string, now: number): Entry | null {
+  const head = rows[0];
+  if (head === undefined) return null;
+  const request = (q: Entry) => ticketTx(c, q.ticket)?.request_id ?? null;
+  const red = ciRed(c, head.repo, head.branch);
+  if (red === null || intent(head) || request(head) === red.request_id) {
+    return blocked(head, repo, now) ? null : head;
+  }
+  // A live claim of another entry keeps the lane busy, as it does with a green base.
+  if (rows.some((q) => q.phase !== "waiting" && q.until !== null && q.until > now)) return null;
+  if (red.request_id === null) return null;
+  const fix = (q: Entry) => !blocked(q, repo, now) && !intent(q) && request(q) === red.request_id;
+  return rows.find(fix) ?? null;
+}
+
+/** The entry the next claim of `repo` takes (see `pick`), or null. */
 export function queuePeek(db: ProjectDb, repo: string): Entry | null {
   return read(db, (c) => {
-    const r = c
+    const rows = c
       .query<Row, [string]>(
         `SELECT ${COLUMNS} FROM work_queue WHERE repo=?1
-                AND phase IN (${OPEN}) ORDER BY (phase='waiting'),id LIMIT 1`,
+                AND phase IN (${OPEN}) ORDER BY (phase='waiting'),id`,
       )
-      .get(repo);
-    return r === null ? null : queueRow(r);
+      .all(repo)
+      .map(queueRow);
+    return pick(c, rows, repo, clock(db));
   });
 }

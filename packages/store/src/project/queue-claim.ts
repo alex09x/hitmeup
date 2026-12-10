@@ -30,6 +30,7 @@ import {
   LEASE_MS,
   note,
   OPEN,
+  pick,
   queueRow,
   report,
 } from "./queue.ts";
@@ -99,15 +100,15 @@ export function queueClaim(
       const s = scope(tx, caller, repo, now);
       const again = replayClaim(db, tx, caller, s, key.key, policy, now);
       if (again !== null) return again;
-      const row = tx
+      const rows = tx
         .query<Parameters<typeof queueRow>[0], [string, string]>(
           `SELECT ${COLUMNS} FROM work_queue WHERE url=?1 AND branch=?2
-                AND phase IN (${OPEN}) ORDER BY (phase='waiting'),id LIMIT 1`,
+                AND phase IN (${OPEN}) ORDER BY (phase='waiting'),id`,
         )
-        .get(s.url, s.branch);
-      if (row === null) return null;
-      const q = queueRow(row);
-      if (q.repo !== s.repo || (q.until !== null && q.until > now) || q.refusals >= 3) return null;
+        .all(s.url, s.branch)
+        .map(queueRow);
+      const q = pick(tx, rows, s.repo, now);
+      if (q === null) return null;
       const t = ticketTx(tx, q.ticket);
       if (t === null) throw new StoreError({ kind: "not_found" });
       const by: By = { actor: caller.agent, role: null, now };

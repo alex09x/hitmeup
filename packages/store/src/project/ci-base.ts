@@ -127,6 +127,28 @@ export function ciNext(prev: CiBase | null, rep: CiReport, now: number): CiBase 
   };
 }
 
+/**
+ * The red base state that stops the Queue from taking a Ticket of Request `request` onto base
+ * `branch` of repository `repo`, or null. The Tickets of the "fix main" Request of the red
+ * period are let through: they are what turns the state green.
+ */
+export function ciHolds(c: Database, repo: string, branch: string, request: string): CiBase | null {
+  const b = ciRed(c, repo, branch);
+  return b === null || b.request_id === request ? null : b;
+}
+
+/** The red state of base `branch` of repository `repo`, or null when it is green or unknown. */
+export function ciRed(c: Database, repo: string, branch: string): CiBase | null {
+  const b = baseTx(c, repo);
+  return b === null || b.state !== "red" || b.branch !== branch ? null : b;
+}
+
+/** Why the Queue waits while base `b` is red: the red commit and the failed run. */
+export function ciReason(b: CiBase): string {
+  const run = b.run_url === null ? "" : ` Failed run: ${b.run_url}.`;
+  return `Base branch ${b.branch} is red since ${b.first_red_sha ?? b.head_sha}.${run} The Queue lands again when it is green.`;
+}
+
 /** Whether Request `id` is one nobody took into work: in Inbox, with no Ticket, and no cancel under way. */
 function untaken(c: Database, id: string): Request | null {
   const r = requestTx(c, id);

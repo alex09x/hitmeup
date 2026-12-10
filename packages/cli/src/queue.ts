@@ -167,7 +167,12 @@ class QueueWorker {
       this.step(q, { action: "renew" }),
       this.stop.stopped().then(() => "stop" as const),
     ]);
-    return r === "stop";
+    if (r === "stop") return true;
+    // The server sent the entry back to waiting: the base turned red. Nothing is pushed.
+    if (r.phase !== "waiting") return false;
+    this.say(`${name(q)}: not landing, the base branch is red; the entry waits`);
+    kept.nextClaim(this.state);
+    return true;
   }
 
   /**

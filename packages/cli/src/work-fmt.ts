@@ -39,6 +39,7 @@ const QUEUE: Record<string, string> = {
   unknown: "landing, result unknown",
   unknown_person: "landing, result unknown",
   refused_person: "landing refused three times, waits for a person",
+  base_red: "paused, the base branch is red",
   no_device: "no Queue device for this repository",
   no_group_device: "no Queue device may act in this group",
   no_profile: "no Queue device allows the pinned check profile",
