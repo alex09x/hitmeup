@@ -44,15 +44,24 @@ export function workDefaultFixRounds(db: ProjectDb): number {
   return read(db, (c) => globalsTx(c)[KEY] - 1);
 }
 
+/** The work log op and note that show the count of failed reviews was started again. */
+export const COUNT_RESTARTED = "count_restarted";
+export const COUNT_RESTARTED_NOTE = "The count of failed reviews was started again.";
+
+/** Whether `actor` is a person (a human principal that is not removed). */
+export function isPerson(c: Database, actor: string): boolean {
+  return (
+    c
+      .query("SELECT 1 FROM principals WHERE id=?1 AND kind='human' AND removed_at IS NULL")
+      .get(actor) !== null
+  );
+}
+
 /** Whether `t` may go back for another fix by `actor`: under the limit, or one round more when a person says so. */
 export function mayReturn(c: Database, t: Ticket, actor: string): boolean {
   const limit = limitTx(c);
   if (t.fix_round < limit) return true;
-  const person =
-    c
-      .query("SELECT 1 FROM principals WHERE id=?1 AND kind='human' AND removed_at IS NULL")
-      .get(actor) !== null;
-  return person && t.fix_round === limit;
+  return isPerson(c, actor) && t.fix_round === limit;
 }
 
 /** The project's fix round limit. */

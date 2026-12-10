@@ -30,6 +30,7 @@ import {
   retryPurpose,
 } from "./work-delegate.ts";
 import { openTx, retireTx } from "./work-dispatch.ts";
+import { COUNT_RESTARTED, COUNT_RESTARTED_NOTE } from "./work-fix-rounds.ts";
 import { rule, senderTx } from "./work-sender.ts";
 
 /** What to change in a Ticket (absent: as it is). */
@@ -111,7 +112,9 @@ export function workEditTicket(
                    state=?7, waits=?8, rev=rev+1, updated_at=?9,
                    candidate_id=CASE WHEN ?10 THEN NULL ELSE candidate_id END,
                    accepted_candidate_id=CASE WHEN ?10 THEN NULL ELSE accepted_candidate_id END,
-                   failed_runs=CASE WHEN ?11 THEN 0 ELSE failed_runs END
+                   failed_runs=CASE WHEN ?11 THEN 0 ELSE failed_runs END,
+                   fix_round=CASE WHEN ?10 THEN 0 ELSE fix_round END,
+                   escalated=CASE WHEN ?10 THEN 0 ELSE escalated END
                  WHERE id=?1`,
       ).run(
         t.id,
@@ -150,6 +153,20 @@ export function workEditTicket(
         post.msg.id,
         by.now,
       );
+      if (inputs && (t.fix_round > 0 || t.escalated)) {
+        logTx(
+          tx,
+          "ticket",
+          t.id,
+          t.rev + 1,
+          COUNT_RESTARTED,
+          by.actor,
+          [t.state, state],
+          COUNT_RESTARTED_NOTE,
+          post.msg.id,
+          by.now,
+        );
+      }
       changedTx(tx, "ticket", t.id, t.chat_id, state, t.rev + 1, by.now);
       const done = ticketTx(tx, t.id);
       if (done === null) throw new StoreError({ kind: "not_found" });

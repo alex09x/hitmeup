@@ -57,7 +57,13 @@ import {
   retryPurpose,
 } from "./work-delegate.ts";
 import { openTx, retireTx } from "./work-dispatch.ts";
-import { limitTx, mayReturn } from "./work-fix-rounds.ts";
+import {
+  COUNT_RESTARTED,
+  COUNT_RESTARTED_NOTE,
+  isPerson,
+  limitTx,
+  mayReturn,
+} from "./work-fix-rounds.ts";
 import { manualCandidate } from "./work-review.ts";
 import { blockersTx, rule, senderTx } from "./work-sender.ts";
 import { getShape, releaseDependents } from "./work-shape.ts";
@@ -257,6 +263,7 @@ export function moveTicketTx(
   // A person's return from Review counts as a failed review: below the limit an
   // ordinary fix round, at the limit the stronger agent's fix (round kept).
   let escalate = false;
+  let restart = false;
   if (m.to === "ready") {
     const r = requestTx(tx, t.request_id);
     if (r === null) throw notFound();
@@ -278,6 +285,12 @@ export function moveTicketTx(
       }
       purpose = "fix";
       escalate = from === "review" && t.fix_round >= limitTx(tx);
+      // A person's return with a note starts the count again: a normal fix
+      // round, no escalation, so the new word is tried.
+      if (from === "review" && m.note !== null && m.note.trim() !== "" && isPerson(tx, by.actor)) {
+        restart = true;
+        escalate = false;
+      }
     }
   }
   if (m.to === "running" && m.holder === null)
@@ -291,8 +304,8 @@ export function moveTicketTx(
     // Set to Ready by this way, its failed Runs count from 0 again.
     `UPDATE work_tickets SET state=?2, purpose=?3, accepted_candidate_id=?4, waits=?5, holder=?6,
                    note=?7, rev=rev+1, updated_at=?8,
-                   fix_round=fix_round+?11,
-                   escalated=CASE WHEN ?12 THEN 1 ELSE escalated END,
+                   fix_round=CASE WHEN ?13 THEN 0 ELSE fix_round+?11 END,
+                   escalated=CASE WHEN ?13 THEN 0 WHEN ?12 THEN 1 ELSE escalated END,
                    fix_source_id=CASE WHEN ?9 AND candidate_id IS NOT NULL THEN candidate_id ELSE fix_source_id END,
                    candidate_id=CASE WHEN ?9 THEN NULL ELSE candidate_id END,
                    queue_hold=CASE WHEN ?2='accepted' AND ?10='queue' THEN 1
@@ -311,6 +324,7 @@ export function moveTicketTx(
     from,
     returning && !escalate ? 1 : 0,
     escalate ? 1 : 0,
+    restart ? 1 : 0,
   );
   // A person's choice at acceptance replaces the one before; a Ticket the Queue
   // sent back and a person accepts again keeps its choice unless they make another.
@@ -339,6 +353,20 @@ export function moveTicketTx(
     post.msg.id,
     by.now,
   );
+  if (restart) {
+    logTx(
+      tx,
+      "ticket",
+      t.id,
+      t.rev + 1,
+      COUNT_RESTARTED,
+      by.actor,
+      [from, m.to],
+      COUNT_RESTARTED_NOTE,
+      post.msg.id,
+      by.now,
+    );
+  }
   changedTx(tx, "ticket", t.id, t.chat_id, m.to, t.rev + 1, by.now);
   if (m.to === "cancelled" || m.to === "superseded") {
     releaseDependents(db, tx, t, by, post, m.body_chars, m.to, null);
