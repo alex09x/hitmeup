@@ -1,0 +1,89 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The branch of a group, made when the group starts (no Rust counterpart).
+// The store cannot reach the remote: the Queue device of the group's
+// repository asks which started groups have no branch yet, makes each from
+// the repository base, and reports it made. Until then the Requests of the
+// group wait (request-groups-order.ts). Making a branch that is already there
+// and reporting it again change nothing, so a Queue that stopped between the
+// two steps finishes them after a restart.
+
+import type { Database } from "bun:sqlite";
+import { read, write } from "../conn.ts";
+import { immediate } from "../tx.ts";
+import { now, type ProjectDb } from "./index.ts";
+
+/** A started group whose branch the Queue has still to make. */
+export interface PendingBranch {
+  code: string;
+  branch: string;
+}
+
+/**
+ * The repository binding of group `groupId`: the one the poll of its first
+ * Request came from, else the project's only repository; null when neither
+ * says (the group then has no Queue to make its branch).
+ */
+export function groupRepoTx(c: Database, groupId: string): string | null {
+  const polled = c
+    .query<{ binding: string }, [string]>(
+      `SELECT b.binding AS binding
+         FROM request_group_items i
+         JOIN intake_batch_items bi ON bi.request_id=i.request_id
+         JOIN intake_batches b ON b.id=bi.batch_id
+        WHERE i.group_id=?1 ORDER BY i.position LIMIT 1`,
+    )
+    .get(groupId);
+  if (polled !== null) return polled.binding;
+  const all = c.query<{ name: string }, []>("SELECT name FROM work_repos LIMIT 2").all();
+  return all.length === 1 ? (all[0]?.name ?? null) : null;
+}
+
+const sameRepo = (a: string | null, b: string) => a !== null && a.toLowerCase() === b.toLowerCase();
+
+/** The started groups of repository `repo` whose branch is not made yet, in the order they were made. */
+export function pendingBranches(db: ProjectDb, repo: string): PendingBranch[] {
+  return read(db, (c) =>
+    c
+      .query<{ id: string; code: string; branch: string }, []>(
+        `SELECT id, code, branch FROM request_groups
+          WHERE state='working' AND branch IS NOT NULL AND branch_made_at IS NULL ORDER BY seq`,
+      )
+      .all()
+      .filter((g) => sameRepo(groupRepoTx(c, g.id), repo))
+      .map(({ code, branch }) => ({ code, branch })),
+  );
+}
+
+/**
+ * The Queue reports the branch of group `code` made (it holds `repo`'s base
+ * as it was). Whether this call recorded it: false when the group is not one
+ * of `repo`, is not started or has it recorded already.
+ */
+export function branchMade(db: ProjectDb, repo: string, code: string): boolean {
+  return write(db, (c) =>
+    immediate(c, (tx) => {
+      const g = tx
+        .query<{ id: string }, [string]>(
+          `SELECT id FROM request_groups
+            WHERE code=?1 COLLATE NOCASE AND state='working' AND branch IS NOT NULL
+              AND branch_made_at IS NULL`,
+        )
+        .get(code);
+      if (g === null || !sameRepo(groupRepoTx(tx, g.id), repo)) return false;
+      const at = now(db);
+      tx.query(
+        "UPDATE request_groups SET branch_made_at=?2, rev=rev+1, updated_at=?2 WHERE id=?1",
+      ).run(g.id, at);
+      return true;
+    }),
+  );
+}

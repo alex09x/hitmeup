@@ -28,6 +28,9 @@ export async function folderNote(
   cfg: Pick<RunnerConfig, "repos" | "git_env">,
   record: Record<string, unknown>,
 ): Promise<string | undefined> {
+  // A group's landing moved the group's branch, not the base: the folder's base has nothing to follow.
+  if (at(record, "group_branch") !== undefined && at(record, "group_branch") !== null)
+    return undefined;
   const repo = at(record, "repo");
   const binding = cfg.repos[String(at(repo, "name") ?? "")];
   const [branch, landed] = [at(repo, "base"), record.head];

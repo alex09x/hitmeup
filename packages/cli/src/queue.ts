@@ -26,6 +26,7 @@ import { nextWait } from "./host-reply.ts";
 import { Stop } from "./host-stop.ts";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
+import { makeBranches } from "./queue-branches.ts";
 import { checkBinding, cleanRecovery, observation, readJson } from "./queue-cleanup.ts";
 import { folderNote, landingMode } from "./queue-folder.ts";
 import { landGreen, withTicket } from "./queue-green.ts";
@@ -168,6 +169,28 @@ class QueueWorker {
     return r === "stop";
   }
 
+  /**
+   * Make the branch of each group that started and has none, from the base as
+   * it is now. A branch that could not be made now is tried again in the next
+   * pass; it does not hold back the entries of other groups or of none.
+   */
+  async branches(): Promise<void> {
+    try {
+      await makeBranches({
+        cfg: this.cfg,
+        state: this.state,
+        repo: this.repo,
+        root: this.root,
+        call: (path, body) => this.#post(path, body),
+        say: (t) => this.say(t),
+      });
+    } catch (e) {
+      const f = e as Failure;
+      if (f.errorCode === "client.test") throw e;
+      this.say(`Group branches wait. ${line(f.message ?? String(e), 600)}`);
+    }
+  }
+
   async pass(): Promise<boolean> {
     await signedIn(this.env, this.own);
     if (await this.finishObservation()) return true;
@@ -179,6 +202,7 @@ class QueueWorker {
     if (this.stop.isDraining && !replay) return false;
     const binding = this.cfg.repos[this.repo];
     if (binding === undefined) throw config("The Queue policy has no repository binding.");
+    if (!replay && !recoveryOnly) await this.branches();
     const allowed = Object.entries(this.cfg.profiles).map(([profile, p]) => ({
       repo: this.repo,
       url: binding.url,

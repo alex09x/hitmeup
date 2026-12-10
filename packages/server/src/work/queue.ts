@@ -20,6 +20,7 @@ import {
   queueRetireUnavailable,
   queueUnavailable,
 } from "@hitmeup/store/src/project/queue-intake.ts";
+import { startApprovedGroups } from "@hitmeup/store/src/project/request-groups-order.ts";
 import { reviewRosterChanged } from "@hitmeup/store/src/project/review-roster.ts";
 import type { Post, Ticket } from "@hitmeup/store/src/project/work.ts";
 import { workTicketById } from "@hitmeup/store/src/project/work.ts";
@@ -73,7 +74,8 @@ const lineOf = (
 
 /** Admit the accepted Tickets that may go to the Queue, and retire entries that can no longer land; how many changed. */
 export function admit(project: Project, db: ProjectDb, limits: Limits, now: number): number {
-  let n = 0;
+  // An approved group starts: it is in work and has its branch.
+  let n = startApprovedGroups(db);
   for (const [entry, id, agent] of queueUnavailable(db)) {
     const t = workTicketById(db, id);
     if (t === null) continue;

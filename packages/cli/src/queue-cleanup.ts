@@ -43,6 +43,8 @@ export const observation = (q: Obj, body: Obj, key: string): Obj => ({
   name: at(q, "name") ?? null,
   body: { ...body, key, fence: at(q, "fence") ?? null },
   repo: at(q, "repo") ?? null,
+  // Kept so a restart still knows where the landing went: a group's branch, not the base.
+  ...(at(q, "group_branch") === undefined ? {} : { group_branch: at(q, "group_branch") }),
   head: at(q, "head") ?? null,
   staging_ref: at(q, "staging_ref") ?? null,
   ticket_id: at(q, "ticket_id") ?? null,

@@ -84,6 +84,8 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("DELETE", `${p}/runners/:agent/:device`, setup.revokeRunner);
   on("PUT", `${p}/queue/devices/:agent/:device`, queue.enroll);
   on("POST", `${p}/queue/claim`, queue.claim);
+  on("POST", `${p}/queue/branches`, queue.branches);
+  on("POST", `${p}/queue/branches/:code/made`, queue.branchDone);
   on("POST", `${p}/queue/:id/step`, queue.step);
   on("POST", `${p}/runs/claim`, runs.claim);
   on("GET", `${p}/runs/:id`, runs.get);

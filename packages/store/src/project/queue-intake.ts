@@ -21,6 +21,7 @@ import { deviceLive } from "./agent-sessions.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
 import { type Entry, entry, note, report, reportWithNote } from "./queue.ts";
 import { roster } from "./queue-policy.ts";
+import { groupTargetTx, heldByGroupTx } from "./request-groups-order.ts";
 import { type By, type Post, requestTx, type Ticket, ticketTx } from "./work.ts";
 import { lineTx } from "./work-run-end.ts";
 import { type Run, runTx } from "./work-runs.ts";
@@ -141,6 +142,8 @@ export function queueAdmissions(db: ProjectDb): [string, number, string][] {
       const t = ticketTx(c, id);
       const b = runTx(c, build);
       if (t === null || b === null) throw notFound();
+      // A Ticket of a Request that waits for its turn in a group does not enter the Queue yet.
+      if (heldByGroupTx(c, t.request_id) !== null) continue;
       const r = roster(c, db.projectId, t, b, clock(db));
       if ("agent" in r) admitted.push([id, rev, r.agent]);
     }
@@ -180,11 +183,15 @@ export function queueAdmit(
       }
       const r = roster(tx, db.projectId, t, b, by.now);
       if (!("agent" in r) || r.agent !== by.actor) return false;
+      if (heldByGroupTx(tx, request.id) !== null) return false;
+      // A Ticket of a group lands on the group's branch (the group starts with its first one).
+      const target = groupTargetTx(tx, request.id, by.now);
       tx.query(
-        `INSERT INTO work_queue(ticket_id,accepted_rev,candidate_id,repo,url,branch,phase,current_rev,landing)
+        `INSERT INTO work_queue(ticket_id,accepted_rev,candidate_id,repo,url,branch,phase,current_rev,landing,
+                                group_branch)
                 VALUES (?1,?2,?3,?4,?5,?6,'waiting',?2+1,
-                        (SELECT landing FROM work_ticket_landing WHERE ticket_id=?1))`,
-      ).run(id, rev, buildId, b.repo, b.repo_url, b.base);
+                        (SELECT landing FROM work_ticket_landing WHERE ticket_id=?1),?7)`,
+      ).run(id, rev, buildId, b.repo, b.repo_url, b.base, target);
       tx.query(
         "UPDATE work_tickets SET state='queue', waits=NULL, rev=rev+1, updated_at=?2 WHERE id=?1",
       ).run(id, by.now);

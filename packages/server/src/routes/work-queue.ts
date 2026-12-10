@@ -13,6 +13,9 @@
 //   admin enrolls a Queue device for a repository base;
 // - `POST …/queue/claim` `{repo, key, allowed?}`: the device takes the next
 //   entry of that base (`?replay_only=true`: only a lost answer again);
+// - `POST …/queue/branches` `{repo}` and `POST …/queue/branches/{code}/made`
+//   `{repo}`: the groups whose branch the device has still to make from the
+//   base, and the report that one is made;
 // - `POST …/queue/{id}/step` `{key, fence, action, …}`: renew, an intent, a
 //   recheck, red, unknown, refused, observed.
 
@@ -34,11 +37,13 @@ import { queueStep } from "@hitmeup/store/src/project/queue-finish.ts";
 import { queueEnroll } from "@hitmeup/store/src/project/queue-intake.ts";
 import { queueEffectiveLanding } from "@hitmeup/store/src/project/queue-landing.ts";
 import { queueProfileWaits } from "@hitmeup/store/src/project/queue-policy.ts";
+import { branchMade, pendingBranches } from "@hitmeup/store/src/project/request-groups-branch.ts";
+import { startApprovedGroups } from "@hitmeup/store/src/project/request-groups-order.ts";
 import { workRequest, workTicketById, workTickets } from "@hitmeup/store/src/project/work.ts";
 import { carriesProof, workOutbound } from "@hitmeup/store/src/project/work-delegate.ts";
 import { workGitAuthor } from "@hitmeup/store/src/project/work-git-authors.ts";
 import { workRun } from "@hitmeup/store/src/project/work-runs.ts";
-import { workProfile } from "@hitmeup/store/src/project/work-setup.ts";
+import { workProfile, workRepos } from "@hitmeup/store/src/project/work-setup.ts";
 import type { Context } from "hono";
 import { z } from "zod";
 import { jsonBody } from "../body.ts";
@@ -91,6 +96,8 @@ function handoff(ip: InProject, q: Entry): Record<string, unknown> | null {
     fence: q.fence,
     phase: q.phase,
     repo: { name: q.repo, url: q.url, base: q.branch },
+    // A Ticket of a group lands on the group's branch, made from the base when the group started.
+    ...(q.group_branch === null ? {} : { group_branch: q.group_branch }),
     old: q.old,
     head: q.head,
     staging_ref: stagingRef(q),
@@ -224,6 +231,37 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
   else if (queueProfileWaits(ip.db, who, req.repo))
     return c.json({ entry: null, why: POLICY_UNAVAILABLE });
   return c.json({ entry: taken === null ? null : handoff(ip, taken) });
+}
+
+const BranchReq = z.object({ repo: z.string() });
+
+/**
+ * `POST /v1/projects/{p}/queue/branches` `{repo}`: the started groups of the
+ * device's repository whose branch is not made yet, with the repository's
+ * binding. The Queue makes each branch from the base and reports it made.
+ */
+export async function branches(c: Context, st: AppState): Promise<Response> {
+  const req = await jsonBody(c, BranchReq);
+  const ip = inProjectAs(c, st);
+  if (!queueEnrolled(ip.db, caller(ip), req.repo)) throw ApiError.scopeForbidden();
+  if (startApprovedGroups(ip.db) > 0) notify(st.hub, ip.project.id);
+  const repo = workRepos(ip.db).find((r) => r.name.toLowerCase() === req.repo.toLowerCase());
+  if (repo === undefined) throw new StoreError({ kind: "not_found" });
+  return c.json({
+    repo: { name: repo.name, url: repo.url, base: repo.base },
+    groups: pendingBranches(ip.db, repo.name),
+  });
+}
+
+/** `POST /v1/projects/{p}/queue/branches/{code}/made` `{repo}`: the branch of a group is made (again: nothing changes). */
+export async function branchDone(c: Context, st: AppState): Promise<Response> {
+  const req = await jsonBody(c, BranchReq);
+  const ip = inProjectAs(c, st);
+  if (!queueEnrolled(ip.db, caller(ip), req.repo)) throw ApiError.scopeForbidden();
+  const code = c.req.param("code") ?? "";
+  const done = branchMade(ip.db, req.repo, code);
+  if (done) notify(st.hub, ip.project.id);
+  return c.json({ code, made: done });
 }
 
 const Change = z.intersection(z.object({ key: z.string(), fence: z.number().int() }), Action);

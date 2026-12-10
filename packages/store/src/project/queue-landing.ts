@@ -30,12 +30,15 @@ export function queueOwnLandingTx(c: Database, id: number): LandingMode | null {
 
 /**
  * The mode entry `id` lands with: its own, or else its repository binding's
- * (direct push when the binding is gone). Null when there is no such entry.
+ * (direct push when the binding is gone). An entry of a group lands on the
+ * group's branch by direct push, whatever mode was chosen. Null when there is
+ * no such entry.
  */
 export function queueEffectiveLandingTx(c: Database, id: number): LandingMode | null {
   const r = c
     .query<{ mode: LandingMode | null }, [number]>(
-      `SELECT COALESCE(q.landing, r.landing) AS mode FROM work_queue q
+      `SELECT CASE WHEN q.group_branch IS NOT NULL THEN 'direct'
+                   ELSE COALESCE(q.landing, r.landing) END AS mode FROM work_queue q
          LEFT JOIN work_repos r ON r.name = q.repo COLLATE NOCASE
         WHERE q.id=?1`,
     )

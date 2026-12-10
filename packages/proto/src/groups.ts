@@ -32,6 +32,12 @@ export type GroupState = z.infer<typeof GroupState>;
 /** Whether work on a group has started (its Requests may not change any more). */
 export const inWork = (s: GroupState): boolean => s !== "proposed" && s !== "approved";
 
+/** The form of a group's branch, `hmu/group/g<N>`: the Queue lands the group's Tickets on it. */
+export const GROUP_BRANCH = /^hmu\/group\/g[1-9][0-9]*$/;
+
+/** The branch of the group with code `code` (`g1`). */
+export const branchOf = (code: string): string => `hmu/group/${code.toLowerCase()}`;
+
 /** The most Requests one decision may name for one group (the setting's own limit is lower or equal). */
 export const MAX_GROUP_REQUESTS = 50;
 /** The most groups one decision may make. */

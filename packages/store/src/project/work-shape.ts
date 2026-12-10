@@ -19,6 +19,7 @@ import { ulid } from "@hitmeup/proto";
 import { read } from "../conn.ts";
 import { isKind, StoreError } from "../error.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
+import { heldByGroupTx } from "./request-groups-order.ts";
 import { type By, changedTx, logTx, type Post, type Request, requestTx } from "./work.ts";
 import { originOf } from "./work-ask.ts";
 import { askStateTx } from "./work-ask-answer.ts";
@@ -82,6 +83,8 @@ export function workShapePending(db: ProjectDb): Request[] {
       .flatMap(({ id }) => {
         const r = requestTx(c, id);
         if (r === null) return [];
+        // A Request waiting for its turn in a group is not shaped yet.
+        if (heldByGroupTx(c, id) !== null) return [];
         // A conversation stopped at the round limit waits for a person: its planner does not run.
         const o = originOf(c, id);
         return o !== null && undecidedTx(c, o.link_id, o.ask_id) !== null ? [] : [r];

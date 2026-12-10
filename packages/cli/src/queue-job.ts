@@ -20,6 +20,7 @@ import { delegation, RULES_MISSING_MAX, review } from "@hitmeup/proto";
 import { type Failure, fail } from "./failure.ts";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
+import { groupBranch, requireBranch } from "./queue-group.ts";
 import { notAllowed } from "./runner-build.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { conflict, refreshConflictDiffs } from "./runner-conflict.ts";
@@ -171,7 +172,11 @@ export async function prepare(
   }
   // The candidate and the staging ref are refs of the project's own store, never of its remote.
   const m = await git_(useStore(git, cfg, state, name));
-  const old = await git_(git.base(m, url, branch));
+  // A Ticket of a group lands on its group's branch, made when the group started. If it is gone,
+  // the landing stops: making it again from the base would lose what landed on it before.
+  const onto = groupBranch(q);
+  if (onto !== undefined) await requireBranch(git, m, url, onto);
+  const old = await git_(git.base(m, url, onto ?? branch));
   const source = at(q, "source");
   const [base, head, ref] = [field(source, "base"), field(source, "head"), field(source, "ref")];
   // A lead merged it by hand, or an earlier landing did: nothing to merge or check.
@@ -305,7 +310,8 @@ export async function reconcile(
   endAfterPush: boolean,
 ): Promise<Obj> {
   const repo = at(q, "repo");
-  const [url, branch] = [field(repo, "url"), field(repo, "base")];
+  // The branch the entry lands on: its group's, else the base (which a group's landing never moves).
+  const [url, branch] = [field(repo, "url"), groupBranch(q) ?? field(repo, "base")];
   const git = transport(cfg.git_env);
   const m = await git_(useStore(git, cfg, state, field(repo, "name")));
   const [old, head, ref] = [field(q, "old"), field(q, "head"), field(q, "staging_ref")];

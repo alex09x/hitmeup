@@ -15,6 +15,7 @@
 import type { Database } from "bun:sqlite";
 import { read } from "../conn.ts";
 import type { ProjectDb } from "./index.ts";
+import { heldByGroupTx } from "./request-groups-order.ts";
 
 /** An open intent: its Ticket, at which revision, for what. */
 export interface Intent {
@@ -23,15 +24,23 @@ export interface Intent {
   purpose: string;
 }
 
-/** Open intents in order. */
+/**
+ * Open intents in order. The Ticket of a Request that waits for its turn in a
+ * group (request-groups-order.ts) has none yet: its intent opens for a Run
+ * once the Requests before it have landed.
+ */
 export function workDispatchOpen(db: ProjectDb): Intent[] {
   return read(db, (c) =>
     c
-      .query<Intent, []>(
-        `SELECT ticket_id, ticket_rev, purpose FROM work_dispatch
-                 WHERE state='open' ORDER BY created_at, id`,
+      .query<Intent & { request_id: string }, []>(
+        `SELECT d.ticket_id AS ticket_id, d.ticket_rev AS ticket_rev, d.purpose AS purpose,
+                t.request_id AS request_id
+           FROM work_dispatch d JOIN work_tickets t ON t.id=d.ticket_id
+          WHERE d.state='open' ORDER BY d.created_at, d.id`,
       )
-      .all(),
+      .all()
+      .filter((i) => heldByGroupTx(c, i.request_id) === null)
+      .map(({ ticket_id, ticket_rev, purpose }) => ({ ticket_id, ticket_rev, purpose })),
   );
 }
 

@@ -50,6 +50,8 @@ export interface Entry {
   current_rev: number;
   refusals: number;
   problem: string | null;
+  /** The branch of its Request's group the Ticket lands on instead of the base; null: the base. */
+  group_branch: string | null;
 }
 
 /** Whether entry `q` holds a landing intent. */
@@ -87,7 +89,7 @@ export function keyRecord(k: Key, device: string, endpoint: string, response: st
 
 export const COLUMNS = `id,ticket_id AS ticket,accepted_rev,candidate_id AS candidate,repo,url,branch,phase,fence,
     device_id AS device,lease_until AS until,old_sha AS old,head_sha AS head,observed_sha AS observed,cancel,
-    current_rev,refusals,problem`;
+    current_rev,refusals,problem,group_branch`;
 
 type Row = Omit<Entry, "cancel"> & { cancel: number };
 export const queueRow = (r: Row): Entry => ({ ...r, cancel: r.cancel !== 0 });
