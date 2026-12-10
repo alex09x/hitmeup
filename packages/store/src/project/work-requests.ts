@@ -35,6 +35,7 @@ import {
   logTx,
   type Post,
   type Request,
+  type RequestPriority,
   requestTx,
   ticketTx,
 } from "./work.ts";
@@ -53,6 +54,8 @@ export interface NewRequest {
   text: string;
   /** The group its thread is in. Its thread is the first line's message. */
   chat_id: string;
+  /** `normal` when not given. */
+  priority?: RequestPriority;
 }
 
 /** The lines a move of a Request writes. */
@@ -136,6 +139,44 @@ export function taken(e: unknown): unknown {
     : e;
 }
 
+/** Make Request `r` (in Inbox) with its first line `post`, inside the transaction `tx`. */
+export function newRequestTx(
+  db: ProjectDb,
+  tx: Database,
+  r: NewRequest,
+  by: By,
+  post: Post,
+  note: string | null = null,
+): Request {
+  senderTx(tx, db.projectId, r.chat_id, by, null);
+  const seq = writeTx(db, tx, post.msg, [], post.recipients, post.limits);
+  try {
+    tx.query(
+      `INSERT INTO work_requests(id, code, title, text, state, chat_id, thread_id,
+               created_by, created_at, updated_at, created_seq, priority)
+             VALUES (?1,?2,?3,?4,'inbox',?5,?6,?7,?8,?8,?9,?10)`,
+    ).run(
+      r.id,
+      r.code,
+      r.title,
+      r.text,
+      r.chat_id,
+      post.msg.id,
+      by.actor,
+      by.now,
+      seq,
+      r.priority ?? "normal",
+    );
+  } catch (e) {
+    throw taken(StoreError.from(e));
+  }
+  logTx(tx, "request", r.id, 1, "created", by.actor, [null, "inbox"], note, post.msg.id, by.now);
+  changedTx(tx, "request", r.id, r.chat_id, "inbox", 1, by.now);
+  const out = requestTx(tx, r.id);
+  if (out === null) throw notFound();
+  return out;
+}
+
 /** Make Request `r` (in Inbox) with its first line `post`. A repeat with the same key (`op`) answers with the id made then. */
 export function workNewRequest(
   db: ProjectDb,
@@ -150,33 +191,8 @@ export function workNewRequest(
         const replayed = lookup(tx, op, by.now);
         if (replayed !== null) return { replayed };
       }
-      senderTx(tx, db.projectId, r.chat_id, by, null);
-      const seq = writeTx(db, tx, post.msg, [], post.recipients, post.limits);
-      try {
-        tx.query(
-          `INSERT INTO work_requests(id, code, title, text, state, chat_id, thread_id,
-                   created_by, created_at, updated_at, created_seq)
-                 VALUES (?1,?2,?3,?4,'inbox',?5,?6,?7,?8,?8,?9)`,
-        ).run(r.id, r.code, r.title, r.text, r.chat_id, post.msg.id, by.actor, by.now, seq);
-      } catch (e) {
-        throw taken(StoreError.from(e));
-      }
-      logTx(
-        tx,
-        "request",
-        r.id,
-        1,
-        "created",
-        by.actor,
-        [null, "inbox"],
-        null,
-        post.msg.id,
-        by.now,
-      );
-      changedTx(tx, "request", r.id, r.chat_id, "inbox", 1, by.now);
+      const out = newRequestTx(db, tx, r, by, post);
       if (op !== null) record(tx, { ...op, response: r.id });
-      const out = requestTx(tx, r.id);
-      if (out === null) throw notFound();
       return { done: out };
     }),
   );
@@ -244,59 +260,71 @@ export function workMoveRequest(
   lines: MoveLines,
 ): Request {
   return write(db, (c) =>
-    immediate(c, (tx) => {
-      const r = requestTx(tx, id);
-      if (r === null) throw notFound();
-      atRev(r.rev, ifRev);
-      senderTx(tx, db.projectId, r.chat_id, by, r.created_seq);
-      if (r.cancel_pending && to !== "cancelled") {
-        throw rule(
-          "A cancel of this Request waits for a Ticket that is landing; it does not move until that Ticket's result is known.",
-        );
-      }
-      if (r.approval === "pending") {
-        throw rule(
-          "This Request waits for approval of its external author. Approve or reject it first.",
-        );
-      }
-      // A cancel that leaves a Ticket in the Queue waits for it.
-      let waits = false;
-      if (to === "shaping") peerWriting(tx, r.id);
-      else if (to === "building") {
-        if (r.spec === null)
-          throw rule("Write the spec first: a Request is built from an accepted spec.");
-        acceptPlan(db, tx, r, by, lines.post);
-      } else if (to === "done") {
-        const open = tx
-          .query<{ name: string }, [string, string]>(
-            `SELECT ?2 || '#' || n AS name FROM work_tickets WHERE request_id=?1
-                             AND state NOT IN ('done','cancelled','superseded') ORDER BY n`,
-          )
-          .all(r.id, r.code)
-          .map((x) => x.name);
-        if (open.length > 0)
-          throw rule(`These Tickets are still open: ${open.join(", ")}. End or cancel them first.`);
-      } else if (to === "cancelled") {
-        waits = cancelTicketsTx(db, tx, r, lines, by) > 0;
-        retireShape(tx, r.id);
-        cancelPeer(tx, r.id, null, by.now);
-      }
-      const state = waits ? r.state : to;
-      // The line says what was done, not what was asked.
-      const msg = waits ? { ...lines.post.msg, body: lines.pending_body } : lines.post.msg;
-      writeTx(db, tx, msg, [], lines.post.recipients, lines.post.limits);
-      const accepted = to === "building" ? r.spec_rev : null;
-      tx.query(
-        `UPDATE work_requests SET state=?2, cancel_pending=?3, rev=rev+1, updated_at=?4,
-                   accepted_spec_rev=COALESCE(?5, accepted_spec_rev) WHERE id=?1`,
-      ).run(r.id, state, waits ? 1 : 0, by.now, accepted);
-      const op = waits ? "cancel_pending" : "moved";
-      logTx(tx, "request", r.id, r.rev + 1, op, by.actor, [r.state, state], note, msg.id, by.now);
-      changedTx(tx, "request", r.id, r.chat_id, state, r.rev + 1, by.now);
-      if (state !== r.state) askStateTx(tx, r.id, state, by.now);
-      const out = requestTx(tx, r.id);
-      if (out === null) throw notFound();
-      return out;
-    }),
+    immediate(c, (tx) => moveRequestTx(db, tx, id, ifRev, to, note, by, lines)),
   );
+}
+
+/** `workMoveRequest` inside the transaction `tx`. */
+export function moveRequestTx(
+  db: ProjectDb,
+  tx: Database,
+  id: string,
+  ifRev: number,
+  to: string,
+  note: string | null,
+  by: By,
+  lines: MoveLines,
+): Request {
+  const r = requestTx(tx, id);
+  if (r === null) throw notFound();
+  atRev(r.rev, ifRev);
+  senderTx(tx, db.projectId, r.chat_id, by, r.created_seq);
+  if (r.cancel_pending && to !== "cancelled") {
+    throw rule(
+      "A cancel of this Request waits for a Ticket that is landing; it does not move until that Ticket's result is known.",
+    );
+  }
+  if (r.approval === "pending") {
+    throw rule(
+      "This Request waits for approval of its external author. Approve or reject it first.",
+    );
+  }
+  // A cancel that leaves a Ticket in the Queue waits for it.
+  let waits = false;
+  if (to === "shaping") peerWriting(tx, r.id);
+  else if (to === "building") {
+    if (r.spec === null)
+      throw rule("Write the spec first: a Request is built from an accepted spec.");
+    acceptPlan(db, tx, r, by, lines.post);
+  } else if (to === "done") {
+    const open = tx
+      .query<{ name: string }, [string, string]>(
+        `SELECT ?2 || '#' || n AS name FROM work_tickets WHERE request_id=?1
+                             AND state NOT IN ('done','cancelled','superseded') ORDER BY n`,
+      )
+      .all(r.id, r.code)
+      .map((x) => x.name);
+    if (open.length > 0)
+      throw rule(`These Tickets are still open: ${open.join(", ")}. End or cancel them first.`);
+  } else if (to === "cancelled") {
+    waits = cancelTicketsTx(db, tx, r, lines, by) > 0;
+    retireShape(tx, r.id);
+    cancelPeer(tx, r.id, null, by.now);
+  }
+  const state = waits ? r.state : to;
+  // The line says what was done, not what was asked.
+  const msg = waits ? { ...lines.post.msg, body: lines.pending_body } : lines.post.msg;
+  writeTx(db, tx, msg, [], lines.post.recipients, lines.post.limits);
+  const accepted = to === "building" ? r.spec_rev : null;
+  tx.query(
+    `UPDATE work_requests SET state=?2, cancel_pending=?3, rev=rev+1, updated_at=?4,
+                   accepted_spec_rev=COALESCE(?5, accepted_spec_rev) WHERE id=?1`,
+  ).run(r.id, state, waits ? 1 : 0, by.now, accepted);
+  const op = waits ? "cancel_pending" : "moved";
+  logTx(tx, "request", r.id, r.rev + 1, op, by.actor, [r.state, state], note, msg.id, by.now);
+  changedTx(tx, "request", r.id, r.chat_id, state, r.rev + 1, by.now);
+  if (state !== r.state) askStateTx(tx, r.id, state, by.now);
+  const out = requestTx(tx, r.id);
+  if (out === null) throw notFound();
+  return out;
 }

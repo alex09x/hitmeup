@@ -53,7 +53,15 @@ test("a project of v81 migrates to the ask tables without loss", () => {
     INSERT INTO work_peer_outbox(link_id,delegation_id,direction,generation,event,next_at)
       VALUES('L1','D1','out',1,'{"event":{"kind":"offer"}}',7);`);
   // (The columns a later version added to work_requests are left out, too.)
-  const LATER = ["issue_repo", "issue_number", "issue_url", "issue_author", "approval", "auto"];
+  const LATER = [
+    "issue_repo",
+    "issue_number",
+    "issue_url",
+    "issue_author",
+    "approval",
+    "auto",
+    "priority",
+  ];
   const dump = (db: Database) =>
     KEPT.map((t) =>
       db

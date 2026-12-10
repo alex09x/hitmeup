@@ -1,0 +1,57 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The CI state of a repository's base branch as the project board shows it,
+// and the words of the urgent Request "fix main" that a red state opens (no
+// Rust counterpart). The report route that keeps the state is
+// `worker/ci.ts`.
+
+import { CI_EXCERPT_MAX, type CiBaseView } from "@hitmeup/proto";
+import { type CiBase, ciBases } from "@hitmeup/store/src/project/ci-base.ts";
+import { workRequest } from "@hitmeup/store/src/project/work.ts";
+import type { InProject } from "../projects.ts";
+import { rfc3339 } from "../secret.ts";
+import { cut } from "./core.ts";
+
+/** The title of the Request a red base branch opens. */
+export const FIX_MAIN = "fix main";
+
+/** The text of the Request of a red period: the commits, the run and the excerpt of the failed jobs. */
+export function fixMainText(b: CiBase): string {
+  const head = [
+    `The base branch ${b.branch} of repository ${b.repo} is red: CI fails at ${b.head_sha}.`,
+    `First red commit: ${b.first_red_sha ?? b.head_sha}`,
+    `Last green commit: ${b.last_green_sha ?? "not known"}`,
+    ...(b.run_url === null ? [] : [`Failed run: ${b.run_url}`]),
+  ];
+  const excerpt = b.excerpt === null ? "" : cut(b.excerpt.trim(), CI_EXCERPT_MAX);
+  return excerpt === ""
+    ? head.join("\n")
+    : `${head.join("\n")}\n\nLog excerpt of the failed jobs:\n${excerpt}`;
+}
+
+/** The base branch state of each repository that has reported: green, or red with its commits and run link. */
+export function baseCiView(ip: InProject): CiBaseView[] {
+  return ciBases(ip.db).map((b) => {
+    const request =
+      b.state === "red" && b.request_id !== null ? workRequest(ip.db, b.request_id) : null;
+    return {
+      repo: b.repo,
+      branch: b.branch,
+      state: b.state,
+      head_sha: b.head_sha,
+      first_red_sha: b.first_red_sha,
+      last_green_sha: b.last_green_sha,
+      run_url: b.run_url,
+      request: request?.code ?? null,
+      changed_at: rfc3339(b.changed_at),
+    };
+  });
+}

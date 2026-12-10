@@ -1,0 +1,87 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The CI state of a repository's base branch (no Rust counterpart): what the
+// worker's CI watcher reports of the head of the branch, and the state the
+// server keeps and shows on the project board.
+
+import { z } from "zod";
+
+/** The most characters of the log excerpt of the failed jobs a report may carry. */
+export const CI_EXCERPT_MAX = 12_000;
+
+const sha = z
+  .string()
+  .regex(/^[0-9A-Za-z]{4,64}$/, { error: "A commit is its hash." })
+  .transform((s) => s.toLowerCase());
+
+const shaOrNull = sha.nullish().transform((v) => v ?? null);
+
+/**
+ * What the watcher saw at the head of the base branch: green, or red with the
+ * failed run. A red report must carry the run page and a log excerpt of the
+ * failed jobs: the urgent Request and the board show both.
+ */
+export const CiBaseReport = z
+  .strictObject({
+    branch: z.string().min(1).max(255),
+    state: z.enum(["green", "red"], { error: "The state is green or red." }),
+    /** The commit at the head of the branch that the state is of. */
+    head_sha: sha,
+    /** The page of the failed run (required when red; a green report may leave it out). */
+    run_url: z
+      .string()
+      .max(2048)
+      .nullish()
+      .transform((v) => v ?? null),
+    /** The log of the failed jobs (required when red), cut to `CI_EXCERPT_MAX` characters by the server when longer. */
+    excerpt: z
+      .string()
+      .nullish()
+      .transform((v) => v ?? null),
+    /** The oldest commit of this red run the watcher knows of; the head when not given. */
+    first_red_sha: shaOrNull,
+    /** The last commit the watcher saw green before the red; used when the server has not seen one. */
+    last_green_sha: shaOrNull,
+  })
+  .superRefine((r, ctx) => {
+    if (r.state !== "red") return;
+    if (r.run_url === null || r.run_url.trim() === "")
+      ctx.addIssue({
+        code: "custom",
+        path: ["run_url"],
+        message: "A red report carries the page of the failed run.",
+      });
+    if (r.excerpt === null || r.excerpt.trim() === "")
+      ctx.addIssue({
+        code: "custom",
+        path: ["excerpt"],
+        message: "A red report carries the log excerpt of the failed jobs.",
+      });
+  });
+export type CiBaseReport = z.infer<typeof CiBaseReport>;
+
+/** The base branch CI state as the board shows it: green, or red since a commit with the failed run. */
+export interface CiBaseView {
+  repo: string;
+  branch: string;
+  state: "green" | "red";
+  head_sha: string;
+  /** Red: the commit where the red period began. */
+  first_red_sha: string | null;
+  /** The last commit seen green (while red: the one before the red). */
+  last_green_sha: string | null;
+  /** Red: the page of the failed run. */
+  run_url: string | null;
+  /** Red: the Request "fix main" opened for the period (its code), when there is one. */
+  request: string | null;
+  /** When the state last changed. */
+  changed_at: string;
+}

@@ -64,7 +64,11 @@ export interface Request {
   approval: Approval;
   /** It runs with no person (an issue of a trusted author, the project setting on). */
   auto: boolean;
+  /** `urgent` for a Request the system opens for something that stops the project (a red base branch). */
+  priority: RequestPriority;
 }
+
+export type RequestPriority = "urgent" | "normal" | "low";
 
 /** Where a Request made from an issue stands with the people of the project. */
 export type Approval = "none" | "pending" | "approved" | "rejected";
@@ -157,7 +161,7 @@ export interface By {
 
 export const REQ = `id, code, title, text, spec, spec_rev, accepted_spec_rev, state,
   cancel_pending, rev, chat_id, thread_id, next_ticket, origin, created_by, created_at, updated_at,
-  created_seq, issue_repo, issue_number, issue_url, issue_author, approval, auto`;
+  created_seq, issue_repo, issue_number, issue_url, issue_author, approval, auto, priority`;
 
 export const TICKET = `t.id AS id, t.request_id AS request_id, r.code AS code, t.n AS n, t.title AS title,
   t.text AS text, t.criteria AS criteria, t.criteria_rev AS criteria_rev, t.profile AS profile,

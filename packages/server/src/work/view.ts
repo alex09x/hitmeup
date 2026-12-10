@@ -168,6 +168,7 @@ export function requestView(db: ProjectDb, r: Request, chat: Chat, person: boole
     approval: r.approval,
     hold: r.approval === "pending" ? PENDING_MARK : null,
     auto: r.auto,
+    priority: r.priority,
     created_by: name(db, r.created_by),
     created_at: rfc3339(r.created_at),
     updated_at: rfc3339(r.updated_at),
