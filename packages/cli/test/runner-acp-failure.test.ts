@@ -42,7 +42,7 @@ describe("a failed ACP session", () => {
     const done = await failing({
       message: "Internal error",
       code: -32603,
-      data: { details: "auto mode refused kyb_brief" },
+      data: { details: "auto mode refused kb_get" },
     });
     expect(done.exit).toBe(1);
     expect(done.err.length).toBeGreaterThan(40_000);
@@ -51,7 +51,7 @@ describe("a failed ACP session", () => {
     const why = done.why("the agent");
     expect(why.startsWith("the ACP session failed: Internal error")).toBe(true);
     const code = why.indexOf("-32603");
-    const data = why.indexOf("auto mode refused kyb_brief");
+    const data = why.indexOf("auto mode refused kb_get");
     const debug = why.indexOf("[session/create]");
     expect(code).toBeGreaterThan(0);
     expect(data).toBeGreaterThan(code);

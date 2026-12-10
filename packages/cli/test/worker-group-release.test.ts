@@ -14,7 +14,10 @@
 // reason). A Run another machine holds is not started, and a failed or
 // unreadable run is reported as a failure, never repeated by the worker.
 
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Client } from "@hitmeup/client";
 import {
   parseAnswer,
@@ -22,6 +25,7 @@ import {
   releasePrompt,
   serveGroupReleases,
 } from "../src/worker-group-release.ts";
+import { runGroupReleases } from "../src/worker-group-release-run.ts";
 
 type Json = Record<string, unknown>;
 
@@ -152,7 +156,7 @@ const withEntries = (text: string, entries: unknown[]) => ({
   rules: { revision: 1, text, keys: ["ops"], entries },
 });
 
-test("c1: the KYB entries the rules name are resolved and reach the agent's prompt", async () => {
+test("c1: the knowledge-base entries the rules name are resolved and reach the agent's prompt", async () => {
   const s = server([JOB]);
   const prompts: string[] = [];
   await serveGroupReleases(
@@ -176,6 +180,54 @@ test("c1: the KYB entries the rules name are resolved and reach the agent's prom
   );
   expect(prompts[0]).toContain("Bump the version and tag it.");
   expect(prompts[0]).toContain("### ops");
+});
+
+test("managed group release uses the worker file and starts no process without a command", async () => {
+  const config = mkdtempSync(join(tmpdir(), "hmu-release-source-"));
+  try {
+    const worker = join(config, "worker");
+    mkdirSync(worker);
+    const routing = join(worker, "routing.json");
+    const job = { ...JOB, rules: { ...JOB.rules, keys: ["release-runbook", "checks"] } };
+    const s = server([job]);
+    writeFileSync(routing, "{}");
+    const spawn = spyOn(Bun, "spawn");
+    try {
+      await runGroupReleases(
+        s.c,
+        config,
+        () => undefined,
+        undefined,
+        () => {},
+      );
+      expect(spawn).not.toHaveBeenCalled();
+    } finally {
+      spawn.mockRestore();
+    }
+    const why = String((s.reports()[0]?.body as Json).why);
+    for (const key of job.rules.keys)
+      expect(why).toContain(`${key}: no rules source command is set on this machine`);
+
+    const kb = join(config, "kb");
+    writeFileSync(
+      kb,
+      '#!/bin/sh\n[ "$1" = get ] && [ "$#" -eq 2 ] || exit 2\necho "missing from source: $2" >&2\nexit 1\n',
+    );
+    chmodSync(kb, 0o755);
+    writeFileSync(routing, JSON.stringify({ rules_command: [kb, "get"] }));
+    const configured = server([job]);
+    await runGroupReleases(
+      configured.c,
+      config,
+      () => undefined,
+      undefined,
+      () => {},
+    );
+    const reported = String((configured.reports()[0]?.body as Json).why);
+    for (const key of job.rules.keys) expect(reported).toContain(`missing from source: ${key}`);
+  } finally {
+    rmSync(config, { recursive: true, force: true });
+  }
 });
 
 const entry = (key: string, text: string) => ({ key, status: "found", text });
@@ -202,7 +254,7 @@ test("c3: one missing entry of two starts no Run: the group waits with the key n
       // The text talks about a release; it does not matter, the entry is missing.
       text: "Release: bump the version, CHANGELOG, tag.",
       keys: ["ops", "ver"],
-      entries: [entry("ops", "Tag it."), { key: "ver", status: "missing", reason: "kyb failed" }],
+      entries: [entry("ops", "Tag it."), { key: "ver", status: "missing", reason: "kb failed" }],
     },
   };
   const s = server([job]);

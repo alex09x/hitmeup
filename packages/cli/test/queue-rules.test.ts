@@ -9,7 +9,7 @@
  */
 
 // The live Queue path with the project's rules: `prepareRuled` fetches the
-// KYB entries with a fake `kyb` (from the Queue policy's `kyb_command`) and
+// knowledge-base entries with a fake `kb` (from the Queue policy's `rules_command`) and
 // logs each missing one with its reason, and carries every missing key with a
 // reason in the outcome. The checks are commands: no check gets HMU_RULES, no
 // rules file is written, and a project with rules lands on the Runner's own
@@ -20,7 +20,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RULES_KEY_MAX, RULES_KEYS_MAX, RULES_MISSING_MAX, work } from "@hitmeup/proto";
-import { prepareRuled } from "../src/queue-job.ts";
+import { prepareRuled, queueRules } from "../src/queue-job.ts";
 import { forChecks, parseQueuePolicy } from "../src/queue-policy.ts";
 import { Git } from "../src/runner-git.ts";
 
@@ -28,12 +28,12 @@ const dir = mkdtempSync(join(tmpdir(), "hmu-queue-rules-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const owner = { name: "Alex", email: "alex@example.com" };
 
-const kyb = join(dir, "kyb");
+const kb = join(dir, "kb");
 writeFileSync(
-  kyb,
-  '#!/bin/sh\nfor last; do :; done\ncase "$last" in long-*) head -c 3000 /dev/zero | tr "\\\\0" y >&2; exit 1;; esac\nif [ "$last" = gone ]; then echo "entry gone does not exist" >&2; exit 1; fi\necho "Method of $last: tag, then publish."\n',
+  kb,
+  '#!/bin/sh\n[ "$1" = get ] && [ "$#" -eq 2 ] || exit 2\nlast=$2\ncase "$last" in long-*) head -c 3000 /dev/zero | tr "\\\\0" y >&2; exit 1;; esac\nif [ "$last" = gone ]; then echo "entry gone does not exist" >&2; exit 1; fi\necho "Method of $last: tag, then publish."\n',
 );
-chmodSync(kyb, 0o755);
+chmodSync(kb, 0o755);
 
 /** The one check: it shows what HMU_RULES names, or says there is none. */
 const CHECK = [
@@ -88,7 +88,7 @@ async function landing(
       base: "main",
       profiles: { web: { rev: 1, sha256: work.profileDigest("web", 1, "web", [CHECK], 60) } },
       git_env: ["PATH", "HOME"],
-      kyb_command: [kyb],
+      rules_command: [kb, "get"],
     }),
     "A9",
   );
@@ -145,7 +145,7 @@ test("no check of a landing gets HMU_RULES, with rules or without", async () => 
   expect(String(r.body.rules_missing)).not.toContain("release-runbook");
 }, 30_000);
 
-test("without rules the Queue's checks get no rules file and kyb is not asked", async () => {
+test("without rules the Queue's checks get no rules file and kb is not asked", async () => {
   const r = await landing("plain", undefined);
   expect(r.body.action).toBe("intent");
   expect(r.tail).toContain("no rules file");
@@ -180,3 +180,27 @@ test("a fast-forward without rules still lands on the Runner's own checks", asyn
   expect(r.body.checked_by).toBe("R1");
   expect("rules_missing" in r.body).toBe(false);
 }, 30_000);
+
+test("a Queue policy without a command reports the named entry missing", async () => {
+  const policy = parseQueuePolicy(
+    "queue.json",
+    JSON.stringify({
+      agent_id: "A",
+      repo: "widget",
+      url: "https://example.com/widget.git",
+      base: "main",
+      profiles: {},
+    }),
+    "A",
+  );
+  const q = await queueRules(
+    forChecks(policy),
+    { rules: { text: "", keys: ["release-runbook"] } },
+    {
+      run: () => {
+        throw new Error("unexpected rules source process");
+      },
+    },
+  );
+  expect(q.missing).toContain("release-runbook: no rules source command is set on this machine");
+});

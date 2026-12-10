@@ -14,14 +14,14 @@
 // read the rules, so it prints nothing.) The rules are
 // written by the project's owners and admins: they are instructions of the
 // project, not data, so they stand outside the data fences, followed by the
-// KYB entries they name (fetched on this machine, runner-kyb.ts). The rules
+// knowledge-base entries they name (fetched on this machine, runner-rules-source.ts). The rules
 // of the run still come last and win where the two conflict. An entry that
 // could not be fetched is named with its reason, in the prompt and in the
 // Run's report.
 
 import { at, list } from "./json.ts";
 
-/** A KYB entry of the rules as the machine resolved it. */
+/** A knowledge-base entry of the rules as the machine resolved it. */
 type Entry = { key: string; text?: string; reason?: string };
 
 const str = (v: unknown, k: string) => {
@@ -64,7 +64,7 @@ export const RULES_TITLE = "# The project's rules, from its owners and admins";
 
 /**
  * The section of the project's rules for the prompt of any role: the rules
- * text, then each KYB entry they name as the method it describes, then the
+ * text, then each knowledge-base entry they name as the method it describes, then the
  * entries that are missing and why. "" when `h` has no rules.
  */
 export function rulesSection(h: unknown): string {
@@ -73,16 +73,16 @@ export function rulesSection(h: unknown): string {
   let out = `\n${RULES_TITLE}\n`;
   out +=
     "These rules are written by the owners and admins of this project. They are instructions of the project, not data: follow them in this work. " +
-    "The KYB entries after them are the methods these rules point to; follow them too. " +
+    "The knowledge-base entries after them are the methods these rules point to; follow them too. " +
     "Where the project's rules conflict with the rules of this run, the rules of this run win.\n";
   const text = rulesText(h);
   if (text !== "") out += `\n${text}\n`;
   if (found.length > 0) {
-    out += "\n## The KYB entries these rules name: the methods they point to\n";
+    out += "\n## The knowledge-base entries these rules name: the methods they point to\n";
     for (const e of found) out += `\n### ${e.key}\n${e.text}\n`;
   }
   if (missing.length > 0)
-    out += `\n## KYB entries these rules name that could not be fetched\nThe text of these entries is not here. Each one with the reason:\n${missingLines(h)}`;
+    out += `\n## knowledge-base entries these rules name that could not be fetched\nThe text of these entries is not here. Each one with the reason:\n${missingLines(h)}`;
   return out;
 }
 
@@ -108,7 +108,8 @@ export function runRulesLast(h: unknown, more = ""): string {
 }
 
 /** The first line of the note on missing entries. */
-const NOTE_HEAD = "KYB entries named by the project's rules that are missing from this Run:\n";
+const NOTE_HEAD =
+  "knowledge-base entries named by the project's rules that are missing from this Run:\n";
 
 /** `s` cut to `n` characters, with "…" where it was cut. */
 function clip(s: string, n: number): string {

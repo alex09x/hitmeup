@@ -15,7 +15,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { KYB_COMMAND, ProfileAllow, type RunnerConfig } from "./runner-config.ts";
+import { ProfileAllow, type RunnerConfig } from "./runner-config.ts";
+import { RulesCommand } from "./runner-rules-source.ts";
 import { stripObsolete } from "./worker-scope.ts";
 
 export const QueuePolicy = z.strictObject({
@@ -28,12 +29,8 @@ export const QueuePolicy = z.strictObject({
   folder: z.string().optional(),
   profiles: z.record(z.string(), ProfileAllow),
   git_env: z.array(z.string()).default(() => []),
-  /** The program and fixed arguments that fetch a KYB entry of the rules; the key is added last. */
-  kyb_command: z
-    .array(z.string())
-    .min(1)
-    .refine((argv) => argv[0] !== "", "program must not be empty")
-    .optional(),
+  /** The program and fixed arguments that fetch a knowledge-base entry of the rules; the key is added last. */
+  rules_command: RulesCommand.optional(),
 });
 export type QueuePolicy = z.infer<typeof QueuePolicy>;
 
@@ -77,7 +74,7 @@ export const forChecks = (p: QueuePolicy): RunnerConfig => ({
   protocol: "plain",
   session_options: {},
   git_env: p.git_env,
-  kyb_command: [...(p.kyb_command ?? KYB_COMMAND)],
+  rules_command: p.rules_command,
   timeout_s: 0,
   max_output_bytes: 1024 * 1024,
   repos: {

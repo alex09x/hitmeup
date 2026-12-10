@@ -8,25 +8,29 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The KYB entries named by the rules of a handoff. Before a Run the machine
-// fetches the current text of each key with its own command (`kyb get KEY` by
-// default) and fills `rules.entries`. The same resolver serves every role. A
-// missing entry or a failing command never stops the Run: the entry is
-// recorded as missing, with a short reason.
+// Resolve the knowledge-base entries named in a handoff. Each key is appended
+// to the configured command. Unavailable entries carry a short reason.
 
 import { tmpdir } from "node:os";
 import { RULES_ENTRY_MAX, RULES_KEYS_MAX, RULES_REASON_MAX, type RulesEntry } from "@hitmeup/proto";
+import { z } from "zod";
 import { at } from "./json.ts";
-import type { RunnerConfig } from "./runner-config.ts";
 import { type Done, local } from "./runner-exec.ts";
 
+export const RulesCommand = z
+  .array(z.string())
+  .min(1)
+  .refine((argv) => argv[0] !== "", "program must not be empty");
+
+type RulesSource = { rules_command?: z.infer<typeof RulesCommand> | undefined };
+
 /** Wall time of one fetch. */
-export const KYB_TIMEOUT_MS = 30_000;
+export const RULES_SOURCE_TIMEOUT_MS = 30_000;
 /** The most bytes one fetch may print; more stops it. */
-export const KYB_MAX_OUTPUT = RULES_ENTRY_MAX * 4;
+export const RULES_SOURCE_MAX_OUTPUT = RULES_ENTRY_MAX * 4;
 
 /** What a fetch needs: the machine's command, and limits a test may lower. */
-export interface KybOptions {
+export interface RulesSourceOptions {
   timeoutMs?: number;
   maxOutput?: number;
   /** Runs the command; tests may replace it. */
@@ -39,7 +43,7 @@ const run = (argv: string[], timeoutMs: number, maxOutput: number) =>
 /** One line, short enough for the reason of a missing entry. */
 function reasonOf(s: string): string {
   const one = s.replace(/\s+/g, " ").trim();
-  const chars = [...(one === "" ? "kyb failed" : one)];
+  const chars = [...(one === "" ? "rules source command failed" : one)];
   return chars.length > RULES_REASON_MAX
     ? `${chars.slice(0, RULES_REASON_MAX - 1).join("")}…`
     : chars.join("");
@@ -47,16 +51,21 @@ function reasonOf(s: string): string {
 
 /** Fetch the entry `key`: its text, or why it is missing. Never throws. */
 export async function fetchEntry(
-  cfg: Pick<RunnerConfig, "kyb_command">,
+  cfg: RulesSource,
   key: string,
-  o: KybOptions = {},
+  o: RulesSourceOptions = {},
 ): Promise<RulesEntry> {
   const missing = (why: string): RulesEntry => ({ key, status: "missing", reason: reasonOf(why) });
-  const argv = [...cfg.kyb_command, key];
-  const program = argv[0] ?? "kyb";
+  const [program, ...args] = cfg.rules_command ?? [];
+  if (program === undefined) return missing("no rules source command is set on this machine");
+  const argv = [program, ...args, key];
   let done: Done;
   try {
-    done = await (o.run ?? run)(argv, o.timeoutMs ?? KYB_TIMEOUT_MS, o.maxOutput ?? KYB_MAX_OUTPUT);
+    done = await (o.run ?? run)(
+      argv,
+      o.timeoutMs ?? RULES_SOURCE_TIMEOUT_MS,
+      o.maxOutput ?? RULES_SOURCE_MAX_OUTPUT,
+    );
   } catch (e) {
     return missing(`cannot run ${program}: ${(e as Error).message}`);
   }
@@ -74,9 +83,9 @@ export async function fetchEntry(
  * command is not called.
  */
 export async function resolveRules<H extends Record<string, unknown>>(
-  cfg: Pick<RunnerConfig, "kyb_command">,
+  cfg: RulesSource,
   h: H,
-  o: KybOptions = {},
+  o: RulesSourceOptions = {},
 ): Promise<H> {
   const rules = at(h, "rules");
   const keys = at(rules, "keys");

@@ -127,7 +127,7 @@ export const longPrompt = (file: string) =>
 
 /**
  * The prompt as the last argument, or on standard input. A prompt too long
- * for one argument (the KYB entries of the project's rules can make it so) is
+ * for one argument (the knowledge-base entries of the project's rules can make it so) is
  * written whole to a file of the Run, and the argument names that file.
  */
 export function withPrompt(job: Job, prompt: string): [string[], string | undefined] {

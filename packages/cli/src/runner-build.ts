@@ -85,7 +85,7 @@ export async function build(job: Job): Promise<[Record<string, unknown>, string 
     return [failed(delegation.CONSENT_REQUIRED), undefined];
   const reason = (e: unknown) =>
     e instanceof ValidationFailure ? e.publicText : (e as Error).message;
-  // The Run's report names each KYB entry of the rules that is missing, and why.
+  // The Run's report names each knowledge-base entry of the rules that is missing, and why.
   const said = (end: Record<string, unknown>, words?: string) => {
     const kept = reportWithRules(job.handoff, words, REPORT_MAX);
     if (kept !== undefined) end.report = kept;

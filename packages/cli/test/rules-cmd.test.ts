@@ -40,6 +40,14 @@ async function setup() {
   return { h, owner, mia, as };
 }
 
+test("rules help describes knowledge-base entries and uses an invented key", async () => {
+  const { owner, as } = await setup();
+  const help = await as(owner, ["rules", "--help"]);
+  expect(help.code).toBe(EXIT_OK);
+  expect(help.out).toContain("knowledge-base entries");
+  expect(help.out).toContain("hmu rules keys release-runbook");
+});
+
 test("show says plainly when there are no rules, then prints the text and the keys", async () => {
   const { owner, mia, as } = await setup();
   const none = await as(mia, ["rules", "show"]);
@@ -54,7 +62,7 @@ test("show says plainly when there are no rules, then prints the text and the ke
     "bun",
     "test.",
     "--key",
-    "prod-code-release-runbook",
+    "release-runbook",
     "--key",
     "second-entry",
   ]);
@@ -63,12 +71,10 @@ test("show says plainly when there are no rules, then prints the text and the ke
   const shown = await as(mia, ["rules", "show"]);
   expect(shown.out).toContain("Rules of shop, revision 1, saved by owner at ");
   expect(shown.out).toContain("Run bun test.\n");
-  expect(shown.out).toContain(
-    "prod-code-release-runbook  (read it: kyb get prod-code-release-runbook)",
-  );
+  expect(shown.out).toContain("release-runbook  (read it with your knowledge-base tool)");
   expect(shown.out).toContain("second-entry");
   const json = JSON.parse((await as(mia, ["--json", "rules", "show"])).out) as Json;
-  expect(json).toMatchObject({ revision: 1, keys: ["prod-code-release-runbook", "second-entry"] });
+  expect(json).toMatchObject({ revision: 1, keys: ["release-runbook", "second-entry"] });
 });
 
 test("set reads a file, keeps what is not given, and keys change only the keys", async () => {
@@ -93,7 +99,7 @@ test("set reads a file, keeps what is not given, and keys change only the keys",
   expect(cur).toMatchObject({ revision: 3, text: "New text.", keys: ["b-key", "c-key"] });
   // No keys at all.
   expect((await as(owner, ["rules", "set", "--no-keys"])).out).toContain("revision 4");
-  expect((await as(owner, ["rules", "show"])).out).toContain("KYB keys: none");
+  expect((await as(owner, ["rules", "show"])).out).toContain("Knowledge-base keys: none");
 
   // Usage errors and a stale base.
   expect((await as(owner, ["rules", "set"])).code).toBe(EXIT_ERROR);

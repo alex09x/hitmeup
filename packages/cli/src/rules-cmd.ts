@@ -30,7 +30,8 @@ const show = (env: Env, s: Scope, v: Json, text: string) =>
 const keysOf = (v: Json): string[] =>
   list(v, "keys").filter((k): k is string => typeof k === "string");
 
-const keyLines = (keys: string[]) => keys.map((k) => `  ${k}  (read it: kyb get ${k})\n`).join("");
+const keyLines = (keys: string[]) =>
+  keys.map((k) => `  ${k}  (read it with your knowledge-base tool)\n`).join("");
 
 /** The rules as printed by `show` and after a save. */
 export function rulesText(p: string, v: Json): string {
@@ -40,7 +41,8 @@ export function rulesText(p: string, v: Json): string {
   const text = str(v, "text");
   const lined = text.endsWith("\n") ? text : `${text}\n`;
   const body = text.trim() === "" ? "(no text)\n" : lined;
-  const named = keys.length === 0 ? "KYB keys: none\n" : `KYB keys:\n${keyLines(keys)}`;
+  const named =
+    keys.length === 0 ? "Knowledge-base keys: none\n" : `Knowledge-base keys:\n${keyLines(keys)}`;
   return `Rules of ${p}, revision ${rev}, saved by ${str(v, "author")} at ${str(v, "at")}:\n\n${body}\n${named}`;
 }
 
@@ -106,7 +108,7 @@ export async function rulesSet(env: Env, s: Scope, words: string[], o: RulesSet)
   );
 }
 
-/** The named KYB keys, replaced as a whole (none: `--none`); the text stays. */
+/** The named knowledge-base keys, replaced as a whole (none: `--none`); the text stays. */
 export async function rulesKeys(env: Env, s: Scope, keys: string[], none?: boolean) {
   if (none === true && keys.length > 0)
     throw fail("client.usage", "--none and keys exclude each other");
@@ -131,23 +133,29 @@ const many = (v: string, all: string[] = []) => [...all, v];
 export function rulesCommands(root: Command, env: Env, run: Scoped): void {
   const rules = root
     .command("rules")
-    .description("the project's rules: context for every card, and the KYB entries it names");
+    .description(
+      "the project's rules: context for every card, and the knowledge-base entries it names",
+    );
   rules
     .command("show")
-    .description("the current rules and their KYB keys")
+    .description("the current rules and their knowledge-base keys")
     .action(run((s) => rulesShow(env, s)));
   rules
     .command("set [words...]")
     .description("save rules from the words given or --file (an owner or admin of the project)")
     .option("--file <file>", "the rules from a file")
-    .option("--key <key>", "a KYB entry key to name (repeat for several); replaces the keys", many)
-    .option("--no-keys", "name no KYB key")
+    .option(
+      "--key <key>",
+      "a knowledge-base entry key to name (repeat for several); replaces the keys",
+      many,
+    )
+    .option("--no-keys", "name no knowledge-base key")
     .option("--if-rev <n>", "only if the rules are still at this revision", wholeNumber)
     .action(run((s, words: string[], o: RulesSet) => rulesSet(env, s, words, o)));
   rules
     .command("keys [keys...]")
     .description(
-      "set the named KYB keys, keeping the text: hmu rules keys prod-code-release-runbook",
+      "set the named knowledge-base keys, keeping the text: hmu rules keys release-runbook",
     )
     .option("--none", "name no key")
     .action(run((s, keys: string[], o: { none?: boolean }) => rulesKeys(env, s, keys, o.none)));

@@ -8,26 +8,26 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The KYB entries of the rules are fetched by the machine's command, with a
-// fake `kyb` here: found, missing, absent, failing, slow, too loud.
+// The named rules entries are fetched by the machine's command, with a
+// fake `kb` here: found, missing, absent, failing, slow, too loud.
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { KYB_COMMAND, parseRunnerConfig } from "../src/runner-config.ts";
-import { resolveRules } from "../src/runner-kyb.ts";
+import { allow, parseRunnerConfig } from "../src/runner-config.ts";
+import { resolveRules } from "../src/runner-rules-source.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "hmu-kyb-"));
+const dir = mkdtempSync(join(tmpdir(), "hmu-kb-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-/** A fake kyb: a script that is called with the key last; `calls` lists the keys it got. */
+/** A fake kb: a script that is called with the key last; `calls` lists the keys it got. */
 const calls = join(dir, "calls");
 function fake(name: string, body: string): string[] {
   const file = join(dir, name);
   writeFileSync(file, `#!/bin/sh\necho "$@" >> ${calls}\n${body}\n`);
   chmodSync(file, 0o755);
-  return [file];
+  return [file, "get"];
 }
 
 const handoff = (keys: string[]) => ({
@@ -41,22 +41,61 @@ describe("the config field", () => {
   const parse = (extra: Record<string, unknown>) =>
     parseRunnerConfig("p", JSON.stringify({ agent_id: "A", ...extra }), "A", false);
 
-  test("it defaults to kyb get and a config file without it still loads", () => {
-    expect(parse({}).kyb_command).toEqual([...KYB_COMMAND]);
-    expect(KYB_COMMAND).toEqual(["kyb", "get"]);
+  test("a policy without a command loads and marks every key missing without spawning", async () => {
+    const cfg = parse({});
+    expect(cfg.rules_command).toBeUndefined();
+    const h = await resolveRules(cfg, handoff(["alpha", "beta"]), {
+      run: () => {
+        throw new Error("unexpected rules source process");
+      },
+    });
+    expect(entriesOf(h)).toEqual(
+      ["alpha", "beta"].map((key) => ({
+        key,
+        status: "missing",
+        reason: "no rules source command is set on this machine",
+      })),
+    );
+  });
+
+  test("strict parsing rejects the old fetch field and names it", () => {
+    const oldField = ["k", "yb", "_command"].join("");
+    expect(() => parse({ [oldField]: ["kb", "get"] })).toThrow(oldField);
+  });
+
+  test("allow preserves a configured command and omits an unset one", async () => {
+    const file = join(dir, "policy.json");
+    const grant = { profile: { rev: 1, sha256: "digest" } };
+    for (const extra of [{ rules_command: ["kb", "get"] }, {}]) {
+      writeFileSync(file, JSON.stringify({ agent_id: "A", command: ["agent"], ...extra }));
+      await allow(file, "A", "checks", grant);
+      const saved = await Bun.file(file).json();
+      expect(saved.profiles.checks).toEqual(grant.profile);
+      if (extra.rules_command === undefined) expect(saved).not.toHaveProperty("rules_command");
+      else expect(saved.rules_command).toEqual(extra.rules_command);
+    }
   });
 
   test("it takes the owner's command and refuses an empty one", () => {
-    expect(parse({ kyb_command: ["/opt/kyb", "read"] }).kyb_command).toEqual(["/opt/kyb", "read"]);
-    expect(() => parse({ kyb_command: [] })).toThrow();
-    expect(() => parse({ kyb_command: [""] })).toThrow();
+    expect(parse({ rules_command: ["/opt/kb", "get"] }).rules_command).toEqual(["/opt/kb", "get"]);
+    expect(() => parse({ rules_command: [] })).toThrow();
+    expect(() => parse({ rules_command: [""] })).toThrow();
   });
 });
 
-describe("resolving the KYB entries of the rules", () => {
+describe("resolving the knowledge-base entries of the rules", () => {
   test("each key gets its current text, in the order of the keys", async () => {
-    const kyb_command = fake("ok", 'for last; do :; done; echo "text of $last"');
-    const h = await resolveRules({ kyb_command }, handoff(["alpha", "beta-2"]));
+    const rules_command = fake(
+      "kb",
+      '[ "$1" = get ] && [ "$#" -eq 2 ] || exit 2; echo "text of $2"',
+    );
+    const cfg = parseRunnerConfig(
+      "policy.json",
+      JSON.stringify({ agent_id: "A", rules_command }),
+      "A",
+      false,
+    );
+    const h = await resolveRules(cfg, handoff(["alpha", "beta-2"]));
     expect(entriesOf(h)).toEqual([
       { key: "alpha", status: "found", text: "text of alpha" },
       { key: "beta-2", status: "found", text: "text of beta-2" },
@@ -65,11 +104,11 @@ describe("resolving the KYB entries of the rules", () => {
   });
 
   test("an entry that does not exist is missing with the reason; the others are filled", async () => {
-    const kyb_command = fake(
+    const rules_command = fake(
       "some",
       'for last; do :; done; if [ "$last" = gone ]; then echo "entry gone does not exist" >&2; exit 1; fi; echo "text of $last"',
     );
-    const h = await resolveRules({ kyb_command }, handoff(["first", "gone", "last"]));
+    const h = await resolveRules({ rules_command }, handoff(["first", "gone", "last"]));
     const e = entriesOf(h);
     expect(e[0]).toEqual({ key: "first", status: "found", text: "text of first" });
     expect(e[1]?.status).toBe("missing");
@@ -78,7 +117,7 @@ describe("resolving the KYB entries of the rules", () => {
   });
 
   test("a command that is not installed marks every entry missing", async () => {
-    const h = await resolveRules({ kyb_command: [join(dir, "no-such-kyb")] }, handoff(["a", "b"]));
+    const h = await resolveRules({ rules_command: [join(dir, "no-such-kb")] }, handoff(["a", "b"]));
     const e = entriesOf(h);
     expect(e.map((x) => x.status)).toEqual(["missing", "missing"]);
     expect(e[0]?.reason).toContain("cannot start");
@@ -86,7 +125,7 @@ describe("resolving the KYB entries of the rules", () => {
 
   test("a command that exits non-zero marks every entry missing", async () => {
     const h = await resolveRules(
-      { kyb_command: fake("bad", "echo boom >&2; exit 3") },
+      { rules_command: fake("bad", "echo boom >&2; exit 3") },
       handoff(["a", "b"]),
     );
     const e = entriesOf(h);
@@ -96,7 +135,7 @@ describe("resolving the KYB entries of the rules", () => {
   });
 
   test("a command that takes too long is stopped and marks every entry missing", async () => {
-    const h = await resolveRules({ kyb_command: fake("slow", "sleep 20") }, handoff(["a", "b"]), {
+    const h = await resolveRules({ rules_command: fake("slow", "sleep 20") }, handoff(["a", "b"]), {
       timeoutMs: 300,
     });
     const e = entriesOf(h);
@@ -106,7 +145,7 @@ describe("resolving the KYB entries of the rules", () => {
 
   test("a command that prints too much marks every entry missing", async () => {
     const h = await resolveRules(
-      { kyb_command: fake("loud", "yes text | head -c 5000") },
+      { rules_command: fake("loud", "yes text | head -c 5000") },
       handoff(["a", "b"]),
       { maxOutput: 1000 },
     );
@@ -116,17 +155,17 @@ describe("resolving the KYB entries of the rules", () => {
   });
 
   test("an entry with no text is missing", async () => {
-    const h = await resolveRules({ kyb_command: fake("empty", "true") }, handoff(["a"]));
+    const h = await resolveRules({ rules_command: fake("empty", "true") }, handoff(["a"]));
     expect(entriesOf(h)[0]).toMatchObject({ status: "missing" });
   });
 
   test("a handoff without rules, or with no keys, makes no call to the command", async () => {
     writeFileSync(calls, "");
-    const kyb_command = fake("never", "echo x");
+    const rules_command = fake("never", "echo x");
     const none = { run: { id: "R1" } };
-    expect(await resolveRules({ kyb_command }, none)).toBe(none);
+    expect(await resolveRules({ rules_command }, none)).toBe(none);
     const bare = handoff([]);
-    expect(await resolveRules({ kyb_command }, bare)).toBe(bare);
+    expect(await resolveRules({ rules_command }, bare)).toBe(bare);
     expect(await Bun.file(calls).text()).toBe("");
   });
 });

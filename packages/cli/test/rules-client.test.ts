@@ -45,7 +45,7 @@ test("the client reads, saves and lists the rules of a project", async () => {
   const first = (await work.rulesSave(owner, "shop", {
     base: 0,
     text: "Run bun test.",
-    keys: ["prod-code-release-runbook"],
+    keys: ["release-runbook"],
   })) as Json;
   expect(first).toMatchObject({ revision: 1, author: "owner", text: "Run bun test." });
   expect(await work.rulesGet(member, "shop")).toEqual(first);

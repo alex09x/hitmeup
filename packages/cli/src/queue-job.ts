@@ -37,9 +37,9 @@ import {
 import { landingRemote } from "./runner-git-folder.ts";
 import { commonHistory, delta, queueMerge, updateBase } from "./runner-git-merge.ts";
 import { Job } from "./runner-job.ts";
-import { type KybOptions, resolveRules } from "./runner-kyb.ts";
 import { indexPath, runDir } from "./runner-place.ts";
 import { missingNote } from "./runner-rules.ts";
+import { type RulesSourceOptions, resolveRules } from "./runner-rules-source.ts";
 import { useStore } from "./runner-store.ts";
 
 export const config = (why: string) => fail("client.config", why);
@@ -98,16 +98,16 @@ async function conflictNamed(
 }
 
 /**
- * Entry `q` with the KYB entries of its rules fetched on this machine, the
+ * Entry `q` with the knowledge-base entries of its rules fetched on this machine, the
  * same way as for every other role, and the note naming each missing entry
  * and why (undefined when none is missing), for the Queue's log. The Queue
  * runs no agent and its checks are commands that do not read the rules, so
  * the rules reach the checks in no way.
  */
 export async function queueRules(
-  cfg: Pick<RunnerConfig, "kyb_command">,
+  cfg: Pick<RunnerConfig, "rules_command">,
   q: Obj,
-  o: KybOptions = {},
+  o: RulesSourceOptions = {},
 ): Promise<{ entry: Obj; missing: string | undefined }> {
   const entry = await resolveRules(cfg, q, o);
   return { entry, missing: missingNote(entry) };

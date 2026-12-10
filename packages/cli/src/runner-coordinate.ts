@@ -26,11 +26,11 @@ import { choose, RefusedError } from "./route.ts";
 import { streams } from "./run-activity.ts";
 import type { Runner } from "./runner.ts";
 import { Job } from "./runner-job.ts";
-import { resolveRules } from "./runner-kyb.ts";
 import { runLimitMs } from "./runner-limit.ts";
 import { discard } from "./runner-place.ts";
 import { closeDir, openDir, readNamed } from "./runner-report.ts";
 import { missingNote, reportWithRules, rulesSection, runRulesLast } from "./runner-rules.ts";
+import { resolveRules } from "./runner-rules-source.ts";
 import { str, withPrompt } from "./runner-start.ts";
 
 /** The most the reply file may hold (bytes). */
@@ -88,7 +88,7 @@ export function coordinatePrompt(h: unknown, replyFile: string): string {
 /**
  * The end the server records for a job of hand-off `h` (its rules resolved,
  * or undefined before that): the reply, or why it failed (cut to
- * FAILED_CHARS). Each missing KYB entry of the rules and why goes in its own
+ * FAILED_CHARS). Each missing knowledge-base entry of the rules and why goes in its own
  * field, `rules_missing`, which holds every key whatever the length of the
  * words; a reply also names them first, so a person in the thread sees them.
  */
@@ -160,7 +160,7 @@ export async function coordinatePass(r: Runner): Promise<boolean> {
       }
     }
   };
-  // Set once the rules are resolved: the job's end carries each missing KYB entry and why.
+  // Set once the rules are resolved: the job's end carries each missing knowledge-base entry and why.
   let ruled: unknown;
   const failed = (why: string) => {
     r.say(`coordinator job ${message}: ${why}`);
@@ -233,7 +233,7 @@ export async function coordinatePass(r: Runner): Promise<boolean> {
     }
     r.say(`coordinator job ${message}: replied`);
     // Kept until the server takes it: the reply file goes only after that. The
-    // end carries each missing KYB entry of the rules and why, whole.
+    // end carries each missing knowledge-base entry of the rules and why, whole.
     if (await end(jobEnd(handoff, { reply }))) discard(scope);
     return true;
   } finally {

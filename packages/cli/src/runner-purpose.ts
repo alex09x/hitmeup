@@ -49,7 +49,7 @@ import { ValidationFailure } from "./runner-validation.ts";
 
 /**
  * The whole prompt of a shape Run of hand-off `h`: the planner's instructions,
- * the project's rules and the KYB entries they name, the ask and the comments,
+ * the project's rules and the knowledge-base entries they name, the ask and the comments,
  * and the rules of the run last. `data` and `result` are its files; `scope`
  * the folder a long comment list goes to.
  */
@@ -72,7 +72,7 @@ export function shapeWords(
   prompt += rulesSection(h);
   if (hasRules(h))
     prompt +=
-      "Plan by the project's rules above: the spec and the plan follow them and name the steps they and their KYB entries give.\n" +
+      "Plan by the project's rules above: the spec and the plan follow them and name the steps they and their knowledge-base entries give.\n" +
       RELEASE_STEPS_RULE;
   prompt += askPrompt(h);
   prompt += promptAt(

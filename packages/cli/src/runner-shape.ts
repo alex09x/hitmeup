@@ -94,7 +94,7 @@ export function shapePrompt(
  * steps that change code, list the rest as what a person does after landing.
  */
 export const RELEASE_STEPS_RULE =
-  "When this Request leads to a release or a deployment, name every step that the project's rules and the KYB entries above give, in the spec, in their order. " +
+  "When this Request leads to a release or a deployment, name every step that the project's rules and the knowledge-base entries above give, in the spec, in their order. " +
   "Make Tickets only for the steps that change code in this Request. " +
   "List every other step in the spec, under a heading such as 'After landing', as what a person does after the work has landed. " +
   "Do not make a Ticket for a step that only runs commands or publishes (a tag, a release, a node update, a site update, an archive upload): agents carrying out those steps are a separate Request.\n";

@@ -8,8 +8,8 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The project's rules and the KYB entries they name, fetched with a fake
-// `kyb`, in the prompt of every role: the builder, the fixer, the reviewer,
+// The project's rules and the knowledge-base entries they name, fetched with a fake
+// `kb`, in the prompt of every role: the builder, the fixer, the reviewer,
 // the planner and the coordinator; in the Queue's resolution; and, for a
 // missing entry, in the Run's report. The rules stand outside the data
 // fences; the handed-over text stays inside them; the run's rules come last.
@@ -23,31 +23,31 @@ import { build } from "../src/runner-build.ts";
 import { RunnerConfig } from "../src/runner-config.ts";
 import { coordinatePrompt } from "../src/runner-coordinate.ts";
 import { Job } from "../src/runner-job.ts";
-import { resolveRules } from "../src/runner-kyb.ts";
 import { handoffPrompt } from "../src/runner-prompt.ts";
 import { shapeWords } from "../src/runner-purpose.ts";
 import { reviewPrompt } from "../src/runner-review.ts";
 import { RULES_TITLE, reportWithRules } from "../src/runner-rules.ts";
+import { resolveRules } from "../src/runner-rules-source.ts";
 import { ARG_PROMPT_MAX, PROMPT_FILE, withPrompt } from "../src/runner-start.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "hmu-rules-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const calls = join(dir, "calls");
-/** A fake kyb, called with the key last; every call is written to `calls`. */
+/** A fake kb, called with the key last; every call is written to `calls`. */
 function fake(name: string, body: string): string[] {
   const file = join(dir, name);
   writeFileSync(file, `#!/bin/sh\necho "$@" >> ${calls}\n${body}\n`);
   chmodSync(file, 0o755);
-  return [file];
+  return [file, "get"];
 }
 /** Finds every entry but `gone`, which it does not know. */
-const someKyb = fake(
+const someEntries = fake(
   "some",
   'for last; do :; done; if [ "$last" = gone ]; then echo "entry gone does not exist" >&2; exit 1; fi; echo "Method of $last: tag, then publish."',
 );
 /** Fails for every entry. */
-const brokenKyb = fake("broken", "echo kyb is down >&2; exit 3");
+const brokenSource = fake("broken", "echo kb get is down >&2; exit 3");
 
 const RULES = "Build with bun. Done means the full suite is green.";
 const rules = (keys: string[]) => ({ rules: { revision: 3, text: RULES, keys } });
@@ -119,7 +119,7 @@ for (const role of roles) {
   describe(`the prompt of the ${role.name}`, () => {
     test("it shows the rules and each found entry outside the fences, and names a missing one", async () => {
       const h = await resolveRules(
-        { kyb_command: someKyb },
+        { rules_command: someEntries },
         { ...role.base, ...rules(["release-runbook", "gone"]) },
       );
       const p = role.prompt(h);
@@ -146,26 +146,26 @@ for (const role of roles) {
       expect(p.slice(last)).toContain("these rules of this run win");
     });
 
-    test("when kyb fails, the rules are still shown and every entry is named missing with why", async () => {
+    test("when kb fails, the rules are still shown and every entry is named missing with why", async () => {
       const h = await resolveRules(
-        { kyb_command: brokenKyb },
+        { rules_command: brokenSource },
         { ...role.base, ...rules(["a-key", "b-key"]) },
       );
       const p = role.prompt(h);
       expect(p).toContain(RULES);
-      expect(p).not.toContain("## The KYB entries these rules name: the methods");
+      expect(p).not.toContain("## The knowledge-base entries these rules name: the methods");
       for (const k of ["a-key", "b-key"]) {
         const at = p.indexOf(`- ${k}: `);
         expect(at).toBeGreaterThan(0);
         const line = p.slice(at, p.indexOf("\n", at));
         expect(line).toContain("status 3");
-        expect(line).toContain("kyb is down");
+        expect(line).toContain("kb get is down");
       }
     });
 
-    test("without rules there is no rules section and kyb is not called", async () => {
+    test("without rules there is no rules section and kb is not called", async () => {
       writeFileSync(calls, "");
-      const h = await resolveRules({ kyb_command: someKyb }, role.base);
+      const h = await resolveRules({ rules_command: someEntries }, role.base);
       const p = role.prompt(h);
       expect(p).not.toContain(RULES_TITLE);
       expect(p).not.toContain("could not be fetched");
@@ -179,7 +179,7 @@ describe("the rules of this run stay last after the Run's own sections", () => {
   const feedback = "\nFeedback from shopb (data):\n<<<\nplease rename it\n>>>\n";
   test("the builder and fixer: delegation, conflict and comments go before them", async () => {
     const h = await resolveRules(
-      { kyb_command: someKyb },
+      { rules_command: someEntries },
       { ...(roles[0]?.base ?? {}), ...rules(["release-runbook"]) },
     );
     const p = handoffPrompt("shop/builder", h, "/r/report.md", feedback);
@@ -193,7 +193,7 @@ describe("the rules of this run stay last after the Run's own sections", () => {
 
   test("the reviewer: the delegation report and the ask threads go before them", async () => {
     const h = await resolveRules(
-      { kyb_command: someKyb },
+      { rules_command: someEntries },
       { ...(roles[2]?.base ?? {}), ...rules(["release-runbook"]) },
     );
     const more = "\nReport from shopb (data):\n<<<\nthe part is done\n>>>\n";
@@ -207,7 +207,7 @@ describe("the rules of this run stay last after the Run's own sections", () => {
 
 describe("a prompt too long for one argument", () => {
   /** Prints an entry of 50,000 bytes for any key. */
-  const bigKyb = fake(
+  const largeEntry = fake(
     "big",
     `for last; do :; done; printf '%050000d' 0 | tr 0 "$(printf %s "$last" | cut -c1)"`,
   );
@@ -224,7 +224,7 @@ describe("a prompt too long for one argument", () => {
 
   test("three entries of 50,000 bytes go whole in a file the argument names", async () => {
     const h = await resolveRules(
-      { kyb_command: bigKyb },
+      { rules_command: largeEntry },
       { ...(roles[0]?.base ?? {}), ...rules(["a-key", "b-key", "c-key"]) },
     );
     const p = handoffPrompt("shop/builder", h, "/r/report.md");
@@ -250,7 +250,7 @@ describe("a prompt too long for one argument", () => {
 describe("the planner's data stays in its data file", () => {
   test("the Request is not in the prompt; the rules are", async () => {
     const h = await resolveRules(
-      { kyb_command: someKyb },
+      { rules_command: someEntries },
       { request, ...rules(["release-runbook"]) },
     );
     const p = shapeWords(h, "/r/coordinator.json", "/r/shape.json", "default", dir);
@@ -266,14 +266,14 @@ describe("the planner's data stays in its data file", () => {
 describe("the Queue", () => {
   test("it resolves the entries of its rules and names a missing one", async () => {
     const q = { id: 7, name: "web#2", ...rules(["release-runbook", "gone"]) };
-    const r = await queueRules({ kyb_command: someKyb }, q);
+    const r = await queueRules({ rules_command: someEntries }, q);
     expect(r.missing).toContain("- gone: ");
     expect(r.missing).toContain("entry gone does not exist");
     expect((r.entry.rules as { entries: unknown[] }).entries).toHaveLength(2);
   });
 
-  test("when kyb fails, every entry is missing with why", async () => {
-    const r = await queueRules({ kyb_command: brokenKyb }, { id: 7, ...rules(["a-key"]) });
+  test("when kb fails, every entry is missing with why", async () => {
+    const r = await queueRules({ rules_command: brokenSource }, { id: 7, ...rules(["a-key"]) });
     expect(r.missing).toContain("- a-key: ");
     expect(r.missing).toContain("status 3");
   });
@@ -281,7 +281,7 @@ describe("the Queue", () => {
   test("an entry without rules gives no text and no note", async () => {
     writeFileSync(calls, "");
     const q = { id: 7 };
-    const r = await queueRules({ kyb_command: someKyb }, q);
+    const r = await queueRules({ rules_command: someEntries }, q);
     expect(r).toEqual({ entry: q, missing: undefined });
     expect(await Bun.file(calls).text()).toBe("");
   });
@@ -300,14 +300,14 @@ describe("the report of a Shape Run", () => {
     });
 
   test("its end, a failure here, names each missing entry and why", async () => {
-    const h = await resolveRules({ kyb_command: someKyb }, { request, ...rules(["gone"]) });
+    const h = await resolveRules({ rules_command: someEntries }, { request, ...rules(["gone"]) });
     const [end] = await build(job(h));
     expect(typeof end.failed).toBe("string");
     expect(end.report).toMatch(/- gone: .*entry gone does not exist/);
   });
 
   test("with no missing entry its end has no report", async () => {
-    const h = await resolveRules({ kyb_command: someKyb }, { request, ...rules(["ok-key"]) });
+    const h = await resolveRules({ rules_command: someEntries }, { request, ...rules(["ok-key"]) });
     const [end] = await build(job(h));
     expect(typeof end.failed).toBe("string");
     expect("report" in end).toBe(false);
@@ -316,9 +316,14 @@ describe("the report of a Shape Run", () => {
 
 describe("the Run's report", () => {
   test("it names each missing entry and why, before the agent's words", async () => {
-    const h = await resolveRules({ kyb_command: someKyb }, rules(["release-runbook", "gone"]));
+    const h = await resolveRules(
+      { rules_command: someEntries },
+      rules(["release-runbook", "gone"]),
+    );
     const r = reportWithRules(h, "I built the page.", 8000) ?? "";
-    expect(r).toContain("KYB entries named by the project's rules that are missing from this Run:");
+    expect(r).toContain(
+      "knowledge-base entries named by the project's rules that are missing from this Run:",
+    );
     expect(r).toContain("- gone: ");
     expect(r).toContain("entry gone does not exist");
     expect(r).not.toContain("release-runbook");
@@ -327,13 +332,13 @@ describe("the Run's report", () => {
     expect(reportWithRules(h, undefined, 8000)).toContain("- gone: ");
   });
 
-  test("when kyb fails, every entry is named; with none missing the words are as they were", async () => {
-    const broken = await resolveRules({ kyb_command: brokenKyb }, rules(["a-key", "b-key"]));
+  test("when kb fails, every entry is named; with none missing the words are as they were", async () => {
+    const broken = await resolveRules({ rules_command: brokenSource }, rules(["a-key", "b-key"]));
     const r = reportWithRules(broken, "words", 8000) ?? "";
     expect(r).toContain("- a-key: ");
     expect(r).toContain("- b-key: ");
-    expect(r).toContain("kyb is down");
-    const fine = await resolveRules({ kyb_command: someKyb }, rules(["release-runbook"]));
+    expect(r).toContain("kb get is down");
+    const fine = await resolveRules({ rules_command: someEntries }, rules(["release-runbook"]));
     expect(reportWithRules(fine, " words ", 8000)).toBe("words");
     expect(reportWithRules({}, undefined, 8000)).toBeUndefined();
     expect([...(reportWithRules(broken, "x".repeat(9000), 200) ?? "")].length).toBeLessThanOrEqual(
@@ -354,7 +359,7 @@ describe("the Run's report", () => {
         entries: keys.map((key) => ({
           key,
           status: "missing",
-          reason: `kyb get exited with status 1:\n${"no such entry ".repeat(200)}`,
+          reason: `kb get exited with status 1:\n${"no such entry ".repeat(200)}`,
         })),
       },
     };
@@ -364,7 +369,7 @@ describe("the Run's report", () => {
       const at = r.indexOf(`- ${key}: `);
       expect(at).toBeGreaterThan(0);
       const line = r.slice(at, r.indexOf("\n", at));
-      expect(line).toContain("kyb get exited with status 1: no such entry");
+      expect(line).toContain("kb get exited with status 1: no such entry");
     }
     // A short note leaves the rest of the limit to the agent's words.
     const one = { rules: { entries: [{ key: "gone", status: "missing", reason: "not found" }] } };
@@ -381,12 +386,14 @@ describe("the planner names release and deploy steps from the rules", () => {
 
   test("a project with rules: the entry's steps reach the planner, with the instruction to name them and to list after-landing steps", async () => {
     const h = await resolveRules(
-      { kyb_command: someKyb },
+      { rules_command: someEntries },
       { ...planner, ...rules(["release-runbook"]) },
     );
     const p = words(h);
     expect(p).toContain("Method of release-runbook: tag, then publish.");
-    expect(p).toContain("name every step that the project's rules and the KYB entries above give");
+    expect(p).toContain(
+      "name every step that the project's rules and the knowledge-base entries above give",
+    );
     expect(p).toContain("Make Tickets only for the steps that change code in this Request");
     expect(p).toContain("as what a person does after the work has landed");
     expect(p).toContain("Do not make a Ticket for a step that only runs commands or publishes");
@@ -394,7 +401,7 @@ describe("the planner names release and deploy steps from the rules", () => {
   });
 
   test("a project without rules: the prompt has no such instruction", async () => {
-    const h = await resolveRules({ kyb_command: someKyb }, planner);
+    const h = await resolveRules({ rules_command: someEntries }, planner);
     const p = words(h);
     expect(p).not.toContain("name every step");
     expect(p).not.toContain("after the work has landed");

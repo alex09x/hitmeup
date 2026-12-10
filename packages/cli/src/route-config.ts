@@ -18,6 +18,7 @@ import { existsSync, readFileSync, statfsSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { label } from "@hitmeup/proto";
 import { z } from "zod";
+import { RulesCommand } from "./runner-rules-source.ts";
 import { activeCatalog, concurrency } from "./worker-catalog.ts";
 import { stateDir } from "./worker-state.ts";
 
@@ -74,6 +75,7 @@ export const Routing = z.strictObject({
     .default(() => ({})),
   codex: z.string().optional(),
   end_of_run: EndOfRun.optional(),
+  rules_command: RulesCommand.optional(),
 });
 export type Routing = z.infer<typeof Routing>;
 

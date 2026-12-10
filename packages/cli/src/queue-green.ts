@@ -37,7 +37,13 @@ import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
 import { config, field, git_, noWord } from "./queue-job.ts";
 import { pullBody } from "./queue-pr-body.ts";
-import { flakyBatches, keepRerun, recoverRerun, rerunProgress, startRerun } from "./queue-rerun.ts";
+import {
+  batchesOfFlakyChecks,
+  keepRerun,
+  recoverRerun,
+  rerunProgress,
+  startRerun,
+} from "./queue-rerun.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { transport } from "./runner-git-author.ts";
 import { landingRemote } from "./runner-git-folder.ts";
@@ -300,7 +306,7 @@ async function flaky(
   // A lost record is rebuilt from GitHub's run attempt; the rerun is never asked again.
   const rec = await recoverRerun(actions, io.state, head);
   if (rec === undefined || rec.sent >= rec.tests.length) return;
-  for (const tests of flakyBatches(rec)) {
+  for (const tests of batchesOfFlakyChecks(rec)) {
     try {
       await io.flaky({
         repo: field(at(q, "repo"), "name"),

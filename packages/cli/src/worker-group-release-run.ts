@@ -16,8 +16,8 @@
 
 import type { Client } from "@hitmeup/client";
 import type { Stop } from "./host-stop.ts";
-import { KYB_COMMAND } from "./runner-config.ts";
-import { resolveRules } from "./runner-kyb.ts";
+import { loadRouting } from "./route-config.ts";
+import { resolveRules } from "./runner-rules-source.ts";
 import { chatRun } from "./worker-chat.ts";
 import { serveGroupReleases } from "./worker-group-release.ts";
 import { localCap } from "./worker-grouper-run.ts";
@@ -44,6 +44,7 @@ export async function runGroupReleases(
   stop: Stop | undefined,
   log: (line: string) => void,
 ): Promise<number> {
+  const rulesSource = loadRouting(config) ?? {};
   let say: (why: string) => void = () => {};
   const cancel = new Promise<string>((r) => {
     say = r;
@@ -65,7 +66,7 @@ export async function runGroupReleases(
       log,
       () => stop?.isSet === true,
       (project) => localCap(config, project),
-      (job) => resolveRules({ kyb_command: [...KYB_COMMAND] }, job),
+      (job) => resolveRules(rulesSource, job),
     );
   } finally {
     off?.();

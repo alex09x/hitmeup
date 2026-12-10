@@ -247,7 +247,7 @@ export async function rerunProgress(
 }
 
 /** The names a record has not sent yet, in groups the server takes at once. */
-export function flakyBatches(rec: RerunRecord): { name: string; check: string }[][] {
+export function batchesOfFlakyChecks(rec: RerunRecord): { name: string; check: string }[][] {
   const rest = rec.tests.slice(rec.sent).map((t) => ({ name: t.name, check: t.check }));
   const out: { name: string; check: string }[][] = [];
   for (let i = 0; i < rest.length; i += BATCH) out.push(rest.slice(i, i + BATCH));

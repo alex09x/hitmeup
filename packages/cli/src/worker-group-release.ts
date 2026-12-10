@@ -10,9 +10,9 @@
 
 // The release Run of the worker (no Rust counterpart). After a group's merge
 // the server lists it when the project's setting `release_after_group_merge`
-// is on, with the KYB keys of `release_rules_keys` as the rules' keys. The worker
+// is on, with the knowledge-base keys of `release_rules_keys` as the rules' keys. The worker
 // claims it (one Run per group), gives an agent the project's rules with the
-// KYB entries they name, the group's Requests and issues and the steps that are
+// knowledge-base entries they name, the group's Requests and issues and the steps that are
 // already recorded as done, and asks for strict JSON: whether the release is
 // done, the steps it did, and why it stopped. The report goes to the server:
 // success ends the group as released; failure leaves it waiting for a person.
@@ -75,7 +75,7 @@ export function releasePrompt(job: ReleaseJob): string {
   let p =
     `You are the release agent of a software project. Group ${job.code} (branch ${job.branch}) ` +
     `was merged into the base${job.merge_sha === null ? "" : ` at ${job.merge_sha}`}${job.pr_url === null ? "" : ` (PR ${job.pr_url})`}. ` +
-    "Carry out the release exactly as the project's rules and the KYB entries below say: " +
+    "Carry out the release exactly as the project's rules and the knowledge-base entries below say: " +
     "version bump, CHANGELOG, tag and rollout, each only where they ask for it, in their order. " +
     "Do not invent a step the rules do not give. You work in an empty folder: fetch the repository " +
     "the way the rules say. Before each step check whether it is already done (a tag that exists, " +
@@ -138,16 +138,25 @@ export function releaseVerdict(
 ): { kind: "run" } | { kind: "blocked"; why: string } {
   const keys = list(job.rules, "keys").filter((k): k is string => typeof k === "string");
   const found = new Set<string>();
+  const reasons = new Map<string, string>();
   for (const e of list(job.rules, "entries")) {
     const key = at(e, "key");
     if (typeof key === "string" && at(e, "status") === "found" && typeof at(e, "text") === "string")
       found.add(key);
+    if (typeof key === "string" && at(e, "status") === "missing") {
+      const reason = at(e, "reason");
+      if (typeof reason === "string") reasons.set(key, reason);
+    }
   }
   const missing = keys.filter((k) => !found.has(k));
   if (missing.length === 0) return { kind: "run" };
+  const details = missing.map((key) => {
+    const reason = reasons.get(key);
+    return reason === undefined ? key : `${key}: ${reason}`;
+  });
   return {
     kind: "blocked",
-    why: `The KYB entries that hold the release rules could not be fetched: ${missing.join(", ")}. No release ran. Fix the access or the keys, then retry.`,
+    why: `The knowledge-base entries that hold the release rules could not be fetched: ${details.join(", ")}. No release ran. Check the rules source command and the keys, then retry.`,
   };
 }
 
@@ -187,7 +196,7 @@ export async function releaseGroup(
   const held: ReleaseJob = { ...job, ...claim.data.job };
   const attempt = held.attempt;
   const seconds = runLimitMs({ timeout_s: cap(job.project) }, held) / 1000;
-  // The KYB entries the rules name are fetched before anything is decided.
+  // The knowledge-base entries the rules name are fetched before anything is decided.
   const ready = await resolve(held);
   const verdict = releaseVerdict(ready);
   let body: Report;

@@ -28,6 +28,7 @@ import { files } from "@hitmeup/client";
 import { Provider } from "@hitmeup/proto";
 import { z } from "zod";
 import { lock } from "./lock.ts";
+import { RulesCommand } from "./runner-rules-source.ts";
 import { current, stripObsolete } from "./worker-scope.ts";
 
 export const RepoAllow = z.strictObject({
@@ -40,9 +41,6 @@ export const RepoAllow = z.strictObject({
 export type RepoAllow = z.infer<typeof RepoAllow>;
 export const ProfileAllow = z.strictObject({ rev: z.number().int(), sha256: z.string() });
 export type ProfileAllow = z.infer<typeof ProfileAllow>;
-
-/** The default command that fetches a KYB entry: `kyb get <key>`. */
-export const KYB_COMMAND: readonly string[] = ["kyb", "get"];
 
 export const RunnerConfig = z.strictObject({
   /** Optional display labels reported to the project by this machine. */
@@ -82,12 +80,8 @@ export const RunnerConfig = z.strictObject({
     .int()
     .min(1)
     .default(1024 * 1024),
-  /** The program and fixed arguments that fetch a KYB entry; the key is added last. */
-  kyb_command: z
-    .array(z.string())
-    .min(1)
-    .refine((argv) => argv[0] !== "", "program must not be empty")
-    .default(() => [...KYB_COMMAND]),
+  /** The program and fixed arguments that fetch a knowledge-base entry; the key is added last. */
+  rules_command: RulesCommand.optional(),
   /** Where mirrors, worktrees and kept results live. */
   state_dir: z.string().optional(),
   repos: z.record(z.string(), RepoAllow).default(() => ({})),
@@ -171,6 +165,5 @@ export async function allow(
   if (c.command.length === 0) delete out.command;
   if (c.protocol === "plain") delete out.protocol;
   if (Object.keys(c.session_options).length === 0) delete out.session_options;
-  if (c.kyb_command.join("\0") === KYB_COMMAND.join("\0")) delete out.kyb_command;
   files.save(dirname(file), basename(file), JSON.stringify(out, null, 2));
 }
