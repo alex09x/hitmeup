@@ -56,6 +56,21 @@ export function finishTx(c: Database, id: string, at: number): void {
   ).run(id, at, next);
 }
 
+/**
+ * When the newest release of a group in repository `repo` finished after
+ * `since` (unix ms), or null when none did. Only a release a Run carried out
+ * counts (`released_at`); a group that ended as merged does not.
+ */
+export function lastReleaseTx(c: Database, repo: string, since: number): number | null {
+  const rows = c
+    .query<{ at: number; branch: string | null; repo: string | null }, [number]>(
+      `SELECT released_at AS at, branch, release_repo AS repo FROM request_groups
+        WHERE released_at IS NOT NULL AND released_at > ?1 ORDER BY released_at DESC`,
+    )
+    .all(since);
+  return rows.find((g) => (g.repo ?? releaseRepoTx(c, g.branch)) === repo)?.at ?? null;
+}
+
 /** What the release Run is given about a group. */
 export interface ReleaseJob {
   code: string;

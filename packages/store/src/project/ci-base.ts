@@ -74,7 +74,8 @@ export interface CiPlan {
 const COLUMNS = `repo, branch, state, head_sha, first_red_sha, last_green_sha, run_url, excerpt,
   request_id, changed_at, updated_at`;
 
-const baseTx = (c: Database, repo: string): CiBase | null =>
+/** The kept state of repository `repo`, read on connection `c`, or null before the first report. */
+export const baseTx = (c: Database, repo: string): CiBase | null =>
   c.query<CiBase, [string]>(`SELECT ${COLUMNS} FROM ci_base WHERE repo=?1`).get(repo);
 
 /** The base branch state kept for repository `repo`, or null before the first report. */
