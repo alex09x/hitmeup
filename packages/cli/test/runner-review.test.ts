@@ -245,6 +245,27 @@ describe("a verdict given as the last message", () => {
     const p = reviewPrompt(h, "/r/verdict.json", "a".repeat(40), ["c1"], "");
     expect(p).toContain(`Runner check evidence for candidate ${"a".repeat(40)}.`);
     expect(p).toContain(JSON.stringify([check]));
+    expect(p).not.toContain("the revdeps rule");
+  });
+
+  test("missing or unrun checks require changed-code tests", () => {
+    for (const checks of [
+      [],
+      [{ status: "skipped", exit: null }],
+      [{ status: "left_for_full_test", exit: null }],
+    ]) {
+      const p = reviewPrompt(
+        { ...handoff, candidate: { checks } },
+        "/r/v.json",
+        "a".repeat(40),
+        ["c1"],
+        "",
+      );
+      expect(p).toContain("run the tests of the changed code itself (the revdeps rule)");
+      expect(p).toContain("judge the criterion from your run");
+      expect(p).toContain("Name the commands and results in the reason");
+      expect(p).toContain("only when your own run gave no result, and say so in the reason");
+    }
   });
 
   test("the reviewer is not to return for untouched files and checks what the output answers", () => {
@@ -289,7 +310,15 @@ describe("a verdict given as the last message", () => {
     const check = { argv: ["true"], shown: "true", status: "passed", exit: 0 };
 
     test("install once per copy, then a ready bun test of only the named and changed test files", () => {
-      const p = reviewPrompt(ts, "/r/v.json", head, ["c1"], "", "", changed);
+      const p = reviewPrompt(
+        { ...ts, candidate: { checks: [check] } },
+        "/r/v.json",
+        head,
+        ["c1"],
+        "",
+        "",
+        changed,
+      );
       expect(p).toContain("`bun install --frozen-lockfile` once per copy of the repository");
       expect(p).toContain("before the first `bun test`");
       expect(p).toContain(

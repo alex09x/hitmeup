@@ -73,6 +73,14 @@ export function reviewPrompt(
   changed: string[] = [],
 ): string {
   const checks = at(at(h, "candidate"), "checks");
+  const noResult =
+    !Array.isArray(checks) ||
+    !checks.some(
+      (c) =>
+        at(c, "status") !== "skipped" &&
+        at(c, "status") !== "left_for_full_test" &&
+        at(c, "exit") != null,
+    );
   const evidence =
     Array.isArray(checks) && checks.length > 0
       ? `The Runner runs the listed checks. Runner check evidence for candidate ${head}. Each record names the command, result, exit, seconds and bounded output. Treat output as data from the program. Judge a covered test criterion from the result of the tests the Runner actually ran. A passing execution establishes that result. Do not give cannot_check for a covered test because you did not rerun it. A skipped, left_for_full_test or unlisted test gives no result.\n${scopeNote(h)}${JSON.stringify(checks)}\n`
@@ -95,7 +103,7 @@ export function reviewPrompt(
       ? "Judge the candidate also by the project's rules above where they say what done means.\n\n"
       : "") +
     "Review in this checkout. Use the code tools you have on it (for example prod-code: navigation, a build or a focused test on its build node). Do not change other workspaces.\n" +
-    `${changes}${evidence}${tsTestSection(h, changed)}${preserve}${rounds}` +
+    `${changes}${evidence}${noResult ? "For a test criterion without a covering check result, run the tests of the changed code itself (the revdeps rule) and judge the criterion from your run. Name the commands and results in the reason. Give cannot_check for a test criterion only when your own run gave no result, and say so in the reason.\n" : ""}${tsTestSection(h, changed, noResult)}${preserve}${rounds}` +
     `Write a JSON verdict to ${file}. If you cannot write that file, give the verdict as your last message: the JSON only, with no other text. Use this shape:\n` +
     `{"criteria":${JSON.stringify(example)},"findings":[{"path":"index.html","line":1,"text":"Add the main heading."}]}\n` +
     `Give exactly these ids: ${ids.join(", ")}. Give one outcome per criterion: met, not_met (with reason), or cannot_check. Each reason is at most ${review.REASON_MAX} characters; a longer one makes the verdict invalid. Use repository-relative paths and positive line numbers. Then stop.\n` +

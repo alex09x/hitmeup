@@ -81,8 +81,10 @@ export function tsReportTests(h: unknown): string {
 }
 
 /** The prompt section for hand-off `h` on the `ts` profile; empty for any other profile. */
-export function tsTestSection(h: unknown, changed: string[]): string {
+export function tsTestSection(h: unknown, changed: string[], noResult = false): string {
   if (at(at(h, "profile"), "name") !== "ts") return "";
+  if (noResult)
+    return "This is a TypeScript (Bun) repository. Run `bun install --frozen-lockfile` once per copy of the repository on the node, before the first `bun test`; do not run it again for the same copy. Run the tests of the changed code itself, scoped to the affected packages or files; never run the whole suite or a bare `bun test`.\n";
   const files = testsToRun(h, changed);
   const command =
     files.length > 0
