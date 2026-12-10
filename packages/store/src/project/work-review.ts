@@ -21,7 +21,13 @@ import type { ProjectDb } from "./index.ts";
 import { type By, changedTx, logTx, type Post, type Ticket } from "./work.ts";
 import { carriesProof, inbound, outbound, part, retryPurpose } from "./work-delegate.ts";
 import { openTx } from "./work-dispatch.ts";
-import { escalationNote, lackOf, STRONGER_FAILED, toPersonTx } from "./work-escalation.ts";
+import {
+  cannotCheckNote,
+  escalationNote,
+  lackOf,
+  STRONGER_FAILED,
+  toPersonTx,
+} from "./work-escalation.ts";
 import { limitTx } from "./work-fix-rounds.ts";
 import { resubmit } from "./work-resubmit.ts";
 import { ROLE_REVIEWER } from "./work-run-assignment.ts";
@@ -266,12 +272,15 @@ export function settle(
   verdict: VerdictOutcome | null,
   count: boolean,
   now: number,
+  verdictText: string | null = null,
 ): [string, boolean, string] {
   const build = candidateTx(c, t);
   if (build === null) throw gone();
   if (review.candidate_id !== build.id) throw gone();
   const failed = verdict !== null ? 0 : t.failed_reviews + Number(count);
-  const [state, waits, next, rounds, note] = decide(c, project, t, build, verdict, failed, now);
+  const [state, waits, next, rounds, decided] = decide(c, project, t, build, verdict, failed, now);
+  // The fix reads what the review could not check.
+  const note = state === "ready" ? decided + cannotCheckNote(verdictText) : decided;
   retireIntent(c, t, now);
   // The fix rounds are used and the Ticket goes back to be built: by a stronger agent.
   const escalating = state === "ready" && t.fix_round >= limitTx(c);
@@ -350,6 +359,6 @@ export function finishReview(
     outcome = end.outcome;
     verdict = end.verdict;
   }
-  const [state, waits, note] = settle(tx, project, t, run, outcome, count, now);
+  const [state, waits, note] = settle(tx, project, t, run, outcome, count, now, verdict);
   return [state, waits, note, verdict];
 }

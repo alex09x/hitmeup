@@ -187,7 +187,9 @@ export function reviewSummary(t: Ticket, build: Run, v: review.Verdict): [string
     text += ` ${cut(oneLine(f.path), 55)}:${f.line} ${cut(oneLine(f.text), 55)}`;
   }
   if (v.findings.length > 2) text += " More findings in the Run.";
-  let outcome: review.Outcome = unmet.length > 0 ? "not_met" : "met";
-  if (unknown !== 0) outcome = "cannot_check";
+  // A criterion that is not met decides: the fix can go on without a person.
+  let outcome: review.Outcome = "met";
+  if (unmet.length > 0) outcome = "not_met";
+  else if (unknown !== 0) outcome = "cannot_check";
   return [text, outcome];
 }

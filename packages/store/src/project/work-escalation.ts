@@ -28,6 +28,25 @@ import type { Run } from "./work-runs.ts";
 export const escalationNote = (failed: number): string =>
   `Ready for a fix by a stronger agent: ${failed} reviews in a row found criteria not met.`;
 
+/**
+ * The criteria a review could not check (id and reason), as text for the note
+ * of the fix: "" when the verdict is not JSON or has none.
+ */
+export function cannotCheckNote(verdict: string | null): string {
+  if (verdict === null) return "";
+  let list: unknown;
+  try {
+    list = (JSON.parse(verdict) as { criteria?: unknown }).criteria;
+  } catch {
+    return "";
+  }
+  if (!Array.isArray(list)) return "";
+  const lines = (list as { id?: unknown; outcome?: unknown; reason?: unknown }[])
+    .filter((c) => c !== null && typeof c === "object" && c.outcome === "cannot_check")
+    .map((c) => `${String(c.id)}: ${typeof c.reason === "string" ? c.reason : "no reason given"}`);
+  return lines.length === 0 ? "" : ` Could not be checked: ${lines.join("; ")}.`;
+}
+
 /** The note of a Ticket whose stronger build also failed review. */
 export const STRONGER_FAILED =
   "The stronger agent's build also failed review and criteria are not met. A person accepts it, returns it once more, or cancels it.";
