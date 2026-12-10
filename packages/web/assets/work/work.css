@@ -391,3 +391,12 @@ textarea.field { box-sizing: border-box; height: 36px; min-height: 36px; padding
 .console__out { margin:4px 0 0; padding:8px 10px; background:#14171a; color:#d7dde3; font-family:var(--mono); font-size:12px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; border-radius:6px; max-block-size:20rem; overflow:auto; }
 .lane__more { align-self: flex-start; height: 28px; padding: 0 10px; font-size: 13px; }
 .lane__more:focus-visible { outline: 2px solid var(--tint); outline-offset: 2px; }
+
+/* Groups of Requests on the board. */
+.group { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.group__req[draggable="true"] { cursor: grab; }
+.group__reqs { list-style: none; margin: 0; padding: 0; }
+.group__req { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+.group__why { flex-basis: 100%; }
+.group__to { height: 30px; max-width: 120px; }
+.group .btn { height: 30px; font-size: 13px; }

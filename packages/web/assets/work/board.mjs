@@ -16,6 +16,7 @@ import {seatReasonText} from "./owner-seat.mjs";
 import {waitBadge} from "./ask-panel.mjs";
 import {limitLane,toggleLane} from "./lane-limit.mjs";
 import {trackedSend,pendingSend,forgetSend,onSends} from "./pending-sends.mjs";
+import {groupsSection} from "./groups-board.mjs";
 
 const reqCols = ["inbox","shaping","building","done"];
 const ticketCols = ["backlog","ready","running","review","done"];
@@ -257,7 +258,7 @@ export function drawBoard(ctx, data, groups) {
     const tag=anchor(t.name+" · "+description,ctx.link({project:ctx.project,request:r.code,ticket:t.n}),"tag "+hue(r.code));
     tag.dataset.key="ticket:"+t.name;tag.dataset.ticket=t.id;queue.append(tag);
   }
-  section.append(el("h2","h2","Requests"),reqGrid,el("h2","h2","Tickets"),queue,tGrid);
+  section.append(groupsSection(ctx,data),el("h2","h2","Requests"),reqGrid,el("h2","h2","Tickets"),queue,tGrid);
   return section;
 }
 
@@ -294,6 +295,9 @@ export function updateBoard(root,fresh,oldData,data,ctx){
   // The held notes appear and go in place; the draft above is not touched.
   const heldHost=root.querySelector(".held"),heldFresh=fresh.querySelector(".held");
   if(heldHost&&heldFresh)sync(heldHost,heldFresh);
+  // The groups repaint in place: their handlers stay on the mounted section.
+  const groupsHost=root.querySelector(".groups"),groupsFresh=fresh.querySelector(".groups");
+  if(groupsHost&&groupsFresh)sync(groupsHost,groupsFresh);
   const strip=root.querySelector(".queue"),template=fresh.querySelector(".queue");
   const models=new Map([...fresh.querySelectorAll("[data-ticket]")].map(node=>[node.dataset.ticket,node]));
   const crossings=new Map();

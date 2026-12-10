@@ -17,6 +17,8 @@
 
 import { work as proto } from "@hitmeup/proto";
 import { queueAttention } from "@hitmeup/store/src/project/queue.ts";
+import { requestGroups } from "@hitmeup/store/src/project/request-groups.ts";
+import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
 import type { Request, Ticket } from "@hitmeup/store/src/project/work.ts";
 import { workBlockers, workRequests } from "@hitmeup/store/src/project/work.ts";
 import { workCommentsBlocked } from "@hitmeup/store/src/project/work-comments.ts";
@@ -96,6 +98,14 @@ export function board(c: Context, st: AppState): Response {
   });
   const b = boardView(ip, now, requests);
   b.held = held(st.db, ip, now);
+  // The groups of Requests: only the Requests the caller may see, and no group left empty by that.
+  const seen = new Set(all.map(([r]) => r.id));
+  b.request_groups = requestGroups(ip.db).flatMap((g) => {
+    const items = g.requests.filter((i) => seen.has(i.request_id));
+    return items.length === 0 ? [] : [{ ...g, requests: items }];
+  });
+  b.groups_need_approval = projectSettings(ip.db).groups_need_approval;
+  b.may_manage_groups = isAdmin(ip.me);
   return c.json(b);
 }
 
