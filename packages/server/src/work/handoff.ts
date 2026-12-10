@@ -27,7 +27,7 @@ import {
   workPreviousResult,
   workRunBefore,
 } from "@hitmeup/store/src/project/work-run-assignment.ts";
-import { workRunRoute } from "@hitmeup/store/src/project/work-run-route.ts";
+import { workRunRoute, workTicketBuildRoute } from "@hitmeup/store/src/project/work-run-route.ts";
 import { type Run, workRun, workRunsOf } from "@hitmeup/store/src/project/work-runs.ts";
 import { workProfile } from "@hitmeup/store/src/project/work-setup.ts";
 import { workSource } from "@hitmeup/store/src/project/work-sources.ts";
@@ -83,7 +83,10 @@ export function buildFamily(ip: InProject, b: Run): string | null {
  */
 function escalation(ip: InProject, t: Ticket): Json {
   let from: unknown = null;
-  const route = t.fix_source_id === null ? null : workRunRoute(ip.db, t.fix_source_id);
+  // No kept candidate (an edit cleared it): the newest build route of the Ticket stands in.
+  const route =
+    (t.fix_source_id === null ? null : workRunRoute(ip.db, t.fix_source_id)) ??
+    workTicketBuildRoute(ip.db, t.id);
   if (route !== null) {
     try {
       from = JSON.parse(route);

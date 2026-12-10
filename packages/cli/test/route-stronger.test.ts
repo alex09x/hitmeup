@@ -162,3 +162,71 @@ test("a build that is not escalated, and a review, ignore the escalation", async
   expect(ch.route?.model).toBe("claude-small");
   ch.release?.();
 });
+
+// An invented catalog of the real shape: claude-code / claude-sonnet-5-5 and codex / gpt-6.1-terra.
+const real = (): Agent[] => [
+  {
+    ...agent("claude-code", "anthropic", 0, 15),
+    models: [
+      {
+        id: "claude-sonnet-5-5",
+        enabled: true,
+        description: "",
+        aliases: ["sonnet"],
+        price: price(15),
+      },
+    ],
+    fallback_model: "claude-sonnet-5-5",
+  },
+  {
+    ...agent("codex", "openai", 1, 40),
+    models: [
+      { id: "gpt-6.1-terra", enabled: true, description: "", aliases: ["terra"], price: price(40) },
+    ],
+    fallback_model: "gpt-6.1-terra",
+  },
+];
+
+test("a failed route of either real pair finds a stronger choice or the 'none stronger' refusal", async () => {
+  const { config, c } = machine(real());
+  const low = { tool: "claude-code", model: "claude-sonnet-5-5", effort: "high" };
+  const ch = await chooseRun(config, c, "build", fix(low), none, Date.now());
+  expect(ch.route).toMatchObject({ tool: "codex", model: "gpt-6.1-terra", effort: "high" });
+  ch.release?.();
+  const top = { tool: "codex", model: "gpt-6.1-terra", effort: "high" };
+  const err = await chooseRun(config, c, "build", fix(top), none, Date.now()).catch((e) => e);
+  expect((err as RefusedError).refused.kept).toContain("no agent of this machine's catalog");
+  expect((err as RefusedError).refused.kept).not.toContain("not in this machine's catalog");
+});
+
+test("a failed route given by model alias, or with no tool and model at all, still gives a choice", async () => {
+  const { config, c } = machine(real());
+  const byAlias = { tool: "claude-code", model: "Sonnet", effort: "medium" };
+  const a = await chooseRun(config, c, "build", fix(byAlias), none, Date.now());
+  expect(a.route?.tool).toBe("codex");
+  a.release?.();
+  for (const from of [{}, { effort: "high" }]) {
+    const ch = await chooseRun(config, c, "build", fix(from), none, Date.now());
+    expect(ch.route).toMatchObject({ tool: "codex", model: "gpt-6.1-terra", effort: "high" });
+    ch.release?.();
+  }
+  const nul = { ...fix({}), escalation: { stronger: true, from: null } };
+  const bare = await chooseRun(config, c, "build", nul, none, Date.now());
+  expect(bare.route?.tool).toBe("codex");
+  bare.release?.();
+});
+
+test("a failed route naming an agent or model absent from the catalog still refuses, saying what was looked up", async () => {
+  const { config, c } = machine(real());
+  for (const from of [
+    { tool: "gone", model: "claude-sonnet-5-5" },
+    { tool: "claude-code", model: "gpt-9" },
+    { model: "gpt-9" },
+    { tool: "gone" },
+  ]) {
+    const err = await chooseRun(config, c, "build", fix(from), none, Date.now()).catch((e) => e);
+    expect(err).toBeInstanceOf(RefusedError);
+    expect((err as RefusedError).refused.kept).toContain("not in this machine's catalog");
+    expect((err as RefusedError).refused.kept).toContain("looked up:");
+  }
+});

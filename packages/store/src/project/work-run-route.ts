@@ -129,6 +129,15 @@ export const workTicketRoute = (db: ProjectDb, ticket: string) =>
     ticket,
   );
 
+/** The route of the newest build or fix Run of Ticket `ticket` that has one (never a review's). */
+export const workTicketBuildRoute = (db: ProjectDb, ticket: string) =>
+  one(
+    db,
+    `SELECT r.route AS route FROM work_run_routes r JOIN work_runs w ON w.id=r.run_id
+                 WHERE w.ticket_id=?1 AND w.purpose IN ('build','fix') ORDER BY w.fence DESC LIMIT 1`,
+    ticket,
+  );
+
 /** The route of the newest planning Run of Request `request` that has one. */
 export const workRequestRoute = (db: ProjectDb, request: string) =>
   one(

@@ -196,7 +196,8 @@ async function pick(
     const was = [stronger.tool, stronger.model, stronger.effort && `effort ${stronger.effort}`]
       .filter((x) => x !== undefined && x !== "")
       .join(" ");
-    const tail = was === "" ? "" : ` (${was})`;
+    const lookup = strongest === undefined ? "looked up: " : "";
+    const tail = was === "" ? "" : ` (${lookup}${was})`;
     const why =
       strongest === undefined
         ? `the agent and model that failed review are not in this machine's catalog, so no stronger one can be told${tail}`

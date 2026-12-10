@@ -50,13 +50,34 @@ const topEffort = (a: Agent): number => Math.max(-1, ...a.efforts.map((e) => EFF
 /** What a model costs per million output tokens: the measure of its capability (-1: no price). */
 const priceOf = (m: Agent["models"][number]): number => m.price?.output_usd ?? -1;
 
-const named = (m: Agent["models"][number], id: string) => m.id === id || m.aliases.includes(id);
+const norm = (x: string | undefined) => (x ?? "").trim().toLowerCase();
+const named = (m: Agent["models"][number], id: string) =>
+  norm(id) !== "" && (norm(m.id) === norm(id) || m.aliases.some((x) => norm(x) === norm(id)));
 
-/** How strong the failed build's agent, model and effort were, in the catalog's terms. */
+/** Whether model `m` of agent `a` is the failed route's pair (agent name and model id or alias). */
+const isFailed = (a: Agent, m: Agent["models"][number], f: Failed) =>
+  norm(a.name) === norm(f.tool) && named(m, f.model ?? "");
+
+/**
+ * How strong the failed build's agent, model and effort were, in the catalog's
+ * terms. Cause of the false 'not in this machine's catalog': the lookup needed
+ * both `tool` (the agent name) and `model` to match exactly, so a failed route
+ * with no tool or model (the hand-off's `escalation.from` is null when an edit
+ * cleared the Ticket's kept candidate, and `escalationOf` then yields an empty
+ * Failed) could never match, and a model spelled in another case or with
+ * stray spaces missed the catalog id. Now the pair is matched by agent name
+ * and by model id or alias (case and spaces ignored); a route with no tool and
+ * no model has an unknown strength ([-1, -1]: the most capable agent of the
+ * catalog is chosen); only a tool or model that is named and really absent
+ * gives undefined (the refusal). With only one half named, that half must exist.
+ */
 function strengthOf(catalog: Agent[], f: Failed): [price: number, effort: number] | undefined {
-  const a = catalog.find((x) => x.name === f.tool && x.models.some((m) => named(m, f.model ?? "")));
-  const m = a?.models.find((x) => named(x, f.model ?? ""));
-  if (m === undefined) return undefined;
+  const hasTool = norm(f.tool) !== "";
+  const hasModel = norm(f.model) !== "";
+  if (!hasTool && !hasModel) return [-1, -1];
+  const agents = catalog.filter((x) => !hasTool || norm(x.name) === norm(f.tool));
+  const m = agents.flatMap((x) => x.models.filter((y) => !hasModel || named(y, f.model ?? "")))[0];
+  if (m === undefined) return agents.length > 0 && !hasModel ? [-1, -1] : undefined;
   const e = f.effort === undefined ? undefined : EFFORT_RANK[f.effort as Effort];
   return [priceOf(m), e ?? -1];
 }
@@ -87,7 +108,7 @@ export function strongerOrder(
     for (const m of a.models) {
       if (!m.enabled) continue;
       const price = priceOf(m);
-      const same = a.name === f.tool && named(m, f.model ?? "");
+      const same = isFailed(a, m, f);
       if (same && effort0 >= topEffort(a)) continue;
       if (!same && price >= 0 && price0 >= 0 && price < price0) continue;
       out.push({ at: i, model: m.id, price, same });
