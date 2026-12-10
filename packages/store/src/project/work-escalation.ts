@@ -83,6 +83,23 @@ export function toPersonTx(
   return ["review", true, note, null];
 }
 
+/** The returns of Ticket `ticket` by a person from Review to Ready, oldest first, with their notes: what an escalated build reads next to the review verdicts. */
+export function workPersonReturns(
+  db: ProjectDb,
+  ticket: string,
+): { at: number; by: string; note: string | null }[] {
+  return read(db, (c) =>
+    c
+      .query<{ at: number; by: string; note: string | null }, [string]>(
+        `SELECT l.created_at AS at, l.actor_id AS by, l.note AS note FROM work_log l
+           JOIN principals p ON p.id=l.actor_id AND p.kind='human'
+          WHERE l.item_kind='ticket' AND l.item_id=?1 AND l.op='moved'
+            AND l.from_state='review' AND l.to_state='ready' ORDER BY l.rowid`,
+      )
+      .all(ticket),
+  );
+}
+
 /** Every review verdict of Ticket `ticket` (oldest first; all of them unless `limit` caps it to the newest): what an escalated build reads. */
 export function workReviewVerdicts(
   db: ProjectDb,

@@ -57,7 +57,7 @@ import {
   retryPurpose,
 } from "./work-delegate.ts";
 import { openTx, retireTx } from "./work-dispatch.ts";
-import { mayReturn } from "./work-fix-rounds.ts";
+import { limitTx, mayReturn } from "./work-fix-rounds.ts";
 import { manualCandidate } from "./work-review.ts";
 import { blockersTx, rule, senderTx } from "./work-sender.ts";
 import { getShape, releaseDependents } from "./work-shape.ts";
@@ -254,6 +254,9 @@ export function moveTicketTx(
   }
   const returning = m.to === "ready" && (from === "review" || from === "queue");
   let purpose = t.purpose;
+  // A person's return from Review counts as a failed review: below the limit an
+  // ordinary fix round, at the limit the stronger agent's fix (round kept).
+  let escalate = false;
   if (m.to === "ready") {
     const r = requestTx(tx, t.request_id);
     if (r === null) throw notFound();
@@ -274,6 +277,7 @@ export function moveTicketTx(
         throw rule("The fix rounds of this Ticket are used. A person accepts it or cancels it.");
       }
       purpose = "fix";
+      escalate = from === "review" && t.fix_round >= limitTx(tx);
     }
   }
   if (m.to === "running" && m.holder === null)
@@ -287,13 +291,27 @@ export function moveTicketTx(
     // Set to Ready by this way, its failed Runs count from 0 again.
     `UPDATE work_tickets SET state=?2, purpose=?3, accepted_candidate_id=?4, waits=?5, holder=?6,
                    note=?7, rev=rev+1, updated_at=?8,
-                   fix_round=fix_round+?9,
+                   fix_round=fix_round+?11,
+                   escalated=CASE WHEN ?12 THEN 1 ELSE escalated END,
                    fix_source_id=CASE WHEN ?9 AND candidate_id IS NOT NULL THEN candidate_id ELSE fix_source_id END,
                    candidate_id=CASE WHEN ?9 THEN NULL ELSE candidate_id END,
                    queue_hold=CASE WHEN ?2='accepted' AND ?10='queue' THEN 1
                                    WHEN ?2='accepted' THEN 0 ELSE queue_hold END,
                    failed_runs=CASE WHEN ?2='ready' THEN 0 ELSE failed_runs END WHERE id=?1`,
-  ).run(t.id, m.to, purpose, accepted, m.waits, holder, m.note, by.now, returning ? 1 : 0, from);
+  ).run(
+    t.id,
+    m.to,
+    purpose,
+    accepted,
+    m.waits,
+    holder,
+    m.note,
+    by.now,
+    returning ? 1 : 0,
+    from,
+    returning && !escalate ? 1 : 0,
+    escalate ? 1 : 0,
+  );
   // A person's choice at acceptance replaces the one before; a Ticket the Queue
   // sent back and a person accepts again keeps its choice unless they make another.
   if (m.to === "accepted" && (m.landing !== undefined || from !== "queue")) {

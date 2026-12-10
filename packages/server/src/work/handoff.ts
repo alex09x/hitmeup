@@ -17,7 +17,10 @@ import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
 import type { Request, Ticket } from "@hitmeup/store/src/project/work.ts";
 import { workRequest, workTicketById } from "@hitmeup/store/src/project/work.ts";
 import { workCommentHandoff } from "@hitmeup/store/src/project/work-comments.ts";
-import { workReviewVerdicts } from "@hitmeup/store/src/project/work-escalation.ts";
+import {
+  workPersonReturns,
+  workReviewVerdicts,
+} from "@hitmeup/store/src/project/work-escalation.ts";
 import { workGitAuthor } from "@hitmeup/store/src/project/work-git-authors.ts";
 import { workReviewFeedback } from "@hitmeup/store/src/project/work-review.ts";
 import {
@@ -88,7 +91,12 @@ function escalation(ip: InProject, t: Ticket): Json {
       from = null;
     }
   }
-  return { stronger: true, from, reviews: workReviewVerdicts(ip.db, t.id) };
+  return {
+    stronger: true,
+    from,
+    reviews: workReviewVerdicts(ip.db, t.id),
+    returns: workPersonReturns(ip.db, t.id),
+  };
 }
 
 /** The Request in a hand-off: an agent reads it, so a Request that waits for approval has no words. */

@@ -56,9 +56,12 @@ export function nextStep(
       return "A stronger agent was tried and the criteria are still not met (or none was available). Read the open criteria, then accept the candidate, return it once more, or end the Ticket as Cancelled or Superseded.";
     }
     if (max > 0 && t.fix_round >= max) {
-      return "The fix rounds are used up. Accept the candidate, or end the Ticket as Cancelled or Superseded.";
+      return "The fix rounds are used up. Accept the candidate, end the Ticket as Cancelled or Superseded, or return it: a stronger agent then builds the fix.";
     }
     return "No reviewer takes this by itself. Check the candidate and its checks, then accept it or return it for a fix.";
+  }
+  if (t.state === "ready" && t.escalated && t.waits !== "person") {
+    return "A stronger agent builds the fix. Wait for it: accept, return or cancel is offered only if it fails review or none is available.";
   }
   if (t.state === "ready" && t.waits === "person") {
     return "Its Runs ended with no green result several times in a row. Read why, then press Resume to start it again, or end the Ticket. If its candidate passed every check and needs no change, press Back to Review (hmu ticket move NAME review) to have it reviewed again.";
