@@ -6,7 +6,7 @@
     "packages/*"
   ],
   "scripts": {
-    "check": "tsc -b && biome check --diagnostic-level=error .",
+    "check": "tsc -b && biome check --diagnostic-level=error . && bun scripts/name-check.ts",
     "test": "bun test",
     "fmt": "biome format --write .",
     "compile": "bun run scripts/compile.ts",

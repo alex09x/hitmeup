@@ -24,6 +24,10 @@ jobs:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - run: bun run check
+        env:
+          # The closed list of names is a repository secret; it is absent for
+          # forks, and then only the generic checks run. Never echoed.
+          HMU_NAME_LIST: ${{ secrets.HMU_NAME_LIST }}
       - run: bun test
       # hmud and hmu as single executables, hmud with the web board inside.
       - run: bun run compile

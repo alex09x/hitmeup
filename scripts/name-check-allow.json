@@ -1,0 +1,17 @@
+[
+  {
+    "file": "packages/server/src/egress.ts",
+    "pattern": "ipv4",
+    "reason": "egress range parser: the error text shows a private range as the example of a range"
+  },
+  {
+    "file": "packages/server/test/egress.test.ts",
+    "pattern": "ipv4",
+    "reason": "tests of private-network blocking use private ranges as their subject"
+  },
+  {
+    "file": "packages/server/test/webhooks-states.test.ts",
+    "pattern": "ipv4",
+    "reason": "webhook target checks refuse private-network addresses; the test needs one"
+  }
+]
