@@ -35,6 +35,7 @@ import type { InProject } from "../projects.ts";
 import { type AppState, now as stNow } from "../state.ts";
 import { by, cut } from "../work/core.ts";
 import { rulesBlock } from "../work/rules.ts";
+import { runLimit } from "../work/run-limit.ts";
 import { name as shownName } from "../work/view.ts";
 import { inProjectAs } from "./reading.ts";
 
@@ -57,6 +58,7 @@ const message = (m: ClaimedAskJob["thread"][number]): Json => ({
 export function handoff(ip: InProject, c: ClaimedAskJob, now: number): Json {
   const { job, question, ask, ticket, request, thread } = c;
   return {
+    ...runLimit(ip, "planner"),
     job: {
       link: job.link_id,
       ask: job.ask_id,

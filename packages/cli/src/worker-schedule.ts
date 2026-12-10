@@ -30,7 +30,7 @@ import { serveChecks } from "./worker-chat.ts";
 import { clearLeftovers, drainRequested, snapshotter } from "./worker-drain.ts";
 import { address, InstallSlot, journals, pendingLanes } from "./worker-install.ts";
 import { serveIntakes } from "./worker-intake.ts";
-import { ISSUES_EVERY_MS, issueRepos, pollIssues } from "./worker-issues.ts";
+import { ISSUES_CHECK_MS, issueRepos, pollIssues } from "./worker-issues.ts";
 import { Lanes } from "./worker-lane-set.ts";
 import { Managed, runningOf, SWEEP_EVERY_MS, seated, sweep, Wake } from "./worker-lanes-util.ts";
 import { addWaits, limitWaits } from "./worker-limit-wait.ts";
@@ -155,11 +155,12 @@ export async function pass(
       if (n > 0) env.out(`answered ${n} new project intakes\n`);
     });
   }
-  // The issues of linked repositories whose intake is on, every few minutes.
+  // The issues of linked repositories whose intake is on: each is read when its
+  // project's poll interval has passed (the interval is read afresh each time).
   if (
     !stop.isDraining &&
     !lanes.busy.has("issues\0") &&
-    (lanes.issuesRead === undefined || Date.now() - lanes.issuesRead >= ISSUES_EVERY_MS)
+    (lanes.issuesRead === undefined || Date.now() - lanes.issuesRead >= ISSUES_CHECK_MS)
   ) {
     lanes.issuesRead = Date.now();
     lanes.spawn("issues\0", undefined, async () => {

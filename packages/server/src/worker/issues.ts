@@ -14,6 +14,7 @@
 // grants); one issue is one Request, however often it is handed in.
 
 import { ApiError, ulid } from "@hitmeup/proto";
+import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
 import { workRepoLink } from "@hitmeup/store/src/project/work-repo-link.ts";
 import { workRepos } from "@hitmeup/store/src/project/work-setup.ts";
 import { listMemberships } from "@hitmeup/store/src/server/projects.ts";
@@ -34,7 +35,13 @@ import { workerCaller, workerLive } from "./auth.ts";
 export function repos(c: Context, st: AppState): Response {
   const who = workerCaller(c.req.raw.headers, st);
   if (!workerLive(st, who)) throw ApiError.authInvalid();
-  const items: { project: string; project_id: string; repo: string; github: string }[] = [];
+  const items: {
+    project: string;
+    project_id: string;
+    repo: string;
+    github: string;
+    poll_interval_s: number;
+  }[] = [];
   for (const m of listMemberships(st.db, who.account_id)) {
     const ip = resolveMember(st.db, st.projects, who.account_id, m.project_id);
     if (ip === null || ip.project.state !== "active" || !isAdmin(ip.me) || ip.me.paused_at !== null)
@@ -47,6 +54,7 @@ export function repos(c: Context, st: AppState): Response {
           project_id: ip.project.id,
           repo: r.name,
           github: l.github,
+          poll_interval_s: projectSettings(ip.db).github_poll_interval_s,
         });
       }
     }

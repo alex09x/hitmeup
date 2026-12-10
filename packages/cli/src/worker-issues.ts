@@ -8,8 +8,8 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The issue poller (no Rust counterpart). Every few minutes, for each linked
-// repository whose issue intake is on, the machine that has the gh login reads
+// The issue poller (no Rust counterpart). For each linked repository whose
+// issue intake is on and whose project's poll interval has passed, the machine that has the gh login reads
 // the open issues (pull requests are dropped by the github client) and hands
 // them all in one batch call; the server makes one Request per project,
 // repository and issue number and records the new ones as one batch: the same
@@ -25,12 +25,19 @@ import { z } from "zod";
 import { github } from "./github.ts";
 import { persist, stateDir } from "./worker-state.ts";
 
-/** How often the issues are read (ms). */
-export const ISSUES_EVERY_MS = 180_000;
+/**
+ * How often the worker looks at whether a repository is due (ms): the least
+ * poll interval a project can set is 60 s, so a due repository waits at most
+ * this much beyond its interval.
+ */
+export const ISSUES_CHECK_MS = 60_000;
 
 const FILE = "issues.json";
 
-const State = z.record(z.string(), z.object({ github: z.string(), etag: z.string() }));
+const State = z.record(
+  z.string(),
+  z.object({ github: z.string(), etag: z.string().optional(), at: z.number().optional() }),
+);
 type State = z.infer<typeof State>;
 
 function load(config: string): State {
@@ -49,11 +56,19 @@ export interface IssueRepo {
   project_id: string;
   repo: string;
   github: string;
+  /** The project's effective poll interval (s); none: every refresh. */
+  poll_interval_s?: number | undefined;
 }
 
 const Listed = z.object({
   items: z.array(
-    z.object({ project: z.string(), project_id: z.string(), repo: z.string(), github: z.string() }),
+    z.object({
+      project: z.string(),
+      project_id: z.string(),
+      repo: z.string(),
+      github: z.string(),
+      poll_interval_s: z.number().positive().optional(),
+    }),
   ),
 });
 
@@ -88,10 +103,16 @@ function fit(title: string, body: string, url: string): string {
   return `${chars.slice(0, Math.max(0, room - [...notice].length)).join("")}${notice}`;
 }
 
+/** Whether `g` is due: never read, or its project's interval has passed since the last read. */
+export function due(g: IssueRepo, lastAt: number | undefined, now: number): boolean {
+  if (g.poll_interval_s === undefined || lastAt === undefined) return true;
+  return now - lastAt >= g.poll_interval_s * 1000;
+}
+
 /**
- * Read the issues of every listed repository (its intake is on) and hand
- * them in; how many issues were handed in (new or not). `say` reports a
- * failure of one repository.
+ * Read the issues of every listed repository (its intake is on) that is due
+ * by its project's poll interval, and hand them in; how many issues were
+ * handed in (new or not). `say` reports a failure of one repository.
  */
 export async function pollIssues(
   c: Client,
@@ -99,6 +120,7 @@ export async function pollIssues(
   listed: IssueRepo[],
   env: (name: string) => string | undefined,
   say: (line: string) => void,
+  clock: () => number = Date.now,
 ): Promise<number> {
   const state = load(config);
   const next: State = {};
@@ -111,7 +133,14 @@ export async function pollIssues(
     seen.add(key);
     // Not listed (intake off) or no GitHub link: nothing is read, and nothing is kept.
     if (repo === undefined) continue;
-    const before = state[key]?.github === repo ? state[key]?.etag : undefined;
+    const kept = state[key]?.github === repo ? state[key] : undefined;
+    const before = kept?.etag;
+    const now = clock();
+    // Read lately: nothing is read, and the state stays as it was.
+    if (kept !== undefined && !due(g, kept.at, now)) {
+      next[key] = kept;
+      continue;
+    }
     try {
       const api = env("HMU_GITHUB_API");
       const gh = env("HMU_GH");
@@ -121,7 +150,7 @@ export async function pollIssues(
         ...(gh !== undefined ? { gh } : {}),
       }).issues(before === undefined ? {} : { etag: before });
       if (poll.notModified) {
-        if (before !== undefined) next[key] = { github: repo, etag: before };
+        next[key] = { github: repo, ...(before !== undefined ? { etag: before } : {}), at: now };
         continue;
       }
       // Everything new of this poll goes in one call, which makes one batch. The server
@@ -149,10 +178,19 @@ export async function pollIssues(
         const f = r.data.failed[0];
         if (f !== undefined) throw new Error(`issue #${f.number}: ${f.error}`);
       }
-      if (poll.etag !== undefined) next[key] = { github: repo, etag: poll.etag };
+      next[key] = {
+        github: repo,
+        ...(poll.etag !== undefined ? { etag: poll.etag } : {}),
+        at: now,
+      };
     } catch (e) {
-      // Kept as it was: the next pass reads again.
-      if (before !== undefined) next[key] = { github: repo, etag: before };
+      // The attempt counts toward the interval; the old etag stays, so the
+      // issues that were not handed in are read again at the next due time.
+      next[key] = {
+        github: repo,
+        ...(before !== undefined ? { etag: before } : {}),
+        at: now,
+      };
       say(`issues of ${g.project}/${g.repo} not read: ${(e as Error).message}`);
     }
   }

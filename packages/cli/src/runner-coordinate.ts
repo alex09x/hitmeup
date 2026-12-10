@@ -27,6 +27,7 @@ import { streams } from "./run-activity.ts";
 import type { Runner } from "./runner.ts";
 import { Job } from "./runner-job.ts";
 import { resolveRules } from "./runner-kyb.ts";
+import { runLimitMs } from "./runner-limit.ts";
 import { discard } from "./runner-place.ts";
 import { closeDir, openDir, readNamed } from "./runner-report.ts";
 import { missingNote, reportWithRules, rulesSection, runRulesLast } from "./runner-rules.ts";
@@ -212,7 +213,7 @@ export async function coordinatePass(r: Runner): Promise<boolean> {
     const [argv, stdin] = withPrompt(j, coordinatePrompt(handoff, replyFile));
     let ran: Awaited<ReturnType<Job["agent"]>>;
     try {
-      ran = await j.agent(argv, dir, stdin, r.cfg.timeout_s * 1000, [
+      ran = await j.agent(argv, dir, stdin, runLimitMs(r.cfg, handoff), [
         ["HMU_COORDINATE_REPLY", replyFile],
       ]);
     } catch (e) {

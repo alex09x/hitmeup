@@ -66,6 +66,7 @@ import { bounded, by, cut, NOTE_MAX, request, rule, seen } from "../work/core.ts
 import { shapeData } from "../work/delegation.ts";
 import { maintain } from "../work/queue.ts";
 import { rulesBlock } from "../work/rules.ts";
+import { runLimit } from "../work/run-limit.ts";
 import { sha } from "../work/runs-core.ts";
 import { expire, optionalPost, post, questionText, threadQuestions } from "../work/shape.ts";
 import { idle } from "../work/source.ts";
@@ -89,6 +90,7 @@ function handoff(ip: InProject, snap: ClaimedShape, now: number) {
   checkPost(ip, found[1]);
   const ask = askOfRequest(ip.db, r.id);
   return {
+    ...runLimit(ip, "planner"),
     ...(ask === null ? {} : { ask }),
     comments: workCommentHandoff(ip.db, run.id),
     run: {

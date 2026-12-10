@@ -34,6 +34,7 @@ import { askOfRequest, askOfTicket } from "./ask-handoff.ts";
 import { runData } from "./delegation.ts";
 import { resubmitted } from "./resubmitted.ts";
 import { rulesBlock } from "./rules.ts";
+import { roleOf, runLimit } from "./run-limit.ts";
 import { conflicted, evidence, LEASE_MS, resultRef } from "./runs-core.ts";
 import { checkScope, failedChecks, reviewChecks, runWithProvider } from "./runs-view.ts";
 import { ticketView, words } from "./view.ts";
@@ -141,6 +142,7 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
           .map((l) => l.alias)
       : [];
   return {
+    ...runLimit(ip, roleOf(r.purpose)),
     ...(linked.length === 0 ? {} : { linked_projects: linked }),
     ...(ask === null ? {} : { ask }),
     ...(incoming !== null && outgoing !== null ? { ask_out: outgoing } : {}),

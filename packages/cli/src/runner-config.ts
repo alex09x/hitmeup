@@ -70,8 +70,12 @@ export const RunnerConfig = z.strictObject({
       timeout_s: z.number().int().positive().optional(),
     })
     .optional(),
-  /** Wall time of the agent's run (s). */
-  timeout_s: z.number().int().default(1800),
+  /**
+   * A local cap on the wall time of the agent's run (s): the run takes the
+   * project's effective limit for its role, never more than this. Without it
+   * the project's setting alone decides.
+   */
+  timeout_s: z.number().int().optional(),
   /** Output the agent or one check may write; more stops it. */
   max_output_bytes: z
     .number()
@@ -126,7 +130,7 @@ export function parseRunnerConfig(
   }
   if (command && (c.command.length === 0 || c.command[0] === ""))
     throw bad("`command` names the agent program to run");
-  if (c.timeout_s <= 0) throw bad("`timeout_s` is more than 0");
+  if (c.timeout_s !== undefined && c.timeout_s <= 0) throw bad("`timeout_s` is more than 0");
   if (c.state_dir !== undefined && !isAbsolute(c.state_dir))
     throw bad("`state_dir` must be an absolute path");
   if (c.git_env.some((k) => k.startsWith("GIT_CONFIG")))

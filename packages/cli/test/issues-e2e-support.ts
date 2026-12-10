@@ -110,6 +110,7 @@ export function poller(h: Harness, fake: FakeGithub): Poller {
     return d;
   };
   let dir = config();
+  let now = 1_700_000_000_000;
   const said: string[] = [];
   return {
     said,
@@ -124,7 +125,16 @@ export function poller(h: Harness, fake: FakeGithub): Poller {
       const m = loadMachine(h.configDir());
       if (m === undefined) throw new Error("the machine did not enroll");
       const [c] = await login(m);
-      return pollIssues(c, dir, await issueRepos(c), env, (l) => said.push(l));
+      // Each poll is a later refresh than the one before, past any interval (7 days).
+      now += 8 * 86_400_000;
+      return pollIssues(
+        c,
+        dir,
+        await issueRepos(c),
+        env,
+        (l) => said.push(l),
+        () => now,
+      );
     },
   };
 }

@@ -20,6 +20,7 @@ import { attach, promptAt } from "./runner-comments.ts";
 import { transport } from "./runner-git-author.ts";
 import { reviewChanges } from "./runner-git-merge.ts";
 import type { Job } from "./runner-job.ts";
+import { runLimitMs } from "./runner-limit.ts";
 import { runOcr } from "./runner-ocr.ts";
 import { discard, indexPath, runDir } from "./runner-place.ts";
 import { closeDir, openDir, readNamed } from "./runner-report.ts";
@@ -124,7 +125,7 @@ export async function shapeRun(job: Job): Promise<Record<string, unknown>> {
     );
     if (names.length === 0) throw new Error("No approved profile.");
     const [argv, stdin] = withPrompt(job, shapeWords(h, data, resultFile, names[0], scope));
-    const ran = await job.agent(argv, tree, stdin, job.cfg.timeout_s * 1000, [
+    const ran = await job.agent(argv, tree, stdin, runLimitMs(job.cfg, h), [
       ["HMU_SHAPE_RESULT", resultFile],
     ]);
     if (!ran.ok()) throw new Error(ran.why("the Coordinator"));
@@ -232,7 +233,7 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
     ];
     if (ev.patch !== undefined) more.push(["HMU_REVIEW_DIFF", ev.patch]);
     if (ocr.file !== undefined) more.push(["HMU_REVIEW_OCR", ocr.file]);
-    const done = await job.agent(argv, dir, stdin, job.cfg.timeout_s * 1000, more);
+    const done = await job.agent(argv, dir, stdin, runLimitMs(job.cfg, h), more);
     if (!done.ok()) throw new Error(done.why("the reviewer"));
     let text: string;
     try {

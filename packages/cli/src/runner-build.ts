@@ -52,6 +52,7 @@ import {
   verifyAuthors,
 } from "./runner-git-author.ts";
 import type { Job } from "./runner-job.ts";
+import { runLimitMs } from "./runner-limit.ts";
 import { discard, indexPath, runDir } from "./runner-place.ts";
 import { conflictPrompt, handoffPrompt } from "./runner-prompt.ts";
 import { reviewRun, shapeRun } from "./runner-purpose.ts";
@@ -187,13 +188,7 @@ async function work(
         more += promptAt(h, "the JSON array file named by HMU_COMMENT_ANSWERS", agentDir);
       const prompt = handoffPrompt(job.j.addr, h, said, more);
       const [argv, stdin] = withPrompt(job, prompt);
-      const ran = await job.agent(
-        argv,
-        ws.dir,
-        stdin,
-        job.cfg.timeout_s * 1000,
-        commentEnv(h, said),
-      );
+      const ran = await job.agent(argv, ws.dir, stdin, runLimitMs(job.cfg, h), commentEnv(h, said));
       // Its own words: the file it was asked to write, else what it said last.
       let words: string | undefined;
       try {
