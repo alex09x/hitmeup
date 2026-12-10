@@ -56,6 +56,8 @@ test("a project without overrides reports every documented default from the glob
     ["release_rules_keys", [], "global"],
     ["chain_rules", [], "global"],
     ["chain_depth_max", 5, "global"],
+    ["plan_approval", "auto", "global"],
+    ["plan_review_rounds", 3, "global"],
     ["agent_tool_hints", "", "global"],
   ]);
   expect((await rows(t, t.alex)).may_edit).toBe(true);

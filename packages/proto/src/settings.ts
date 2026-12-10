@@ -85,6 +85,10 @@ export const SCHEMAS = {
     .min(CHAIN_DEPTH_LIMITS.min)
     .max(CHAIN_DEPTH_LIMITS.max)
     .default(CHAIN_DEPTH_LIMITS.default),
+  /** Who approves a Request plan: a reviewer agent (`auto`) or a person (`person`). */
+  plan_approval: z.enum(["auto", "person"]).default("auto"),
+  /** How many times a plan reviewer may return a Request's plan to the planner (1 to 10; 3). */
+  plan_review_rounds: z.number().int().min(1).max(10).default(3),
   /** Advice for builder and reviewer agents on this install: what to navigate with, where to build, how to run tests (empty: none). */
   agent_tool_hints: z
     .string()

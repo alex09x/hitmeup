@@ -37,6 +37,8 @@ const ABOUT: Record<string, {label: string; unit?: string; choices?: string[]; h
   release_rules_keys: {label: "Knowledge-base entry keys of the release rules"},
   chain_rules: {label: "Chain rules"},
   chain_depth_max: {label: "Deepest chain"},
+  plan_approval: {label: "Plan approval", choices: ["auto", "person"], help: "auto: a reviewer agent approves Request plans; person: a person accepts or returns each plan."},
+  plan_review_rounds: {label: "Plan review rounds"},
   agent_tool_hints: {label: "Agent tool hints", help: "Advice added to the prompts of builder and reviewer agents: which code tools to use, where to build, how to run tests. Empty adds nothing."},
 };
 const labelOf = (key: string) => ABOUT[key]?.label ?? key;

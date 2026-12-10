@@ -47,6 +47,10 @@ export function effectiveTx<K extends settings.Key>(c: Database, key: K): settin
   return (own ?? globalsTx(c)[key]) as settings.Settings[K];
 }
 
+/** Who approves plans in the project of `c`: the project's override over the global value. */
+export const effectivePlanApprovalTx = (c: Database): "auto" | "person" =>
+  effectiveTx(c, "plan_approval");
+
 /** Every effective value of the project, with its source and the global value. */
 export function projectRows(db: ProjectDb): settings.ProjectRow[] {
   return read(db, (c) => {

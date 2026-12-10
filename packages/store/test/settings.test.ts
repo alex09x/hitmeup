@@ -20,6 +20,7 @@ import { createProject, type ProjectDb } from "../src/project/index.ts";
 import { insertPrincipal } from "../src/project/principals.ts";
 import {
   bindGlobals,
+  effectivePlanApprovalTx,
   effectiveTx,
   projectRows,
   projectSettings,
@@ -104,8 +105,32 @@ test("the built-in defaults are the documented ones", () => {
     release_rules_keys: [],
     chain_rules: [],
     chain_depth_max: 5,
+    plan_approval: "auto",
+    plan_review_rounds: 3,
     agent_tool_hints: "",
   });
+});
+
+test("plan_approval takes auto or person, plan_review_rounds 1..10", () => {
+  expect(settings.check("plan_approval", "auto").ok).toBe(true);
+  expect(settings.check("plan_approval", "person").ok).toBe(true);
+  expect(settings.check("plan_approval", "robot").ok).toBe(false);
+  expect(settings.check("plan_review_rounds", 1).ok).toBe(true);
+  expect(settings.check("plan_review_rounds", 10).ok).toBe(true);
+  expect(settings.check("plan_review_rounds", 0).ok).toBe(false);
+  expect(settings.check("plan_review_rounds", 11).ok).toBe(false);
+});
+
+test("the effective plan_approval is the project override over the global value", () => {
+  const db = project(server());
+  const eff = () => read(db, (c) => effectivePlanApprovalTx(c));
+  expect(eff()).toBe("auto");
+  setProjectSetting(db, "plan_approval", "person", "A");
+  expect(eff()).toBe("person");
+  expect(rowOf(db, "plan_approval")).toMatchObject({ value: "person", source: "project" });
+  expect(rowOf(db, "plan_review_rounds")).toMatchObject({ value: 3, source: "global" });
+  resetProjectSetting(db, "plan_approval", "A");
+  expect(eff()).toBe("auto");
 });
 
 test("ci_watch_interval_s is 300 s by default, a project may override it, 60 s is the least", () => {
