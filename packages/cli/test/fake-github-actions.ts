@@ -29,6 +29,8 @@ export interface FakeWorkflowRun {
   status: "queued" | "in_progress" | "completed";
   conclusion: string | null;
   jobs: FakeJob[];
+  /** The attempt of the run; a rerun makes it one higher. */
+  attempt: number;
 }
 
 export interface FakeActions {
@@ -36,6 +38,8 @@ export interface FakeActions {
   tags: string[];
   /** Run ids whose failed jobs were rerun. */
   reruns: number[];
+  /** Runs right after the rerun of a run's failed jobs is accepted: a test puts the new outcome here. */
+  onRerun?: (run: FakeWorkflowRun) => void;
   /** Job ids whose log request is answered with this status instead of the log. */
   logFailures: Map<number, number>;
   addRun(r: Partial<FakeWorkflowRun> & { sha: string; ref: string }): FakeWorkflowRun;
@@ -65,6 +69,7 @@ export function newActions(): FakeActions & {
         status: "completed",
         conclusion: "success",
         jobs: [],
+        attempt: 1,
         ...r,
       };
       runs.push(run);
@@ -99,13 +104,18 @@ export function answerActions(
     conclusion: r.conclusion,
     html_url: `https://github.com/${repo}/actions/runs/${r.id}`,
     created_at: "2026-01-01T00:00:00Z",
+    run_attempt: r.attempt,
   });
 
   if (method === "GET" && path === "/actions/runs") {
     const branch = url.searchParams.get("branch");
     const event = url.searchParams.get("event");
+    const sha = url.searchParams.get("head_sha");
     const list = a.runs
-      .filter((r) => (!branch || r.ref === branch) && (!event || r.event === event))
+      .filter(
+        (r) =>
+          (!branch || r.ref === branch) && (!event || r.event === event) && (!sha || r.sha === sha),
+      )
       .reverse();
     return json({ total_count: list.length, workflow_runs: slice(list).map(runJson) });
   }
@@ -128,6 +138,8 @@ export function answerActions(
     const run = a.runs.find((r) => r.id === Number(rerun[1]));
     if (!run) return json({ message: "Not Found" }, 404);
     a.reruns.push(run.id);
+    run.attempt += 1;
+    a.onRerun?.(run);
     return json({}, 201);
   }
   const log = path.match(/^\/actions\/jobs\/(\d+)\/logs$/);

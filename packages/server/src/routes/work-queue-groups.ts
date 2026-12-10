@@ -35,7 +35,7 @@ const Req = z.object({ repo: z.string() });
 const Report = z.object({ repo: z.string(), report: groups.EndReport });
 
 /** The device's repository, or the refusal of a device that is not the Queue of it. */
-function mine(c: Context, st: AppState, repo: string) {
+export function mine(c: Context, st: AppState, repo: string) {
   const ip = inProjectAs(c, st);
   if (ip.me.kind !== "agent" || ip.session_id === null) throw ApiError.scopeForbidden();
   const who = { agent: ip.me.id, session: ip.session_id };

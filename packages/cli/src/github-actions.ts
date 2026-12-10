@@ -39,6 +39,8 @@ export interface WorkflowRun {
   event: string;
   /** ISO time the run was created. */
   createdAt: string;
+  /** The attempt of the run: a rerun makes it one higher. */
+  attempt: number;
 }
 
 export interface WorkflowJob {
@@ -68,6 +70,7 @@ interface RunJson {
   html_url: string;
   event?: string;
   created_at?: string;
+  run_attempt?: number;
 }
 
 interface JobJson {
@@ -89,6 +92,7 @@ function toRun(r: RunJson): WorkflowRun {
     url: r.html_url,
     event: r.event ?? "",
     createdAt: r.created_at ?? "",
+    attempt: r.run_attempt ?? 1,
   };
 }
 
@@ -190,6 +194,9 @@ export function actionsGithub(g: Github, repo: string) {
   return {
     /** Runs of the workflows on a branch, newest first. */
     branchRuns: (branch: string): Promise<WorkflowRun[]> => runs(`branch=${enc(branch)}`),
+
+    /** Runs of every workflow on one commit, newest first. */
+    runsOfCommit: (sha: string): Promise<WorkflowRun[]> => runs(`head_sha=${enc(sha)}`, 3),
 
     /** Runs made for one tag, newest first. */
     tagRuns: (tag: string): Promise<WorkflowRun[]> => runs(`branch=${enc(tag)}&event=push`),

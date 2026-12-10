@@ -18,6 +18,12 @@
 // new base (the next pass force-pushes the same branch with a lease and waits
 // again). Everything here can be repeated after a restart: the branch, the PR
 // and the base are read first, and nothing is done twice.
+//
+// A red check is given one more try: only the failed jobs of the commit's
+// workflow runs are rerun, once per commit (queue-rerun.ts keeps that on this
+// machine). If the checks then pass, the tests that failed are reported flaky
+// (one Request per test on the server) and the landing goes on; if they fail
+// again, the Ticket returns as above.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -26,10 +32,12 @@ import { type GitHubRepo, parseGitHubRepo } from "@hitmeup/proto";
 import type { Env } from "./env.ts";
 import { fail } from "./failure.ts";
 import { type Github, GithubError, github, type PullRequest } from "./github.ts";
+import { actionsGithub } from "./github-actions.ts";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
 import { config, field, git_, noWord } from "./queue-job.ts";
 import { pullBody } from "./queue-pr-body.ts";
+import { flakyBatches, keepRerun, readRerun, rerunProgress, startRerun } from "./queue-rerun.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { transport } from "./runner-git-author.ts";
 import { landingRemote } from "./runner-git-folder.ts";
@@ -54,6 +62,8 @@ export interface GreenIo {
   renew(): Promise<boolean>;
   /** Report a GitHub step to the server. */
   report(body: Obj): Promise<Obj>;
+  /** Report the tests that failed and then passed on the one rerun (the server marks them flaky). */
+  flaky(body: Obj): Promise<Obj>;
   stopped: Promise<unknown>;
 }
 
@@ -203,6 +213,8 @@ export async function landGreen(io: GreenIo): Promise<Obj | undefined> {
 
   let required: string[] | undefined;
   let errors = 0;
+  const actions = actionsGithub(client, `${link.owner}/${link.name}`);
+  const pollMs = Number(io.env.var("HMU_QUEUE_POLL_MS")) || POLL_MS;
   for (;;) {
     if (await io.renew()) return undefined;
     const now = await seen();
@@ -213,17 +225,36 @@ export async function landGreen(io: GreenIo): Promise<Obj | undefined> {
       const st = await client.checkState(head, required);
       errors = 0;
       if (st.state === "red") {
-        const why = `GitHub check${st.failing.length === 1 ? "" : "s"} failed on ${head.slice(0, 12)}: ${st.failing.join(", ")}`;
-        return { action: "github_returned", reason: "checks", why: line(why, 600) };
+        // The first red of a commit: only its failed jobs are rerun, once, and the wait goes on.
+        const prior = readRerun(io.state, head);
+        const rec = prior ?? (await startRerun(actions, io.state, head));
+        // Failed again after the finished rerun (or nothing to rerun): the Ticket returns.
+        let how: "asked" | "waiting" | "settled" = "settled";
+        if (rec !== undefined)
+          how = prior === undefined ? "asked" : await rerunProgress(actions, io.state, rec);
+        if (how === "settled") {
+          const why = `GitHub check${st.failing.length === 1 ? "" : "s"} failed on ${head.slice(0, 12)}: ${st.failing.join(", ")}`;
+          return { action: "github_returned", reason: "checks", why: line(why, 600) };
+        }
+        if (how === "asked") {
+          io.say(
+            `${field(q, "name")}: ${st.failing.join(", ")} failed on ${head.slice(0, 12)}; rerunning only the failed jobs once`,
+          );
+          if (io.env.var("HMU_QUEUE_ENDS_AFTER_RERUN") !== undefined)
+            throw fail("client.test", "ended after the rerun");
+        }
+      } else if (st.state === "green") {
+        // Green after the one rerun: what failed first is flaky, and the Ticket stays where it is.
+        await flaky(io, q, pr.url, head);
+        break;
       }
-      if (st.state === "green") break;
     } catch (e) {
       if (!(e instanceof GithubError) || !transient(e)) throw noWord((e as Error).message);
       if (++errors > MAX_ERRORS) throw noWord(`GitHub did not answer: ${e.message}`);
       io.say(`${field(q, "name")}: GitHub gave no answer (${line(e.message, 200)}); asking again`);
     }
     const waited = await Promise.race([
-      io.env.sleep(POLL_MS).then(() => false),
+      io.env.sleep(pollMs).then(() => false),
       io.stopped.then(() => true),
     ]);
     if (waited) return undefined;
@@ -251,6 +282,33 @@ export async function landGreen(io: GreenIo): Promise<Obj | undefined> {
   if (after.kind === "moved") return moved(after.base);
   if (pushed?.refused) return { action: "refused", base: old, why: pushed.why };
   throw noWord(pushed?.why ?? "The remote still holds the expected old SHA.");
+}
+
+/**
+ * The commit's checks are green. When its failed jobs were rerun first, the
+ * tests that failed are reported flaky, once: the record on this machine says
+ * so, and a report that did not get through is made again by the next pass.
+ */
+async function flaky(io: GreenIo, q: Obj, prUrl: string, head: string): Promise<void> {
+  const rec = readRerun(io.state, head);
+  if (rec === undefined || rec.sent >= rec.tests.length) return;
+  for (const tests of flakyBatches(rec)) {
+    try {
+      await io.flaky({
+        repo: field(at(q, "repo"), "name"),
+        ticket: field(q, "name"),
+        pr_url: prUrl,
+        tests,
+      });
+    } catch (e) {
+      throw noWord(`The flaky tests could not be reported: ${(e as Error).message}`);
+    }
+    rec.sent += tests.length;
+    keepRerun(io.state, rec);
+  }
+  io.say(
+    `${field(q, "name")}: passed on the rerun; flaky: ${rec.tests.map((t) => t.name).join(", ")}`,
+  );
 }
 
 /** The open PR of `branch`, or the one opened now; never two. */

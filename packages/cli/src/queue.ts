@@ -369,6 +369,7 @@ class QueueWorker {
       say: (t) => this.say(t),
       renew: () => this.#renew(q),
       report: (body) => this.step(q, body),
+      flaky: (body) => this.#post(`${this.root}/flaky`, body),
       stopped: this.stop.stopped(),
     });
     if (out === undefined) return false;
