@@ -135,6 +135,7 @@ export function facts(
   given: review.ConflictEvidence,
   previous: Run | null,
   testScope?: "affected" | "full",
+  formatFix?: { argv: string[]; from_head: string; head: string; entry: number; first: Check[] },
 ): string {
   const conflicts = review.boundedEvidence(given);
   if (previous !== null && !review.evidenceCovers(conflicts, evidence(previous))) {
@@ -142,6 +143,8 @@ export function facts(
   }
   const out: Record<string, unknown> = { checks: checks.map(wireCheck) };
   if (testScope !== undefined) out.test_scope = testScope;
+  if (formatFix !== undefined)
+    out.format_fix = { ...formatFix, first: formatFix.first.map(wireCheck) };
   if (conflicted(conflicts)) out.conflicts = conflicts;
   return JSON.stringify(out);
 }

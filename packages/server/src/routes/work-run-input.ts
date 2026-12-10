@@ -65,7 +65,17 @@ export const ClaimReq = z.object({
 });
 export type ClaimReq = z.infer<typeof ClaimReq>;
 
+/** A format fix the Runner made: the commits it went from and to, and the failed first attempt. */
+export const FormatFixReq = z.object({
+  argv: z.array(z.string()),
+  from_head: z.string(),
+  head: z.string(),
+  entry: z.number().int().min(0),
+  first: z.array(Check),
+});
+
 const ResultReq = z.object({
+  format_fix: FormatFixReq.optional(),
   base_sha: z.string(),
   head_sha: z.string(),
   ref: z.string(),
@@ -146,6 +156,7 @@ export function endReceipt(r: EndReq): Uint8Array {
       res.conflicts = r.result.conflicts;
     if (r.result.author !== undefined && r.result.author !== null) res.author = r.result.author;
     if (r.result.test_scope !== undefined) res.test_scope = r.result.test_scope;
+    if (r.result.format_fix !== undefined) res.format_fix = r.result.format_fix;
     w.result = res;
   }
   if (r.ask !== undefined && r.ask !== null) w.ask = r.ask;

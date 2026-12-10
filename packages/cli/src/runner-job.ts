@@ -376,7 +376,7 @@ export class Job {
         ["HMU_CHECK_HEAD", head],
         ...more,
       ];
-      const [entry, done] = await this.#watched(command, dir, timeoutMs, inputs);
+      const [entry, done] = await this.watched(command, dir, timeoutMs, inputs);
       discard(scope);
       broken = !done.ok();
       out.push(ranFact(argv, entry, done));
@@ -385,7 +385,7 @@ export class Job {
   }
 
   /** One check as an entry of the Run's list (its number and how it ended): its command line, its output as it comes, then its end. */
-  async #watched(
+  async watched(
     argv: string[],
     dir: string,
     timeoutMs: number,

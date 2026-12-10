@@ -73,6 +73,7 @@ export const forChecks = (p: QueuePolicy): RunnerConfig => ({
   prompt: "arg",
   protocol: "plain",
   session_options: {},
+  format_fix: {},
   git_env: p.git_env,
   rules_command: p.rules_command,
   timeout_s: 0,

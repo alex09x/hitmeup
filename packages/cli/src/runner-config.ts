@@ -17,7 +17,8 @@
 // { "agent_id": "01J…", "command": ["claude", "-p"], "prompt": "arg",
 //   "timeout_s": 1800,
 //   "repos": { "web": { "url": "git@host:web.git", "base": "main" } },
-//   "profiles": { "web": { "rev": 3, "sha256": "…" } } }
+//   "profiles": { "web": { "rev": 3, "sha256": "…" } },
+//   "format_fix": { "web": ["bunx", "biome", "check", "--write", "."] } }
 //
 // `repos` and `profiles` are the allow list; `hmu runner trust` writes them
 // after it showed what they are.
@@ -41,6 +42,12 @@ export const RepoAllow = z.strictObject({
 export type RepoAllow = z.infer<typeof RepoAllow>;
 export const ProfileAllow = z.strictObject({ rev: z.number().int(), sha256: z.string() });
 export type ProfileAllow = z.infer<typeof ProfileAllow>;
+
+/** A program and its fixed arguments; an empty program name is not a program. */
+export const FormatFix = z
+  .array(z.string())
+  .min(1)
+  .refine((argv) => argv[0] !== "", "program must not be empty");
 
 export const RunnerConfig = z.strictObject({
   /** Optional display labels reported to the project by this machine. */
@@ -86,6 +93,11 @@ export const RunnerConfig = z.strictObject({
   state_dir: z.string().optional(),
   repos: z.record(z.string(), RepoAllow).default(() => ({})),
   profiles: z.record(z.string(), ProfileAllow).default(() => ({})),
+  /**
+   * Per profile name, the argv that fixes formatting in a clean copy of a candidate whose checks
+   * failed (runner-fmt-fix.ts). It is read only from this file; the profile never carries it.
+   */
+  format_fix: z.record(z.string(), FormatFix).default(() => ({})),
 });
 export type RunnerConfig = z.infer<typeof RunnerConfig>;
 
@@ -165,5 +177,6 @@ export async function allow(
   if (c.command.length === 0) delete out.command;
   if (c.protocol === "plain") delete out.protocol;
   if (Object.keys(c.session_options).length === 0) delete out.session_options;
+  if (Object.keys(c.format_fix).length === 0) delete out.format_fix;
   files.save(dirname(file), basename(file), JSON.stringify(out, null, 2));
 }

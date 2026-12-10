@@ -42,6 +42,7 @@ import {
   snapshotFix,
   writePaths,
 } from "./runner-conflict.ts";
+import { checkedWithFix } from "./runner-fmt-fix.ts";
 import type { Git } from "./runner-git.ts";
 import {
   checkCandidate,
@@ -245,25 +246,26 @@ async function work(
       const head = await singleCandidate(git, m, now, merged, message);
       await verifyAuthors(git, m, now, head);
       await git.keep(m, id, head);
-      const checks = await job.checks(git, m, now, head);
+      const { checks, head: final, fix } = await checkedWithFix(job, git, m, now, head);
       const refreshed = await refreshConflictDiffs(
         git,
         m,
-        head,
+        final,
         conflicts as review.ConflictEvidence,
       );
       const result: Record<string, unknown> = {
         base_sha: now,
-        head_sha: head,
+        head_sha: final,
         ref: str(h, "run", "ref"),
         checks,
         test_scope: testScope(h),
         conflicts: refreshed,
       };
+      if (fix !== undefined) result.format_fix = fix;
       // The machine's own identity made it: the server keeps it as the candidate's author.
       if (own !== undefined) result.author = own;
       attach(result, answers);
-      return [result, head];
+      return [result, final];
     } finally {
       closeDir(pinnedDir);
     }
