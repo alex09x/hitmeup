@@ -19,7 +19,7 @@ import { parseRunnerConfig, type RunnerConfig } from "./runner-config.ts";
 import { gitDirOf, localPath } from "./runner-store.ts";
 
 /** The Runner configs of `project` on this machine; unreadable ones are left out. */
-function configsOf(configDir: string, project: string): RunnerConfig[] {
+export function configsOf(configDir: string, project: string): RunnerConfig[] {
   const root = join(configDir, "runner", project);
   let names: string[];
   try {

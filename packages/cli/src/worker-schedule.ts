@@ -28,6 +28,7 @@ import { local, login, machine } from "./worker-auth.ts";
 import { active, type Cached, cap, eligible, refresh } from "./worker-catalog.ts";
 import { serveChecks } from "./worker-chat.ts";
 import { clearLeftovers, drainRequested, snapshotter } from "./worker-drain.ts";
+import { groupersDue, runGroupers } from "./worker-grouper-run.ts";
 import { address, InstallSlot, journals, pendingLanes } from "./worker-install.ts";
 import { serveIntakes } from "./worker-intake.ts";
 import { ISSUES_CHECK_MS, issueRepos, pollIssues } from "./worker-issues.ts";
@@ -153,6 +154,13 @@ export async function pass(
     lanes.spawn("intakes\0", undefined, async () => {
       const n = await serveIntakes(c, config, env.var, stop, (l) => env.out(`${l}\n`));
       if (n > 0) env.out(`answered ${n} new project intakes\n`);
+    });
+  }
+  // The batches of issues that wait for grouping: the grouper agent decides them.
+  if (!stop.isDraining && !lanes.busy.has("groupers\0") && groupersDue(config, Date.now())) {
+    lanes.spawn("groupers\0", undefined, async () => {
+      const n = await runGroupers(c, config, env.var, stop, (l) => env.out(`${l}\n`));
+      if (n > 0) env.out(`grouped ${n} batches of issues\n`);
     });
   }
   // The issues of linked repositories whose intake is on: each is read when its

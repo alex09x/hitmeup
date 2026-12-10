@@ -15,6 +15,7 @@ import type { Context } from "hono";
 import type { AppState } from "../state.ts";
 import * as checks from "./agent-checks.ts";
 import * as agents from "./agents.ts";
+import * as groupers from "./groupers.ts";
 import * as intakes from "./intakes.ts";
 import * as issues from "./issues.ts";
 import * as machine from "./machine-agents.ts";
@@ -39,6 +40,9 @@ export function workerRoutes(on: (method: Method, path: string, h: Handler) => v
   on("GET", "/worker/issue-repos", issues.repos);
   on("POST", "/worker/projects/:p/repos/:name/issues", issues.intake);
   on("POST", "/worker/projects/:p/repos/:name/issues/batch", issues.batch);
+  on("GET", "/worker/group-jobs", groupers.jobs);
+  on("POST", "/worker/projects/:p/batches/:b/groups", groupers.decide);
+  on("POST", "/worker/projects/:p/batches/:b/groups/fallback", groupers.fallback);
   const a = "/me/workers/:id/agents";
   on("GET", a, agents.show);
   on("POST", a, agents.create);
