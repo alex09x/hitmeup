@@ -41,6 +41,8 @@ const ABOUT: Record<string, {label: string; unit?: string; choices?: string[]; h
   plan_review_rounds: {label: "Plan review rounds"},
   agent_tool_hints: {label: "Agent tool hints", help: "Advice added to the prompts of builder and reviewer agents: which code tools to use, where to build, how to run tests. Empty adds nothing."},
   deploy_rule: {label: "Deploy rule", help: "JSON. How the worker deploys this project by itself: deploy (argv array, no shell), trigger (landing, group_release or schedule), schedule_minutes, repo, migrations_check, healthcheck, rollback, quiet_threshold, quiet_limit_s, quiet_hold_last_s. Commands may use {commit}, {repo} and {project}. Empty: no rule."},
+  lead_rounds_max: {label: "Lead rounds per Ticket"},
+  lead_model: {label: "Lead agent model", help: "Empty: the strongest model of the machine's catalog."},
 };
 const labelOf = (key: string) => ABOUT[key]?.label ?? key;
 const shown = (v: Value) => v === null ? "none" : typeof v === "object" && !Array.isArray(v) ? JSON.stringify(v) : Array.isArray(v) ? (v.length === 0 ? "none" : v.join(" ")) : typeof v === "boolean" ? (v ? "on" : "off") : String(v);

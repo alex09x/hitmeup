@@ -109,6 +109,8 @@ test("the built-in defaults are the documented ones", () => {
     plan_review_rounds: 3,
     agent_tool_hints: "",
     deploy_rule: null,
+    lead_rounds_max: 2,
+    lead_model: "",
   });
 });
 

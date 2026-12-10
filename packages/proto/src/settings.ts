@@ -33,6 +33,12 @@ export const ESCALATION_LIMITS = { min: 1, max: 10 } as const;
 /** The longest `agent_tool_hints` text, in characters. */
 export const AGENT_TOOL_HINTS_MAX = 4_000;
 
+/** The limits of `lead_rounds_max`. */
+export const LEAD_ROUNDS_LIMITS = { min: 1, max: 10, default: 2 } as const;
+
+/** The longest `lead_model` text, in characters. */
+export const LEAD_MODEL_MAX = 200;
+
 /** The schema of each setting; `.parse(undefined)` gives its built-in default. */
 export const SCHEMAS = {
   /** How often GitHub is polled for new issues and pull requests (60 s to 7 days; 2 h). */
@@ -97,6 +103,18 @@ export const SCHEMAS = {
     .default(""),
   /** How the worker deploys the project by itself (null: no rule, nothing is deployed). */
   deploy_rule: DeployRule.nullable().default(null),
+  /** Lead rounds per Ticket before a person decides (1 to 10; 2). */
+  lead_rounds_max: z
+    .number()
+    .int()
+    .min(LEAD_ROUNDS_LIMITS.min)
+    .max(LEAD_ROUNDS_LIMITS.max)
+    .default(LEAD_ROUNDS_LIMITS.default),
+  /** The model of the lead agent (empty: the strongest model, by the stronger-agent rule). */
+  lead_model: z
+    .string()
+    .max(LEAD_MODEL_MAX, { error: `at most ${LEAD_MODEL_MAX} characters` })
+    .default(""),
 } as const;
 
 /** The name of one setting. */
