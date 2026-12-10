@@ -24,6 +24,7 @@ import { Feed } from "./run-activity.ts";
 import { report, Spent } from "./run-usage.ts";
 import { type Follow, runAcp, type Want } from "./runner-acp.ts";
 import { ranFact, skippedFact } from "./runner-check-fact.ts";
+import { listFiles, skippedNote, withNeighbors } from "./runner-check-neighbors.ts";
 import {
   expandChanged,
   isFullOnly,
@@ -357,6 +358,7 @@ export class Job {
       const paths = join(scope, "changed-paths.nul");
       await changedPaths(git, m, base, head, paths);
       let command = argv;
+      let skippedNeighbors: string[] = [];
       const touched = readPaths(paths);
       const listing = join(scope, "changed.txt");
       writeFileSync(listing, touched.map((p) => `${p}\n`).join(""));
@@ -366,7 +368,9 @@ export class Job {
           out.push(leftFact(argv, LEFT_EMPTY_TAIL));
           continue;
         }
-        command = expandChanged(argv, touched);
+        const expanded = withNeighbors(touched, listFiles(dir));
+        skippedNeighbors = expanded.skipped;
+        command = expandChanged(argv, expanded.paths);
       }
       const inputs: [string, string][] = [
         ["HMU_CHECK_CHANGED_PATHS", resolve(paths)],
@@ -379,7 +383,10 @@ export class Job {
       const [entry, done] = await this.watched(command, dir, timeoutMs, inputs);
       discard(scope);
       broken = !done.ok();
-      out.push(ranFact(argv, entry, done));
+      const fact = ranFact(argv, entry, done);
+      if (skippedNeighbors.length > 0)
+        fact.tail = `${String(fact.tail)}\n${skippedNote(skippedNeighbors)}`;
+      out.push(fact);
     }
     return out;
   }

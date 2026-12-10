@@ -147,7 +147,7 @@ export async function shopRepo(h: Harness, command: string, checks: unknown[]): 
 }
 
 /** The work: Request site in Building, Ticket site#1 Ready. */
-async function manualWork(h: Harness): Promise<void> {
+export async function manualWork(h: Harness): Promise<void> {
   await ok(h, [
     "-p",
     "shop",
