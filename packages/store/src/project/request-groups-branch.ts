@@ -17,6 +17,7 @@
 // two steps finishes them after a restart.
 
 import type { Database } from "bun:sqlite";
+import { groups } from "@hitmeup/proto";
 import { read, write } from "../conn.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
@@ -68,21 +69,24 @@ export function pendingBranches(db: ProjectDb, repo: string): PendingBranch[] {
  * as it was). Whether this call recorded it: false when the group is not one
  * of `repo`, is not started or has it recorded already.
  */
-export function branchMade(db: ProjectDb, repo: string, code: string): boolean {
+export function branchMade(db: ProjectDb, repo: string, code: string, branch?: string): boolean {
   return write(db, (c) =>
     immediate(c, (tx) => {
       const g = tx
-        .query<{ id: string }, [string]>(
-          `SELECT id FROM request_groups
+        .query<{ id: string; code: string; branch: string }, [string]>(
+          `SELECT id, code, branch FROM request_groups
             WHERE code=?1 COLLATE NOCASE AND state='working' AND branch IS NOT NULL
               AND branch_made_at IS NULL`,
         )
         .get(code);
       if (g === null || !sameRepo(groupRepoTx(tx, g.id), repo)) return false;
+      // The remote held a branch of that name made by someone else: the Queue made the group's
+      // branch under a name that carries the project, and the group lands there from now on.
+      const own = branch !== undefined && branch !== g.branch && groups.ownBranch(g.code, branch);
       const at = now(db);
       tx.query(
-        "UPDATE request_groups SET branch_made_at=?2, rev=rev+1, updated_at=?2 WHERE id=?1",
-      ).run(g.id, at);
+        "UPDATE request_groups SET branch=?3, branch_made_at=?2, rev=rev+1, updated_at=?2 WHERE id=?1",
+      ).run(g.id, at, own ? (branch as string) : g.branch);
       return true;
     }),
   );

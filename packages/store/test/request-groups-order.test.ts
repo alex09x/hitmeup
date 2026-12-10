@@ -153,6 +153,27 @@ test("a started group's branch is made once, by the Queue of its repository, bef
   expect(requestGroup(b.db, "g1")?.rev).toBe((rev ?? 0) + 1);
 });
 
+test("a Queue that made the branch under a project-named form reports it, and the group lands there", () => {
+  const b = stand();
+  web(b);
+  decide(b, ["r1"]);
+  startApprovedGroups(b.db);
+  const own = `hmu/group/${"01h".padEnd(25, "z")}1-g1`;
+  const branchOf = (x: Board) =>
+    write(x.db, (c) =>
+      c.query<{ branch: string }, []>("SELECT branch FROM request_groups WHERE code='g1'").get(),
+    )?.branch;
+  // A name of another group is not accepted.
+  expect(branchMade(b.db, "web", "g1", "hmu/group/g2")).toBe(true);
+  expect(branchOf(b)).toBe("hmu/group/g1");
+  const c = stand();
+  web(c);
+  decide(c, ["r1"]);
+  startApprovedGroups(c.db);
+  expect(branchMade(c.db, "web", "g1", own)).toBe(true);
+  expect(branchOf(c)).toBe(own);
+});
+
 test("a group belongs to the repository of its poll, else to the project's only repository", () => {
   const b = stand();
   decide(b, ["r1"]);

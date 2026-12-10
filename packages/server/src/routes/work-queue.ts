@@ -37,6 +37,7 @@ import { queueStep } from "@hitmeup/store/src/project/queue-finish.ts";
 import { queueEnroll } from "@hitmeup/store/src/project/queue-intake.ts";
 import { queueEffectiveLanding } from "@hitmeup/store/src/project/queue-landing.ts";
 import { queueProfileWaits } from "@hitmeup/store/src/project/queue-policy.ts";
+import { requestGroup } from "@hitmeup/store/src/project/request-groups.ts";
 import { branchMade, pendingBranches } from "@hitmeup/store/src/project/request-groups-branch.ts";
 import { startApprovedGroups } from "@hitmeup/store/src/project/request-groups-order.ts";
 import { workRequest, workTicketById, workTickets } from "@hitmeup/store/src/project/work.ts";
@@ -233,7 +234,7 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
   return c.json({ entry: taken === null ? null : handoff(ip, taken) });
 }
 
-const BranchReq = z.object({ repo: z.string() });
+const BranchReq = z.object({ repo: z.string(), branch: z.string().optional() });
 
 /**
  * `POST /v1/projects/{p}/queue/branches` `{repo}`: the started groups of the
@@ -249,7 +250,13 @@ export async function branches(c: Context, st: AppState): Promise<Response> {
   if (repo === undefined) throw new StoreError({ kind: "not_found" });
   return c.json({
     repo: { name: repo.name, url: repo.url, base: repo.base },
-    groups: pendingBranches(ip.db, repo.name),
+    // The owner of each branch: the Queue records it on the remote when it makes the branch and
+    // adopts a branch of that name only when the record is this project's and this group's.
+    groups: pendingBranches(ip.db, repo.name).map((g) => ({
+      ...g,
+      project: ip.project.id,
+      group: requestGroup(ip.db, g.code)?.id,
+    })),
   });
 }
 
@@ -259,7 +266,7 @@ export async function branchDone(c: Context, st: AppState): Promise<Response> {
   const ip = inProjectAs(c, st);
   if (!queueEnrolled(ip.db, caller(ip), req.repo)) throw ApiError.scopeForbidden();
   const code = c.req.param("code") ?? "";
-  const done = branchMade(ip.db, req.repo, code);
+  const done = branchMade(ip.db, req.repo, code, req.branch);
   if (done) notify(st.hub, ip.project.id);
   return c.json({ code, made: done });
 }

@@ -32,11 +32,24 @@ export type GroupState = z.infer<typeof GroupState>;
 /** Whether work on a group has started (its Requests may not change any more). */
 export const inWork = (s: GroupState): boolean => s !== "proposed" && s !== "approved";
 
-/** The form of a group's branch, `hmu/group/g<N>`: the Queue lands the group's Tickets on it. */
-export const GROUP_BRANCH = /^hmu\/group\/g[1-9][0-9]*$/;
+/**
+ * The form of a group's branch, `hmu/group/g<N>` or, when the remote already held a branch of
+ * that name made by someone else, `hmu/group/<project id>-g<N>`: the Queue lands the group's
+ * Tickets on it.
+ */
+export const GROUP_BRANCH = /^hmu\/group\/(?:[0-9a-z]{26}-)?g[1-9][0-9]*$/;
 
 /** The branch of the group with code `code` (`g1`). */
 export const branchOf = (code: string): string => `hmu/group/${code.toLowerCase()}`;
+
+/** The branch of group `code` under a name no other project can hold: it carries the project id. */
+export const ownedBranchOf = (project: string, code: string): string =>
+  `hmu/group/${project.toLowerCase()}-${code.toLowerCase()}`;
+
+/** Whether `branch` is group `code`'s plain branch or one named after a project (`ownedBranchOf`). */
+export const ownBranch = (code: string, branch: string): boolean =>
+  GROUP_BRANCH.test(branch) &&
+  (branch === branchOf(code) || branch.endsWith(`-${code.toLowerCase()}`));
 
 /** The most Requests one decision may name for one group (the setting's own limit is lower or equal). */
 export const MAX_GROUP_REQUESTS = 50;

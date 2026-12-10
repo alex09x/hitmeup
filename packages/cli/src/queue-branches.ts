@@ -62,9 +62,15 @@ export async function makeBranches(o: Branching): Promise<number> {
     const code = at(g, "code");
     if (branch === undefined || typeof code !== "string")
       throw config("The server named a group branch the Queue cannot read.");
-    await ensureBranch(git, m, url, base, branch);
-    await o.call(`${o.root}/branches/${encodeURIComponent(code)}/made`, { repo: o.repo });
-    o.say(`${code}: branch ${branch} is made from ${base}`);
+    const [project, group] = [at(g, "project"), at(g, "group")];
+    if (typeof project !== "string" || typeof group !== "string")
+      throw config("The server did not name the owner of a group branch; update the server.");
+    const made = await ensureBranch(git, m, url, base, branch, { project, group });
+    await o.call(`${o.root}/branches/${encodeURIComponent(code)}/made`, {
+      repo: o.repo,
+      branch: made,
+    });
+    o.say(`${code}: branch ${made} is made from ${base}`);
   }
   return list.length;
 }

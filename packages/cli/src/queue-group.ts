@@ -62,11 +62,60 @@ export async function requireBranch(
   );
 }
 
+/** Whose a group branch is: the project and the group the Queue made it for. */
+export interface BranchOwner {
+  project: string;
+  group: string;
+}
+
+const part = (s: string) => s.replace(/[^0-9A-Za-z_-]/g, "_");
+
 /**
- * Make `branch` at `url` from `base` when the remote has no such branch;
- * a branch that is there stays as it is (it only ever moves by a landing).
- * The push names the absent ref as its lease, so two Queues cannot both make it.
+ * The record of a branch's owner, kept on the remote beside the branch: a ref named after the
+ * branch, the project and the group, at the commit the branch was made from. Group codes are
+ * only project-local, so the name of a branch alone does not say whose it is.
+ */
+export const ownerRef = (branch: string, o: BranchOwner): string =>
+  `refs/hmu/group-owner/${branch}/${part(o.project)}/${part(o.group)}`;
+
+/** Make `ref` at `sha` when the remote has none; a ref that is there stays. */
+async function putRef(git: Git, mirror: string, remote: string, sha: string, ref: string) {
+  if ((await gitFailed(git.remote(mirror, remote, ref))) !== undefined) return;
+  const e = await git.push(mirror, remote, sha, ref);
+  if (e !== undefined && (await gitFailed(git.remote(mirror, remote, ref))) === undefined)
+    throw noWord(e.why);
+}
+
+/** Make `branch` and its owner record from `base`, or find them made by this owner; false: it is another's. */
+async function claim(
+  git: Git,
+  mirror: string,
+  url: string,
+  remote: string,
+  base: string,
+  branch: string,
+  owner: BranchOwner,
+): Promise<boolean> {
+  const ref = `refs/heads/${branch}`;
+  const record = ownerRef(branch, owner);
+  const recorded = await gitFailed(git.remote(mirror, remote, record));
+  if ((await gitFailed(git.remote(mirror, remote, ref))) !== undefined)
+    return recorded !== undefined;
+  // The record goes first: a Queue that stopped before the branch finds its record and the same
+  // commit to make it from, and a branch is never there without the record of its maker.
+  const from = recorded ?? (await gitFailed(git.base(mirror, url, base)));
+  await putRef(git, mirror, remote, from, record);
+  await putRef(git, mirror, remote, from, ref);
+  return true;
+}
+
+/**
+ * Make the branch of a group at `url` from `base`, and return the name it has. A branch that is
+ * there is adopted only when its owner record names this project and this group (a Queue that
+ * restarts finds its own again). A branch of that name without such a record belongs to another
+ * project or to an earlier group, so the group gets a name that carries the project id instead.
  * Only the start of a group makes a branch; a landing never does (requireBranch).
+ * The push names the absent ref as its lease, so two Queues cannot both make it.
  */
 export async function ensureBranch(
   git: Git,
@@ -74,12 +123,14 @@ export async function ensureBranch(
   url: string,
   base: string,
   branch: string,
-): Promise<void> {
+  owner: BranchOwner,
+): Promise<string> {
   const remote = await gitFailed(landingRemote(git, mirror, url));
-  const ref = `refs/heads/${branch}`;
-  if ((await gitFailed(git.remote(mirror, remote, ref))) !== undefined) return;
-  const from = await gitFailed(git.base(mirror, url, base));
-  const e = await git.push(mirror, remote, from, ref);
-  if (e !== undefined && (await gitFailed(git.remote(mirror, remote, ref))) === undefined)
-    throw noWord(e.why);
+  if (await claim(git, mirror, url, remote, base, branch, owner)) return branch;
+  const code = branch.slice(branch.lastIndexOf("/") + 1);
+  const own = groups.ownedBranchOf(owner.project, code);
+  if (await claim(git, mirror, url, remote, base, own, owner)) return own;
+  throw config(
+    `The remote holds ${own} but not as this group's branch. A person removes or renames it.`,
+  );
 }

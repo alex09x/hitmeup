@@ -68,7 +68,7 @@ test("the branch of a group is made from the base when it starts, and no Request
   expect((await ok(claim(t, builder, "early", list))).run).toBeNull();
   const asked = await branches(t, lander);
   expect(asked.repo).toMatchObject({ name: "web", base: "main" });
-  expect(asked.groups).toEqual([{ code: "g1", branch: "hmu/group/g1" }]);
+  expect(asked.groups).toMatchObject([{ code: "g1", branch: "hmu/group/g1" }]);
   expect((await get(t, t.alex, "/request-groups/g1")).state).toBe("working");
   // Still not made: asking again names it again, and nothing is handed out.
   expect((await branches(t, lander)).groups).toHaveLength(1);
