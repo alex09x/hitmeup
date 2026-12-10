@@ -30,6 +30,7 @@ import {
   type WorkerRecipe,
   workerDeviceOwner,
 } from "../src/project/worker-team.ts";
+import { projectBelow } from "./migrate-support.ts";
 import { thrown } from "./support.ts";
 import {
   agent,
@@ -250,55 +251,22 @@ test("rejects builtin, archived and shared groups", () => {
 });
 
 test("the team migration preserves existing project rows", () => {
-  const db = teamDb();
-  const a = agent(db, "native-agent", "account");
-  closeProject(db);
-  sql(db, (c) =>
-    c.run(`DROP TABLE work_ticket_landing;
-        ALTER TABLE work_queue DROP COLUMN gh_state; ALTER TABLE work_queue DROP COLUMN pr_number;
-        ALTER TABLE work_queue DROP COLUMN pr_url; ALTER TABLE work_queue DROP COLUMN gh_branch;
-        ALTER TABLE work_queue DROP COLUMN gh_branch_url; ALTER TABLE work_queue DROP COLUMN gh_why;
-        ALTER TABLE work_queue DROP COLUMN folder_note;
-        ALTER TABLE work_queue DROP COLUMN landing;
-        DROP INDEX work_requests_issue;
-        ALTER TABLE work_requests DROP COLUMN issue_repo; ALTER TABLE work_requests DROP COLUMN issue_number;
-        ALTER TABLE work_requests DROP COLUMN issue_url; ALTER TABLE work_requests DROP COLUMN issue_author;
-        ALTER TABLE work_requests DROP COLUMN approval; ALTER TABLE work_requests DROP COLUMN auto;
-        ALTER TABLE work_repos DROP COLUMN issues_intake; ALTER TABLE work_repos DROP COLUMN trusted_authors;
-        ALTER TABLE work_repos DROP COLUMN issues_auto;
-        ALTER TABLE work_repos DROP COLUMN github; ALTER TABLE work_repos DROP COLUMN folder;
-        ALTER TABLE work_repos DROP COLUMN landing;
-        ALTER TABLE work_runs DROP COLUMN ocr;
-        DROP TABLE work_shape_run_usage; DROP TABLE work_run_usage;
-        DROP TABLE work_shape_run_activity_sources; DROP TABLE work_shape_run_activity;
-        DROP TABLE work_run_activity_sources; DROP TABLE work_run_activity;
-        DROP TABLE work_run_routes; DROP TABLE work_git_authors;
-        ALTER TABLE work_repos DROP COLUMN author_name; ALTER TABLE work_repos DROP COLUMN author_email;
-        ALTER TABLE work_runners ADD COLUMN mode TEXT DEFAULT 'plain';
-        DROP TRIGGER worker_team_seat_independent; DROP TRIGGER worker_team_seat_deleted;
-        DROP TRIGGER worker_team_role_deleted;
-        DROP TABLE worker_team_functional_roles; DROP TABLE worker_team_seats;
-        DROP TABLE worker_team_grants; DROP TABLE worker_team_roles;
-        DROP TABLE worker_teams; DROP TABLE worker_team_workers;
-        DROP TABLE link_revoke_outbox;
-        DROP TABLE project_rules_revisions; DROP TABLE project_rules;
-        DROP TABLE work_ask_chains; DROP TABLE work_ask_jobs; DROP TABLE work_ask_outbox; DROP TABLE work_ask_messages;
-        DROP TABLE work_ask_origins; DROP TABLE work_asks;
-        ALTER TABLE work_shapes DROP COLUMN reply;
-        DROP TABLE settings;
-        ALTER TABLE work_queue DROP COLUMN group_branch;
-        DROP TABLE request_group_fixes; DROP TABLE request_group_items; DROP TABLE request_groups;
-        DROP TABLE intake_batch_items; DROP TABLE intake_batches;
-        ALTER TABLE work_tickets DROP COLUMN escalated;
-        DROP TABLE ci_base; ALTER TABLE work_requests DROP COLUMN priority;
-        UPDATE meta SET value='71' WHERE key='schema_version';`),
+  // A project of v71, made by the real migrations below v72.
+  const path = projectBelow(72, (c) =>
+    c.run(`
+      INSERT INTO principals(id,name,kind,account_id,role,created_at)
+        VALUES('owner','owner','human','account','owner',1);
+      INSERT INTO principals(id,name,kind,account_id,role,about,created_at)
+        VALUES('A','native-agent','agent',NULL,'member','original',1);
+      INSERT INTO ownership(agent_id,owner_account_id,epoch,since) VALUES('A','account',1,1);
+      INSERT INTO functional_roles(principal_id,role) VALUES('A','original-role');`),
   );
-  const again = openProject(db.path);
-  expect(principal(again, a)?.about).toBe("original");
-  expect(agentOwner(again, a)?.owner_account_id).toBe("account");
+  const again = openProject(path);
+  expect(principal(again, "A")?.about).toBe("original");
+  expect(agentOwner(again, "A")?.owner_account_id).toBe("account");
   expect(count(again, "worker_team_grants")).toBe(0);
   expect(() => provisionWorkerTeam(again, input(recipes()), 10)).not.toThrow();
-  expect(principal(again, a)?.roles).toEqual(["original-role"]);
+  expect(principal(again, "A")?.roles).toEqual(["original-role"]);
 });
 
 test("a differing profile revision is refused with its name and ways forward", () => {
