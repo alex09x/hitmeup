@@ -52,6 +52,9 @@ export function nextStep(
     if (t.failed_reviews > 0) {
       return "The reviewer could not finish a verdict. Check the candidate yourself, then accept it or return it for a fix.";
     }
+    if (t.escalated && t.fix_round >= max) {
+      return "A stronger agent was tried and the criteria are still not met (or none was available). Read the open criteria, then accept the candidate, return it once more, or end the Ticket as Cancelled or Superseded.";
+    }
     if (max > 0 && t.fix_round >= max) {
       return "The fix rounds are used up. Accept the candidate, or end the Ticket as Cancelled or Superseded.";
     }

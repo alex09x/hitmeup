@@ -58,6 +58,8 @@ export interface RequestGroup {
   merged_at: number | null;
   /** What the end of the group says now (a problem sent back, and to whom). */
   end_note: string | null;
+  /** Why the group waits while a Ticket of it waits for a person (state `waiting_for_person`); null otherwise. */
+  wait_reason: string | null;
   /** When the release after the merge succeeded; null for a group not released (no release rules, or not yet). */
   released_at: number | null;
   /** When the release failed and waits for a person (the reason is `end_note`); null otherwise. */
@@ -73,7 +75,7 @@ type GroupRow = Omit<RequestGroup, "requests" | "release_steps"> & {
 };
 
 export const GROUP_COLS = `id, seq, code, state, reason, decision_id, batch_id, rev, created_at,
-  created_by, updated_at, approved_at, approved_by, pr_url, merged_at, end_note,
+  created_by, updated_at, approved_at, approved_by, pr_url, merged_at, end_note, wait_reason,
   released_at, release_failed_at, release_steps`;
 
 const ITEM_SELECT = `SELECT i.group_id AS group_id, i.request_id AS request_id, r.code AS code,

@@ -69,6 +69,12 @@ function card(g,ctx,data,manage){
   const list=el("ul","stack group__reqs");
   for(const r of g.requests)list.append(row(g,r,ctx,data,manage));
   node.append(list);
+  // A Ticket of the group waits for a person, so the group waits; say why.
+  if(g.state==="waiting_for_person"&&g.wait_reason){
+    const why=el("p","note group__wait",g.wait_reason);
+    why.dataset.wait="ticket";
+    node.append(why);
+  }
   const steps=g.release_steps||[];
   if(g.released_at||g.release_failed_at||steps.length){
     const rel=el("p","note group__release",

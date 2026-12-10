@@ -58,6 +58,8 @@ export interface Chosen {
 export interface Refused {
   said: string;
   kept: string;
+  /** An escalated build found no stronger agent: its Ticket goes to a person, not to wait. */
+  stronger?: true;
 }
 
 export class RefusedError extends Error {

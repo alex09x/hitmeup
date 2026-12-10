@@ -151,12 +151,12 @@ async function round(t: Team, [list, builder, rev]: readonly [unknown, string, s
   return (await ok(post(t, rev, finish(h), verdict(h, `v${n}`, "not_met")))).ticket_state;
 }
 
-test("two rejections open two fix rounds, then a person sees what is not met", async () => {
+test("two rejections open two fix rounds, the third a stronger agent's, then a person sees what is not met", async () => {
   const t = await team();
   const who = await reviewSetup(t);
-  for (const n of [0, 1, 2]) expect(await round(t, who, n)).toBe(n === 2 ? "review" : "ready");
+  for (const n of [0, 1, 2, 3]) expect(await round(t, who, n)).toBe(n === 3 ? "review" : "ready");
   const tk = await ticket1(t);
-  expect([tk.fix_round, tk.max_fix_rounds, tk.waits]).toEqual([2, 2, "person"]);
+  expect([tk.fix_round, tk.max_fix_rounds, tk.waits, tk.escalated]).toEqual([2, 2, "person", true]);
   const open = [{ id: "c1", reason: "The main heading is missing" }];
   expect(tk.open_criteria).toEqual(open);
   expect((await ok(claim(t, who[1], "next", who[0]))).run).toBeNull();
@@ -167,7 +167,7 @@ test("two rejections open two fix rounds, then a person sees what is not met", a
   // An agent may not send it back; a person may, once more.
   await expectError(await go(t, who[1], 1, "ready"), 422, "work.move_refused");
   expect((await ok(go(t, t.alex, 1, "ready"))).fix_round).toBe(3);
-  expect(await round(t, who, 3)).toBe("review");
+  expect(await round(t, who, 4)).toBe("review");
   await expectError(await go(t, t.alex, 1, "ready"), 422, "work.move_refused");
   expect((await ok(go(t, t.alex, 1, "accepted"))).state).toBe("accepted");
 });
@@ -182,7 +182,8 @@ test("an admin sets the fix rounds within the escalation limits", async () => {
   expect((await set(t.alex, 10)).ok).toBe(false);
   expect((await ok(set(t.alex, 1))).max_fix_rounds).toBe(1);
   expect(await round(t, who, 0)).toBe("ready");
-  expect(await round(t, who, 1)).toBe("review");
+  expect(await round(t, who, 1)).toBe("ready");
+  expect(await round(t, who, 2)).toBe("review");
 });
 
 const REASONS = [

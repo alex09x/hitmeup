@@ -228,6 +228,7 @@ export function ticketView(db: ProjectDb, t: Ticket, floor: number): Json {
     note: t.note,
     fix_round: t.fix_round,
     max_fix_rounds: max,
+    escalated: t.escalated,
     open_criteria: openCriteria(db, t),
     failed_reviews: t.failed_reviews,
     candidate: t.candidate_id,

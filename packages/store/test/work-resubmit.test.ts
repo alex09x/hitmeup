@@ -95,7 +95,12 @@ test("the fix round limit still applies to a resubmitted candidate", () => {
   expect(w.ticket().fix_round).toBe(2);
   w.end(w.fix(), w.builder, unchanged(sha("a")));
   expect(w.ticket().state).toBe("review");
-  // The limit is used: a new "not met" gives the Ticket to a person.
+  // The limit is used: a new "not met" sends the Ticket to a stronger agent, not yet to a person.
+  w.reviewed("not_met");
+  const e = w.ticket();
+  expect([e.state, e.waits, e.fix_round, e.escalated]).toEqual(["ready", null, 2, true]);
+  w.end(w.fix(), w.builder, unchanged(sha("a")), "k-stronger");
+  // The stronger agent's candidate failed review too: a person decides.
   w.reviewed("not_met");
   const t = w.ticket();
   expect([t.state, t.waits, t.fix_round]).toEqual(["review", "person", 2]);

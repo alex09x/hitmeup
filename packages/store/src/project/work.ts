@@ -114,6 +114,8 @@ export interface Ticket {
   failed_reviews: number;
   fix_source_id: string | null;
   queue_hold: boolean;
+  /** A stronger agent was asked for after the failed reviews were used up (until a review passes). */
+  escalated: boolean;
 }
 
 export type { Blocker };
@@ -164,7 +166,8 @@ export const TICKET = `t.id AS id, t.request_id AS request_id, r.code AS code, t
   t.created_by AS created_by, t.created_at AS created_at, t.updated_at AS updated_at,
   t.created_seq AS created_seq, t.fence AS fence, t.failed_runs AS failed_runs, r.created_seq AS request_seq,
   t.candidate_id AS candidate_id, t.accepted_candidate_id AS accepted_candidate_id,
-  t.failed_reviews AS failed_reviews, t.fix_source_id AS fix_source_id, t.queue_hold AS queue_hold`;
+  t.failed_reviews AS failed_reviews, t.fix_source_id AS fix_source_id, t.queue_hold AS queue_hold,
+  t.escalated AS escalated`;
 
 export const TICKET_FROM = "work_tickets t JOIN work_requests r ON r.id=t.request_id";
 
@@ -174,14 +177,21 @@ export type RequestRow = Omit<Request, "cancel_pending" | "auto"> & {
   auto: number;
 };
 /** A Ticket row as read. */
-export type TicketRow = Omit<Ticket, "queue_hold"> & { queue_hold: number };
+export type TicketRow = Omit<Ticket, "queue_hold" | "escalated"> & {
+  queue_hold: number;
+  escalated: number;
+};
 
 export const requestRow = (r: RequestRow): Request => ({
   ...r,
   cancel_pending: r.cancel_pending !== 0,
   auto: r.auto !== 0,
 });
-export const ticketRow = (r: TicketRow): Ticket => ({ ...r, queue_hold: r.queue_hold !== 0 });
+export const ticketRow = (r: TicketRow): Ticket => ({
+  ...r,
+  queue_hold: r.queue_hold !== 0,
+  escalated: r.escalated !== 0,
+});
 
 /** The Request `key` names (its id, or its code in any case). */
 export function requestTx(c: Database, key: string): Request | null {

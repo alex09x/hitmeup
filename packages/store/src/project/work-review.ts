@@ -21,6 +21,7 @@ import type { ProjectDb } from "./index.ts";
 import { type By, changedTx, logTx, type Post, type Ticket } from "./work.ts";
 import { carriesProof, inbound, outbound, part, retryPurpose } from "./work-delegate.ts";
 import { openTx } from "./work-dispatch.ts";
+import { escalationNote, lackOf, STRONGER_FAILED, toPersonTx } from "./work-escalation.ts";
 import { limitTx } from "./work-fix-rounds.ts";
 import { resubmit } from "./work-resubmit.ts";
 import { ROLE_REVIEWER } from "./work-run-assignment.ts";
@@ -229,14 +230,16 @@ function decide(
   }
   if (conflictUnavailable(c, build.facts))
     return ["review", true, null, t.fix_round, NEEDS_CONFLICT_REVIEW];
-  if (verdict === "met")
-    return ["accepted", false, null, t.fix_round, "Accepted this checked candidate."];
+  // A review that passes ends the run of failed reviews: the count starts again.
+  if (verdict === "met") return ["accepted", false, null, 0, "Accepted this checked candidate."];
   if (verdict === "not_met") {
+    // limitTx is the setting "failed reviews before escalation" less one (the
+    // fix rounds). This review is failed review number fix_round + 1: with the
+    // setting at N, reviews 1..N-1 return an ordinary fix and review N escalates.
     if (t.fix_round < limitTx(c))
       return ["ready", false, "fix", t.fix_round + 1, "Ready for another fix."];
-    const why =
-      "The fix rounds are used and criteria are not met. A person accepts it, returns it once more, or cancels it.";
-    return ["review", true, null, t.fix_round, why];
+    if (!t.escalated) return ["ready", false, "fix", t.fix_round, escalationNote(t.fix_round + 1)];
+    return ["review", true, null, t.fix_round, STRONGER_FAILED];
   }
   if (verdict === "cannot_check")
     return ["review", true, null, t.fix_round, "A person checks the remaining criteria."];
@@ -270,8 +273,11 @@ export function settle(
   const failed = verdict !== null ? 0 : t.failed_reviews + Number(count);
   const [state, waits, next, rounds, note] = decide(c, project, t, build, verdict, failed, now);
   retireIntent(c, t, now);
+  // The fix rounds are used and the Ticket goes back to be built: by a stronger agent.
+  const escalating = state === "ready" && t.fix_round >= limitTx(c);
   c.query(
     `UPDATE work_tickets SET state=?2, waits=?3, holder=NULL, failed_reviews=?4,
+           escalated=CASE WHEN ?2='accepted' THEN 0 WHEN ?9 THEN 1 ELSE escalated END,
            fix_round=?5, purpose=CASE WHEN ?2='ready' THEN 'fix' ELSE purpose END,
            fix_source_id=CASE WHEN ?2='ready' THEN candidate_id ELSE fix_source_id END,
            candidate_id=CASE WHEN ?2='ready' THEN NULL ELSE candidate_id END,
@@ -287,6 +293,7 @@ export function settle(
     state === "accepted" ? build.id : null,
     now,
     note,
+    escalating ? 1 : 0,
   );
   if (next !== null) openTx(c, t.id, t.rev + 1, next, now);
   return [
@@ -314,6 +321,9 @@ export function finishReview(
   if (end.kind === "unchanged") return resubmit(tx, project, t, run, end, now);
   if (run.purpose !== "review") {
     if (end.kind === "review") throw rule("A build cannot give a review verdict.");
+    // An escalated build found no stronger agent: a person decides, with that reason.
+    const lack = lackOf(t, run, end);
+    if (lack !== undefined) return toPersonTx(tx, t, lack, now);
     const facts = end.kind === "result" ? end.facts : null;
     const unavailable =
       run.purpose !== "verify" &&

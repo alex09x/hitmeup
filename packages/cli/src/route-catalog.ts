@@ -25,6 +25,7 @@ import { JevError, type Judged, jevBody, judge } from "./route-jev.ts";
 import { held, localText, utcText } from "./route-limits.ts";
 import { pool } from "./route-pool.ts";
 import { type Quota, stored } from "./route-quota.ts";
+import { escalationOf, type Failed, strongerOrder } from "./route-stronger.ts";
 import { type Cached, cap, launch, modelNames, total } from "./worker-catalog.ts";
 import { takeSeat } from "./worker-lanes-util.ts";
 import { loadPolicy, type Role } from "./worker-policy.ts";
@@ -157,7 +158,9 @@ export function chooseRun(
 ) {
   const fam = at(at(h, "candidate"), "family");
   const avoid = role === "review" ? (typeof fam === "string" ? fam.trim() : "") : undefined;
-  return pick(config, c, role, workText(h), avoid, v, now);
+  // A build that was escalated asks for a stronger agent than the one that failed review.
+  const stronger = role === "build" ? escalationOf(h) : undefined;
+  return pick(config, c, role, workText(h), avoid, v, now, stronger);
 }
 
 /** The chat role: the same chooser, the message as the work Jev reads. */
@@ -177,9 +180,29 @@ async function pick(
   avoid: string | undefined,
   v: (k: string) => string | undefined,
   now: number,
+  stronger?: Failed,
 ): Promise<Chosen> {
   const began = performance.now();
   const cands = candidates(config, c, now, avoid);
+  const strongest =
+    stronger === undefined
+      ? undefined
+      : strongerOrder(
+          cands.map((x) => x.agent),
+          stronger,
+          c.catalog.agents,
+        );
+  if (stronger !== undefined && (strongest === undefined || strongest.length === 0)) {
+    const was = [stronger.tool, stronger.model, stronger.effort && `effort ${stronger.effort}`]
+      .filter((x) => x !== undefined && x !== "")
+      .join(" ");
+    const tail = was === "" ? "" : ` (${was})`;
+    const why =
+      strongest === undefined
+        ? `the agent and model that failed review are not in this machine's catalog, so no stronger one can be told${tail}`
+        : `no agent of this machine's catalog is stronger than the one that failed review${tail}`;
+    throw new RefusedError({ said: why, kept: why, stronger: true });
+  }
   const opts = cands.flatMap((cand, i) =>
     cand.held
       ? []
@@ -218,11 +241,14 @@ async function pick(
   );
   let judged: Judged | undefined;
   let failure: JevError | undefined;
-  try {
-    judged = await judge(jev, body, keys, efforts.length, v);
-  } catch (e) {
-    if (!(e instanceof JevError)) throw e;
-    failure = e;
+  // An escalation is a rule, not a question for Jev.
+  if (strongest === undefined) {
+    try {
+      judged = await judge(jev, body, keys, efforts.length, v);
+    } catch (e) {
+      if (!(e instanceof JevError)) throw e;
+      failure = e;
+    }
   }
   const sent = judged !== undefined || failure?.sent === true;
   const find = (k: string) => opts.find((o) => o.key === k);
@@ -246,12 +272,18 @@ async function pick(
     effort = efforts[Math.min(judged.effort, efforts.length - 1)] as Effort;
     source = "jev";
     confidence = judged.confidence;
+  } else if (strongest !== undefined) {
+    order = strongest;
+    effort = "high";
+    why = "escalation: the most capable model at the highest effort";
   } else {
     why = `Jev did not answer: ${failure?.why}`;
   }
   // Jev's own order first; after it, each agent's fallback model (agents Jev was not offered too).
+  // An escalation has no fallback: a weaker model is no escalation.
   const fromJev = order.length;
-  order.push(...cands.map((x, i) => [i, fallback(x.agent)] as [number, string]));
+  if (strongest === undefined)
+    order.push(...cands.map((x, i) => [i, fallback(x.agent)] as [number, string]));
   // A newer week may have come meanwhile: the threshold is checked again on the store as it is now.
   const later = now + Math.round(performance.now() - began);
   let low: RefusedError | undefined;

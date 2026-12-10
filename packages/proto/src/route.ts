@@ -34,6 +34,20 @@ export const refused = (why: string) => `${REFUSED}${why}`;
 export const refusal = (why: string) =>
   why.startsWith(REFUSED) ? why.slice(REFUSED.length).trim() : undefined;
 
+/**
+ * Starts the failure text of an escalated build (a stronger agent was asked
+ * for) that found no stronger agent on the machine. The Ticket then goes to a
+ * person with that reason, at once.
+ */
+export const NO_STRONGER = "No stronger agent: ";
+
+/** The failure text of an escalated build that found no stronger agent, for `why`. */
+export const noStronger = (why: string) => `${NO_STRONGER}${why}`;
+
+/** The reason no stronger agent was found, if `why` is such a failure. */
+export const strongerLack = (why: string) =>
+  why.startsWith(NO_STRONGER) ? why.slice(NO_STRONGER.length).trim() : undefined;
+
 /** The only effort levels, for every tool. */
 export const EFFORTS = Effort.options;
 

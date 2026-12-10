@@ -33,6 +33,7 @@ import { now, type ProjectDb } from "./index.ts";
 import { groupRepoTx } from "./request-groups-branch.ts";
 import { attribute, type Problem, sendBackTx } from "./request-groups-fix.ts";
 import { finishTx } from "./request-groups-release.ts";
+import { sweepWaits } from "./request-groups-wait.ts";
 import { projectSettings } from "./settings.ts";
 
 /** What the Queue is asked to do next for a group. */
@@ -105,7 +106,8 @@ export function sweepEnds(db: ProjectDb): number {
     immediate(c, (tx) => {
       const at = now(db);
       landFixesTx(tx, at);
-      let n = 0;
+      // A group waits while one of its Tickets waits for a person, and goes on when none does.
+      let n = sweepWaits(tx, at);
       const working = tx
         .query<{ id: string }, []>(
           "SELECT id FROM request_groups WHERE state='working' AND branch_made_at IS NOT NULL ORDER BY seq",

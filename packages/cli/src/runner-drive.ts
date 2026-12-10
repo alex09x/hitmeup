@@ -13,7 +13,7 @@
 // end kept and settled.
 
 import type { Client } from "@hitmeup/client";
-import type { usage } from "@hitmeup/proto";
+import { noStronger, type usage } from "@hitmeup/proto";
 import { signedIn } from "./host-lease.ts";
 import { at } from "./json.ts";
 import { choose, RefusedError, startedWith } from "./route.ts";
@@ -95,7 +95,12 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
   } catch (e) {
     if (!(e instanceof RefusedError)) throw e;
     r.say(`run ${id} of ${name}: ${e.refused.said}`);
-    k.end = { failed: `Waiting for an agent: ${e.refused.kept}` };
+    // No stronger agent: the Ticket does not wait for one, a person decides.
+    k.end = {
+      failed: e.refused.stronger
+        ? noStronger(e.refused.kept)
+        : `Waiting for an agent: ${e.refused.kept}`,
+    };
     kept.keep(r.state, k);
     await settle(r, k, e.refused.said);
     // Not at once again: the Ticket waits and the poll paces it.

@@ -17,6 +17,7 @@ import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
 import type { Request, Ticket } from "@hitmeup/store/src/project/work.ts";
 import { workRequest, workTicketById } from "@hitmeup/store/src/project/work.ts";
 import { workCommentHandoff } from "@hitmeup/store/src/project/work-comments.ts";
+import { workReviewVerdicts } from "@hitmeup/store/src/project/work-escalation.ts";
 import { workGitAuthor } from "@hitmeup/store/src/project/work-git-authors.ts";
 import { workReviewFeedback } from "@hitmeup/store/src/project/work-review.ts";
 import {
@@ -69,6 +70,25 @@ export function buildFamily(ip: InProject, b: Run): string | null {
     }
   }
   return family;
+}
+
+/**
+ * What an escalated fix is told: a stronger agent is asked for (the route
+ * chooser takes the most capable model and the highest effort, a model other
+ * than the one that failed when it can), the route of the build that failed
+ * review, and every earlier review comment of the Ticket.
+ */
+function escalation(ip: InProject, t: Ticket): Json {
+  let from: unknown = null;
+  const route = t.fix_source_id === null ? null : workRunRoute(ip.db, t.fix_source_id);
+  if (route !== null) {
+    try {
+      from = JSON.parse(route);
+    } catch {
+      from = null;
+    }
+  }
+  return { stronger: true, from, reviews: workReviewVerdicts(ip.db, t.id) };
 }
 
 /** The Request in a hand-off: an agent reads it, so a Request that waits for approval has no words. */
@@ -163,6 +183,7 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
         : { ref: prev.ref_name, head_sha: prev.head_sha, run: prev.id, conflicts: evidence(prev) },
     candidate,
     feedback,
+    ...(r.purpose === "fix" && t.escalated ? { escalation: escalation(ip, t) } : {}),
     last_failed: before === null || failed === null ? null : { run: before.id, checks: failed },
     comments: workCommentHandoff(ip.db, r.id),
     delegation: runData(ip.db, req, t),
