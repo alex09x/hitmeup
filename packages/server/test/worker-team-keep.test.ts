@@ -60,6 +60,50 @@ test("a save with no recipes keeps the role's recipe, not the machine's default"
   expect(build(again).device_id).toBe(build(first).device_id);
 });
 
+test("the team view gives the reason on a role the machine reported unavailable, and on no other", async () => {
+  const s = testServer();
+  const [owner] = login(s, "owner");
+  const pid = await project(s, owner, "alpha");
+  const [id, token] = await teamMachine(s, owner, 43);
+  const checks = [["mitts", "test"]];
+  const digest = createHash("sha256")
+    .update(canonicalJson({ checks, timeout_s: 600 }))
+    .digest("hex");
+  const recipes = ["shape", "build", "review", "queue", "chat"].map((role) => ({
+    role,
+    recipe: role,
+    family: "gpt",
+    tool: "codex",
+    model: "gpt-6",
+  }));
+  const report = { recipes, templates: [{ name: "rust", checks, timeout_s: 600, digest }] };
+  const put = async (extra: Json) =>
+    (
+      await call(s, "PUT", "/v1/worker/report", token, {
+        ...report,
+        slot: 1,
+        active: null,
+        ...extra,
+      })
+    ).status;
+  expect(await put({})).toBe(204);
+  await ok(call(s, "PUT", PATH, owner, setup(id)));
+  const roles = async () => (await ok(call(s, "GET", PATH, owner))).roles as Json[];
+  expect((await roles()).some((r) => "unavailable" in r)).toBe(false);
+  const why = "Existing policy differs from the recipe";
+  expect(await put({ unavailable: [{ project_id: pid, repo: "main", role: "build", why }] })).toBe(
+    204,
+  );
+  const after = await roles();
+  expect(after.find((r) => r.role === "build")?.unavailable).toBe(why);
+  expect(after.filter((r) => r.role !== "build").some((r) => "unavailable" in r)).toBe(false);
+  // Another repo's entry is not this team's.
+  expect(await put({ unavailable: [{ project_id: pid, repo: "other", role: "build", why }] })).toBe(
+    204,
+  );
+  expect((await roles()).some((r) => "unavailable" in r)).toBe(false);
+});
+
 test("a team set up with no template has no checks; a later save keeps the team's own", async () => {
   const s = testServer();
   const [owner] = login(s, "owner");

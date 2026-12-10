@@ -187,6 +187,19 @@ test("empty and denied states are honest and do not mutate", async () => {
   const team = await projectTeamSettings({scope: "/projects/p", role: "member", api: async () => ({mode: "manual", roles: []})});
   expect(team.textContent).toContain("Manual team"); expect(button(team, "Adopt worker team")).toBeUndefined();
 });
+test("the team page says 'unavailable' and why beside a role the machine could not install, and nothing beside the others", async () => {
+  const team = await projectTeamSettings({scope: "/projects/p", role: "member", api: async () => ({mode: "team", roles: [
+    {role: "review", agent: "rev"}, {role: "build", agent: "bld", unavailable: "Existing policy differs from the recipe"}]})});
+  const rows = (team as any).textContent as string;
+  expect(rows).toContain("unavailable: Existing policy differs from the recipe");
+  expect(rows.match(/unavailable/g)?.length).toBe(1);
+});
+test("the team page shows an unavailable chat role with the reason, and hides an available one", async () => {
+  const page = async (chat: Record<string, string>) => ((await projectTeamSettings({scope: "/projects/p", role: "member", api: async () => ({mode: "team", roles: [
+    {role: "review", agent: "rev"}, {role: "chat", agent: "cht", ...chat}]})})) as any).textContent as string;
+  expect(await page({unavailable: "chat install failed"})).toContain("unavailable: chat install failed");
+  expect(await page({})).not.toContain("unavailable");
+});
 test("an unanswered project POST holds the page's reload until an answer settles it", async () => {
   resetForms(); let answer = false;
   const root = await newProject({api: async (p) => {

@@ -103,7 +103,14 @@ function view(
         r.role === WIRE[g.role] && r.recipe === g.label && r.family === g.family && r.tool !== "",
     );
     if (recipe !== undefined) v.provider = { tool: recipe.tool, model: recipe.model };
-    if (devices) v.device_id = g.device_id;
+    if (devices) {
+      v.device_id = g.device_id;
+      // The machine could not install this role: the owner reads why beside it.
+      const off = report?.unavailable?.find(
+        (u) => u.project_id === project && u.repo === t.team.repo.name && u.role === WIRE[g.role],
+      );
+      if (off !== undefined) v.unavailable = off.why;
+    }
     return v;
   });
   const repo: Json = { name: t.team.repo.name, base: t.team.repo.base };

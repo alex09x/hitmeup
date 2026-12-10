@@ -72,8 +72,9 @@ export async function projectTeamSettings(ctx: WorkerContext): Promise<HTMLEleme
     if(managed){
       // Who signs each step in the project; the agent and model of each Run are Jev's choice.
       const verbs={shape:"Plans",build:"Builds",review:"Reviews",queue:"Lands"};
-      for(const role of active.filter(r=>r.role!=="chat"))root.append(el("p","worker-role-summary",el("strong","",verbs[role.role]||role.role),
-        role.agent?" · @"+role.agent:""));
+      for(const role of active.filter(r=>r.role!=="chat"||r.unavailable))root.append(el("p","worker-role-summary",el("strong","",verbs[role.role]||role.role),
+        role.agent?" · @"+role.agent:"",
+        role.unavailable?el("span","error worker-role-unavailable"," · unavailable: "+role.unavailable):""));
       root.append(el("p","note","For every Run Jev picks the agent, model and effort among this machine's agents (My account → Agents); a review always runs on another family's model."));
     }
     if(!["owner","admin"].includes(ctx.role||""))return root;
