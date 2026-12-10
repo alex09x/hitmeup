@@ -22,6 +22,8 @@ interface Lane {
   root?: string;
   /** Called with the id of the Run or Ticket this lane works on now, or undefined when it has none. */
   named?: (id: string | undefined) => void;
+  /** Called when this lane's claim found no work (run:null), with the server's why when it gave one. */
+  empty?: (why: string | undefined) => boolean;
 }
 
 const lanes = new AsyncLocalStorage<Lane>();
@@ -34,6 +36,13 @@ export const currentLane = () => lanes.getStore()?.lane ?? 0;
 
 /** Tell the worker which Run or Ticket this lane works on now (undefined: none); a no-op outside the worker. */
 export const noteWork = (id: string | undefined): void => lanes.getStore()?.named?.(id);
+
+/**
+ * Tell the worker this lane's claim found no work (the server's why, if any). True when the worker
+ * took it and says the reason itself, once for all lanes of the role; false outside such a lane.
+ */
+export const noteEmpty = (why: string | undefined): boolean =>
+  lanes.getStore()?.empty?.(why) ?? false;
 
 /**
  * Where this task's project keeps its Run folders (`<root>/<repo>/runs/<id>`); undefined: under the

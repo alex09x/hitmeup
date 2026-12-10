@@ -42,7 +42,7 @@ import { doRun } from "./runner-drive.ts";
 import { forget, renew, runGone, settle } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
-import { currentLane, laneDir, noteWork } from "./worker-lanes.ts";
+import { currentLane, laneDir, noteEmpty, noteWork } from "./worker-lanes.ts";
 import { current, policyPath } from "./worker-scope.ts";
 
 /** How often an idle Runner asks for work (ms). */
@@ -215,7 +215,9 @@ export class Runner {
     if ((h.run ?? null) === null) {
       next();
       const why = typeof h.why === "string" ? h.why : undefined;
-      if (why !== undefined && why !== this.why) this.say(`nothing taken: ${why}`);
+      // A worker lane hands the reason to the scheduler, which says it once for the whole role.
+      const taken = noteEmpty(why);
+      if (!taken && why !== undefined && why !== this.why) this.say(`nothing taken: ${why}`);
       this.why = why;
       return "idle";
     }

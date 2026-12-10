@@ -53,21 +53,28 @@ import { agentReference, type Machine, persist, stateDir } from "./worker-state.
 const UNCATALOGUED =
   "this machine has no agent catalog yet, and its Runs start only agents of it: add one in Settings → Agents, or let the next pass of `hmu worker run` bring the recipes' providers into it";
 
-/** The grants of this machine, and the devices the server says have work ready. */
-export async function directory(c: Client): Promise<[Grant[], Set<string>]> {
+/** The grants of this machine, the devices the server says have work ready, and each one's team wake stamp. */
+export async function directory(c: Client): Promise<[Grant[], Set<string>, Map<string, string>]> {
   const v = (await c.call("GET", "/v1/worker/grants")) as { items?: unknown };
   if (!Array.isArray(v?.items)) throw local("Worker grant reply has no items.");
   const grants: Grant[] = [];
   const ready = new Set<string>();
+  const stamps = new Map<string, string>();
   for (const item of v.items) {
     const g = GrantShape.safeParse(item);
     if (!g.success) throw local("Invalid worker grant reply.");
-    for (const r of (item as { roles?: { ready?: unknown; device_id?: unknown }[] }).roles ?? []) {
-      if (r.ready !== false && typeof r.device_id === "string") ready.add(r.device_id);
+    const raw = item as {
+      roles?: { ready?: unknown; device_id?: unknown }[];
+      wake_stamp?: unknown;
+    };
+    for (const r of raw.roles ?? []) {
+      if (r.ready === false || typeof r.device_id !== "string") continue;
+      ready.add(r.device_id);
+      stamps.set(r.device_id, typeof raw.wake_stamp === "string" ? raw.wake_stamp : "");
     }
     grants.push(g.data);
   }
-  return [grants, ready];
+  return [grants, ready, stamps];
 }
 
 /** One entry for each role: the last in file order. */
@@ -237,6 +244,7 @@ export async function drive(
   delegated: boolean,
   stop: Stop,
   named?: (id: string | undefined) => void,
+  empty?: (why: string | undefined) => boolean,
 ): Promise<void> {
   const addr = address(s);
   const { lenv, slot } = laneOf(env, s, recovery);
@@ -254,7 +262,12 @@ export async function drive(
   };
   await within(slot, () =>
     inLane(
-      { lane, ...(root === undefined ? {} : { root }), ...(named === undefined ? {} : { named }) },
+      {
+        lane,
+        ...(root === undefined ? {} : { root }),
+        ...(named === undefined ? {} : { named }),
+        ...(empty === undefined ? {} : { empty }),
+      },
       run,
     ),
   );

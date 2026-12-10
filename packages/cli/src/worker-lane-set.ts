@@ -12,6 +12,7 @@
 // that keeps the worker's status snapshot current (worker-drain.ts).
 
 import type { Failure } from "./failure.ts";
+import type { Dry } from "./worker-dry.ts";
 
 /** The lanes that run now. */
 export class Lanes {
@@ -43,6 +44,10 @@ export class Lanes {
   /** When the worker last looked at which repositories' CI is due. */
   ciAt: number | undefined;
   worktrees: string | undefined;
+  /** Per role address: its last new lane ended without work (worker-dry.ts). */
+  readonly dry = new Map<string, Dry>();
+  /** Per role address: the hold-back reason already said. */
+  readonly drySaid = new Map<string, Set<string>>();
   /** The failures of ended lanes, said by the loop. */
   readonly failures: string[] = [];
 

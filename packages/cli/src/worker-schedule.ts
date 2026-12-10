@@ -29,6 +29,7 @@ import { active, type Cached, cap, eligible, refresh } from "./worker-catalog.ts
 import { serveChecks } from "./worker-chat.ts";
 import { CI_CHECK_MS, ciRepos, watchCi } from "./worker-ci.ts";
 import { clearLeftovers, drainRequested, snapshotter } from "./worker-drain.ts";
+import { clearDry, heldBack, noteDry, positionOf } from "./worker-dry.ts";
 import { groupReleasesDue, runGroupReleases } from "./worker-group-release-run.ts";
 import { groupReviewsDue, runGroupReviews } from "./worker-group-review-run.ts";
 import { groupersDue, runGroupers } from "./worker-grouper-run.ts";
@@ -155,7 +156,7 @@ export async function pass(
   } catch (e) {
     throw api(e);
   }
-  const [grants, hints] = latest;
+  const [grants, hints, stamps] = latest;
   // The connection checks the owner asked for, beside the lanes.
   if (!stop.isDraining && !lanes.busy.has("checks\0")) {
     lanes.spawn("checks\0", undefined, async () => {
@@ -292,11 +293,25 @@ export async function pass(
     (l) => env.out(`${l}\n`),
   );
   let started = 0;
-  const start = (s: InstallSlot, lane: number, recovering: boolean, tool: string | undefined) => {
+  const start = (
+    s: InstallSlot,
+    lane: number,
+    recovering: boolean,
+    tool: string | undefined,
+    position?: string,
+  ) => {
     const root = lanes.worktrees === undefined ? undefined : join(lanes.worktrees, s.grant.project);
     const key = `${address(s)}\0${lane}`;
+    // A new lane that finds no work tells the role's record, with the position it started in.
+    const empty =
+      position === undefined
+        ? undefined
+        : (why: string | undefined) => {
+            noteDry(lanes, address(s), position, env.now(), why);
+            return true;
+          };
     lanes.spawn(key, tool, () =>
-      drive(env, s, lane, root, recovering, delegated, stop, (id) => lanes.name(key, id)),
+      drive(env, s, lane, root, recovering, delegated, stop, (id) => lanes.name(key, id), empty),
     );
     started += 1;
   };
@@ -337,6 +352,7 @@ export async function pass(
     }
     // Unsettled work first: it takes no new claim.
     for (const k of pending.filter(idle)) start(s, k, true, "*");
+    if (!ready) clearDry(lanes, address(s));
     if (!ready || blocked !== undefined || draining) continue;
     if (waits.has(s.role.role)) continue;
     const wait = managed === undefined ? `${UNCATALOGUED}; no work is taken` : undefined;
@@ -348,10 +364,13 @@ export async function pass(
     }
     if (wait !== undefined) continue;
     // As many new lanes as there is room for: one that finds no work ends at once.
+    // Unless its last lane found no work and the ready position has not changed since.
+    const position = positionOf(s.role.device_id, stamps.get(s.role.device_id));
+    if (heldBack(lanes, address(s), position, env.now(), (l) => env.out(`${l}\n`))) continue;
     while (room()) {
       let k = 0;
       while (!idle(k) || pending.includes(k)) k++;
-      start(s, k, false, "*");
+      start(s, k, false, "*", position);
     }
   }
   if (started > 0) {
