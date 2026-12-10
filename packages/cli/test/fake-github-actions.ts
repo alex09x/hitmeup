@@ -29,6 +29,8 @@ export interface FakeWorkflowRun {
   status: "queued" | "in_progress" | "completed";
   conclusion: string | null;
   jobs: FakeJob[];
+  /** The jobs an earlier attempt had, by attempt number (the attempts route); `jobs` are the latest attempt's. */
+  attemptJobs?: Record<number, FakeJob[]>;
   /** The attempt of the run; a rerun makes it one higher. */
   attempt: number;
 }
@@ -120,18 +122,19 @@ export function answerActions(
     return json({ total_count: list.length, workflow_runs: slice(list).map(runJson) });
   }
   if (method === "GET" && path === "/tags") return json(slice(a.tags.map((name) => ({ name }))));
-  const jobs = path.match(/^\/actions\/runs\/(\d+)\/jobs$/);
+  const jobs = path.match(/^\/actions\/runs\/(\d+)(?:\/attempts\/(\d+))?\/jobs$/);
   if (method === "GET" && jobs) {
     const run = a.runs.find((r) => r.id === Number(jobs[1]));
     if (!run) return json({ message: "Not Found" }, 404);
-    const list = slice(run.jobs).map((j) => ({
+    const all = (jobs[2] !== undefined && run.attemptJobs?.[Number(jobs[2])]) || run.jobs;
+    const list = slice(all).map((j) => ({
       id: j.id,
       name: j.name,
       status: j.status,
       conclusion: j.conclusion,
       html_url: `https://github.com/${repo}/actions/runs/${run.id}/job/${j.id}`,
     }));
-    return json({ total_count: run.jobs.length, jobs: list });
+    return json({ total_count: all.length, jobs: list });
   }
   const rerun = path.match(/^\/actions\/runs\/(\d+)\/rerun-failed-jobs$/);
   if (method === "POST" && rerun) {
@@ -144,7 +147,9 @@ export function answerActions(
   }
   const log = path.match(/^\/actions\/jobs\/(\d+)\/logs$/);
   if (method === "GET" && log) {
-    const job = a.runs.flatMap((r) => r.jobs).find((j) => j.id === Number(log[1]));
+    const job = a.runs
+      .flatMap((r) => [...r.jobs, ...Object.values(r.attemptJobs ?? {}).flat()])
+      .find((j) => j.id === Number(log[1]));
     if (!job) return json({ message: "Not Found" }, 404);
     const bad = a.logFailures.get(job.id);
     if (bad)

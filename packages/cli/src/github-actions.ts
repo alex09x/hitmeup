@@ -150,13 +150,15 @@ export function actionsGithub(g: Github, repo: string) {
     return names;
   }
 
-  async function jobs(runId: number): Promise<WorkflowJob[]> {
+  async function jobs(runId: number, attempt?: number): Promise<WorkflowJob[]> {
+    // Without an attempt: the jobs of the latest one; with it: that attempt's own jobs.
+    const base =
+      attempt === undefined
+        ? `/repos/${repo}/actions/runs/${runId}/jobs?filter=latest&`
+        : `/repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?`;
     const out: WorkflowJob[] = [];
     for (let page = 1; page <= 10; page++) {
-      const r = await g.request(
-        "GET",
-        `/repos/${repo}/actions/runs/${runId}/jobs?filter=latest&per_page=${PER_PAGE}&page=${page}`,
-      );
+      const r = await g.request("GET", `${base}per_page=${PER_PAGE}&page=${page}`);
       const list = (r.json as { jobs?: JobJson[] } | null)?.jobs ?? [];
       for (const j of list) {
         out.push({
@@ -214,15 +216,19 @@ export function actionsGithub(g: Github, repo: string) {
     jobs,
 
     /** The jobs of a run that did not succeed. */
-    async failedJobs(runId: number): Promise<WorkflowJob[]> {
-      return (await jobs(runId)).filter((j) => isBadConclusion(j.conclusion));
+    async failedJobs(runId: number, attempt?: number): Promise<WorkflowJob[]> {
+      return (await jobs(runId, attempt)).filter((j) => isBadConclusion(j.conclusion));
     },
 
     jobLog,
 
     /** The failed jobs of a run, each with the end of its log ; a log GitHub refuses to give is a GithubError. */
-    async failedJobLogs(runId: number, max = LOG_EXCERPT_MAX): Promise<FailedJob[]> {
-      const failed = (await jobs(runId)).filter((j) => isBadConclusion(j.conclusion));
+    async failedJobLogs(
+      runId: number,
+      max = LOG_EXCERPT_MAX,
+      attempt?: number,
+    ): Promise<FailedJob[]> {
+      const failed = (await jobs(runId, attempt)).filter((j) => isBadConclusion(j.conclusion));
       const out: FailedJob[] = [];
       for (const j of failed) {
         const excerpt = await jobLog(j.id, max);

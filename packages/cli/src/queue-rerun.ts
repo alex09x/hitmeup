@@ -97,12 +97,66 @@ export function testsOf(jobs: FailedJob[]): FailedTest[] {
 }
 
 /** The failed jobs of a run with what their logs say; a log that cannot be read leaves the job without text. */
-async function failedOf(actions: GithubActions, runId: number): Promise<FailedJob[]> {
+async function failedOf(
+  actions: GithubActions,
+  runId: number,
+  attempt?: number,
+): Promise<FailedJob[]> {
   try {
-    return await actions.failedJobLogs(runId);
+    return await actions.failedJobLogs(runId, undefined, attempt);
   } catch {
-    return (await actions.failedJobs(runId)).map((j) => ({ ...j, excerpt: "" }));
+    return (await actions.failedJobs(runId, attempt)).map((j) => ({ ...j, excerpt: "" }));
   }
+}
+
+/** The newest run of each workflow of a commit. */
+async function newestRuns(actions: GithubActions, head: string) {
+  const newest = new Set<string>();
+  return (await actions.runsOfCommit(head)).filter((r) => {
+    if (newest.has(r.name)) return false;
+    newest.add(r.name);
+    return true;
+  });
+}
+
+/**
+ * The record of `head`, or, when this machine has none but GitHub shows a run at
+ * attempt 2 or more, the record a rerun writes: the rerun was already requested
+ * (the mark was lost). The failed tests and jobs of attempt 1 are read from
+ * GitHub, the rerun is never requested again, and that attempt's result decides.
+ * Undefined when there is no record and every run is at attempt 1.
+ */
+export async function recoverRerun(
+  actions: GithubActions,
+  state: string,
+  head: string,
+): Promise<RerunRecord | undefined> {
+  return (
+    readRerun(state, head) ??
+    (await recovered(actions, state, head, await newestRuns(actions, head)))
+  );
+}
+
+async function recovered(
+  actions: GithubActions,
+  state: string,
+  head: string,
+  latest: { id: number; attempt: number }[],
+): Promise<RerunRecord | undefined> {
+  const again = latest.filter((r) => r.attempt >= 2);
+  if (again.length === 0) return undefined;
+  const jobs: FailedJob[] = [];
+  for (const r of again) jobs.push(...(await failedOf(actions, r.id, 1)));
+  const rec: RerunRecord = {
+    head,
+    // The attempt before the one GitHub shows, so that the shown attempt is the rerun's.
+    runs: again.map((r) => ({ id: r.id, attempt: r.attempt - 1, asked: true })),
+    askedAt: Date.now(),
+    tests: testsOf(jobs),
+    sent: 0,
+  };
+  keepRerun(state, rec);
+  return rec;
 }
 
 /**
@@ -116,34 +170,10 @@ export async function startRerun(
   state: string,
   head: string,
 ): Promise<RerunRecord | undefined> {
-  const newest = new Set<string>();
-  const latest = (await actions.runsOfCommit(head)).filter((r) => {
-    if (newest.has(r.name)) return false;
-    newest.add(r.name);
-    return true;
-  });
-  // No local record, but GitHub shows a run at attempt 2 or more: the rerun was
-  // already requested (the mark was lost). Record it, never request it again,
-  // and let that attempt's result decide.
-  const again = latest.filter((r) => r.attempt >= 2);
-  if (again.length > 0) {
-    const jobs: FailedJob[] = [];
-    for (const r of again) {
-      if (r.status === "completed" && isBadConclusion(r.conclusion)) {
-        jobs.push(...(await failedOf(actions, r.id)));
-      }
-    }
-    const rec: RerunRecord = {
-      head,
-      // The attempt before the one GitHub shows, so that the shown attempt is the rerun's.
-      runs: again.map((r) => ({ id: r.id, attempt: r.attempt - 1, asked: true })),
-      askedAt: Date.now(),
-      tests: testsOf(jobs),
-      sent: 0,
-    };
-    keepRerun(state, rec);
-    return rec;
-  }
+  const latest = await newestRuns(actions, head);
+  // Attempt 2 or more is shown: the rerun was already requested, never request it again.
+  const again = await recovered(actions, state, head, latest);
+  if (again !== undefined) return again;
   const failed = latest.filter((r) => r.status === "completed" && isBadConclusion(r.conclusion));
   if (failed.length === 0) return undefined;
   const jobs: FailedJob[] = [];

@@ -32,12 +32,12 @@ import { type GitHubRepo, parseGitHubRepo } from "@hitmeup/proto";
 import type { Env } from "./env.ts";
 import { fail } from "./failure.ts";
 import { type Github, GithubError, github, type PullRequest } from "./github.ts";
-import { actionsGithub } from "./github-actions.ts";
+import { actionsGithub, type GithubActions } from "./github-actions.ts";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
 import { config, field, git_, noWord } from "./queue-job.ts";
 import { pullBody } from "./queue-pr-body.ts";
-import { flakyBatches, keepRerun, readRerun, rerunProgress, startRerun } from "./queue-rerun.ts";
+import { flakyBatches, keepRerun, recoverRerun, rerunProgress, startRerun } from "./queue-rerun.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { transport } from "./runner-git-author.ts";
 import { landingRemote } from "./runner-git-folder.ts";
@@ -226,7 +226,8 @@ export async function landGreen(io: GreenIo): Promise<Obj | undefined> {
       errors = 0;
       if (st.state === "red") {
         // The first red of a commit: only its failed jobs are rerun, once, and the wait goes on.
-        const prior = readRerun(io.state, head);
+        // No record, but GitHub shows attempt 2: the rerun was asked before (the record was lost).
+        const prior = await recoverRerun(actions, io.state, head);
         const rec = prior ?? (await startRerun(actions, io.state, head));
         // Failed again after the finished rerun (or nothing to rerun): the Ticket returns.
         let how: "asked" | "waiting" | "settled" = "settled";
@@ -245,7 +246,7 @@ export async function landGreen(io: GreenIo): Promise<Obj | undefined> {
         }
       } else if (st.state === "green") {
         // Green after the one rerun: what failed first is flaky, and the Ticket stays where it is.
-        await flaky(io, q, pr.url, head);
+        await flaky(io, actions, q, pr.url, head);
         break;
       }
     } catch (e) {
@@ -289,8 +290,15 @@ export async function landGreen(io: GreenIo): Promise<Obj | undefined> {
  * tests that failed are reported flaky, once: the record on this machine says
  * so, and a report that did not get through is made again by the next pass.
  */
-async function flaky(io: GreenIo, q: Obj, prUrl: string, head: string): Promise<void> {
-  const rec = readRerun(io.state, head);
+async function flaky(
+  io: GreenIo,
+  actions: GithubActions,
+  q: Obj,
+  prUrl: string,
+  head: string,
+): Promise<void> {
+  // A lost record is rebuilt from GitHub's run attempt; the rerun is never asked again.
+  const rec = await recoverRerun(actions, io.state, head);
   if (rec === undefined || rec.sent >= rec.tests.length) return;
   for (const tests of flakyBatches(rec)) {
     try {
