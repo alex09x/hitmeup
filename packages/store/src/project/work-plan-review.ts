@@ -25,6 +25,7 @@ import { projectPauseTx } from "./pause.ts";
 import { heldByGroupTx } from "./request-groups-order.ts";
 import { effectivePlanApprovalTx } from "./settings.ts";
 import { atRev, type By, type Request, requestTx } from "./work.ts";
+import { expireLead } from "./work-plan-lead.ts";
 import { lostReviews, noteLost, reviewHeld } from "./work-plan-review-limits.ts";
 import { ROLE_REVIEWER } from "./work-run-assignment.ts";
 import { deviceTx } from "./work-runs.ts";
@@ -49,10 +50,12 @@ export interface PlanReview {
   spec_rev: number;
   /** The review's number among the Request's reviews: 1 for the first. */
   round: number;
-  /** What the Run reads: the draft `plan`, or the `questions` of the planner's round. */
+  /** What the Run reads: the draft `plan`, the `questions` of the planner's round, or the `lead` round. */
   input: string;
+  /** `open` is a lead round no coordinator holds yet. */
   state: string;
-  agent_id: string;
+  /** Null for an open lead round. */
+  agent_id: string | null;
   device_id: string;
   family: string;
   lease_until: number;
@@ -63,6 +66,8 @@ export interface PlanReview {
   question: string | null;
   created_at: number;
   ended_at: number | null;
+  /** The times a lead round was lost (lease ended or end failed). */
+  lost: number;
 }
 
 /** What a claim hands the reviewer: the Run and the Request and draft it judges. */
@@ -89,7 +94,7 @@ const gone = () => new StoreError({ kind: "run_gone" });
 const forbidden = () => new StoreError({ kind: "forbidden" });
 
 const COLUMNS = `id,request_id,spec_rev,round,input,state,agent_id,device_id,family,lease_until,fence,
-  verdict,reason,question,created_at,ended_at`;
+  verdict,reason,question,created_at,ended_at,lost`;
 
 export function findPlanReview(c: Database, id: string): PlanReview | null {
   return c
@@ -195,7 +200,11 @@ export function livePlanReview(
   by: By,
   session: string,
 ): Request {
-  if (run.agent_id !== by.actor || deviceTx(c, by.actor, session, by.now) !== run.device_id)
+  if (
+    run.input === "lead" ||
+    run.agent_id !== by.actor ||
+    deviceTx(c, by.actor, session, by.now) !== run.device_id
+  )
     throw gone();
   const r = requestTx(c, run.request_id);
   if (r === null) throw gone();
@@ -217,7 +226,7 @@ export function livePlanReview(
   return r;
 }
 
-function snapshot(c: Database, review: PlanReview, request: Request): ClaimedPlanReview {
+export function snapshot(c: Database, review: PlanReview, request: Request): ClaimedPlanReview {
   const shape = getShape(c, request.id);
   if (shape === null) throw gone();
   return { review, request, shape };
@@ -383,8 +392,17 @@ export function workPlanReviewExpire(db: ProjectDb, id: string, line: Line | nul
       const now = clock(db);
       const run = findPlanReview(tx, id);
       if (run === null || run.state !== "running" || run.lease_until > now) return false;
+      if (run.input === "lead") {
+        return expireLead(tx, id, { actor: run.agent_id ?? "", role: null, now });
+      }
       if (run.input === "questions") {
-        expireQuestionRuns(db, tx, run.request_id, { actor: run.agent_id, role: null, now }, line);
+        expireQuestionRuns(
+          db,
+          tx,
+          run.request_id,
+          { actor: run.agent_id ?? "", role: null, now },
+          line,
+        );
         return true;
       }
       const before = lostReviews(tx, run.request_id, run.spec_rev);
@@ -392,7 +410,7 @@ export function workPlanReviewExpire(db: ProjectDb, id: string, line: Line | nul
         id,
         now,
       );
-      noteLost(tx, run.request_id, before, { actor: run.agent_id, role: null, now });
+      noteLost(tx, run.request_id, before, { actor: run.agent_id ?? "", role: null, now });
       return true;
     }),
   );

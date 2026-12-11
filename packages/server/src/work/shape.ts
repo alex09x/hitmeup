@@ -114,7 +114,7 @@ export function expirePlanReviews(
     let p: Post | null = null;
     if (run.input === "questions") {
       const r = workRequest(db, run.request_id);
-      const ip = r === null ? null : asAgent(project, db, run.agent_id);
+      const ip = r === null || run.agent_id === null ? null : asAgent(project, db, run.agent_id);
       p = r === null || ip === null ? null : optionalPost(ip, r, limits, now);
     }
     if (workPlanReviewExpire(db, run.id, p === null ? null : { post: p, max: limits.bodyChars }))

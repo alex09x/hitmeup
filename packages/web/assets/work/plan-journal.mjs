@@ -19,6 +19,8 @@ export const PLAN_OPS = {
   plan_decided: "Plan decided by a person",
   plan_decision_return: "Plan returned by a person",
   plan_review_person: "Plan sent to a person",
+  plan_review_lead: "Plan sent to the lead",
+  plan_lead_edited: "Lead edited and accepted the plan",
 };
 
 /** The words of a plan journal entry `e` ({op, by, note}), or null for any other entry. */

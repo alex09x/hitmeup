@@ -39,7 +39,7 @@ import {
   world,
 } from "./work-plan-review-support.ts";
 
-test("after plan_review_rounds returns the next draft goes to a person, not a reviewer; at 1 after the first", () => {
+test("after plan_review_rounds returns the next draft goes to the lead, not a reviewer; at 1 after the first", () => {
   const { w, planner, reviewer } = world();
   const other = w.who("REV2", "reviewer", "claude", 6);
   setProjectSetting(w.db, "plan_review_rounds", 2, "O");
@@ -51,8 +51,9 @@ test("after plan_review_rounds returns the next draft goes to a person, not a re
   expect(workPlanReviewPending(w.db).map((r) => r.id)).toEqual(["RA"]);
 
   review(w, "RA", "P2", other, { kind: "return", remarks: "Still no check." });
-  const [limit] = journal(w, "RA", "plan_review_person");
-  expect(limit?.note).toContain("limit was reached");
+  // The limit goes to the lead, not to a person.
+  expect(journal(w, "RA", "plan_review_person")).toEqual([]);
+  expect(journal(w, "RA", "plan_review_lead")[0]?.note).toContain("limit was reached");
   redraft(w, "RA");
   expect(workPlanReviewPending(w.db)).toEqual([]);
   expect(
@@ -69,7 +70,7 @@ test("after plan_review_rounds returns the next draft goes to a person, not a re
   setProjectSetting(w.db, "plan_review_rounds", 1, "O");
   draft(w, "RB", planner);
   review(w, "RB", "Q1", reviewer, { kind: "return", remarks: "Add a check." });
-  expect(journal(w, "RB", "plan_review_person")[0]?.note).toContain("limit was reached");
+  expect(journal(w, "RB", "plan_review_lead")[0]?.note).toContain("limit was reached");
   redraft(w, "RB");
   expect(workPlanReviewPending(w.db)).toEqual([]);
 });

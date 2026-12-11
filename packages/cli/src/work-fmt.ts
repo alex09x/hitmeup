@@ -88,6 +88,8 @@ const PLAN_OPS: Record<string, string | undefined> = {
   plan_decided: "plan decided by a person",
   plan_decision_return: "plan returned by a person",
   plan_review_person: "plan sent to a person",
+  plan_review_lead: "plan sent to the lead",
+  plan_lead_edited: "lead edited and accepted the plan",
 };
 
 function journal(v: Json): string {

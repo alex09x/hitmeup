@@ -24,8 +24,9 @@ import { immediate } from "../tx.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
 import { effectivePlanReviewRoundsTx } from "./settings.ts";
 import { atRev, type By, type Post, type Request, requestTx } from "./work.ts";
+import { ensureLeadRound } from "./work-plan-lead.ts";
 import { findPlanReview, livePlanReview, type PlanReview } from "./work-plan-review.ts";
-import { heldReason, holdForPerson, lostReviews, noteLost } from "./work-plan-review-limits.ts";
+import { holdForPerson, lostReviews, noteLost, reviewReturns } from "./work-plan-review-limits.ts";
 import { addNotes, badNote, notesText, planSize } from "./work-plan-review-notes.ts";
 import { lineTx } from "./work-run-end.ts";
 import { deviceTx } from "./work-runs.ts";
@@ -71,12 +72,12 @@ export type PlanChoice =
 
 const gone = () => new StoreError({ kind: "run_gone" });
 
-const nameOf = (c: Database, id: string): string =>
+export const nameOf = (c: Database, id: string): string =>
   c.query<{ name: string }, [string]>("SELECT name FROM principals WHERE id=?1").get(id)?.name ??
   id;
 
 /** The saved outcome when `reply` repeats review `id`'s end; a different digest is refused. */
-function endAgain(c: Database, id: string, reply: PlanReviewReply): string | null {
+export function endAgain(c: Database, id: string, reply: PlanReviewReply): string | null {
   const saved = c
     .query<{ end_key: string; end_digest: Uint8Array; outcome: string }, [string]>(
       "SELECT end_key,end_digest,outcome FROM work_plan_reviews WHERE id=?1 AND end_key IS NOT NULL",
@@ -92,10 +93,10 @@ function endAgain(c: Database, id: string, reply: PlanReviewReply): string | nul
 const cut = (text: string, n = 500): string => [...text.trim()].slice(0, n).join("");
 
 /** Where an ending left the Request. */
-interface Settled {
+export interface Settled {
   state: string;
-  /** `person` when the draft now waits for a person. */
-  waits: "person" | null;
+  /** `person` when the draft now waits for a person, `lead` when it goes to a lead round. */
+  waits: "person" | "lead" | null;
 }
 
 const LEFT = "A person decides on this draft.";
@@ -181,25 +182,29 @@ function giveBack(
     line,
   );
   if (used >= limit) {
+    // The limit does not end in a wait for a person: the draft goes to a lead round.
     const fresh = requestTx(tx, r.id);
-    if (fresh !== null) holdForPerson(tx, fresh, by, heldReason(tx, "limit"));
-    return { state: "shaping", waits: "person" };
+    if (fresh !== null) ensureLeadRound(tx, fresh, by);
+    return { state: "shaping", waits: "lead" };
   }
   return { state: "shaping", waits: null };
 }
 
 /** Person: the question is stored on the review, and the Request waits for a person's decision. */
-function callPerson(
+export function callPerson(
   db: ProjectDb,
   tx: Database,
   r: Request,
   by: By,
   reply: PlanReviewReply,
   q: PlanQuestion,
+  /** The asker's role in the note: `reviewer` or `lead`. */
+  role = "reviewer",
 ): Settled {
   const name = nameOf(tx, by.actor);
   const options = q.options.map((o, i) => `${i + 1}) ${o}`).join("; ");
-  const note = `${name} asks a person: ${q.text} Options: ${options}. Recommended: ${q.recommended}. ${q.why}`;
+  const who = role === "lead" ? `The lead ${name}, who took the plan,` : name;
+  const note = `${who} asks a person: ${q.text} Options: ${options}. Recommended: ${q.recommended}. ${q.why}`;
   const body = `${r.code}: The plan review needs a person's decision: ${cut(q.text, 240)}`;
   const line =
     reply.post === null ? null : lineTx(db, tx, lineOf(reply.post, r.thread_id), body, reply.max);
@@ -377,6 +382,11 @@ export function workPlanDecide(
           `${asked}${said} ${choice.note}`,
           line,
         );
+        // At the limit the next draft goes to the lead, not to a reviewer.
+        const fresh = requestTx(tx, id);
+        if (fresh !== null && reviewReturns(tx, id) >= effectivePlanReviewRoundsTx(tx)) {
+          ensureLeadRound(tx, fresh, by);
+        }
       }
       const out = requestTx(tx, id);
       if (out === null) throw new StoreError({ kind: "not_found" });

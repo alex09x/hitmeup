@@ -79,7 +79,7 @@ function endAgain(c: Database, id: string, reply: ShapeReply): string | null {
 }
 
 /** Why plan `plan` names a profile outside `profiles`, when it does. */
-function profileError(c: Database, plan: string, profiles: string): string | null {
+export function profileError(c: Database, plan: string, profiles: string): string | null {
   const row = c
     .query<{ n: number; profile: string }, [string, string]>(
       `SELECT t.key+1 AS n, t.value->>'profile' AS profile FROM json_each(?1) t WHERE NOT EXISTS(
