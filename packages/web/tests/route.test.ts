@@ -14,6 +14,7 @@ plugin({name: "route-public-modules", setup(build) {
 }});
 const {routeText, routeShort, offersText, entryText, activityLines, usageText, amountText, machineText, lastLine, since} = await import("../assets/work/route-text.ts");
 const {team} = await import("../assets/work/team.mjs");
+const {route: appRoute, link: appLink} = await import("../assets/work/data.mjs");
 
 class Element {
   children: any[] = []; attributes: any = {}; dataset: any = {}; style: any = {};
@@ -160,4 +161,11 @@ test("project settings without a tab opens the team tab", async () => {
   for (const tab of ["team", "work", "rules", "people"])
     expect(parse(`/app/p/orchard-lab/settings/${tab}`)).toEqual({view: "settings", project: "orchard-lab", tab});
   expect(parse("/app/p/orchard-lab/settings/nope")).toEqual({view: "missing"});
+});
+
+test("/app/settings is the global defaults page and /app/account/defaults still works", () => {
+  expect(appRoute("/app/settings")).toEqual({view: "settings", tab: "defaults"});
+  expect(appRoute("/app/account/defaults")).toEqual({view: "settings", tab: "defaults"});
+  expect(appLink({view: "settings", tab: "defaults"})).toBe("/app/settings");
+  expect(appRoute("/app/settings/x")).toEqual({view: "missing"});
 });

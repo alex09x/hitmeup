@@ -165,6 +165,39 @@ test("main_check is listed with its fields, saves a valid check and refuses an i
 test("both screens have their addresses", () => {
   expect(link({view: "settings", project: "p", tab: "work"})).toBe("/app/p/p/settings/work");
   expect(route("/app/p/p/settings/work")).toEqual({view: "settings", project: "p", tab: "work"});
-  expect(link({view: "settings", tab: "defaults"})).toBe("/app/account/defaults");
+  expect(link({view: "settings", tab: "defaults"})).toBe("/app/settings");
+  expect(route("/app/settings")).toEqual({view: "settings", tab: "defaults"});
   expect(route("/app/account/defaults")).toEqual({view: "settings", tab: "defaults"});
+});
+
+const tagOf = (n: any, key: string) => all(row(n, key)).find(v => v.dataset.source);
+
+test("a global row on the Work tab links to that row on the global page; a project row has no link", async () => {
+  const root = await workSettings({api: server(true).api, scope: "/projects/p"});
+  const href = tagOf(root, "grouping").href;
+  expect(tagOf(root, "grouping").tagName).toBe("A");
+  expect(href).toBe("/app/settings#setting:grouping");
+  expect(route(href.split("#")[0])).toEqual({view: "settings", tab: "defaults"});
+  expect(tagOf(root, "group_max_issues").tagName).toBe("SPAN");
+  expect(all(row(root, "group_max_issues")).some(v => v.tagName === "A")).toBe(false);
+});
+
+test("an owner's save on the global page is read by a project without its own value only", async () => {
+  const s = server(true);
+  const globalPage = await globalDefaults({api: s.api});
+  (field(globalPage, "Ticket test scope") as any).value = "full";
+  await (button(row(globalPage, "ticket_test_scope"), "Save") as any).dispatch("click");
+  (field(globalPage, "Most issues in a group") as any).value = "9";
+  await (button(row(globalPage, "group_max_issues"), "Save") as any).dispatch("click");
+  const project = await workSettings({api: s.api, scope: "/projects/p"});
+  expect(source(project, "ticket_test_scope")).toBe("global");
+  expect((field(project, "Ticket test scope") as any).value).toBe("full");
+  expect(source(project, "group_max_issues")).toBe("project");
+  expect((field(project, "Most issues in a group") as any).value).toBe("2");
+});
+
+test("a person who is not the owner sees every global row without Save", async () => {
+  const root = await globalDefaults({api: server(false).api});
+  for (const key of ["grouping", "group_max_issues", "ticket_test_scope"]) expect(row(root, key)).toBeTruthy();
+  expect(all(root).some(v => v.tagName === "BUTTON")).toBe(false);
 });

@@ -14,6 +14,7 @@
 import {el, button, status, message} from "./worker-ui.mjs";
 import type {WorkerContext} from "./worker-ui.ts";
 import {mainCheckControl} from "./main-check-form.mjs";
+import {link} from "./data.mjs";
 
 type Value = number | boolean | string | string[] | null | Record<string, unknown>;
 interface Row {key: string; value: Value; source?: string; global?: Value; default?: Value; set?: boolean}
@@ -100,10 +101,16 @@ function renderRow(m: Mode, row: Row, may: boolean, apply: (v: View) => void): H
   const source = sourceOf(row, m.scoped);
   const note = status();
   const name = el("b", "", labelOf(row.key));
-  const tag = el("span", "chip", source); tag.dataset.source = source;
+  // On a project's Work tab the global source is a link to that row on the global page.
+  const tag = m.scoped && source === "global" ? el("a", "chip", source) : el("span", "chip", source);
+  tag.dataset.source = source;
+  if (m.scoped && source === "global") {
+    (tag as HTMLAnchorElement).href = link({view: "settings", tab: "defaults"}) + "#setting:" + row.key;
+    tag.title = "Open this setting in the global defaults";
+  }
   const out = el("div", "spread", el("span", "stack", name,
     el("span", "note", ABOUT[row.key]?.unit ? "in " + ABOUT[row.key].unit : ABOUT[row.key]?.help ?? "")), tag);
-  const node = el("div", "stack", out); node.dataset.key = "setting:" + row.key;
+  const node = el("div", "stack", out); node.dataset.key = "setting:" + row.key; node.id = "setting:" + row.key;
   const reference = m.scoped ? row.global : row.default;
   if (!may) {
     node.append(el("span", "", shown(row.value) + (ABOUT[row.key]?.unit ? " " + ABOUT[row.key].unit : "")));
