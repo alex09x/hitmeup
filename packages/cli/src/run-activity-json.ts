@@ -72,6 +72,12 @@ export function acpSaid(u: unknown): string | undefined {
   if (blocks.length > 0) return blocks.join("\n");
   const raw = o(u).rawOutput;
   if (typeof raw === "string") return raw;
-  const parts = ["output", "stdout", "stderr"].map((k) => s(raw, k)).filter((x) => x !== "");
+  const field = (k: string) => {
+    const x = o(raw)[k];
+    return typeof x === "string" ? x : s(x, "message");
+  };
+  const parts = ["output", "stdout", "stderr", "error", "message"]
+    .map(field)
+    .filter((x) => x !== "");
   return parts.length > 0 ? parts.join("\n") : undefined;
 }

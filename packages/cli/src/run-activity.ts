@@ -157,7 +157,7 @@ export class Feed {
   output(n: number, text: string): void {
     const tail = activity.output(text);
     const e = this.#at(n);
-    const keeps = e?.kind === "command" || e?.kind === "message";
+    const keeps = e?.kind === "command" || e?.kind === "message" || e?.state === "failed";
     if (e !== undefined && keeps && tail.trim() !== "" && e.output !== tail) {
       e.output = tail;
       this.#changed.add(n);
@@ -318,10 +318,10 @@ export class Feed {
       // The input often comes after the call itself.
       const text = this.#what(this.#at(n)?.kind ?? "other", u);
       if (text !== undefined) this.#retitle(n, text);
-      const out = acpSaid(u);
-      if (out !== undefined) this.output(n, out);
       const st = acpState(o(u).status);
       if (st !== undefined) this.#set(n, st);
+      const out = acpSaid(u);
+      if (out !== undefined) this.output(n, out);
     } else if (what === "usage_update") {
       this.usage.update(o(u));
     }
