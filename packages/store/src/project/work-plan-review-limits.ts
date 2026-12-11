@@ -36,7 +36,7 @@ export function lostReviews(c: Database, id: string, spec: number): number {
     c
       .query<{ n: number }, [string, number]>(
         `SELECT count(*) AS n FROM work_plan_reviews
-           WHERE request_id=?1 AND spec_rev=?2 AND state IN ('failed','expired')`,
+           WHERE request_id=?1 AND spec_rev=?2 AND input='plan' AND state IN ('failed','expired')`,
       )
       .get(id, spec)?.n ?? 0
   );

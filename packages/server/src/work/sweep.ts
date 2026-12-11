@@ -34,7 +34,7 @@ export function sweepRuns(st: AppState): void {
       const n =
         maintain(p.id, "expire runs", () => expireOverdue(p, db, limits, now)) +
         maintain(p.id, "expire shape runs", () => expireShapes(p, db, limits, now)) +
-        maintain(p.id, "expire plan reviews", () => expirePlanReviews(db, now)) +
+        maintain(p.id, "expire plan reviews", () => expirePlanReviews(p, db, limits, now)) +
         maintain(p.id, "admit Queue", () => admit(p, db, limits, now)) +
         maintain(p.id, "review roster", () => reviewRoster(p, db, limits, now, null));
       if (n > 0) notify(st.hub, p.id);

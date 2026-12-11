@@ -30,6 +30,14 @@ import { rule, senderTx } from "./work-sender.ts";
 import { runnerTx } from "./work-setup.ts";
 import { getShape, type Shape } from "./work-shape.ts";
 import { LEASE_MS } from "./work-shape-attempts.ts";
+import {
+  awaitingQuestionIds,
+  expireQuestionRuns,
+  type Line,
+  questionPlannerTx,
+  REVIEW,
+} from "./work-shape-qreview.ts";
+import { independent } from "./work-shape-qreviewer.ts";
 
 export { LEASE_MS as PLAN_REVIEW_LEASE_MS };
 
@@ -39,6 +47,8 @@ export interface PlanReview {
   spec_rev: number;
   /** The review's number among the Request's reviews: 1 for the first. */
   round: number;
+  /** What the Run reads: the draft `plan`, or the `questions` of the planner's round. */
+  input: string;
   state: string;
   agent_id: string;
   device_id: string;
@@ -76,7 +86,7 @@ export interface Planner {
 const gone = () => new StoreError({ kind: "run_gone" });
 const forbidden = () => new StoreError({ kind: "forbidden" });
 
-const COLUMNS = `id,request_id,spec_rev,round,state,agent_id,device_id,family,lease_until,fence,
+const COLUMNS = `id,request_id,spec_rev,round,input,state,agent_id,device_id,family,lease_until,fence,
   verdict,reason,question,created_at,ended_at`;
 
 export function findPlanReview(c: Database, id: string): PlanReview | null {
@@ -111,6 +121,10 @@ export function plannerTx(c: Database, id: string): Planner | null {
  * or expired MAX_FAILURES times, waits for a person instead.
  */
 function awaitingIds(c: Database, now: number, only: string | null): string[] {
+  return [...awaitingPlanIds(c, now, only), ...awaitingQuestionIds(c, now, only)];
+}
+
+function awaitingPlanIds(c: Database, now: number, only: string | null): string[] {
   if (effectivePlanApprovalTx(c) !== "auto") return [];
   return c
     .query<{ id: string; spec: number }, [number, string | null]>(
@@ -118,7 +132,7 @@ function awaitingIds(c: Database, now: number, only: string | null): string[] {
          WHERE r.state='shaping' AND s.status='draft' AND r.spec_rev>0
            AND r.cancel_pending=0 AND r.approval<>'pending' AND (?2 IS NULL OR r.id=?2)
            AND NOT EXISTS(SELECT 1 FROM work_plan_reviews p WHERE p.request_id=r.id
-             AND p.spec_rev=r.spec_rev
+             AND p.spec_rev=r.spec_rev AND p.input='plan'
              AND (p.state='done' OR (p.state='running' AND p.lease_until>?1)))
          ORDER BY r.updated_at, r.id`,
     )
@@ -128,14 +142,13 @@ function awaitingIds(c: Database, now: number, only: string | null): string[] {
     .filter((id) => plannerTx(c, id) !== null);
 }
 
-/** The Requests whose draft plan waits for a plan review now, the oldest change first. */
+/** The Requests whose draft plan or question round waits for a review now, the oldest change first. */
 export function workPlanReviewPending(db: ProjectDb): Request[] {
   const now = clock(db);
   return read(db, (c) =>
-    awaitingIds(c, now, null).flatMap((id) => {
-      const r = requestTx(c, id);
-      return r === null ? [] : [r];
-    }),
+    awaitingIds(c, now, null)
+      .flatMap((id) => requestTx(c, id) ?? [])
+      .sort((a, b) => a.updated_at - b.updated_at || (a.id < b.id ? -1 : 1)),
   );
 }
 
@@ -154,16 +167,6 @@ function reviewerDevice(c: Database, by: By, session: string): string {
 /** `by` may act as a reviewer on the board item of Request `r`. */
 function authorized(c: Database, db: ProjectDb, r: Request, by: By): void {
   senderTx(c, db.projectId, r.chat_id, { ...by, role: ROLE_REVIEWER }, r.created_seq);
-}
-
-/** Whether `runner` may review a draft `planner` wrote: another agent of another model family. */
-function independent(planner: Planner, agent: string, family: string | null): boolean {
-  return (
-    planner.agent_id !== agent &&
-    planner.family !== null &&
-    family !== null &&
-    planner.family.toLowerCase() !== family.toLowerCase()
-  );
 }
 
 /** A refusal of the reviewer's right: the Run is lost. */
@@ -197,7 +200,7 @@ export function livePlanReview(
     r.state !== "shaping" ||
     r.cancel_pending ||
     r.spec_rev !== run.spec_rev ||
-    getShape(c, r.id)?.status !== "draft" ||
+    getShape(c, r.id)?.status !== (run.input === "questions" ? REVIEW : "draft") ||
     effectivePlanApprovalTx(c) !== "auto"
   ) {
     throw gone();
@@ -238,14 +241,15 @@ function replay(
 }
 
 /** Expire the running reviews of Request `request` whose lease ended by `now`. */
-function expireLapsed(c: Database, request: string, by: By): void {
+function expireLapsed(db: ProjectDb, c: Database, request: string, by: By): void {
   const spec = requestTx(c, request)?.spec_rev ?? 0;
   const before = lostReviews(c, request, spec);
   c.query(
     `UPDATE work_plan_reviews SET state='expired', ended_at=?2
-       WHERE request_id=?1 AND state='running' AND lease_until<=?2`,
+       WHERE request_id=?1 AND state='running' AND input='plan' AND lease_until<=?2`,
   ).run(request, by.now);
   noteLost(c, request, before, by);
+  expireQuestionRuns(db, c, request, by, null);
 }
 
 /** Replay of the claim `key`, when the same claim was made before. */
@@ -285,10 +289,12 @@ export function workPlanReviewClaim(
       const r = requestTx(tx, req);
       if (r === null) throw new StoreError({ kind: "not_found" });
       atRev(r.rev, rev);
-      expireLapsed(tx, r.id, by);
+      expireLapsed(db, tx, r.id, by);
       if (awaitingIds(tx, by.now, r.id).length === 0) return null;
       authorized(tx, db, r, by);
-      const planner = plannerTx(tx, r.id);
+      // The review reads the question round when the planner's round waits in review, else the draft.
+      const input = getShape(tx, r.id)?.status === REVIEW ? "questions" : "plan";
+      const planner = input === "questions" ? questionPlannerTx(tx, r.id) : plannerTx(tx, r.id);
       const runner = runnerTx(tx, by.actor, device);
       if (planner === null || runner === null) throw gone();
       if (!independent(planner, by.actor, runner.family)) {
@@ -301,8 +307,8 @@ export function workPlanReviewClaim(
         .get(r.id)?.n;
       tx.query(
         `INSERT INTO work_plan_reviews(id,request_id,spec_rev,round,state,agent_id,device_id,family,
-                 lease_until,fence,claim_key,claim_digest,created_at)
-           VALUES (?1,?2,?3,?4,'running',?5,?6,?7,?8,?9,?10,?11,?12)`,
+                 lease_until,fence,claim_key,claim_digest,created_at,input)
+           VALUES (?1,?2,?3,?4,'running',?5,?6,?7,?8,?9,?10,?11,?12,?13)`,
       ).run(
         ask.id,
         r.id,
@@ -316,6 +322,7 @@ export function workPlanReviewClaim(
         ask.key,
         ask.digest,
         by.now,
+        input,
       );
       const run = findPlanReview(tx, ask.id);
       if (run === null) throw gone();
@@ -363,12 +370,16 @@ export function workPlanReviewOverdue(db: ProjectDb, now: number): PlanReview[] 
  * draft waits for a review again, unless this was the last of its
  * MAX_FAILURES reviews: it then waits for a person, with a journal entry.
  */
-export function workPlanReviewExpire(db: ProjectDb, id: string): boolean {
+export function workPlanReviewExpire(db: ProjectDb, id: string, line: Line | null = null): boolean {
   return write(db, (c) =>
     immediate(c, (tx) => {
       const now = clock(db);
       const run = findPlanReview(tx, id);
       if (run === null || run.state !== "running" || run.lease_until > now) return false;
+      if (run.input === "questions") {
+        expireQuestionRuns(db, tx, run.request_id, { actor: run.agent_id, role: null, now }, line);
+        return true;
+      }
       const before = lostReviews(tx, run.request_id, run.spec_rev);
       tx.query("UPDATE work_plan_reviews SET state='expired', ended_at=?2 WHERE id=?1").run(
         id,

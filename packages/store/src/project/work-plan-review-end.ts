@@ -16,7 +16,7 @@
 // for a person, with a journal entry that says why.
 
 import type { Database } from "bun:sqlite";
-import { planReview } from "@hitmeup/proto";
+import { planReview, type questionReview } from "@hitmeup/proto";
 import { read, write } from "../conn.ts";
 import { isKind, StoreError } from "../error.ts";
 import { sameBytes } from "../ops.ts";
@@ -31,9 +31,16 @@ import { deviceTx } from "./work-runs.ts";
 import { rule } from "./work-sender.ts";
 import { getShape, human, lineOf, MAX_FAILURES, MAX_RETURNS, record } from "./work-shape.ts";
 import { acceptPlan } from "./work-shape-plan.ts";
+import { endQuestions } from "./work-shape-qreview.ts";
 
-/** What the reviewer says: a verdict of the wire shape, or that the review failed. */
-export type PlanReviewEnd = planReview.PlanReviewResult | { kind: "failed"; why: string };
+/**
+ * What the reviewer says: a verdict of the wire shape, that the review failed,
+ * or (for a Run that reads a question round) its answers.
+ */
+export type PlanReviewEnd =
+  | planReview.PlanReviewResult
+  | { kind: "failed"; why: string }
+  | { kind: "answers"; result: questionReview.QuestionReviewResult };
 
 export interface PlanReviewReply {
   key: string;
@@ -224,13 +231,18 @@ export function workPlanReviewEnd(
       const saved = endAgain(tx, id, reply);
       if (saved !== null) return saved;
       const r = livePlanReview(tx, db, run, fence, by, reply.session);
-      const invalid = end.kind === "failed" ? end.why : (planReview.planReviewError(end) ?? null);
+      // A Run that reads the planner's question round has its own end.
+      if (run.input === "questions") return endQuestions(db, tx, r, run, by, reply, end);
+      let invalid: string | null = null;
+      if (end.kind === "failed") invalid = end.why;
+      else if (end.kind === "answers") invalid = "A plan review ends with a verdict.";
+      else invalid = planReview.planReviewError(end) ?? null;
       let verdict: string | null = null;
       let reason: string | null = invalid;
       let question: string | null = null;
       let settled: Settled;
       let state = "done";
-      if (end.kind === "failed" || invalid !== null) {
+      if (end.kind === "failed" || end.kind === "answers" || invalid !== null) {
         state = "failed";
         const before = lostReviews(tx, r.id, r.spec_rev);
         tx.query("UPDATE work_plan_reviews SET state='failed' WHERE id=?1").run(id);

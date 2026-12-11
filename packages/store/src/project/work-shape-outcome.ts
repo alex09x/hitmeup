@@ -33,7 +33,11 @@ import { lineTx } from "./work-run-end.ts";
 import { rule } from "./work-sender.ts";
 import { getShape, human, lineOf, MAX_FAILURES, MAX_RETURNS, record } from "./work-shape.ts";
 import { findShapeRun, liveShape, sameDevice } from "./work-shape-attempts.ts";
+import { routeRound } from "./work-shape-qreview.ts";
 import { journal } from "./work-sources.ts";
+
+// A person's answer to a question round, with a reviewed round's open questions, is in work-shape-qanswer.ts.
+export { workShapeAnswer } from "./work-shape-qanswer.ts";
 
 export type ShapeEnd =
   | {
@@ -208,6 +212,7 @@ export function workShapeEnd(
       } else invalid = end.why;
       let status: string;
       let why: string | null = null;
+      let note: string | null = null;
       if (invalid !== null) {
         status = shapeFailed(db, tx, r, by, reply.post, reply.max, invalid);
         why = invalid;
@@ -229,14 +234,17 @@ export function workShapeEnd(
         ).run(r.id);
         status = "asking";
       } else if (end.kind === "questions") {
+        // Under plan_approval auto the plan reviewer takes the round first.
+        const route = routeRound(db, tx, r, run, by, end.questions);
         tx.query(
-          "UPDATE work_shapes SET status='questions',round=1,questions=?2,failed=0,why=NULL WHERE request_id=?1",
-        ).run(r.id, end.questions);
+          "UPDATE work_shapes SET status=?3,round=1,questions=?2,failed=0,why=NULL WHERE request_id=?1",
+        ).run(r.id, end.questions, route.status);
         if (reply.post !== null) {
           for (const body of end.lines)
             lineTx(db, tx, lineOf(reply.post, r.thread_id), body, reply.max);
         }
-        status = "questions";
+        status = route.status;
+        note = route.note;
       } else if (end.kind === "draft") {
         tx.query("UPDATE work_requests SET spec=?2,spec_rev=spec_rev+1 WHERE id=?1").run(
           r.id,
@@ -254,8 +262,10 @@ export function workShapeEnd(
         if (status === "asking")
           body = `${r.code}: The planner asked its questions in the ask thread and waits for the reply.`;
         else if (status === "questions") body = `${r.code}: Question round 1 waits for a person.`;
+        else if (status === "review")
+          body = `${r.code}: Question round 1 waits for the plan reviewer.`;
         const line = reply.post === null ? null : lineTx(db, tx, reply.post, body, reply.max);
-        record(tx, r, "shaping", by, "shape_finished", null, line);
+        record(tx, r, "shaping", by, "shape_finished", note, line);
       }
       const state = invalid !== null ? "failed" : "done";
       if (status === "draft") finish(tx, "request", r.id, id, by, reply.answers);
@@ -318,42 +328,6 @@ export function workShapeExpire(
         journal(tx, r.id, r.rev + 1, id);
       }
       return true;
-    }),
-  );
-}
-
-/** A person answers question round `round` of Request `id` (at revision `rev`). */
-export function workShapeAnswer(
-  db: ProjectDb,
-  id: string,
-  rev: number,
-  round: number,
-  answers: string,
-  by: By,
-  post: Post,
-): void {
-  write(db, (c) =>
-    immediate(c, (tx) => {
-      const r = requestTx(tx, id);
-      if (r === null) throw new StoreError({ kind: "not_found" });
-      atRev(r.rev, rev);
-      human(tx, db.projectId, r, by);
-      const shape = getShape(tx, id);
-      if (shape === null) throw rule("There is no pending question round.");
-      if (
-        r.cancel_pending ||
-        r.state !== "shaping" ||
-        shape.status !== "questions" ||
-        shape.round !== round
-      ) {
-        throw rule("This question round is no longer pending.");
-      }
-      tx.query("UPDATE work_shapes SET status='ready',answers=?2,failed=0 WHERE request_id=?1").run(
-        id,
-        answers,
-      );
-      const line = lineTx(db, tx, post, null, [...post.msg.body].length);
-      record(tx, r, "shaping", by, "shape_answer", null, line);
     }),
   );
 }

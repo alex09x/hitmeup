@@ -23,6 +23,10 @@ import {
 } from "@hitmeup/store/src/project/work-plan-review.ts";
 import { workShapeOverdue } from "@hitmeup/store/src/project/work-shape-attempts.ts";
 import { workShapeExpire } from "@hitmeup/store/src/project/work-shape-outcome.ts";
+import {
+  workQuestionRoundRecheck,
+  workQuestionRoundsStranded,
+} from "@hitmeup/store/src/project/work-shape-qsweep.ts";
 import type { Project } from "@hitmeup/store/src/server/projects.ts";
 import { type Chat, chatBy } from "../messaging/chat.ts";
 import type { InProject } from "../projects.ts";
@@ -98,10 +102,31 @@ export function expire(project: Project, db: ProjectDb, limits: Limits, now: num
 }
 
 /** Expire the plan reviews whose lease was not renewed; their drafts wait for a review again, or for a person. How many. */
-export function expirePlanReviews(db: ProjectDb, now: number): number {
+export function expirePlanReviews(
+  project: Project,
+  db: ProjectDb,
+  limits: Limits,
+  now: number,
+): number {
   let n = 0;
   for (const run of workPlanReviewOverdue(db, now)) {
-    if (workPlanReviewExpire(db, run.id)) n += 1;
+    // A question review that expires says so in the Request's thread: the round goes to a person.
+    let p: Post | null = null;
+    if (run.input === "questions") {
+      const r = workRequest(db, run.request_id);
+      const ip = r === null ? null : asAgent(project, db, run.agent_id);
+      p = r === null || ip === null ? null : optionalPost(ip, r, limits, now);
+    }
+    if (workPlanReviewExpire(db, run.id, p === null ? null : { post: p, max: limits.bodyChars }))
+      n += 1;
+  }
+  // A round that waits for a claim when its last independent reviewer is gone goes to a person.
+  for (const { request_id: id, agent_id: agent } of workQuestionRoundsStranded(db)) {
+    const r = workRequest(db, id);
+    const ip = r === null ? null : asAgent(project, db, agent);
+    const p = r === null || ip === null ? null : optionalPost(ip, r, limits, now);
+    if (workQuestionRoundRecheck(db, id, p === null ? null : { post: p, max: limits.bodyChars }))
+      n += 1;
   }
   return n;
 }

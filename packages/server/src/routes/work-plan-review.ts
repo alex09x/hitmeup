@@ -127,9 +127,10 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
   const before = workPlanReviewClaimAgain(ip.db, asked, sess, req.key, digest);
   if (before !== null) return c.json(handoff(ip, before, now));
   if (replayOnly) return c.json({ run: null });
-  if (maintain(ip.project.id, "expire plan reviews", () => expirePlanReviews(ip.db, now)) !== 0) {
-    notify(st.hub, ip.project.id);
-  }
+  const expired = maintain(ip.project.id, "expire plan reviews", () =>
+    expirePlanReviews(ip.project, ip.db, st.msgLimits, now),
+  );
+  if (expired !== 0) notify(st.hub, ip.project.id);
   const id = ulid();
   let refused: StoreError | null = null;
   for (const r0 of workPlanReviewPending(ip.db)) {
