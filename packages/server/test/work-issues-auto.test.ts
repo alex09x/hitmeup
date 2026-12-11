@@ -117,7 +117,7 @@ test("with the setting off the same Request waits for a person at each step", as
 });
 
 test("a question to a person stops an automatic Request", async () => {
-  const { t, list, planner } = await setup(true);
+  const { t, list, planner, rev } = await setup(true);
   const code = String((await issue(t, "acme")).code);
   const q = await ok(ask(t, planner, "shape", list));
   const questions = report({
@@ -125,8 +125,30 @@ test("a question to a person stops an automatic Request", async () => {
     questions: [{ text: "Which page?", options: ["Home", "About"], recommended: 1 }],
   });
   const ended = await ok(finish(t, planner, q, "questions", questions));
-  expect([ended.request_state, ended.shape]).toEqual(["shaping", "questions"]);
+  // fa83b48e (intentional): under automatic approval the plan reviewer takes a
+  // question round first, so the shape is in review, not yet with a person.
+  expect([ended.request_state, ended.shape]).toEqual(["shaping", "review"]);
+  expect(await waitingFor(t, code)).toEqual([]);
+  // The eligible different-family reviewer hands the open question to a person.
+  const h = await ok(post(t, rev, "/plan-reviews/claim", { key: "qr", allowed: [] }));
+  const run = h.run as Json;
+  const answers = [{ question: 1, kind: "person", why: "The page is a real choice." }];
+  const done = await ok(
+    post(t, rev, `/plan-reviews/${String(run.id)}/end`, {
+      fence: run.fence,
+      key: "qr-end",
+      question_review: { answers },
+    }),
+  );
+  expect(done.request_state).toBe("shaping");
+  const r = await get(t, t.alex, `/requests/${code}`);
+  const shape = r.shape as Json;
+  expect([r.state, shape.status, shape.open]).toEqual(["shaping", "questions", [1]]);
+  // The question stays unanswered: the Request waits once in the person's list.
   expect(await waitingFor(t, code)).toHaveLength(1);
+  expect(await ok(ask(t, planner, "again", list))).toEqual({ run: null, why: null });
+  const after = await get(t, t.alex, `/requests/${code}`);
+  expect([after.state, (after.shape as Json).status]).toEqual(["shaping", "questions"]);
 });
 
 test("an unmet criterion or a red check is not accepted automatically", async () => {
