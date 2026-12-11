@@ -168,6 +168,12 @@ export type ScopeOptions = {
   self?: boolean;
   /** Real folders a link target must not be, lie in or hold: they are only unlinked. */
   spare?: string[];
+  /**
+   * Run once after a scan without errors, before any command: it changes the
+   * folder (for example makes it writable). A scan error skips it, so a kept
+   * folder is left as it is; a failure is logged and keeps the folder.
+   */
+  prepare?: (() => void) | undefined;
 };
 
 /** What `endAndRemove` did. */
@@ -242,6 +248,14 @@ export async function endAndRemove(
   };
   const found = findCopies(dir, { self: scope.self === true });
   let ledgerOk = true;
+  if (found.errors.length === 0 && scope.prepare !== undefined) {
+    try {
+      scope.prepare();
+    } catch (e) {
+      say(`end-of-run prepare failed for ${dir}: ${reasonOf(e)}`);
+      ledgerOk = false;
+    }
+  }
   if (end.setting !== undefined) {
     let ledger: Ledger | undefined;
     try {

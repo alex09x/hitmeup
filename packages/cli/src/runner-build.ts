@@ -179,7 +179,7 @@ async function work(
   const baseSha = part ? start : pinned;
   const peer = at(at(h, "delegation"), "direction") === "in";
   const run = runDir(state, repo, id);
-  rmSync(run, { recursive: true, force: true });
+  await job.restart();
   mkdirSync(run, { recursive: true });
   const agentDir = await job.fresh("agent");
   let conflictListing: string | undefined;

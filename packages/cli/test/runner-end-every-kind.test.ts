@@ -19,6 +19,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -26,7 +27,7 @@ import {
 import { join } from "node:path";
 import { coordinatePass } from "../src/runner-coordinate.ts";
 import { findCopies } from "../src/runner-copies.ts";
-import { runDir } from "../src/runner-place.ts";
+import { indexPath, runDir } from "../src/runner-place.ts";
 import { fake, jobOf, next, noRoot } from "./runner-end-fake-support.ts";
 import {
   buildKind,
@@ -40,6 +41,7 @@ import {
   shapeKind,
 } from "./runner-end-kinds-support.ts";
 import { queueDir, queueJob } from "./runner-end-queue-support.ts";
+import { STARTS, startOver } from "./runner-end-restart-support.ts";
 
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
@@ -263,6 +265,107 @@ test.skipIf(noRoot)(
       expect(f.calls().map((a) => a[1])).toEqual([join(old, "tree")]);
       expect(existsSync(join(old, "tree", "keep.txt"))).toBe(true);
       expect(lines.some((l) => l.startsWith("end-of-run scan failed for "))).toBe(true);
+    } finally {
+      chmodSync(locked, 0o755);
+    }
+  },
+  60_000,
+);
+
+for (const s of STARTS) {
+  test(`c1-c5, c10: a ${s.name} start ends each old copy once before removal, then new copies get the command again`, async () => {
+    const f = fake(root);
+    const lines: string[] = [];
+    const same = (dir: string) => join(dir, s.scope, "tree");
+    const ran = await startOver(s, { setting: f.setting, log: (l) => lines.push(l) }, (dir) => {
+      mkdirSync(same(dir), { recursive: true });
+      mkdirSync(join(dir, "other", ".git"), { recursive: true });
+      writeFileSync(join(dir, "other", "stale.txt"), "old\n");
+    });
+    expect(ran.threw ?? "").not.toContain("not made again");
+    const olds = [same(ran.dir), join(ran.dir, "other")];
+    const first = f.calls().slice(0, 2);
+    // c1-c3: once per old copy, with its real path while it was still there.
+    expect(first.map((a) => a[1]).sort()).toEqual([...olds].sort());
+    for (const [argc, path, real] of first) {
+      expect(argc).toBe("1");
+      expect(real).toBe(path ?? "");
+    }
+    expect(existsSync(join(ran.dir, "other"))).toBe(false);
+    await ran.final();
+    // c4, c5: the new copy at the old path got the command again, once; the old one only once.
+    expect(f.calls().filter((a) => a[1] === olds[0])).toHaveLength(2);
+    expect(f.calls().filter((a) => a[1] === olds[1])).toHaveLength(1);
+    // c10: every call has its outcome line in the Run's own log.
+    for (const p of olds) {
+      const n = f.calls().filter((a) => a[1] === p).length;
+      expect(
+        lines.filter((l) => l === `end-of-run command 1 ok for ${p}: (no output)`),
+      ).toHaveLength(n);
+      expect(
+        lines.filter((l) => l === `end-of-run command 2 failed for ${p}: refused ${p}`),
+      ).toHaveLength(n);
+    }
+  }, 60_000);
+
+  test.skipIf(noRoot)(
+    `c6-c9: a ${s.name} start over a folder with a scan error keeps it and fails with a logged reason`,
+    async () => {
+      const f = fake(root);
+      const lines: string[] = [];
+      let locked = "";
+      const ran = await startOver(s, { setting: f.setting, log: (l) => lines.push(l) }, (dir) => {
+        mkdirSync(join(dir, "tree"), { recursive: true });
+        writeFileSync(join(dir, "tree", "keep.txt"), "old\n");
+        locked = join(dir, "locked");
+        mkdirSync(locked);
+        chmodSync(locked, 0o000);
+      });
+      try {
+        // c7, c8: nothing made over the folder; the reason is in the Run log.
+        expect(ran.threw).toContain("not made again");
+        expect(lines.some((l) => l.includes("not made again"))).toBe(true);
+        expect(lines.some((l) => l.startsWith("end-of-run scan failed for "))).toBe(true);
+        // c6: everything stays.
+        expect(readdirSync(ran.dir).sort()).toEqual(["locked", "tree"]);
+        expect(existsSync(join(ran.dir, "tree", "keep.txt"))).toBe(true);
+        // c9: the copy found was ended once, and its ledger entry stays.
+        expect(f.calls().map((a) => a[1])).toEqual([join(ran.dir, "tree")]);
+        const ledger = readFileSync(indexPath(ran.state, s.id, "ended"), "utf8");
+        expect(ledger).toContain(`done ${join(ran.dir, "tree")}`);
+      } finally {
+        chmodSync(locked, 0o755);
+      }
+    },
+    60_000,
+  );
+}
+
+test.skipIf(noRoot)(
+  "the prepare step of a restart runs only after a scan without errors",
+  async () => {
+    const { endAndRemove } = await import("../src/runner-end-ledger.ts");
+    const base = join(root, "prepare-hook");
+    const ledger = join(base, "ended");
+    mkdirSync(base, { recursive: true });
+    const clean = join(base, "clean");
+    mkdirSync(join(clean, "tree"), { recursive: true });
+    let ran = 0;
+    const done = await endAndRemove(clean, base, ledger, {}, { prepare: () => ran++ });
+    expect([done.kept, ran, existsSync(clean)]).toEqual([false, 1, false]);
+    const bad = join(base, "bad");
+    const locked = join(bad, "locked");
+    mkdirSync(locked, { recursive: true });
+    chmodSync(locked, 0o000);
+    try {
+      const kept = await endAndRemove(
+        bad,
+        base,
+        ledger,
+        { log: () => {} },
+        { prepare: () => ran++ },
+      );
+      expect([kept.kept, ran, existsSync(bad)]).toEqual([true, 1, true]);
     } finally {
       chmodSync(locked, 0o755);
     }

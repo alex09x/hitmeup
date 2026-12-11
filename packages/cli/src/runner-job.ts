@@ -41,7 +41,7 @@ import { type Done, local } from "./runner-exec.ts";
 import type { Git } from "./runner-git.ts";
 import { changedPaths } from "./runner-git-merge.ts";
 import { type Activity, indexPath, isObj, parts, runDir, str } from "./runner-place.ts";
-import { endScope, freshScope, type ScopeRun } from "./runner-scope.ts";
+import { endScope, freshScope, restartRun, type ScopeRun } from "./runner-scope.ts";
 import { Tail } from "./runner-tail.ts";
 
 /** How often new entries are sent while a program runs (ms). */
@@ -124,6 +124,11 @@ export class Job {
   /** A fresh scope `name` in the Run's folder (see freshScope); throws (logged) over a kept one. */
   fresh(name: string): Promise<string> {
     return freshScope(name, this.#scopes);
+  }
+
+  /** A fresh start: end the old copies of the Run folder, remove it, then clear the ledger; throws (logged) over a kept folder. */
+  restart(prepare?: () => void): Promise<void> {
+    return restartRun(this.#scopes, prepare);
   }
 
   /** End the copies in scope folder `dir` (or the whole Run folder), then remove it; false when a scan error kept it. */

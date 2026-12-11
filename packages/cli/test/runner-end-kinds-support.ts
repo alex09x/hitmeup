@@ -32,7 +32,7 @@ import { useStore } from "../src/runner-store.ts";
 export const root = realpathSync(mkdtempSync(join(tmpdir(), "hmu-end-kinds-")));
 const never = new Promise<string>(() => {});
 export const OWNER = { name: "Test Owner", email: "owner@example.org" };
-const ENV = ["PATH", "HOME"];
+export const ENV = ["PATH", "HOME"];
 
 export const sh = async (cwd: string, list: string[]) => {
   const g = new Git(ENV, OWNER);
@@ -92,7 +92,11 @@ export function cfgFor(command: string[], checks: string[][]): RunnerConfig {
   );
 }
 
-function handoffOf(id: string, purpose: string, checks: string[][]): Record<string, unknown> {
+export function handoffOf(
+  id: string,
+  purpose: string,
+  checks: string[][],
+): Record<string, unknown> {
   return {
     run: { id, purpose, ref: "refs/heads/hmu/web-1/r1", fence: 1 },
     repo: { name: "web", url, base: "main" },

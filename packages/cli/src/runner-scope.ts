@@ -112,7 +112,7 @@ function realOf(path: string): string {
  * REASON`) it is kept as it is and listed, so it is not made again. Given the
  * Run folder itself, it is ended as the final cleanup ends it.
  */
-export async function endScope(dir: string, run: ScopeRun): Promise<boolean> {
+export async function endScope(dir: string, run: ScopeRun, prepare?: () => void): Promise<boolean> {
   const at = resolve(dir);
   // Already kept: left to kept-Run recovery, not scanned and logged again.
   if (keptOf(run).includes(at)) return false;
@@ -124,10 +124,35 @@ export async function endScope(dir: string, run: ScopeRun): Promise<boolean> {
     { setting: run.end.setting, log: sayOf(run) },
     // A kept scope may be a link to a folder elsewhere in the runs root: its
     // real folder is spared too, so no link from this scope takes what it holds.
-    whole ? {} : { self: true, spare: [run.folder, ...keptOf(run)] },
+    whole ? { prepare } : { self: true, spare: [run.folder, ...keptOf(run)], prepare },
   );
   if (ended.kept) keep(run, at);
   return !ended.kept;
+}
+
+/**
+ * The fresh start of the Run folder: the copies the old folder holds are
+ * ended through the helper (the command once per copy, by the Run's ledger),
+ * the folder is removed, and only then are the ledger and the list of kept
+ * scopes cleared, so the new copies of this Run id get the command again. A
+ * folder that a scan error kept (now or by an earlier job), or one that holds
+ * a kept scope, is left as it is with its ledger: the reason is logged and the
+ * start fails, so nothing is made over it; forget() or the sweep retries it.
+ */
+export async function restartRun(run: ScopeRun, prepare?: () => void): Promise<void> {
+  const folder = resolve(run.folder);
+  const refuse = (why: string): never => {
+    const text = `the Run folder ${folder} not made again: ${why}`;
+    sayOf(run)(text);
+    throw new Error(text);
+  };
+  const inside = keptOf(run).find((k) => overlaps(folder, k));
+  if (inside !== undefined) refuse(`${inside} was kept after an end-of-run scan error`);
+  if (!(await endScope(folder, run, prepare))) refuse("it was kept after an end-of-run scan error");
+  if (present(folder)) refuse("it could not be removed");
+  rmSync(ledgerFile(run), { force: true });
+  rmSync(keptFile(run), { force: true });
+  run.kept.clear();
 }
 
 /**

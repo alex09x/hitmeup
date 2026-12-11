@@ -33,7 +33,7 @@ import { leadPrompt, writeLeadData } from "./runner-lead-prompt.ts";
 import { leadFollow, leadRepeatSection } from "./runner-lead-rerun.ts";
 import { setReadOnly } from "./runner-lead-tree.ts";
 import { runLimitMs } from "./runner-limit.ts";
-import { discard, indexPath, runDir } from "./runner-place.ts";
+import { indexPath, runDir } from "./runner-place.ts";
 import { closeDir, openDir, readNamed } from "./runner-report.ts";
 import { jobHost, type RepeatHost, runRepeats } from "./runner-rerun.ts";
 import { REPEAT_REQUEST_BYTES, RERUN, RERUN_ENV } from "./runner-review-rerun.ts";
@@ -321,9 +321,9 @@ export async function leadRun(job: Job): Promise<Record<string, unknown>> {
   if (base !== head && !(await git.contains(m, base, head)))
     throw new Error("The base commit of the hand-off is not in the base branch.");
   const run = runDir(job.j.state, name, job.id);
-  // A copy an earlier attempt left read-only is made writable to be removed.
-  setReadOnly(join(run, "lead", "tree"), false);
-  rmSync(run, { recursive: true, force: true });
+  // A copy an earlier attempt left read-only is made writable to be removed,
+  // after the scan found no error (a kept folder is not touched).
+  await job.restart(() => setReadOnly(join(run, "lead", "tree"), false));
   mkdirSync(run, { recursive: true });
   const repeat = await repeatOf(job, git, m);
   const scope = await job.fresh("lead");
@@ -339,6 +339,6 @@ export async function leadRun(job: Job): Promise<Record<string, unknown>> {
     return await leadDecide(job, tree, data, scope, repeat);
   } finally {
     setReadOnly(tree, false);
-    discard(scope);
+    await job.drop(scope);
   }
 }

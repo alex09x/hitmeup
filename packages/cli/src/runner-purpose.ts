@@ -107,7 +107,7 @@ export async function shapeRun(job: Job): Promise<Record<string, unknown>> {
   const pinned = await pinnedBase(git, m, h, await git.base(m, url, branch));
   const base = await startCommit(git, m, h, pinned);
   const run = runDir(job.j.state, name, job.id);
-  rmSync(run, { recursive: true, force: true });
+  await job.restart();
   mkdirSync(run, { recursive: true });
   const scope = await job.fresh("shape");
   const tree = join(scope, "tree");
@@ -213,7 +213,7 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
       ? await candidateChange(git, m, ref, base, head)
       : await landedChange(git, m, field(at(h, "repo"), "url"), base, head, landed);
   const run = runDir(job.j.state, repo, job.id);
-  rmSync(run, { recursive: true, force: true });
+  await job.restart();
   mkdirSync(run, { recursive: true });
   const scope = await job.fresh("review");
   const ev = await reviewChanges(
