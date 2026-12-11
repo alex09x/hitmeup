@@ -128,7 +128,8 @@ test("a request goes from a wish to an accepted ticket by hand", async () => {
     "--note",
     "The h1 is missing.",
   ]);
-  expect(back).toBe("site#1 is back in Ready for a fix (round 1)\n");
+  // A person's return with a note starts the count of failed reviews again (370b1210).
+  expect(back).toBe("site#1 is back in Ready for a fix (round 0)\n");
   expect(await h.runAs(bob, [...S, "ticket", "take", "site#1"])).toBe(EXIT_OK);
   expect(await h.runAs(bob, [...S, "ticket", "move", "site#1", "review"])).toBe(EXIT_OK);
   h.out.take();
