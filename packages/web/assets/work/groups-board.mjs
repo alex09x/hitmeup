@@ -26,6 +26,10 @@ export const groupStateText=(g,needApproval)=>
   g.state==="done"&&g.merged_at&&!g.released_at?"Merged":
   g.state==="waiting_for_person"&&g.release_failed_at?"Release failed, waits for a person":
   STATES[g.state]||g.state;
+// "behind main by 3 commits": the base is the one the Queue measured against; empty when the count is 0, unknown or the group is done.
+export const behindText=g=>
+  Number.isInteger(g.behind)&&g.behind>0&&g.state!=="done"&&typeof g.behind_base==="string"&&g.behind_base?
+    "The group branch is behind "+g.behind_base+" by "+g.behind+(g.behind===1?" commit":" commits"):"";
 const movable=g=>OPEN.includes(g.state);
 const tone=g=>g.state==="done"?"done":g.state==="waiting_for_person"||(g.state==="proposed")?"you":
   movable(g)?"wait":"run";
@@ -74,6 +78,13 @@ function card(g,ctx,data,manage){
     const why=el("p","note group__wait",g.wait_reason);
     why.dataset.wait="ticket";
     node.append(why);
+  }
+  // How far the group branch is behind the base, as the Queue measured it; nothing when 0 or unknown.
+  const lag=behindText(g);
+  if(lag){
+    const p=el("p","note group__behind",lag);
+    p.dataset.behind=String(g.behind);
+    node.append(p);
   }
   const steps=g.release_steps||[];
   if(g.released_at||g.release_failed_at||steps.length){

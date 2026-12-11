@@ -39,6 +39,7 @@ import { queueEffectiveLanding } from "@hitmeup/store/src/project/queue-landing.
 import { queueProfileWaits } from "@hitmeup/store/src/project/queue-policy.ts";
 import { requestGroup } from "@hitmeup/store/src/project/request-groups.ts";
 import {
+  branchBehind,
   branchMade,
   madeBranches,
   pendingBranches,
@@ -278,6 +279,28 @@ export async function branchDone(c: Context, st: AppState): Promise<Response> {
   const done = branchMade(ip.db, req.repo, code, req.branch);
   if (done) notify(st.hub, ip.project.id);
   return c.json({ code, made: done });
+}
+
+const BehindReq = z.object({
+  repo: z.string(),
+  behind: z.number().int().min(0).max(1_000_000),
+  base: z.string().min(1).max(255),
+});
+
+/**
+ * `POST /v1/projects/{p}/queue/branches/{code}/behind` `{repo, behind, base}`: how many commits of
+ * the base the group's branch lacks, as the Queue measured it after its sync. Refused (not found)
+ * for a group that is not of the device's repository or has no made branch.
+ */
+export async function branchBehindRoute(c: Context, st: AppState): Promise<Response> {
+  const req = await jsonBody(c, BehindReq);
+  const ip = inProjectAs(c, st);
+  if (!queueEnrolled(ip.db, caller(ip), req.repo)) throw ApiError.scopeForbidden();
+  const code = c.req.param("code") ?? "";
+  const changed = branchBehind(ip.db, req.repo, code, req.behind, req.base);
+  if (changed === null) throw ApiError.addressNotFound(`group ${code} with a made branch`);
+  if (changed) notify(st.hub, ip.project.id);
+  return c.json({ code, behind: req.behind, changed });
 }
 
 const Change = z.intersection(z.object({ key: z.string(), fence: z.number().int() }), Action);

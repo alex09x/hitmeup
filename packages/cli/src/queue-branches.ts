@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { ClientError } from "@hitmeup/client";
 import { at } from "./json.ts";
 import { checkBinding } from "./queue-cleanup.ts";
-import { ensureBranch, groupBranch, syncBranch } from "./queue-group.ts";
+import { behindCount, ensureBranch, groupBranch, syncBranch } from "./queue-group.ts";
 import { config, field, git_ } from "./queue-job.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { Git } from "./runner-git.ts";
@@ -78,32 +78,68 @@ export async function makeBranches(o: Branching): Promise<number> {
     });
     o.say(`${code}: branch ${made} is made from ${base}`);
   }
-  await followBase(o, m, url, base, follow);
+  await followBase(o, m, url, base, follow, git);
   return list.length + follow.length;
 }
 
 /**
  * Bring each made branch of a started group up to date with the base, so branches follow it
- * between landings. A branch that does not merge stays as it was; the landing says why.
+ * between landings. A branch that does not merge stays as it was; the landing says why. After
+ * each attempt the number of base commits the branch still lacks goes to the server (the card of
+ * the group shows it); `reader` is a Git that only reads, used when there is no identity to merge.
  */
-async function followBase(o: Branching, m: string, url: string, base: string, made: unknown[]) {
+async function followBase(
+  o: Branching,
+  m: string,
+  url: string,
+  base: string,
+  made: unknown[],
+  reader: Git,
+) {
   if (made.length === 0) return;
-  let git: Git;
+  let git: Git | undefined;
   try {
     git = new Git(o.cfg.git_env, await machineIdentity(m));
   } catch (e) {
     // No identity to commit a merge with: the branches stay as they are, and a landing says so.
     o.say(`Group branches are not brought up to date: ${(e as Error).message}`);
-    return;
   }
   for (const g of made) {
     const branch = groupBranch({ group_branch: at(g, "branch") });
     const code = at(g, "code");
     if (branch === undefined || typeof code !== "string") continue;
-    const scratch = join(tmpdir(), `hmu-sync-${process.pid}-${code}`);
-    const r = await syncBranch(git, m, url, base, branch, scratch);
-    if ("conflicts" in r)
-      o.say(`${code}: the base does not merge into ${branch}; it is left as it was`);
-    else if (r.moved) o.say(`${code}: branch ${branch} is brought up to date with ${base}`);
+    if (git !== undefined) {
+      const scratch = join(tmpdir(), `hmu-sync-${process.pid}-${code}`);
+      const r = await syncBranch(git, m, url, base, branch, scratch);
+      if ("conflicts" in r)
+        o.say(`${code}: the base does not merge into ${branch}; it is left as it was`);
+      else if (r.moved) o.say(`${code}: branch ${branch} is brought up to date with ${base}`);
+    }
+    await reportBehind(o, git ?? reader, m, url, base, branch, code);
+  }
+}
+
+/** Measure how far `branch` is behind the base and tell the server; a failure here is said, never fatal. */
+async function reportBehind(
+  o: Branching,
+  git: Git,
+  m: string,
+  url: string,
+  base: string,
+  branch: string,
+  code: string,
+) {
+  try {
+    const behind = await behindCount(git, m, url, base, branch);
+    await o.call(`${o.root}/branches/${encodeURIComponent(code)}/behind`, {
+      repo: o.repo,
+      behind,
+      base,
+    });
+  } catch (e) {
+    if (!unknownRoute(e))
+      o.say(
+        `${code}: how far ${branch} is behind ${base} is not reported: ${(e as Error).message}`,
+      );
   }
 }

@@ -92,6 +92,7 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("POST", `${p}/queue/claim`, queue.claim);
   on("POST", `${p}/queue/branches`, queue.branches);
   on("POST", `${p}/queue/branches/:code/made`, queue.branchDone);
+  on("POST", `${p}/queue/branches/:code/behind`, queue.branchBehindRoute);
   on("POST", `${p}/queue/groups`, groupEnd.endJobsRoute);
   on("POST", `${p}/queue/groups/:code/report`, groupEnd.endReportRoute);
   on("POST", `${p}/queue/flaky`, flaky.flakyRoute);

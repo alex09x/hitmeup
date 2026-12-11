@@ -193,6 +193,25 @@ test("Approve shows on a proposed group only when approval is required", async (
   expect(labels(other.root)).not.toContain("Approve");
 });
 
+test("c4: a group card says how far its branch is behind the base, and nothing when 0 or unknown", () => {
+  const behind = (code: string, n: number | null, base: string | null = "main") => ({
+    ...group(code, "working", [item(`site-${code}`, null)]),
+    behind: n,
+    behind_base: base,
+  });
+  const { root } = mount(dataOf([behind("g1", 3), behind("g2", 0), behind("g3", null), behind("g4", 1, "trunk")]));
+  const text = (code: string) => root.querySelector(`[data-group='${code}']`).textContent;
+  expect(text("g1")).toContain("behind main by 3 commits");
+  expect(text("g2")).not.toContain("behind");
+  expect(text("g3")).not.toContain("behind");
+  expect(text("g4")).toContain("behind trunk by 1 commit");
+  expect(root.querySelectorAll(".group__behind")).toHaveLength(2);
+  // A group that is not measured at all (an older server) shows no such text either.
+  dom.body.replaceChildren();
+  const old = mount(dataOf(two()));
+  expect(old.root.querySelectorAll(".group__behind")).toHaveLength(0);
+});
+
 test("a repaint updates the cards in place and keeps their handlers", async () => {
   const first = dataOf(two());
   const m = mount(first);

@@ -188,6 +188,21 @@ export async function syncBranch(
   }
 }
 
+/** How many commits of `base` are not in `branch` at `url` (`git rev-list --count branch..base`). */
+export async function behindCount(
+  git: Git,
+  mirror: string,
+  url: string,
+  base: string,
+  branch: string,
+): Promise<number> {
+  const from = await gitFailed(git.base(mirror, url, branch));
+  const to = await gitFailed(git.base(mirror, url, base));
+  const n = Number((await git.ok(mirror, ["rev-list", "--count", `${from}..${to}`])).trim());
+  if (!Number.isInteger(n) || n < 0) throw new Error("git did not give a commit count");
+  return n;
+}
+
 /** The reason a landing waits when the base does not merge into the group branch. */
 export const syncConflictWhy = (branch: string, base: string, paths: string[]): string =>
   line(

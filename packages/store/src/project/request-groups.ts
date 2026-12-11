@@ -78,6 +78,12 @@ export interface RequestGroup {
   release_run_url: string | null;
   /** Why the release workflow failed. */
   release_workflow_why: string | null;
+  /** How many commits of the base the group branch lacks, as the Queue measured it; null: not measured. */
+  behind: number | null;
+  /** When the Queue reported `behind`. */
+  behind_at: number | null;
+  /** The base branch `behind` counts against. */
+  behind_base: string | null;
   requests: GroupItem[];
 }
 
@@ -89,7 +95,8 @@ type GroupRow = Omit<RequestGroup, "requests" | "release_steps"> & {
 export const GROUP_COLS = `id, seq, code, state, reason, decision_id, batch_id, rev, created_at,
   created_by, updated_at, approved_at, approved_by, pr_url, merged_at, end_note, wait_reason,
   released_at, release_failed_at, release_steps, release_tag, release_repo, release_url,
-  release_published_at, release_run_url, release_workflow_why`;
+  release_published_at, release_run_url, release_workflow_why,
+  behind, behind_at, behind_base`;
 
 const ITEM_SELECT = `SELECT i.group_id AS group_id, i.request_id AS request_id, r.code AS code,
   r.title AS title, r.state AS request_state, r.issue_number AS issue_number,

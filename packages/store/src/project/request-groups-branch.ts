@@ -93,6 +93,40 @@ export function pendingBranchIn(c: Database, repo: string, chat: string): string
 }
 
 /**
+ * The Queue reports how many commits of `base` the branch of group `code` lacks, measured after
+ * its attempt to bring the branch up to date; a later report replaces the earlier one. null: the
+ * group is not one of `repo` or has no made branch, so nothing is kept. Otherwise whether the
+ * count or its base differs from what was kept (the revision of the group does not move: a person
+ * may be acting on the card).
+ */
+export function branchBehind(
+  db: ProjectDb,
+  repo: string,
+  code: string,
+  behind: number,
+  base: string,
+): boolean | null {
+  return write(db, (c) =>
+    immediate(c, (tx) => {
+      const g = tx
+        .query<{ id: string; behind: number | null; behind_base: string | null }, [string]>(
+          `SELECT id, behind, behind_base FROM request_groups
+            WHERE code=?1 COLLATE NOCASE AND branch IS NOT NULL AND branch_made_at IS NOT NULL`,
+        )
+        .get(code);
+      if (g === null || !sameRepo(groupRepoTx(tx, g.id), repo)) return null;
+      tx.query("UPDATE request_groups SET behind=?2, behind_at=?3, behind_base=?4 WHERE id=?1").run(
+        g.id,
+        behind,
+        now(db),
+        base,
+      );
+      return g.behind !== behind || g.behind_base !== base;
+    }),
+  );
+}
+
+/**
  * The Queue reports the branch of group `code` made (it holds `repo`'s base
  * as it was). Whether this call recorded it: false when the group is not one
  * of `repo`, is not started or has it recorded already.
