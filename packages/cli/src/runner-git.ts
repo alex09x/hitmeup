@@ -201,6 +201,8 @@ export class Git {
     const done = await this.run(cwdOf(mirror), [mirror], args);
     const legacy =
       done.err.includes("unknown rev --write-tree") ||
+      // git before 2.38 answers a usage text (status 129) to `merge-tree --write-tree`.
+      (done.exit === 129 && done.err.includes("usage: git merge-tree")) ||
       (done.err.includes("unknown option") && done.err.includes("write-tree"));
     if (legacy) {
       const { mergeByPath } = await import("./runner-git-merge.ts");

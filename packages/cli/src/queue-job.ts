@@ -22,6 +22,7 @@ import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
 import { groupBranch, requireBranch, syncBranch, syncConflictWhy } from "./queue-group.ts";
 import { samePatch } from "./queue-patch.ts";
+import { renumberAtLanding, renumberNote } from "./queue-renumber-git.ts";
 import { notAllowed } from "./runner-build.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { conflict, refreshConflictDiffs } from "./runner-conflict.ts";
@@ -133,7 +134,7 @@ export async function prepareRuled(
 ): Promise<Obj> {
   const ruled = await queueRules(cfg, q);
   if (ruled.missing !== undefined) say(ruled.missing.trimEnd());
-  const out = await prepare(state, cfg, addr, ruled.entry, cancel);
+  const out = await prepare(state, cfg, addr, ruled.entry, cancel, say);
   const note = missingNote(ruled.entry, RULES_MISSING_MAX)?.trimEnd();
   return note !== undefined && NOTED.has(String(out.action))
     ? { ...out, rules_missing: note }
@@ -147,6 +148,7 @@ export async function prepare(
   addr: string,
   q: Obj,
   cancel: Promise<string>,
+  say: (t: string) => void = () => {},
 ): Promise<Obj> {
   const id = at(q, "id");
   if (!Number.isInteger(id)) throw config("Queue entry id is missing.");
@@ -212,6 +214,7 @@ export async function prepare(
     return { action: "red", manual: true, why: (e as Error).message };
   }
   let next: string;
+  let renumbered = false;
   const ticket = field(q, "name");
   // The issue a Request came from: its number goes into the landing commit as 'Fixes #N'.
   const issue = typeof q.issue === "number" && Number.isInteger(q.issue) ? q.issue : undefined;
@@ -239,13 +242,20 @@ export async function prepare(
         why: "The new base has an unrelated history. A person decides how to proceed.",
       };
     }
-    const merged = await git_(queueMerge(git, m, old, head, join(w, "merge"), message));
+    let merged = await git_(queueMerge(git, m, old, head, join(w, "merge"), message));
     if (merged === undefined) {
-      return {
-        action: "red",
-        why: "The candidate conflicts with the current base.",
-        conflicts: await conflictNamed(git, m, old, head, join(w, "conflict.raw")),
-      };
+      // Only colliding new migrations and the migration list: the Queue moves them itself.
+      const moved = await git_(renumberAtLanding(git, m, old, head, message, join(w, "renumber")));
+      if (moved === undefined) {
+        return {
+          action: "red",
+          why: "The candidate conflicts with the current base.",
+          conflicts: await conflictNamed(git, m, old, head, join(w, "conflict.raw")),
+        };
+      }
+      merged = moved.commit;
+      renumbered = true;
+      say(renumberNote(moved.renames));
     }
     try {
       next = await singleCandidate(git, m, old, merged, message);
@@ -258,8 +268,11 @@ export async function prepare(
   // The rebuilt candidate merged without a conflict (a conflict returned red above). A base that
   // moved over the same files changes the index lines of the diff, not the candidate's own patch:
   // an equal patch-id is the same change, and an unchanged one keeps its acceptance.
+  // A renumbered migration is the same change under another number: no recheck, no person.
   const sameDiff =
-    from.equals(to) || (await samePatch(git, m, [base, head], [old, next], join(w, "patch-id")));
+    renumbered ||
+    from.equals(to) ||
+    (await samePatch(git, m, [base, head], [old, next], join(w, "patch-id")));
   let conflicts: review.ConflictEvidence = [];
   const accepted = at(source, "person_accepted") === true;
   if (!sameDiff && !accepted) {
@@ -280,6 +293,7 @@ export async function prepare(
   const own = at(source, "checked");
   const run = at(own, "run");
   if (
+    !renumbered &&
     sameDiff &&
     next === head &&
     at(own, "head") === next &&
