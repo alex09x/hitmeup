@@ -113,6 +113,9 @@ export async function startCommit(git: Git, m: string, h: unknown, base: string)
     : at(at(h, "delegation"), "previous");
   const prev = str(earlier, "head_sha") || str(earlier, "head");
   if (prev === "") return base;
+  // A Ticket returned from Done: its earlier result already lies in the group branch (or
+  // the base), so the Run starts from `base` and never fetches the old result.
+  if (at(earlier, "landed") === true) return base;
   try {
     // The result of the Run before is a ref of the store (candidates are never pushed anywhere).
     await git.fetchCommit(m, m, str(earlier, "ref"), prev);
