@@ -24,6 +24,7 @@ import { runLimitMs } from "./runner-limit.ts";
 import { runOcr } from "./runner-ocr.ts";
 import { discard, indexPath, runDir } from "./runner-place.ts";
 import { closeDir, openDir, readNamed } from "./runner-report.ts";
+import { jobHost, runRepeats } from "./runner-rerun.ts";
 import {
   changesPrompt,
   criterionIds,
@@ -34,6 +35,7 @@ import {
   verdictTaken,
 } from "./runner-review.ts";
 import { reviewBase } from "./runner-review-base.ts";
+import { REPEAT_REQUEST_BYTES, RERUN, RERUN_ENV, withRepeats } from "./runner-review-rerun.ts";
 import { changedPaths } from "./runner-review-ts.ts";
 import { hasRules, rulesSection, runRulesLast } from "./runner-rules.ts";
 import {
@@ -215,6 +217,9 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
   const open = openDir(scope);
   try {
     const file = join(scope, VERDICT);
+    const rerunFile = join(scope, RERUN);
+    // Repeat requests are answered in the reviewer's session; a program with none is not told of them.
+    const session = job.continues(job.j.argv);
     const ids = criterionIds(h);
     // The delegation report and the ask threads go before the closing rules of this run.
     let after = "";
@@ -230,10 +235,12 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
       changesPrompt(from, head, ev.paths, ev.patch, ocr),
       after,
       changedPaths(ev.paths),
+      session,
     );
     const [argv, stdin] = withPrompt(job, words);
     const more: [string, string][] = [
       ["HMU_RUN_VERDICT", file],
+      [RERUN_ENV, rerunFile],
       ["HMU_REVIEW_PATHS", ev.paths],
     ];
     if (ev.patch !== undefined) more.push(["HMU_REVIEW_DIFF", ev.patch]);
@@ -247,7 +254,18 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
       (said) => verdictTaken(() => readNamed(open, VERDICT, max), said, max),
       () => rmSync(file, { force: true }),
     );
-    const follow = job.continues(argv) ? fix.follow : undefined;
+    const host = jobHost(job, git, m, head);
+    const follow = job.continues(argv)
+      ? withRepeats(
+          fix.follow,
+          () => {
+            const text = readNamed(open, RERUN, REPEAT_REQUEST_BYTES);
+            rmSync(rerunFile, { force: true });
+            return text;
+          },
+          (req) => runRepeats(host, req),
+        )
+      : undefined;
     const done = await job.agent(argv, dir, stdin, runLimitMs(job.cfg, h), more, follow);
     if (!done.ok()) throw new Error(done.why("the reviewer"));
     const verdict = fix.result(done.out);

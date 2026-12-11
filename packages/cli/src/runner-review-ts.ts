@@ -13,8 +13,10 @@
 // the candidate changed or the Ticket names. The Runner does not run either.
 
 import { readFileSync } from "node:fs";
+import { MAX_REQUESTS_PER_REVIEW, REPEAT_MAX } from "@hitmeup/proto";
 import { at } from "./json.ts";
 import { hasTestResult } from "./runner-check-tests.ts";
+import { RERUN, RERUN_ENV } from "./runner-review-rerun.ts";
 
 const TEST_FILE = /^(?:.*\/)?(?:tests?\/.*\.(?:ts|tsx|mjs|js)|[^/]*\.test\.(?:ts|mjs))$/;
 const NAMED = /[A-Za-z0-9_@.][A-Za-z0-9_@./-]*\.(?:ts|tsx|mjs|js)\b/g;
@@ -82,10 +84,19 @@ export function tsReportTests(h: unknown): string {
 }
 
 /** The prompt section for hand-off `h` on the `ts` profile; empty for any other profile. */
-export function tsTestSection(h: unknown, changed: string[], noResult = false): string {
+export function tsTestSection(
+  h: unknown,
+  changed: string[],
+  noResult = false,
+  rerun = true,
+): string {
   if (at(at(h, "profile"), "name") !== "ts") return "";
+  const again = rerun ? REPEAT_WORDS : "";
   if (noResult)
-    return "This is a TypeScript (Bun) repository. Run `bun install --frozen-lockfile` once per copy of the repository on the node, before the first `bun test`; do not run it again for the same copy. Run the tests of the changed code itself, scoped to the affected packages or files; never run the whole suite or a bare `bun test`.\n";
+    return (
+      "This is a TypeScript (Bun) repository. Run `bun install --frozen-lockfile` once per copy of the repository on the node, before the first `bun test`; do not run it again for the same copy. Run the tests of the changed code itself, scoped to the affected packages or files; never run the whole suite or a bare `bun test`.\n" +
+      again
+    );
   const files = testsToRun(h, changed);
   const command =
     files.length > 0
@@ -98,6 +109,10 @@ export function tsTestSection(h: unknown, changed: string[], noResult = false): 
     "Never run the whole suite or a bare `bun test`, and do not widen the run to other test files.\n" +
     (hasTestResult(at(at(h, "candidate"), "checks"))
       ? "A check's test result in the evidence above already covers the test files it lists as passed or failed: do not rerun them, and do not give cannot_check for them. Run only a test file the result lists as skipped or does not list.\n"
-      : "")
+      : "") +
+    again
   );
 }
+
+/** The repeat request, told to the ts reviewer. */
+const REPEAT_WORDS = `For a criterion of the form 'test X passes N times in a row, one at a time', do not give cannot_check, and do not judge it from one passing run: a single passing run is not enough for it. Write ${RERUN} (its path is in the environment variable ${RERUN_ENV}) with {"tests":["path/to/x.test.ts"],"times":N,"one_by_one":true}, where times is 1 to ${REPEAT_MAX} and every path is a test file of the candidate, then stop without a verdict. The Runner runs the test file(s) N times, one at a time, with its own test command, and sends you the result of every repeat with the machine load as your next prompt. Judge the criterion from those per-repeat results. At most ${MAX_REQUESTS_PER_REVIEW} repeat requests are served in one review.\n`;

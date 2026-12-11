@@ -75,6 +75,7 @@ export function reviewPrompt(
   changes: string,
   more = "",
   changed: string[] = [],
+  rerun = true,
 ): string {
   const checks = at(at(h, "candidate"), "checks");
   const noResult =
@@ -109,7 +110,7 @@ export function reviewPrompt(
       : "") +
     toolHintsSection(h) +
     "Review in this checkout. Use the code tools you have on it (navigation, a build or a focused test). Do not change other workspaces.\n" +
-    `${changes}${evidence}${noResult ? "For a test criterion without a covering check result, run the tests of the changed code itself (the revdeps rule) and judge the criterion from your run. Name the commands and results in the reason. Give cannot_check for a test criterion only when your own run gave no result, and say so in the reason. When the change has no code to test, there is no run: judge from the change.\n" : ""}${tsTestSection(h, changed, noResult)}${preserve}${rounds}${acceptedSection(h)}` +
+    `${changes}${evidence}${noResult ? "For a test criterion without a covering check result, run the tests of the changed code itself (the revdeps rule) and judge the criterion from your run. Name the commands and results in the reason. Give cannot_check for a test criterion only when your own run gave no result, and say so in the reason. When the change has no code to test, there is no run: judge from the change.\n" : ""}${tsTestSection(h, changed, noResult, rerun)}${preserve}${rounds}${acceptedSection(h)}` +
     `Write a JSON verdict to ${file}. If you cannot write that file, give the verdict as your last message: the JSON only, with no other text. Use this shape:\n` +
     `{"criteria":${JSON.stringify(example)},"findings":[{"path":"index.html","line":1,"text":"Add the main heading."}]}\n` +
     `Give exactly these ids: ${ids.join(", ")}. Give one outcome per criterion: met, not_met (with reason), or cannot_check. Each reason is at most ${review.REASON_MAX} characters; a longer one makes the verdict invalid. Use repository-relative paths and positive line numbers. When the Ticket wants text in the commit message, do not return a Ticket and do not mark a criterion not_met only because of its commit message: write the text you want in the "landing_note" field of the verdict, as "landing_note": "<text>" (at most ${review.LANDING_NOTE_MAX} characters, no co-author, generated-with, Ticket, Fixes or Refs line). The Queue adds that text to the commit body at landing. Then stop.\n` +

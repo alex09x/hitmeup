@@ -15,11 +15,14 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MAX_REQUESTS_PER_REVIEW, type RepeatRequest } from "@hitmeup/proto";
 import { Feed } from "../src/run-activity.ts";
 import { runAcp } from "../src/runner-acp.ts";
+import { Done } from "../src/runner-exec.ts";
 import { Git } from "../src/runner-git.ts";
 import { reviewChanges } from "../src/runner-git-merge.ts";
 import { ocrStep } from "../src/runner-purpose.ts";
+import { type RepeatHost, runRepeats } from "../src/runner-rerun.ts";
 import {
   CORRECTIONS,
   changesPrompt,
@@ -29,6 +32,7 @@ import {
   verdictInWords,
   verdictTaken,
 } from "../src/runner-review.ts";
+import { withRepeats } from "../src/runner-review-rerun.ts";
 
 const MET = '{"criteria":[{"id":"c1","outcome":"met"}]}';
 const MAX = 64 * 1024;
@@ -503,5 +507,104 @@ describe("the reviewer's change from the merge-base", () => {
     expect(p).toContain("merge-base");
     expect(p).toContain("came with a newer base");
     expect(p).toContain("not judged");
+  });
+});
+
+describe("a reviewer's repeat request", () => {
+  const tsHandoff = {
+    ...handoff,
+    profile: { name: "ts", checks: [["bun", "test", "{changed_paths}"]], timeout_s: 60 },
+  };
+  const host: RepeatHost = {
+    handoff: tsHandoff,
+    async prepare(name) {
+      const scope = mkdtempSync(join(tmpdir(), `rr-${name}-`));
+      return { dir: scope, scope, drop: () => rmSync(scope, { recursive: true, force: true }) };
+    },
+    async watched(argv) {
+      return [0, new Done(0, `${argv[2]}:\n(pass) a\n`, "", undefined, 0.1)];
+    },
+  };
+  /** The follow-up of a review whose reviewer leaves `files` in turn order (undefined: a verdict). */
+  function follower(requests: (string | undefined)[]) {
+    const ran: RepeatRequest[] = [];
+    let turn = 0;
+    const fix = verdictFollow(
+      handoff,
+      ["c1"],
+      () => MET,
+      () => {},
+    );
+    const follow = withRepeats(
+      fix.follow,
+      () => requests[turn++],
+      (req) => {
+        ran.push(req);
+        return runRepeats(host, req, () => ({ load1: 1.5, load5: 1, load15: 0.5, cpus: 8 }));
+      },
+    );
+    return { follow, ran, fix };
+  }
+  const ask = (times: number) =>
+    JSON.stringify({ tests: ["a/x.test.ts"], times, one_by_one: true });
+
+  test("times 4 is run 4 times and every repeat with its load reaches the reviewer", async () => {
+    const f = follower([ask(4), undefined]);
+    const next = (await f.follow("")) ?? "";
+    expect(f.ran).toHaveLength(1);
+    for (const n of [1, 2, 3, 4]) expect(next).toContain(`Repeat ${n}/4: passed`);
+    expect(next).not.toContain("Repeat 5/4");
+    expect(next).toContain("load before: 1.50 1.00 0.50 on 8 CPUs");
+    // The next turn gives the verdict: no more prompt, and the verdict is read.
+    expect(await f.follow("")).toBeUndefined();
+    expect(f.fix.result("").criteria[0]?.outcome).toBe("met");
+  });
+
+  test("times 11 is not run and the reviewer is told the limit of 10", async () => {
+    const f = follower([ask(11)]);
+    const next = (await f.follow("")) ?? "";
+    expect(f.ran).toHaveLength(0);
+    expect(next).toContain("times is at most 10.");
+    expect(next).toContain("refused");
+  });
+
+  test("an unreadable request is refused with its reason, not run", async () => {
+    const f = follower(["{not json", JSON.stringify({ tests: ["../x.test.ts"], times: 2 })]);
+    expect(await f.follow("")).toContain("not valid JSON");
+    expect(await f.follow("")).toContain("plain relative path");
+    expect(f.ran).toHaveLength(0);
+  });
+
+  test("after the limit a further request is not run and the reviewer is told to give a verdict", async () => {
+    const f = follower([ask(1), ask(1), ask(1), ask(1)]);
+    for (let i = 0; i < MAX_REQUESTS_PER_REVIEW; i++) await f.follow("");
+    expect(f.ran).toHaveLength(MAX_REQUESTS_PER_REVIEW);
+    const over = (await f.follow("")) ?? "";
+    expect(f.ran).toHaveLength(MAX_REQUESTS_PER_REVIEW);
+    expect(over).toContain("not run");
+    expect(over).toContain("Give the verdict");
+  });
+
+  test("the ts prompt names the request and says one passing run is not enough", () => {
+    const p = reviewPrompt(tsHandoff, "/r/verdict.json", "a".repeat(40), ["c1"], "");
+    expect(p).toContain("rerun.json");
+    expect(p).toContain("HMU_RUN_RERUN");
+    expect(p).toContain("passes N times in a row, one at a time");
+    expect(p).toContain("a single passing run is not enough");
+    // A program with no session is not told of the request; another profile never is.
+    const plain = reviewPrompt(
+      tsHandoff,
+      "/r/verdict.json",
+      "a".repeat(40),
+      ["c1"],
+      "",
+      "",
+      [],
+      false,
+    );
+    expect(plain).not.toContain("rerun.json");
+    expect(reviewPrompt(handoff, "/r/verdict.json", "a".repeat(40), ["c1"], "")).not.toContain(
+      "rerun.json",
+    );
   });
 });
