@@ -14,7 +14,7 @@
 // profile's checks each in a clean copy of the result, and where a Run's
 // files are.
 
-import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { activity, delegation, type usage } from "@hitmeup/proto";
 import { at } from "./json.ts";
@@ -35,11 +35,13 @@ import {
   testScope,
 } from "./runner-check-scope.ts";
 import type { RunnerConfig } from "./runner-config.ts";
+import { launch, watch } from "./runner-detach.ts";
 import { driverOf } from "./runner-driver.ts";
 import type { EndCommandOptions } from "./runner-end-command.ts";
 import { type Done, local } from "./runner-exec.ts";
 import type { Git } from "./runner-git.ts";
 import { changedPaths } from "./runner-git-merge.ts";
+import { agentDir, type Handover } from "./runner-handover.ts";
 import { type Activity, indexPath, isObj, parts, runDir, str } from "./runner-place.ts";
 import { endScope, freshScope, restartRun, type ScopeRun } from "./runner-scope.ts";
 import { Tail } from "./runner-tail.ts";
@@ -94,7 +96,16 @@ export class Job {
   nextEntry = 0;
   /** The cost the Run's finished ACP sessions reported, added up per currency. */
   readonly spent = new Spent();
+  #release: () => void = () => {};
+  readonly #released = new Promise<void>((r) => {
+    this.#release = r;
+  });
   constructor(readonly j: JobInit) {}
+
+  /** Stop waiting for the agent that runs (or is adopted): it is not killed and runs on. */
+  release(): void {
+    this.#release();
+  }
 
   get cfg() {
     return this.j.cfg;
@@ -220,10 +231,54 @@ export class Job {
     this.j.still?.(argv);
     const kind = driverOf(this.cfg.protocol, argv);
     this.send(kind, []);
-    if (kind === "none") return this.inside(argv, cwd, stdin, timeoutMs, more);
     if (kind === "acp") return this.#acp(argv, cwd, stdin, timeoutMs, more, follow);
-    const path = join(dirname(cwd), "agent-output.jsonl");
-    const fd = openSync(path, "w");
+    const dir = agentDir(cwd);
+    const stdout =
+      kind === "none" ? join(dir, "stdout.txt") : join(dirname(cwd), "agent-output.jsonl");
+    const x = {
+      argv,
+      cwd,
+      set: this.environment(cwd, more),
+      timeoutMs,
+      maxOutput: this.cfg.max_output_bytes,
+      ...(stdin !== undefined ? { stdin } : {}),
+    };
+    return this.#observe(kind, argv, cwd, stdout, () => {
+      const started = launch(x, { run: this.id, kind, dir, stdout });
+      return "format" in started ? this.#wait(started) : Promise.resolve(started);
+    });
+  }
+
+  /**
+   * Take over the agent a handover record names, which another worker (or this
+   * one before) started: wait for it with the record's own deadline, with the
+   * same activity, weekly-limit reading and `after` hook as for an agent this
+   * Job started. The Done is the same as if it had run here the whole time.
+   */
+  async adopt(rec: Handover): Promise<Done> {
+    try {
+      this.send(rec.kind, []);
+      return await this.#observe(rec.kind, rec.argv, rec.cwd, rec.files.stdout, () =>
+        this.#wait(rec),
+      );
+    } finally {
+      if (this.j.managed && this.j.after !== undefined) await this.j.after(rec.argv);
+    }
+  }
+
+  #wait(rec: Handover): Promise<Done> {
+    return watch(rec, { cancel: this.j.cancel, release: this.#released });
+  }
+
+  /** Run `wait` while the agent's output file at `path` feeds the activity list and the weekly limit. */
+  async #observe(
+    kind: Exclude<activity.Source, "acp">,
+    argv: string[],
+    cwd: string,
+    path: string,
+    wait: () => Promise<Done>,
+  ): Promise<Done> {
+    if (kind === "none") return wait();
     const feed = new Feed(kind, cwd).startingAt(this.nextEntry);
     let offset = 0;
     const readNew = (last: boolean) => {
@@ -255,10 +310,9 @@ export class Job {
     }, EVERY_MS);
     let done: Done;
     try {
-      done = await this.inside(argv, cwd, stdin, timeoutMs, more, fd);
+      done = await wait();
     } finally {
       clearInterval(tick);
-      closeSync(fd);
     }
     // A Run that failed or was stopped still leaves its week.
     readNew(true);
@@ -266,7 +320,9 @@ export class Job {
     this.send(undefined, feed.take());
     let out = feed.lastMessage ?? "";
     if (kind === "claude_stream") {
-      const [text] = claudeStream(readFileSync(path, "utf8"), Date.now());
+      // A program that could not start left no output file.
+      const all = existsSync(path) ? readFileSync(path, "utf8") : "";
+      const [text] = claudeStream(all, Date.now());
       out = text ?? feed.lastMessage ?? "";
     }
     return done.withOutput(out);

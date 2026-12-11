@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "run": "01FIXTUREHANDOVERRUN",
+  "pid": 4242,
+  "pgid": 4242,
+  "start": "ps:Thu Dec 11 10:00:00 2026",
+  "cwd": "/state/work/01fixturehandoverrun/s1/tree",
+  "files": {
+    "stdin": "/state/work/01fixturehandoverrun/s1/agent/stdin.txt",
+    "stdout": "/state/work/01fixturehandoverrun/s1/agent-output.jsonl",
+    "stderr": "/state/work/01fixturehandoverrun/s1/agent/stderr.txt",
+    "exit": "/state/work/01fixturehandoverrun/s1/agent/exit"
+  },
+  "started": 1796983200000,
+  "deadline": 1796986800000,
+  "max_output": 1048576,
+  "kind": "claude_stream",
+  "argv": ["claude", "-p", "--output-format", "stream-json", "--verbose"]
+}
