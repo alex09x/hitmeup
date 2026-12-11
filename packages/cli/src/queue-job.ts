@@ -14,19 +14,23 @@
 // recovery ref), then land it with the base moved only from the expected
 // old commit, read back from the remote.
 
-import { mkdirSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { delegation, GROUP_CONFLICT_PATHS_MAX, RULES_MISSING_MAX, review } from "@hitmeup/proto";
 import { type Failure, fail } from "./failure.ts";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
+import { conflictNamed } from "./queue-conflict.ts";
 import { groupBranch, requireBranch, syncBranch, syncConflictWhy } from "./queue-group.ts";
 import { samePatch } from "./queue-patch.ts";
 import { renumberAtLanding, renumberNote } from "./queue-renumber-git.ts";
 import { queueRulesFor } from "./queue-rules.ts";
+import { finishWork, type Landing, startWork } from "./queue-work.ts";
+import { loadRouting } from "./route-config.ts";
 import { notAllowed } from "./runner-build.ts";
 import type { RunnerConfig } from "./runner-config.ts";
-import { conflict, refreshConflictDiffs } from "./runner-conflict.ts";
+import { refreshConflictDiffs } from "./runner-conflict.ts";
+import type { EndCommandOptions } from "./runner-end-command.ts";
 import type { Git } from "./runner-git.ts";
 import {
   checkCandidate,
@@ -81,26 +85,6 @@ async function stage(git: Git, m: string, head: string, ref: string): Promise<vo
 
 type Obj = Record<string, unknown>;
 
-/** The base `head` did not merge with and the conflicted files, as evidence; empty when git cannot say. */
-async function conflictNamed(
-  git: Git,
-  m: string,
-  base: string,
-  head: string,
-  output: string,
-): Promise<review.ConflictEvidence> {
-  try {
-    const found = await conflict(git, m, base, head, output);
-    if (found?.paths === undefined) return [];
-    const one = [{ base, paths: [...new Set(found.paths)].slice(0, 100), diff: null }];
-    return review.conflictDiffsError(one) === undefined ? one : [];
-  } catch {
-    return [];
-  } finally {
-    rmSync(output, { force: true });
-  }
-}
-
 /** The outcomes of a landing the server keeps facts with: the note on missing entries goes there. */
 const NOTED = new Set(["intent", "recheck", "red"]);
 
@@ -121,7 +105,14 @@ export async function prepareRuled(
 ): Promise<Obj> {
   const ruled = await queueRulesFor(cfg, configDir, q, o);
   if (ruled.missing !== undefined) say(ruled.missing.trimEnd());
-  const out = await prepare(state, cfg, addr, ruled.entry, cancel, say);
+  // The end-of-run command is the machine owner's, from the worker file; the Queue log is its sink.
+  let setting: EndCommandOptions["setting"];
+  try {
+    setting = loadRouting(configDir)?.end_of_run;
+  } catch (e) {
+    say(`end-of-run commands not run: ${(e as Error).message}`);
+  }
+  const out = await prepare(state, cfg, addr, ruled.entry, cancel, say, { setting, log: say });
   const note = missingNote(ruled.entry, RULES_MISSING_MAX)?.trimEnd();
   return note !== undefined && NOTED.has(String(out.action))
     ? { ...out, rules_missing: note }
@@ -136,6 +127,7 @@ export async function prepare(
   q: Obj,
   cancel: Promise<string>,
   say: (t: string) => void = () => {},
+  end: EndCommandOptions = {},
 ): Promise<Obj> {
   const id = at(q, "id");
   if (!Number.isInteger(id)) throw config("Queue entry id is missing.");
@@ -153,8 +145,18 @@ export async function prepare(
   const repo = at(q, "repo");
   const [url, branch, name] = [field(repo, "url"), field(repo, "base"), field(repo, "name")];
   const w = runDir(state, name, h.run.id);
-  rmSync(w, { recursive: true, force: true });
-  mkdirSync(w, { recursive: true });
+  // An old folder gets the command per copy before it is replaced; a kept one fails the job.
+  await startWork(w, state, h.run.id, end, say);
+  try {
+    return await land({ state, cfg, addr, q, cancel, say, end, h, w, url, branch, name });
+  } finally {
+    // Whatever the result, the copies get the command, then the folder goes.
+    await finishWork(w, state, h.run.id, end, say);
+  }
+}
+
+async function land(c: Landing): Promise<Obj> {
+  const { state, cfg, addr, q, cancel, say, end, h, w, url, branch, name } = c;
   let git: Git;
   try {
     git = forCandidate(cfg.git_env, at(q, "author"));
@@ -197,7 +199,6 @@ export async function prepare(
     landed = await git_(git.contains(m, head, old));
   }
   if (landed) {
-    rmSync(w, { recursive: true, force: true });
     return { action: "contained", base: old };
   }
   await git_(git.fetchCommit(m, m, ref, head));
@@ -297,7 +298,6 @@ export async function prepare(
     const red = await verified();
     if (red !== undefined) return red;
     await stage(git, m, next, staging(q, next));
-    rmSync(w, { recursive: true, force: true });
     return {
       action: "intent",
       old,
@@ -306,7 +306,16 @@ export async function prepare(
       checked_by: run,
     };
   }
-  const job = new Job({ cfg, state, addr, handoff: h, argv: cfg.command, managed: false, cancel });
+  const job = new Job({
+    cfg,
+    state,
+    addr,
+    handoff: h,
+    argv: cfg.command,
+    managed: false,
+    cancel,
+    end,
+  });
   let checks: Obj[];
   try {
     checks = await job.checks(git, m, old, next);
@@ -328,7 +337,6 @@ export async function prepare(
   const red = await verified();
   if (red !== undefined) return red;
   await stage(git, m, next, staging(q, next));
-  rmSync(w, { recursive: true, force: true });
   // A person accepted this resolution: that is its check, so a changed diff lands, not a recheck.
   if (sameDiff || accepted) return { action: "intent", old, head: next, checks };
   return { action: "recheck", old, head: next, checks, conflicts };

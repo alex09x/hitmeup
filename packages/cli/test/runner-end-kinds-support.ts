@@ -31,10 +31,10 @@ import { useStore } from "../src/runner-store.ts";
 /** Real paths: the command gets real paths (macOS /var is a link). */
 export const root = realpathSync(mkdtempSync(join(tmpdir(), "hmu-end-kinds-")));
 const never = new Promise<string>(() => {});
-const OWNER = { name: "Test Owner", email: "owner@example.org" };
+export const OWNER = { name: "Test Owner", email: "owner@example.org" };
 const ENV = ["PATH", "HOME"];
 
-const sh = async (cwd: string, list: string[]) => {
+export const sh = async (cwd: string, list: string[]) => {
   const g = new Git(ENV, OWNER);
   return Git.said(await g.run(cwd, undefined, list), list).trim();
 };
@@ -77,7 +77,7 @@ export type Kind = (ok: boolean, end: EndCommandOptions & { setting: EndOfRun })
 let n = 0;
 const fresh = () => join(root, `state${n++}`);
 
-function cfgFor(command: string[], checks: string[][]): RunnerConfig {
+export function cfgFor(command: string[], checks: string[][]): RunnerConfig {
   return parseRunnerConfig(
     "p",
     JSON.stringify({

@@ -14,12 +14,20 @@
 // Scopes kept after a scan error: runner-end-kept-scope.test.ts.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { coordinatePass } from "../src/runner-coordinate.ts";
 import { findCopies } from "../src/runner-copies.ts";
 import { runDir } from "../src/runner-place.ts";
-import { fake, jobOf, next } from "./runner-end-fake-support.ts";
+import { fake, jobOf, next, noRoot } from "./runner-end-fake-support.ts";
 import {
   buildKind,
   checkKind,
@@ -31,6 +39,7 @@ import {
   root,
   shapeKind,
 } from "./runner-end-kinds-support.ts";
+import { queueDir, queueJob } from "./runner-end-queue-support.ts";
 
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
@@ -171,3 +180,92 @@ test("c7: a coordinator job claimed again ends the copy its earlier claim left, 
   }
   expect(existsSync(dir)).toBe(false);
 });
+
+describe.each([true, false])("a Queue Run, checks pass: %p", (ok) => {
+  test(`ended by ${ok ? "success" : "failure"}: one call and one line per copy, before removal`, async () => {
+    const f = fake(root);
+    const lines: string[] = [];
+    const state = join(root, `state-queue${next()}`);
+    const ran = await queueJob(state, ok, { setting: f.setting, log: (l) => lines.push(l) });
+    // The job ended the way the case says, by its own result.
+    expect(ran.threw).toBeUndefined();
+    expect((ran.outcome as { action: string }).action).toBe(ok ? "intent" : "red");
+    const calls = f.calls();
+    const paths = calls.map((a) => a[1] ?? "");
+    // c1, c2: the check's copy, and each real path once.
+    expect(paths).toContain(join(ran.dir, "check-0", "tree"));
+    expect(new Set(paths).size).toBe(paths.length);
+    for (const [argc, path, real] of calls) {
+      // c3: one argument, the copy's real path, while the copy is still there.
+      expect(argc).toBe("1");
+      expect(real).toBe(path ?? "");
+      expect(path?.startsWith(`${ran.dir}/`)).toBe(true);
+    }
+    expect(existsSync(ran.dir)).toBe(false);
+    // c5: each call has one outcome line of each command in the Queue Run's log.
+    const ends = lines.filter((l) => l.startsWith("end-of-run "));
+    expect(ends).toHaveLength(2 * paths.length);
+    for (const p of paths) {
+      expect(
+        ends.filter((l) => l === `end-of-run command 1 ok for ${p}: (no output)`),
+      ).toHaveLength(1);
+      expect(
+        ends.filter((l) => l === `end-of-run command 2 failed for ${p}: refused ${p}`),
+      ).toHaveLength(1);
+    }
+  }, 60_000);
+});
+
+test("c4: an old Queue work folder gets the command once per old copy before it is replaced", async () => {
+  const f = fake(root);
+  const state = join(root, `state-queue${next()}`);
+  const old = queueDir(state);
+  mkdirSync(join(old, "a", "tree"), { recursive: true });
+  mkdirSync(join(old, "b", ".git"), { recursive: true });
+  writeFileSync(join(old, "a", "tree", "stale.txt"), "old\n");
+  const lines: string[] = [];
+  const ran = await queueJob(state, true, { setting: f.setting, log: (l) => lines.push(l) });
+  expect(ran.threw).toBeUndefined();
+  const paths = f.calls().map((a) => a[1] ?? "");
+  const olds = [join(old, "a", "tree"), join(old, "b")];
+  // The old copies come first, each once, with their real path while they exist.
+  expect(paths.slice(0, 2).sort()).toEqual(olds.sort());
+  expect(paths.filter((p) => olds.includes(p))).toHaveLength(2);
+  for (const p of olds) {
+    expect(f.calls().find((a) => a[1] === p)?.[2]).toBe(p);
+    expect(lines).toContain(`end-of-run command 1 ok for ${p}: (no output)`);
+  }
+  expect(existsSync(old)).toBe(false);
+});
+
+test.skipIf(noRoot)(
+  "c6, c7: an old Queue work folder with a scan error is kept, not recreated over",
+  async () => {
+    const f = fake(root);
+    const state = join(root, `state-queue${next()}`);
+    const old = queueDir(state);
+    const locked = join(old, "locked");
+    mkdirSync(join(old, "tree"), { recursive: true });
+    mkdirSync(locked);
+    writeFileSync(join(old, "tree", "keep.txt"), "old\n");
+    chmodSync(locked, 0o000);
+    const lines: string[] = [];
+    const said: string[] = [];
+    try {
+      const log = (l: string) => lines.push(l);
+      const ran = await queueJob(state, true, { setting: f.setting, log }, (t) => said.push(t));
+      // c7: the job failed with a logged reason and made nothing in the folder.
+      expect(ran.outcome).toBeUndefined();
+      expect(ran.threw).toContain("kept");
+      expect(said.some((t) => t.includes("kept"))).toBe(true);
+      expect(readdirSync(old).sort()).toEqual(["locked", "tree"]);
+      // c6: the copy found got the command once; nothing was removed.
+      expect(f.calls().map((a) => a[1])).toEqual([join(old, "tree")]);
+      expect(existsSync(join(old, "tree", "keep.txt"))).toBe(true);
+      expect(lines.some((l) => l.startsWith("end-of-run scan failed for "))).toBe(true);
+    } finally {
+      chmodSync(locked, 0o755);
+    }
+  },
+  60_000,
+);
