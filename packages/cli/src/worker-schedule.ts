@@ -50,6 +50,7 @@ import { loadPolicy, type Policy, report as policyReport } from "./worker-policy
 import { sayLost } from "./worker-slot-lost.ts";
 import { stateDir } from "./worker-state.ts";
 import { directory, drive, drivePrune, eligibleSlots, installSlots } from "./worker-supervisor.ts";
+import { sweepEnd } from "./worker-sweep-wire.ts";
 
 export { Lanes };
 
@@ -296,7 +297,12 @@ export async function pass(
     lanes.swept = Date.now();
     const [root, days] = [limits.worktrees, limits.keepDays];
     lanes.spawn("sweep\0", undefined, async () => {
-      const gone = await sweep(root, days);
+      const gone = await sweep(
+        root,
+        days,
+        undefined,
+        sweepEnd(config, jobs, (l) => env.out(l)),
+      );
       if (gone.length > 0) env.out(`swept ${gone.length} Run folders older than ${days} days\n`);
     });
   }

@@ -14,7 +14,7 @@
 // process, the daily sweep of the `worktrees` folder, and the event stream
 // that wakes the worker for new work.
 
-import { chmodSync, readdirSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { files } from "@hitmeup/client";
 import { parseAddress } from "./agentkey.ts";
@@ -23,6 +23,7 @@ import { type FileLock, tryLock } from "./lock.ts";
 import { address, type InstallSlot } from "./worker-install.ts";
 import { checkName, type Role } from "./worker-policy.ts";
 import type { Machine } from "./worker-state.ts";
+import { endSweptRun, type SweepEnd } from "./worker-sweep-end.ts";
 
 // Seats: a Run or an answer holds a seat of its agent from its choice to its end.
 
@@ -244,12 +245,15 @@ export function removeTree(dir: string): void {
  * folder is a repository of its own, so nothing of it is left in a project's
  * repository, and no project's repository is touched here. A folder that
  * cannot go never stops the others: it is told in the error thrown after the
- * whole sweep.
+ * whole sweep. With `end`, the owner's end-of-run command runs for each copy
+ * in a Run folder first (worker-sweep-end.ts); a folder scanned with an error
+ * is kept with all it holds.
  */
 export async function sweep(
   root: string,
   days: number,
   remove: (dir: string) => void = removeTree,
+  end?: SweepEnd,
 ): Promise<string[]> {
   const keep = days * 24 * 60 * 60 * 1000;
   const now = Date.now();
@@ -266,8 +270,16 @@ export async function sweep(
         }
         if (!old) continue;
         try {
-          remove(run);
-          gone.push(run);
+          if (end === undefined) {
+            remove(run);
+            gone.push(run);
+          } else if (await endSweptRun(run, root, end, () => unlock(run))) {
+            // The command ran once per copy, through the ledger, before the removal.
+            if (existsSync(run)) throw new Error("something was left in the folder");
+            gone.push(run);
+          } else {
+            kept.push(`${run}: kept, the end-of-run step could not see or end all of it`);
+          }
         } catch (e) {
           kept.push(`${run}: ${(e as Error).message}`);
         }
