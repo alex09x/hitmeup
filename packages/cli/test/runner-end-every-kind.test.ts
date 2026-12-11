@@ -42,6 +42,7 @@ import {
 } from "./runner-end-kinds-support.ts";
 import { queueDir, queueJob } from "./runner-end-queue-support.ts";
 import { STARTS, startOver } from "./runner-end-restart-support.ts";
+import { STOPS, stopped } from "./runner-end-stop-support.ts";
 
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
@@ -124,6 +125,29 @@ describe.each(cases)("a $kind Run", (c) => {
         ends.filter((l) => l === `end-of-run command 2 failed for ${p}: refused ${p}`),
       ).toHaveLength(1);
     }
+  }, 60_000);
+});
+
+describe.each(STOPS)("a $kind Run stopped with its worker", (s) => {
+  test("recovery on the next start ends each copy once, in the Run's own log", async () => {
+    const t = stopped(root, s.id, s.copies);
+    const want = s.copies.map((c) => join(t.dir, c)).sort();
+    await t.recover();
+    // c1, c2, c3: once per copy, with its real path, and the copies are gone.
+    expect(t.f.calls().map((a) => a[1])).toEqual(want);
+    for (const [argc, path, real] of t.f.calls()) {
+      expect(argc).toBe("1");
+      expect(real).toBe(path ?? "");
+    }
+    expect(existsSync(t.dir)).toBe(false);
+    // c4, c5: the outcome lines are in this Run's log and in no other.
+    const own = t.logs[s.id] ?? [];
+    for (const p of want) {
+      expect(own).toContain(`end-of-run command 1 ok for ${p}: (no output)`);
+      expect(own).toContain(`end-of-run command 2 failed for ${p}: refused ${p}`);
+    }
+    for (const [id, lines] of Object.entries(t.logs))
+      if (id !== s.id) expect(lines.filter((l) => l.startsWith("end-of-run "))).toEqual([]);
   }, 60_000);
 });
 

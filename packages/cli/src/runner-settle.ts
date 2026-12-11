@@ -31,6 +31,7 @@ import { clean } from "./runner-place.ts";
 import * as kept from "./runner-state.ts";
 import { useStore } from "./runner-store.ts";
 import { Watch } from "./runner-watch.ts";
+import { noteWork } from "./worker-lanes.ts";
 
 type End = Record<string, unknown>;
 
@@ -238,6 +239,9 @@ export function endOptions(r: Runner): EndCommandOptions {
 
 /** Drop the folder and the record of `k`. */
 export async function forget(r: Runner, k: kept.Kept): Promise<void> {
+  // The outcome lines of the end commands belong to this Run's own log, found
+  // from the record's Run id: the lane names the Run before anything is said.
+  noteWork(kept.keptId(k) || undefined);
   await clean(transport(r.cfg.git_env), r.cfg, r.state, k.handoff, endOptions(r));
   try {
     kept.forget(r.state, kept.keptId(k));
