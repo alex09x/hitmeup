@@ -18,7 +18,7 @@ import { existsSync, readFileSync, statfsSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { label } from "@hitmeup/proto";
 import { z } from "zod";
-import { RulesCommand } from "./runner-rules-source.ts";
+import { RulesCommand } from "./rules-command.ts";
 import { activeCatalog, concurrency } from "./worker-catalog.ts";
 import { stateDir } from "./worker-state.ts";
 

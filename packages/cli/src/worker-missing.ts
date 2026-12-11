@@ -26,7 +26,7 @@ export function missingSettings(routing: Routing | undefined): Missing[] {
     out.push({
       key: "rules_command",
       effect:
-        "no rules source command is set on this machine: the rules entries named in a handoff and in group releases are reported missing",
+        "no machine-level command is set; Runs whose role file or Queue policy sets rules_command still work, others report entries missing",
       example: '"rules_command": ["example-rules-program", "example-arg"]',
     });
   if (routing?.end_of_run === undefined)

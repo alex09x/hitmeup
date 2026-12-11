@@ -13,16 +13,36 @@
 
 import { tmpdir } from "node:os";
 import { RULES_ENTRY_MAX, RULES_KEYS_MAX, RULES_REASON_MAX, type RulesEntry } from "@hitmeup/proto";
-import { z } from "zod";
 import { at } from "./json.ts";
+import { loadRouting } from "./route-config.ts";
+import { RulesCommand, type RulesCommandValue } from "./rules-command.ts";
 import { type Done, local } from "./runner-exec.ts";
 
-export const RulesCommand = z
-  .array(z.string())
-  .min(1)
-  .refine((argv) => argv[0] !== "", "program must not be empty");
+export { RulesCommand };
 
-type RulesSource = { rules_command?: z.infer<typeof RulesCommand> | undefined };
+type RulesSource = { rules_command?: RulesCommandValue | undefined };
+
+/**
+ * The command a Run uses to fetch rules entries: the role (or Queue policy)
+ * value if set, else the machine's routing value. `role` is undefined where
+ * only the machine level is known.
+ */
+export function rulesCommandOf(
+  role: RulesSource | undefined,
+  configDir: string,
+): RulesCommandValue | undefined {
+  return role?.rules_command ?? loadRouting(configDir)?.rules_command;
+}
+
+/** `resolveRules` with the command from `rulesCommandOf`. */
+export function resolveRulesFor<H extends Record<string, unknown>>(
+  role: RulesSource | undefined,
+  configDir: string,
+  h: H,
+  o: RulesSourceOptions = {},
+): Promise<H> {
+  return resolveRules({ rules_command: rulesCommandOf(role, configDir) }, h, o);
+}
 
 /** Wall time of one fetch. */
 export const RULES_SOURCE_TIMEOUT_MS = 30_000;

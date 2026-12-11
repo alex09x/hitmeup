@@ -12,11 +12,13 @@
 // fake `kb` here: found, missing, absent, failing, slow, too loud.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { allow, parseRunnerConfig } from "../src/runner-config.ts";
-import { resolveRules } from "../src/runner-rules-source.ts";
+import { Done } from "../src/runner-exec.ts";
+import { resolveRules, resolveRulesFor } from "../src/runner-rules-source.ts";
+import { stateDir } from "../src/worker-state.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "hmu-kb-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -167,5 +169,61 @@ describe("resolving the knowledge-base entries of the rules", () => {
     const bare = handoff([]);
     expect(await resolveRules({ rules_command }, bare)).toBe(bare);
     expect(await Bun.file(calls).text()).toBe("");
+  });
+});
+
+describe("the command comes from the role value first, then the machine routing", () => {
+  const configWith = (name: string, routing?: Record<string, unknown>): string => {
+    const config = join(dir, name);
+    mkdirSync(stateDir(config), { recursive: true });
+    if (routing !== undefined)
+      writeFileSync(join(stateDir(config), "routing.json"), JSON.stringify(routing));
+    return config;
+  };
+  /** A fake `run` that records the programs it was asked for. */
+  const recorder = () => {
+    const ran: string[] = [];
+    const run = async (argv: string[]) => {
+      ran.push(argv.join(" "));
+      return new Done(0, "text", "", undefined, 0);
+    };
+    return { ran, run };
+  };
+
+  test("a role file without the command uses the routing command", async () => {
+    const config = configWith("c1", { rules_command: ["routing-program", "get"] });
+    const { ran, run } = recorder();
+    const h = await resolveRulesFor({}, config, handoff(["alpha"]), { run });
+    expect(ran).toEqual(["routing-program get alpha"]);
+    expect(entriesOf(h)).toEqual([{ key: "alpha", status: "found", text: "text" }]);
+  });
+
+  test("the role command wins over the routing command", async () => {
+    const config = configWith("c2", { rules_command: ["routing-program"] });
+    const { ran, run } = recorder();
+    await resolveRulesFor({ rules_command: ["role-program"] }, config, handoff(["alpha"]), { run });
+    expect(ran).toEqual(["role-program alpha"]);
+  });
+
+  test("the role command is used when routing has none", async () => {
+    const config = configWith("c3", {});
+    const { ran, run } = recorder();
+    await resolveRulesFor({ rules_command: ["role-program"] }, config, handoff(["alpha"]), { run });
+    expect(ran).toEqual(["role-program alpha"]);
+  });
+
+  test("with neither set the entries are missing", async () => {
+    for (const config of [configWith("c4", {}), configWith("c4b")]) {
+      const { ran, run } = recorder();
+      const h = await resolveRulesFor({}, config, handoff(["alpha"]), { run });
+      expect(ran).toEqual([]);
+      expect(entriesOf(h)).toEqual([
+        {
+          key: "alpha",
+          status: "missing",
+          reason: "no rules source command is set on this machine",
+        },
+      ]);
+    }
   });
 });

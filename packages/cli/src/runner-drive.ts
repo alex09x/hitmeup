@@ -22,7 +22,7 @@ import type { Pass, Runner } from "./runner.ts";
 import { build, handoffDenied } from "./runner-build.ts";
 import { Job } from "./runner-job.ts";
 import { missingNote } from "./runner-rules.ts";
-import { resolveRules } from "./runner-rules-source.ts";
+import { resolveRulesFor } from "./runner-rules-source.ts";
 import { forget, renew, settle } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import type { Watch } from "./runner-watch.ts";
@@ -117,7 +117,7 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
       cancel = res;
     });
     const managed = r.env.var("HMU_WORKER_RECOVER_ONLY") !== undefined;
-    const handoff = await resolveRules(cfg, k.handoff);
+    const handoff = await resolveRulesFor(cfg, r.env.configDir, k.handoff);
     const missing = missingNote(handoff);
     if (missing !== undefined) r.say(`run ${id} of ${name}: ${missing.trimEnd()}`);
     const job = new Job({

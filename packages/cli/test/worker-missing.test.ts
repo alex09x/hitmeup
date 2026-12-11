@@ -63,7 +63,8 @@ test("an empty routing file logs one block with both settings and reports them; 
   const block = out[0] ?? "";
   expect(block).toContain("rules_command");
   expect(block).toContain("end_of_run");
-  expect(block).toContain("no rules source command is set on this machine");
+  expect(block).toContain("no machine-level command is set");
+  expect(block).toContain("role file or Queue policy sets rules_command");
   expect(block).toContain("copies of finished Runs are not cleaned up");
   expect(block).toContain("example-rules-program");
   expect(block).toContain("example-cleanup-program");
@@ -91,4 +92,11 @@ test("only the absent setting is named", () => {
   const r = pass(state, out, Routing.parse({ end_of_run: full().end_of_run }));
   expect(r.missing?.map((m) => m.key)).toEqual(["rules_command"]);
   expect(out[0]).not.toContain("end_of_run");
+});
+
+test("the rules_command warning appears without a routing value and says a role or policy value overrides it", () => {
+  const item = missingSettings(Routing.parse({ end_of_run: full().end_of_run }))[0];
+  expect(item?.key).toBe("rules_command");
+  expect(item?.effect).toContain("role file or Queue policy sets rules_command still work");
+  expect(missingSettings(full()).map((m) => m.key)).toEqual([]);
 });

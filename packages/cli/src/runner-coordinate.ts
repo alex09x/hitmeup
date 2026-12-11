@@ -30,7 +30,7 @@ import { runLimitMs } from "./runner-limit.ts";
 import { discard } from "./runner-place.ts";
 import { closeDir, openDir, readNamed } from "./runner-report.ts";
 import { missingNote, reportWithRules, rulesSection, runRulesLast } from "./runner-rules.ts";
-import { resolveRules } from "./runner-rules-source.ts";
+import { resolveRulesFor } from "./runner-rules-source.ts";
 import { str, withPrompt } from "./runner-start.ts";
 
 /** The most the reply file may hold (bytes). */
@@ -179,7 +179,7 @@ export async function coordinatePass(r: Runner): Promise<boolean> {
   try {
     const cfg = { ...r.cfg };
     if (chosen.acp && !streams(chosen.argv)) cfg.protocol = "acp";
-    const handoff = await resolveRules(cfg, {
+    const handoff = await resolveRulesFor(cfg, r.env.configDir, {
       ...h,
       run: { id: message, purpose: "coordinate" },
       repo: { name: "ask" },
