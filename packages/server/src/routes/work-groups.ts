@@ -35,11 +35,15 @@ import type { Context } from "hono";
 import { jsonBody } from "../body.ts";
 import { notify } from "../hub.ts";
 import type { AppState } from "../state.ts";
+import { chainView } from "../work/ask-view.ts";
 import { inProjectAs } from "./reading.ts";
 
 /** `GET /v1/projects/{p}/request-groups`. */
 export function list(c: Context, st: AppState): Response {
-  return c.json({ items: requestGroups(inProjectAs(c, st).db) });
+  const db = inProjectAs(c, st).db;
+  return c.json({
+    items: requestGroups(db).map((g) => ({ ...g, chain: chainView(db, "group", g.id) })),
+  });
 }
 
 /** `GET /v1/projects/{p}/request-groups/{g}`. */
@@ -48,7 +52,7 @@ export function get(c: Context, st: AppState): Response {
   const key = c.req.param("g") ?? "";
   const g = requestGroup(ip.db, key);
   if (g === null) throw ApiError.addressNotFound(`group ${key}`);
-  return c.json(g);
+  return c.json({ ...g, chain: chainView(ip.db, "group", g.id) });
 }
 
 /** `POST /v1/projects/{p}/request-groups`. */

@@ -111,7 +111,7 @@ function sameChainAsk(tx: Database, id: string, a: NewChainAsk): Ask | null {
  * is not active (`skipped`). `post`: a line in the source Request's thread.
  */
 export function sendChainAskTx(
-  db: ProjectDb,
+  db: ProjectDb | null,
   tx: Database,
   a: NewChainAsk,
   by: By,

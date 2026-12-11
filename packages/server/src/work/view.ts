@@ -35,7 +35,7 @@ import type { Shape } from "@hitmeup/store/src/project/work-shape.ts";
 import type { RunSource } from "@hitmeup/store/src/project/work-sources.ts";
 import type { Chat } from "../messaging/chat.ts";
 import { rfc3339 } from "../secret.ts";
-import { askView, askWait, originView } from "./ask-view.ts";
+import { askView, askWait, chainView, originView } from "./ask-view.ts";
 import { refusalView } from "./check-view.ts";
 import { named } from "./core.ts";
 import { leadView } from "./lead-view.ts";
@@ -166,6 +166,7 @@ export function requestView(db: ProjectDb, r: Request, chat: Chat, person: boole
     delegated: r.origin !== null,
     delegation: inbound === null ? null : delegationSummary(db, inbound),
     origin: originView(db, r.id),
+    chain: chainView(db, "request", r.id),
     issue_url: r.issue_url,
     issue_number: r.issue_number,
     issue_author: r.issue_author,

@@ -19,6 +19,7 @@ import type { Database } from "bun:sqlite";
 import { originOf } from "./work-ask.ts";
 import { enqueueAsk } from "./work-ask-outbox.ts";
 import { CHAIN_OP, cut } from "./work-chain-lines.ts";
+import { chainRequestDoneTx } from "./work-chain-trigger.ts";
 
 /** The longest note an outcome carries (the wire limit of a note). */
 const NOTE_MAX = 500;
@@ -99,6 +100,8 @@ export function askAnsweredTx(tx: Database, request: string, text: string, now: 
  * when it was asked. Call it after the move was logged, so its note is there.
  */
 export function askStateTx(tx: Database, request: string, state: string, now: number): void {
+  // The project's own chain rules on Done fire for every Request, asked or not.
+  if (state === "done") chainRequestDoneTx(tx, request, now);
   const o = originOf(tx, request);
   if (o === null || o.undeliverable) return;
   let event: Record<string, unknown>;

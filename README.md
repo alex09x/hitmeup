@@ -227,6 +227,49 @@ one who asks.` for a Ticket move (the states named are the ones of the call).
 `request_return` by any agent. The server checks `if_rev` before the table, so
 a stale revision gives `work.stale` first.
 
+## Chain rules: projects that pass work along
+
+A project setting `chain_rules` holds rules. Each rule has an `id`, an event
+(`group_release_published` or `request_done`), a `link` (the name of a linked
+project, as `hmu link` shows it) and a `text` for the Request to make there.
+The text may use `{tag}`, `{commit}`, `{release_url}`, `{changelog}`,
+`{repo}`, `{request}` and `{result}`; a fact the event does not have is an
+empty string, and an unknown placeholder is refused when the rule is saved.
+With no rules nothing is sent.
+
+Made-up projects: alpha (product), beta (archive), gamma (site).
+
+Set by the owner or an admin of the project, as any project setting
+(`PUT /v1/projects/alpha/settings/chain_rules`):
+
+```json
+{"value": [{"id": "archive", "event": "group_release_published", "link": "beta",
+  "text": "Archive {tag} of {repo}: {release_url}\n{changelog}"}]}
+```
+
+and for beta, `PUT /v1/projects/beta/settings/chain_rules`:
+
+```json
+{"value": [{"id": "publish", "event": "request_done", "link": "gamma",
+  "text": "Publish {request}\nResult: {result}"}]}
+```
+
+- When alpha publishes the release of a group, alpha makes one Request in
+  beta's Inbox with the text filled in. The group's card shows `chain`: the
+  rule, the project, and the state of the ask (`sent`, then `done`, or
+  `stopped`, `skipped`, `cancelled`).
+- When beta's Request is Done, its result (the last note, the landed commits
+  and the links) is written into the thread of alpha's group or Request. Beta's
+  own `request_done` rule makes one Request in gamma.
+- The ask id comes from the event and the rule, so a repeat of the event (or a
+  restart) makes no second Request. The asks are made in the transaction of the
+  event itself.
+- A Request made by a rule has depth = the depth of the Request that fired the
+  rule + 1 (a group, or a Request not made by a rule, counts 0). Above
+  `chain_depth_max` (1 to 20, default 5) nothing is sent and the source card
+  says the chain stopped at the limit. A rule whose link is not active is
+  skipped, and the card says so.
+
 ## Clean up Run branches of closed Requests
 
 When a Request is closed, the Queue deletes its `hmu/<ticket>/<run>` branches

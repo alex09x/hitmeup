@@ -25,6 +25,7 @@ import type { groups } from "@hitmeup/proto";
 import { read, write } from "../conn.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
+import { chainReleasePublishedTx } from "./work-chain-trigger.ts";
 
 /** The states in which a release waits for the verdict of its tag's workflow. */
 const AWAITING =
@@ -109,6 +110,13 @@ export function releaseTagReport(
       const waitingOnWorkflow = g.state === "waiting_for_person" && g.release_workflow_why !== null;
       if (g.state !== "done" && !waitingOnWorkflow) return none;
       if (report.ok) {
+        // The release note is what the release Run left on the group, before the published line replaces it.
+        const changelog =
+          tx
+            .query<{ end_note: string | null }, [string]>(
+              "SELECT end_note FROM request_groups WHERE id=?1",
+            )
+            .get(g.id)?.end_note ?? "";
         tx.query(
           `UPDATE request_groups SET state='done', release_url=?2, release_published_at=?3,
                   released_at=COALESCE(released_at, ?3), release_failed_at=NULL,
@@ -121,6 +129,7 @@ export function releaseTagReport(
           report.run_url,
           `Released: published ${report.release_url}.`.slice(0, 4_000),
         );
+        chainReleasePublishedTx(tx, g.id, changelog, at);
         return { applied: true, code: g.code, state: "done" };
       }
       // The same failed run again: nothing changes.

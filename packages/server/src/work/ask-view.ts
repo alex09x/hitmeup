@@ -14,10 +14,13 @@
 // and the thread. B's views carry nothing of A beyond the ask, the Ticket's
 // name and title, the asker's name, and the thread.
 
+import { read } from "@hitmeup/store/src/conn.ts";
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
 import { links } from "@hitmeup/store/src/project/links.ts";
 import {
   type Ask,
+  asksOfSource,
+  type ChainSourceKind,
   workAskOrigin,
   workAsks,
   workOpenAsk,
@@ -27,6 +30,7 @@ import {
   workAskThread,
   workAskThreadOfRequest,
 } from "@hitmeup/store/src/project/work-ask-thread.ts";
+import { workChainLines } from "@hitmeup/store/src/project/work-chain-lines.ts";
 
 type Json = Record<string, unknown>;
 
@@ -98,6 +102,32 @@ export function originView(db: ProjectDb, request: string): Json | null {
     asked_by: o.asker,
     answer_lost: o.undeliverable,
   };
+}
+
+/**
+ * What the chain rules of the project did for the card of group or Request
+ * `id`: for each rule's ask, the project it went to, where the answer stands,
+ * and the lines written on the card (what was sent, why not, how it ended).
+ */
+export function chainView(db: ProjectDb, kind: ChainSourceKind, id: string): Json[] {
+  const lines = workChainLines(db, kind, id);
+  return read(db, (c) => asksOfSource(c, kind, id)).map((a) => {
+    const name = peerName(db, a.link_id);
+    const v = askShown(db, a);
+    return {
+      rule: a.rule_id,
+      ask: a.id,
+      project: name,
+      depth: a.depth,
+      request: v.waits_for,
+      // `sent` while the answer is awaited; the outcome once it ended (`stopped`, `skipped`, `done`, …).
+      state: v.outcome ?? "sent",
+      peer_state: a.peer_state,
+      lines: lines
+        .filter((l) => l.ask_id === a.id && l.link_id === a.link_id)
+        .map((l) => ({ kind: l.kind, text: l.text })),
+    };
+  });
 }
 
 /** A thread message as both sides show it. */

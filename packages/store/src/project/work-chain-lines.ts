@@ -58,13 +58,13 @@ export function cut(text: string, max = LINE_MAX): string {
 
 /** Post `post` when it is a line in Request `r`'s thread that its sender may still write. */
 function usable(
-  db: ProjectDb,
+  db: ProjectDb | null,
   tx: Database,
   r: { chat_id: string; thread_id: string; created_seq: number },
   by: By,
   post: Post | null,
 ): Post | null {
-  if (post === null || post.msg.thread_id !== r.thread_id) return null;
+  if (post === null || db === null || post.msg.thread_id !== r.thread_id) return null;
   try {
     senderTx(tx, db.projectId, r.chat_id, by, r.created_seq);
     return post;
@@ -111,7 +111,7 @@ export const workChainThread = (db: ProjectDb, kind: ChainSourceKind, id: string
  * Whether it was written (false: that line was there already).
  */
 export function chainLineTx(
-  db: ProjectDb,
+  db: ProjectDb | null,
   tx: Database,
   a: Ask,
   kind: string,
@@ -135,7 +135,9 @@ export function chainLineTx(
   // In a Request's thread a group's line says which group it is about.
   const head = a.source_kind === "group" ? `Group ${groupCode(tx, a.source_id)}: ` : "";
   const line =
-    written === null ? null : lineTx(db, tx, written, head + body, max + [...head].length);
+    written === null || db === null
+      ? null
+      : lineTx(db, tx, written, head + body, max + [...head].length);
   if (line !== null) {
     tx.query(
       "UPDATE work_chain_lines SET message_id=?3 WHERE link_id=?1 AND ask_id=?2 AND kind=?4",
@@ -193,7 +195,7 @@ const ENDED: Record<string, string> = {
 
 /** Chain ask `a` ended with `outcome` (`data`: the peer's JSON): the line on its source card. */
 export function chainEndTx(
-  db: ProjectDb,
+  db: ProjectDb | null,
   tx: Database,
   a: Ask,
   outcome: string,

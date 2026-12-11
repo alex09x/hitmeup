@@ -50,6 +50,8 @@ export function wireOf(db: ProjectDb, item: AskOutbox, project: string): Wire {
         project_name: project,
         // Only when there is one: a peer from before it refuses an unknown key.
         ...(typeof e.previous === "string" ? { previous: e.previous } : {}),
+        // Only on an ask of a chain rule, for the same reason.
+        ...(typeof e.chain === "object" && e.chain !== null ? { chain: e.chain } : {}),
       };
       break;
     case "message":
@@ -80,7 +82,13 @@ export function wireOf(db: ProjectDb, item: AskOutbox, project: string): Wire {
     case "update": {
       const data = object(str(e.data));
       if (e.outcome === "done") {
-        raw = { kind: "done", commits: Array.isArray(data.commits) ? data.commits : [] };
+        const result = str(data.result);
+        raw = {
+          kind: "done",
+          commits: Array.isArray(data.commits) ? data.commits : [],
+          // For a chain ask only: an older peer never gets the key.
+          ...(result === "" ? {} : { result }),
+        };
       } else if (e.outcome === "answered") {
         raw = { kind: "answered", text: str(data.text) };
       } else if (e.outcome === "cancelled") {
