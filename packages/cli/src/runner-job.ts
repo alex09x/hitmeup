@@ -73,16 +73,16 @@ export interface JobInit {
 }
 
 /**
- * The session options a Run sets: the role's, but a catalog agent owns its
- * mode, so a role's `mode` (written for another agent) is not set on it.
+ * The categories of the role's session options that a Run sets only when the
+ * agent offers them. A role's `mode` is written for the agent the owner first
+ * ran in that role (it names that agent's sandbox, for example full access),
+ * and a catalog agent may be another one: it takes the mode when it offers it
+ * and otherwise runs in its own, but the Run does not fail. Dropping the mode
+ * instead leaves the agent that does offer it in its default sandbox, which
+ * has no network.
  */
-export function sessionOptions(
-  configured: Record<string, string>,
-  catalog: boolean,
-): Record<string, string> {
-  const options = { ...configured };
-  if (catalog) delete options.mode;
-  return options;
+export function softOptions(catalog: boolean): string[] {
+  return catalog ? ["mode"] : [];
 }
 
 export class Job {
@@ -284,7 +284,8 @@ export class Job {
       cwd,
       prompt,
       ...(follow ? { follow } : {}),
-      options: sessionOptions(this.cfg.session_options, this.j.catalog === true),
+      options: this.cfg.session_options,
+      soft: softOptions(this.j.catalog === true),
       feed,
       week,
       claude,

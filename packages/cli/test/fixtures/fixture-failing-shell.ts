@@ -23,7 +23,8 @@
 //   streams   ACP: a raw output object with a field for each stream, then the failure
 
 import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
+import { denyNetwork } from "./os-sandbox.ts";
 
 type Json = Record<string, unknown>;
 
@@ -34,8 +35,25 @@ const FENCE = "`".repeat(3);
 const send = (m: Json) => process.stdout.write(`${JSON.stringify(m)}\n`);
 const both = (...parts: string[]) => parts.filter((p) => p !== "").join("\n");
 
+// An ACP agent whose sandbox is its session mode, as an adapter's is.
+// FIXTURE_ACP_MODES (comma separated) are the modes it offers, its default
+// the first. In any mode but FIXTURE_ACP_OPEN its shell commands run under a
+// network restriction of the operating system (as an adapter's sandbox does).
+// FIXTURE_ACP_LOG names a file that gets each request it receives, a JSON line.
+const offered = (process.env.FIXTURE_ACP_MODES ?? "").split(",").filter(Boolean);
+let sandbox = offered[0];
+
+function modeOptions(): Json[] {
+  if (offered.length === 0) return [];
+  const options = offered.map((value) => ({ value, name: value }));
+  return [{ id: "mode", category: "mode", currentValue: sandbox, options }];
+}
+
 function run(mode: string) {
-  const r = spawnSync("faketool", [mode], { cwd: process.cwd(), encoding: "utf8" });
+  const own = ["faketool", mode];
+  const closed = offered.length > 0 && sandbox !== process.env.FIXTURE_ACP_OPEN;
+  const [program, ...args] = (closed ? denyNetwork(own) : undefined) ?? own;
+  const r = spawnSync(program as string, args, { cwd: process.cwd(), encoding: "utf8" });
   return { command: `faketool ${mode}`, out: r.stdout, err: r.stderr, code: r.status ?? 1 };
 }
 
@@ -125,9 +143,15 @@ function acp(): void {
       const m = JSON.parse(buf.slice(0, i)) as Json;
       buf = buf.slice(i + 1);
       i = buf.indexOf("\n");
+      if (process.env.FIXTURE_ACP_LOG)
+        appendFileSync(process.env.FIXTURE_ACP_LOG, `${JSON.stringify(m)}\n`);
       const answer = (result: Json) => send({ jsonrpc: "2.0", id: m.id, result });
       if (m.method === "initialize") answer({ protocolVersion: 1 });
-      if (m.method === "session/new") answer({ sessionId: "S1", configOptions: [] });
+      if (m.method === "session/new") answer({ sessionId: "S1", configOptions: modeOptions() });
+      if (m.method === "session/set_config_option") {
+        sandbox = String((m.params as Json).value);
+        answer({ configOptions: modeOptions() });
+      }
       if (m.method === "session/prompt") {
         for (const [n, mode] of modes.entries()) acpCall(n, mode);
         verdict();

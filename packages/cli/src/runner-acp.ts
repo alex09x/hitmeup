@@ -79,6 +79,8 @@ export interface Session {
   meta?: Record<string, unknown>;
   /** Session options the owner set, by ACP category. */
   options: Record<string, string>;
+  /** Categories of `options` set only when the agent offers them; else its own value stays. */
+  soft?: string[];
   feed: Feed;
   /** The last week the agent reported of its provider account. */
   week: { seen?: Seen };
@@ -193,6 +195,12 @@ async function configure(
         value: p.value,
       });
       note = `${what} set to ${p.value}`;
+    } else if (required && s.soft?.includes(category)) {
+      // The role's value was written for another agent: this one keeps its own.
+      note =
+        p.kind === "missing"
+          ? `the agent offers no ${what} ${first}; its own ${what} stays`
+          : `the agent has no ${what} setting; its own stays`;
     } else if (p.kind === "missing") {
       return `the agent offers no ${what} ${first} (it offers ${p.offered.join(", ")})`;
     } else if (required) {
