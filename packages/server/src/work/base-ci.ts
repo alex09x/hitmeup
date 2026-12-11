@@ -23,12 +23,17 @@ import { cut } from "./core.ts";
 /** The title of the Request a red base branch opens. */
 export const FIX_MAIN = "fix main";
 
+/** The project route that serves the stored log of repository `repo`'s CI state. */
+export const ciLogUrl = (project: string, repo: string): string =>
+  `/v1/projects/${encodeURIComponent(project)}/repos/${encodeURIComponent(repo)}/ci/log`;
+
 /** The text of the Request of a red period: the commits, the run and the excerpt of the failed jobs. */
 export function fixMainText(b: CiBase): string {
   const head = [
     `The base branch ${b.branch} of repository ${b.repo} is red: CI fails at ${b.head_sha}.`,
     `First red commit: ${b.first_red_sha ?? b.head_sha}`,
     `Last green commit: ${b.last_green_sha ?? "not known"}`,
+    `Checked by: ${b.source === "stand" ? "the stand's main check" : "GitHub CI"}`,
     ...(b.run_url === null ? [] : [`Failed run: ${b.run_url}`]),
   ];
   const excerpt = b.excerpt === null ? "" : cut(b.excerpt.trim(), CI_EXCERPT_MAX);
@@ -52,6 +57,7 @@ export function baseCiView(ip: InProject): CiBaseView[] {
       run_url: b.run_url,
       source: b.source,
       has_log: b.log !== null,
+      log_url: b.log === null ? null : ciLogUrl(ip.project.name, b.repo),
       request: request?.code ?? null,
       changed_at: rfc3339(b.changed_at),
     };

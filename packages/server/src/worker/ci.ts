@@ -24,6 +24,7 @@ import {
   ciBaseReport,
   ciNext,
 } from "@hitmeup/store/src/project/ci-base.ts";
+import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
 import { workRequest } from "@hitmeup/store/src/project/work.ts";
 import { workerTeamGroup } from "@hitmeup/store/src/project/work-issues.ts";
 import { workRepoLink } from "@hitmeup/store/src/project/work-repo-link.ts";
@@ -35,10 +36,11 @@ import type { InProject } from "../projects.ts";
 import { codeFor } from "../routes/work-requests.ts";
 import { name } from "../routes/work-setup.ts";
 import { type AppState, now as stNow } from "../state.ts";
-import { FIX_MAIN, fixMainText } from "../work/base-ci.ts";
+import { ciLogUrl, FIX_MAIN, fixMainText } from "../work/base-ci.ts";
 import * as work from "../work/core.ts";
 import { splitRequest } from "../work/split.ts";
 import { adminOf } from "./groupers.ts";
+import { covers } from "./main-check.ts";
 
 /**
  * What a report may need to write: the Request of a new red period (in the
@@ -85,10 +87,16 @@ export async function base(c: Context, st: AppState): Promise<Response> {
   const n = name(c.req.param("name") ?? "", "name");
   const ip = adminOf(c, st);
   const github = workRepoLink(ip.db, n)?.github;
-  if (github === null || github === undefined || parseGitHubRepo(github) === undefined)
+  const linked = github !== null && github !== undefined && parseGitHubRepo(github) !== undefined;
+  // Without a GitHub link only the stand's main check of the project may report.
+  const rule = projectSettings(ip.db).main_check;
+  if (!linked && (rule === null || !covers(rule, n)))
     throw ApiError.addressNotFound(`GitHub link of repository ${n}`);
   const now = stNow(st);
   const rep = { ...req, repo: n };
+  // A stand report's run page is the project route that serves its stored log.
+  if (req.source === "stand" && req.state === "red" && req.log !== null)
+    rep.run_url = ciLogUrl(ip.project.name, n);
   const prev = ciBase(ip.db, n);
   const lines = plan(st, ip, prev, ciNext(prev, rep, now), now);
   const out = ciBaseReport(ip.db, rep, work.by(ip, now), lines);
@@ -106,6 +114,7 @@ export async function base(c: Context, st: AppState): Promise<Response> {
     run_url: b.run_url,
     source: b.source,
     has_log: b.log !== null,
+    log_url: b.log === null ? null : ciLogUrl(ip.project.name, b.repo),
     request: request === null ? null : { id: request.id, code: request.code, state: request.state },
     opened: out.opened !== null,
     closed: out.closed !== null,

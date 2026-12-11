@@ -24,12 +24,20 @@ const URL = "/v1/worker/projects/shop/repos/web/ci/base";
 const RUN = "https://github.com/acme/shop/actions/runs/77";
 const sha = (c: string) => c.repeat(40);
 
-async function stand() {
+/** `github`: the base state comes from GitHub CI; `stand`: from the stand's main check (no GitHub link). */
+async function stand(mode: "github" | "stand" = "github") {
   const t = await team();
   const list = allowed(await ready(t));
-  await ok(send(t, "PUT", t.alex, "/repos/web/link", { github: "https://github.com/Acme/Shop" }));
+  if (mode === "github")
+    await ok(send(t, "PUT", t.alex, "/repos/web/link", { github: "https://github.com/Acme/Shop" }));
+  else {
+    const value = { argv: ["prog", "check"], profile: "check" };
+    await ok(send(t, "PUT", t.alex, "/settings/main_check", { value }));
+  }
   const machine = await sessionOf(t.srv, await machineOf(t.srv, t.alex, 71));
-  const report = (body: Json) => call(t.srv, "POST", URL, machine, { branch: "main", ...body });
+  const via = mode === "stand" ? { source: "stand", log: "full" } : {};
+  const report = (body: Json) =>
+    call(t.srv, "POST", URL, machine, { branch: "main", ...via, ...body });
   const green = (head: string) => ok(report({ state: "green", head_sha: head }));
   const red = (head: string) =>
     ok(report({ state: "red", head_sha: head, run_url: RUN, excerpt: "FAIL a.test.ts" }));
@@ -155,4 +163,19 @@ test("a red base skips the ordinary entry in front and lands the fix main Ticket
   expect(await s.claim("two")).toBeNull();
   await s.green(sha("c"));
   expect(((await s.claim("three")) as Json).name).toBe("site#1");
+});
+
+test("a base made red by a stand report holds the ordinary Ticket and takes the fix main one", async () => {
+  const s = await stand("stand");
+  await s.green(sha("a"));
+  await s.red(sha("b"));
+  expect(await s.claim("one")).toBeNull();
+  const tk = await s.ticket();
+  expect([tk.state, tk.queue]).toEqual(["queue", "base_red"]);
+  const code = await fixTicket(s);
+  const q = (await s.claim("two")) as Json;
+  expect(q.name).toBe(`${code}#1`);
+  expect((await ok(step(s.t, s.lander, q, "intent", intent("a", "b", 0)))).phase).toBe("landing");
+  expect(await s.claim("three")).toBeNull();
+  expect((await s.ticket()).queue).toBe("base_red");
 });

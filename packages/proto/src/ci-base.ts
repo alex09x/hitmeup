@@ -99,6 +99,8 @@ export interface CiBaseView {
   source: CiSource;
   /** Whether the state keeps the log of the run (served by a project route). */
   has_log: boolean;
+  /** The route that serves the log of the run (a path), when the state keeps one. */
+  log_url: string | null;
   /** Red: the Request "fix main" opened for the period (its code), when there is one. */
   request: string | null;
   /** When the state last changed. */
