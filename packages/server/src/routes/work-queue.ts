@@ -38,7 +38,11 @@ import { queueEnroll } from "@hitmeup/store/src/project/queue-intake.ts";
 import { queueEffectiveLanding } from "@hitmeup/store/src/project/queue-landing.ts";
 import { queueProfileWaits } from "@hitmeup/store/src/project/queue-policy.ts";
 import { requestGroup } from "@hitmeup/store/src/project/request-groups.ts";
-import { branchMade, pendingBranches } from "@hitmeup/store/src/project/request-groups-branch.ts";
+import {
+  branchMade,
+  madeBranches,
+  pendingBranches,
+} from "@hitmeup/store/src/project/request-groups-branch.ts";
 import { startApprovedGroups } from "@hitmeup/store/src/project/request-groups-order.ts";
 import { workRequest, workTicketById, workTickets } from "@hitmeup/store/src/project/work.ts";
 import { carriesProof, workOutbound } from "@hitmeup/store/src/project/work-delegate.ts";
@@ -260,6 +264,8 @@ export async function branches(c: Context, st: AppState): Promise<Response> {
       project: ip.project.id,
       group: requestGroup(ip.db, g.code)?.id,
     })),
+    // The made branches of started groups: the Queue brings them up to date with the base.
+    made: madeBranches(ip.db, repo.name),
   });
 }
 

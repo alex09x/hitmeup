@@ -15,12 +15,16 @@
 // (`requireBranch`). The landing is the same as on the base, with the
 // same lease and the same read-back, and the base itself is never moved.
 
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { groups } from "@hitmeup/proto";
 import { type Failure, fail } from "./failure.ts";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
+import { conflict } from "./runner-conflict.ts";
 import type { Git } from "./runner-git.ts";
 import { landingRemote } from "./runner-git-folder.ts";
+import { updateBase } from "./runner-git-merge.ts";
 
 const config = (why: string) => fail("client.config", why);
 const noWord = (why: string) => fail("client.transport", line(why, 800));
@@ -133,4 +137,75 @@ export async function ensureBranch(
   throw config(
     `The remote holds ${own} but not as this group's branch. A person removes or renames it.`,
   );
+}
+
+/** What bringing a group branch up to date ended in: its commit on the remote, or the paths the base conflicts on. */
+export type Synced = { sha: string; moved: boolean } | { conflicts: string[] };
+
+/**
+ * Bring `branch` of the group up to date with `base` at `url`: when the branch lacks the base's
+ * commits, the base is merged into it (a real merge commit, so landed commits keep their SHAs) and
+ * pushed with a lease on the branch's old SHA, then read back. A branch that has the base is left
+ * as it is, with no commit and no push. A merge that conflicts is not kept: the branch stays and
+ * the conflicting paths are returned. The base itself is only read. `git` needs an identity.
+ */
+export async function syncBranch(
+  git: Git,
+  mirror: string,
+  url: string,
+  base: string,
+  branch: string,
+  scratch: string,
+): Promise<Synced> {
+  const old = await gitFailed(git.base(mirror, url, branch));
+  const tip = await gitFailed(git.base(mirror, url, base));
+  if (await gitFailed(git.contains(mirror, tip, old))) return { sha: old, moved: false };
+  mkdirSync(scratch, { recursive: true });
+  try {
+    const merged = await gitFailed(git.merged(mirror, [tip, old], join(scratch, "merge")));
+    if (merged === undefined) {
+      let paths: string[] = [];
+      try {
+        const found = await conflict(git, mirror, old, tip, join(scratch, "names"));
+        paths = [...new Set(found?.paths ?? [])];
+      } catch {
+        // An older git cannot name them: the paths both sides changed stand in.
+      }
+      if (paths.length === 0) paths = await bothChanged(git, mirror, old, tip);
+      return { conflicts: paths };
+    }
+    const remote = await gitFailed(landingRemote(git, mirror, url));
+    const pushed = await updateBase(git, mirror, remote, branch, old, merged);
+    if (pushed?.credentials) throw noWord(pushed.why);
+    const now = await gitFailed(git.base(mirror, url, branch));
+    if (now !== merged)
+      throw noWord(
+        pushed?.why ?? `The remote does not hold the merge of ${base} into ${branch} yet.`,
+      );
+    return { sha: merged, moved: true };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/** The reason a landing waits when the base does not merge into the group branch. */
+export const syncConflictWhy = (branch: string, base: string, paths: string[]): string =>
+  line(
+    `The base ${base} does not merge into the group branch ${branch}; the branch is left as it was. Conflicting paths: ${paths.length === 0 ? "not named by git" : paths.join(", ")}. A person fixes the group branch.`,
+    800,
+  );
+
+/** The paths changed on both sides since their merge-base: where a conflict can only be. */
+async function bothChanged(git: Git, mirror: string, a: string, b: string): Promise<string[]> {
+  try {
+    const from = await git.ok(mirror, ["merge-base", a, b]);
+    const names = async (x: string) =>
+      (await git.ok(mirror, ["diff", "--name-only", "--no-renames", from, x, "--"]))
+        .split("\n")
+        .filter((p) => p !== "");
+    const left = new Set(await names(a));
+    return (await names(b)).filter((p) => left.has(p)).slice(0, 100);
+  } catch {
+    return [];
+  }
 }

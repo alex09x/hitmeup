@@ -16,13 +16,16 @@
 // branch that is there and reporting it again change nothing, so a Queue that
 // stopped between the two steps finishes them after a restart.
 
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ClientError } from "@hitmeup/client";
 import { at } from "./json.ts";
 import { checkBinding } from "./queue-cleanup.ts";
-import { ensureBranch, groupBranch } from "./queue-group.ts";
+import { ensureBranch, groupBranch, syncBranch } from "./queue-group.ts";
 import { config, field, git_ } from "./queue-job.ts";
 import type { RunnerConfig } from "./runner-config.ts";
-import { transport } from "./runner-git-author.ts";
+import { Git } from "./runner-git.ts";
+import { machineIdentity, transport } from "./runner-git-author.ts";
 import { useStore } from "./runner-store.ts";
 
 type Obj = Record<string, unknown>;
@@ -50,8 +53,11 @@ export async function makeBranches(o: Branching): Promise<number> {
     if (unknownRoute(e)) return 0;
     throw e;
   }
-  const list = at(reply, "groups");
-  if (!Array.isArray(list) || list.length === 0) return 0;
+  const pending = at(reply, "groups");
+  const list = Array.isArray(pending) ? pending : [];
+  const kept = at(reply, "made");
+  const follow = Array.isArray(kept) ? kept : [];
+  if (list.length === 0 && follow.length === 0) return 0;
   const bound = at(reply, "repo");
   checkBinding(o.cfg, { repo: bound });
   const [name, url, base] = [field(bound, "name"), field(bound, "url"), field(bound, "base")];
@@ -72,5 +78,32 @@ export async function makeBranches(o: Branching): Promise<number> {
     });
     o.say(`${code}: branch ${made} is made from ${base}`);
   }
-  return list.length;
+  await followBase(o, m, url, base, follow);
+  return list.length + follow.length;
+}
+
+/**
+ * Bring each made branch of a started group up to date with the base, so branches follow it
+ * between landings. A branch that does not merge stays as it was; the landing says why.
+ */
+async function followBase(o: Branching, m: string, url: string, base: string, made: unknown[]) {
+  if (made.length === 0) return;
+  let git: Git;
+  try {
+    git = new Git(o.cfg.git_env, await machineIdentity(m));
+  } catch (e) {
+    // No identity to commit a merge with: the branches stay as they are, and a landing says so.
+    o.say(`Group branches are not brought up to date: ${(e as Error).message}`);
+    return;
+  }
+  for (const g of made) {
+    const branch = groupBranch({ group_branch: at(g, "branch") });
+    const code = at(g, "code");
+    if (branch === undefined || typeof code !== "string") continue;
+    const scratch = join(tmpdir(), `hmu-sync-${process.pid}-${code}`);
+    const r = await syncBranch(git, m, url, base, branch, scratch);
+    if ("conflicts" in r)
+      o.say(`${code}: the base does not merge into ${branch}; it is left as it was`);
+    else if (r.moved) o.say(`${code}: branch ${branch} is brought up to date with ${base}`);
+  }
 }

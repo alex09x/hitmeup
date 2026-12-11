@@ -55,6 +55,20 @@ export function pendingBranches(db: ProjectDb, repo: string): PendingBranch[] {
   return read(db, (c) => pendingTx(c, repo).map(({ code, branch }) => ({ code, branch })));
 }
 
+/** The started groups of repository `repo` whose branch is made: the branches that follow the base. */
+export function madeBranches(db: ProjectDb, repo: string): PendingBranch[] {
+  return read(db, (c) =>
+    c
+      .query<{ id: string; code: string; branch: string }, []>(
+        `SELECT id, code, branch FROM request_groups
+          WHERE state='working' AND branch IS NOT NULL AND branch_made_at IS NOT NULL ORDER BY seq`,
+      )
+      .all()
+      .filter((g) => sameRepo(groupRepoTx(c, g.id), repo))
+      .map(({ code, branch }) => ({ code, branch })),
+  );
+}
+
 function pendingTx(c: Database, repo: string): (PendingBranch & { id: string })[] {
   return c
     .query<{ id: string; code: string; branch: string }, []>(

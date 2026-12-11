@@ -20,7 +20,7 @@ import { delegation, RULES_MISSING_MAX, review } from "@hitmeup/proto";
 import { type Failure, fail } from "./failure.ts";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
-import { groupBranch, requireBranch } from "./queue-group.ts";
+import { groupBranch, requireBranch, syncBranch, syncConflictWhy } from "./queue-group.ts";
 import { samePatch } from "./queue-patch.ts";
 import { notAllowed } from "./runner-build.ts";
 import type { RunnerConfig } from "./runner-config.ts";
@@ -177,7 +177,17 @@ export async function prepare(
   // A Ticket of a group lands on its group's branch, made when the group started. If it is gone,
   // the landing stops: making it again from the base would lose what landed on it before.
   const onto = groupBranch(q);
-  if (onto !== undefined) await requireBranch(git, m, url, onto);
+  if (onto !== undefined) {
+    await requireBranch(git, m, url, onto);
+    // The branch follows the base: the candidate is rebuilt against the updated branch.
+    const synced = await syncBranch(git, m, url, branch, onto, join(w, "sync"));
+    if ("conflicts" in synced)
+      return {
+        action: "red",
+        manual: true,
+        why: syncConflictWhy(onto, branch, synced.conflicts),
+      };
+  }
   const old = await git_(git.base(m, url, onto ?? branch));
   const source = at(q, "source");
   const [base, head, ref] = [field(source, "base"), field(source, "head"), field(source, "ref")];
