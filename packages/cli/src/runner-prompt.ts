@@ -30,6 +30,10 @@ export const conflictPrompt = (base: string, candidate: string) =>
 export const FORMAT_RULE =
   "- Before you end your work, run the formatter that the repository's instructions name, on the files you changed, so the checks do not fail on formatting.\n";
 
+/** Fixed and project-free: the Queue renumbers a new migration at landing. */
+export const MIGRATION_RULE =
+  "- If the change adds a database migration, number it with the next free number visible in this checkout. The Queue assigns the final number when it lands the Ticket, so do not spend rounds renumbering when someone else has taken a number.\n";
+
 /** The rule of a Run whose profile has no checks: the agent's own tests. */
 const NO_CHECKS =
   "- No Runner check follows when you stop: this profile has none. Before you stop, run the tests of the parts you changed, the project's format check and its lint (as the repository's instructions name them) yourself, and fix what they find. If the Ticket is an action by the project's rules (an API call, a check, a write into its repository) and changes no product code, there is no test, format check or lint to run: do the action and say in the report what you did and what came of it.\n";
@@ -111,6 +115,7 @@ export function handoffPrompt(addr: string, h: unknown, report: string, more = "
     "- The result is the files you leave in this folder when you stop (what its .gitignore names is left out). You may use git here to look at your changes; nothing is pushed by you, and there is no remote.\n" +
     after +
     FORMAT_RULE +
+    MIGRATION_RULE +
     tsBuilderTests(h) +
     `- When you are done, write what you did, what you did not do${reportMore}, and what a reviewer must know (a few plain lines) into the file ${report}${tsReportTests(h)}\n` +
     `- Then stop. Your words are a report, not a result: ${result}.\n`;
