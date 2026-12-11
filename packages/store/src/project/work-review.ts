@@ -18,7 +18,9 @@ import { leadReason, refusal } from "@hitmeup/proto";
 import { read } from "../conn.ts";
 import { isKind, StoreError } from "../error.ts";
 import type { ProjectDb } from "./index.ts";
-import { type By, changedTx, logTx, type Post, type Ticket } from "./work.ts";
+import type { LeadCause } from "./lead-core.ts";
+import { routeToLeadTx } from "./lead-route.ts";
+import { type By, changedTx, logTx, type Post, type Ticket, ticketTx } from "./work.ts";
 import { carriesProof, inbound, outbound, part, retryPurpose } from "./work-delegate.ts";
 import { openTx } from "./work-dispatch.ts";
 import {
@@ -237,7 +239,7 @@ function decide(
   verdict: VerdictOutcome | null,
   failed: number,
   now: number,
-): [string, boolean, string | null, number, string] {
+): [string, boolean, string | null, number, string, LeadCause?] {
   const out = outbound(c, t.id);
   if ((verdict === "met" || verdict === "not_met") && out !== null && carriesProof(out)) {
     return [
@@ -259,10 +261,12 @@ function decide(
     if (t.fix_round < limitTx(c))
       return ["ready", false, "fix", t.fix_round + 1, "Ready for another fix."];
     if (!t.escalated) return ["ready", false, "fix", t.fix_round, escalationNote(t.fix_round + 1)];
-    return ["review", true, null, t.fix_round, STRONGER_FAILED];
+    return ["review", true, null, t.fix_round, STRONGER_FAILED, "stronger_failed"];
   }
-  if (verdict === "cannot_check")
-    return ["review", true, null, t.fix_round, "A person checks the remaining criteria."];
+  if (verdict === "cannot_check") {
+    const note = "A person checks the remaining criteria.";
+    return ["review", true, null, t.fix_round, note, "cannot_check"];
+  }
   if (failed >= MAX_FAILED)
     return ["review", true, null, t.fix_round, "Three review Runs failed. A person decides."];
   if (!hasReviewer(c, project, t, build, now)) {
@@ -292,7 +296,15 @@ export function settle(
   if (build === null) throw gone();
   if (review.candidate_id !== build.id) throw gone();
   const failed = verdict !== null ? 0 : t.failed_reviews + Number(count);
-  const [state, waits, next, rounds, decided] = decide(c, project, t, build, verdict, failed, now);
+  const [state, waits, next, rounds, decided, cause] = decide(
+    c,
+    project,
+    t,
+    build,
+    verdict,
+    failed,
+    now,
+  );
   // The fix reads what the review could not check.
   const note = state === "ready" ? decided + cannotCheckNote(verdictText) : decided;
   retireIntent(c, t, now);
@@ -319,6 +331,11 @@ export function settle(
     escalating ? 1 : 0,
   );
   if (next !== null) openTx(c, t.id, t.rev + 1, next, now);
+  // Reviews could not settle it: the lead decides when lead rounds remain and an agent can take the role.
+  if (cause !== undefined && routeToLeadTx(c, project, t, cause, review.agent_id, now)) {
+    const leadNote = ticketTx(c, t.id)?.note ?? decided;
+    return [state, true, `${leadNote} Review failures: ${failed}. Fix rounds used: ${rounds}.`];
+  }
   return [
     state,
     waits,
@@ -346,7 +363,7 @@ export function finishReview(
     if (end.kind === "review") throw rule("A build cannot give a review verdict.");
     // An escalated build found no stronger agent: a person decides, with that reason.
     const lack = lackOf(t, run, end);
-    if (lack !== undefined) return toPersonTx(tx, t, lack, now);
+    if (lack !== undefined) return toPersonTx(tx, project, t, run.agent_id, lack, now);
     const facts = end.kind === "result" ? end.facts : null;
     const unavailable =
       run.purpose !== "verify" &&

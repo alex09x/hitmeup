@@ -110,9 +110,9 @@ test("a person cancels a Ticket that waits for the lead", () => {
   expect(w.b.go(t, "cancelled").state).toBe("cancelled");
 });
 
-test("a group names the lead when its Ticket waits for the lead", () => {
-  const why = reasonOf("g1", [{ name: "site#1", note: null, waits: "lead" }]);
-  expect(why).toBe("Group g1 waits: Ticket site#1 waits for the lead: it needs the lead.");
+test("a group names the person when its Ticket waits for a person", () => {
+  const why = reasonOf("g1", [{ name: "site#1", note: null, waits: "person" }]);
+  expect(why).toBe("Group g1 waits: Ticket site#1 waits for a person: it needs a person.");
   const person = reasonOf("g1", [{ name: "site#1", note: "Look.", waits: "person" }]);
   expect(person).toBe("Group g1 waits: Ticket site#1 waits for a person: Look.");
 });

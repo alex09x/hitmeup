@@ -11,16 +11,19 @@
 // Escalation after repeated failed reviews (no Rust counterpart). A Ticket
 // whose reviews failed the configured number of times in a row is not dropped:
 // its next build is a fix by a stronger agent, which gets every earlier review
-// comment. If that build fails review too, a person decides, with the reason
-// and the criteria still open. When the machine has no stronger agent, the
-// escalated build ends at once with that reason and the Ticket goes straight
-// to a person. A review that passes resets the count (work-review.ts).
+// comment. If that build fails review too, the lead decides (a person, when no
+// agent can take the coordinator role or the lead rounds are used), with the
+// reason and the criteria still open. When the machine has no stronger agent,
+// the escalated build ends at once with that reason and the Ticket goes
+// straight to the lead. A review that cannot check the criteria goes there
+// too (lead-route.ts). A review that passes resets the count (work-review.ts).
 
 import type { Database } from "bun:sqlite";
 import { strongerLack } from "@hitmeup/proto";
 import { read } from "../conn.ts";
 import type { ProjectDb } from "./index.ts";
-import type { Ticket } from "./work.ts";
+import { routeToLeadTx } from "./lead-route.ts";
+import { type Ticket, ticketTx } from "./work.ts";
 import type { End } from "./work-run-route.ts";
 import type { Run } from "./work-runs.ts";
 
@@ -62,17 +65,21 @@ export function lackOf(t: Ticket, run: Run, end: End): string | undefined {
 }
 
 /**
- * An escalated build found no stronger agent: the Ticket goes back to Review,
- * waiting for a person, with the candidate it was built from (so the open
- * criteria stay readable) and `why` in its note. Returns what a Run's end gives.
+ * An escalated build found no stronger agent: the Ticket goes back to Review
+ * with the candidate it was built from (so the open criteria stay readable)
+ * and `why` in its note. It waits for the lead when lead rounds remain and an
+ * agent can take the coordinator role (a lead Run is opened); otherwise for a
+ * person. Returns what a Run's end gives.
  */
 export function toPersonTx(
   c: Database,
+  project: string,
   t: Ticket,
+  actor: string,
   why: string,
   now: number,
 ): [state: string, waits: boolean, note: string, verdict: null] {
-  const note = noStrongerNote(why);
+  let note = noStrongerNote(why);
   c.query(
     "UPDATE work_dispatch SET state='retired', ended_at=?2 WHERE ticket_id=?1 AND state IN ('open','claimed')",
   ).run(t.id, now);
@@ -80,6 +87,10 @@ export function toPersonTx(
     `UPDATE work_tickets SET state='review', waits='person', holder=NULL, candidate_id=fix_source_id,
             fix_source_id=NULL, failed_runs=0, rev=rev+1, updated_at=?2, note=?3 WHERE id=?1`,
   ).run(t.id, now, note);
+  if (routeToLeadTx(c, project, { ...t, state: "review" }, "no_stronger", actor, now)) {
+    // The lead's round note (or the summary at the limit) replaces the person's.
+    note = ticketTx(c, t.id)?.note ?? note;
+  }
   return ["review", true, note, null];
 }
 

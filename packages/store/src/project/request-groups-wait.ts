@@ -9,11 +9,11 @@
  */
 
 // A group waits while one of its Tickets waits for a person (no Rust
-// counterpart): the Ticket may be one whose reviews failed after the stronger
-// agent had its turn, one with no stronger agent, or any other that needs a
-// person, or one that waits for the lead after its Runs failed in a row (a
-// person may act on it the same way). The group's state is
-// `waiting_for_person` and `wait_reason` names the Ticket and why; when no Ticket of the group waits any more the group is
+// counterpart): the Ticket may be one whose lead rounds are used, one that no
+// agent can lead, or any other that needs a person. A Ticket that waits for
+// the lead (`waits='lead'`) is still in progress: the lead decides, not a
+// person. The group's state is `waiting_for_person` and `wait_reason` names
+// the Ticket and why; when no Ticket of the group waits any more the group is
 // `working` again. A group in that state for another cause (a failed release,
 // a problem nobody can take) has no `wait_reason` and is left as it is.
 // Imports no other store module that writes.
@@ -23,18 +23,17 @@ import type { Database } from "bun:sqlite";
 interface Waiting {
   name: string;
   note: string | null;
-  /** `person` or `lead`; absent: `person`. */
   waits?: string;
 }
 
-/** The Tickets of group `groupId` that wait for a person or the lead, in the group's order. */
+/** The Tickets of group `groupId` that wait for a person, in the group's order. */
 const waitingOf = (c: Database, groupId: string): Waiting[] =>
   c
     .query<Waiting, [string]>(
       `SELECT r.code || '#' || t.n AS name, t.note AS note, t.waits AS waits
          FROM request_group_items i JOIN work_requests r ON r.id=i.request_id
          JOIN work_tickets t ON t.request_id=r.id
-        WHERE i.group_id=?1 AND t.waits IN ('person','lead') AND t.state NOT IN ('done','cancelled','superseded')
+        WHERE i.group_id=?1 AND t.waits='person' AND t.state NOT IN ('done','cancelled','superseded')
         ORDER BY i.position, t.n`,
     )
     .all(groupId);
@@ -43,10 +42,9 @@ const waitingOf = (c: Database, groupId: string): Waiting[] =>
 export function reasonOf(code: string, list: Waiting[]): string {
   const [first] = list;
   if (first === undefined) return "";
-  const who = first.waits === "lead" ? "the lead" : "a person";
-  const why = first.note === null || first.note === "" ? `it needs ${who}.` : first.note;
+  const why = first.note === null || first.note === "" ? "it needs a person." : first.note;
   const more = list.length > 1 ? ` (${list.length - 1} more Ticket(s) wait too.)` : "";
-  return `Group ${code} waits: Ticket ${first.name} waits for ${who}: ${why}${more}`.slice(
+  return `Group ${code} waits: Ticket ${first.name} waits for a person: ${why}${more}`.slice(
     0,
     1_000,
   );

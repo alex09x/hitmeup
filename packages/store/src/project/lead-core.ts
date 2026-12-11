@@ -14,7 +14,7 @@
 // Ticket used and their history, the opening of a round, and the hand-over
 // to a person when `lead_rounds_max` rounds are used. The claim, renewal and
 // expiry are in lead-runs.ts, the end and its decision in lead-decide.ts,
-// the person's answer in lead-answer.ts. Nothing routes Tickets here yet.
+// the person's answer in lead-answer.ts. lead-route.ts routes Tickets here.
 
 import type { Database } from "bun:sqlite";
 import { ulid } from "@hitmeup/proto";
@@ -198,13 +198,13 @@ function retireIntent(c: Database, ticket: string, now: number): void {
  * The lead rounds of Ticket `t` are used: it waits for a person with a
  * summary note of the rounds, and the journal says so (`lead_limit`).
  */
-export function handOverTx(c: Database, t: Ticket, by: By): Ticket {
+export function handOverTx(c: Database, t: Ticket, by: By, bumped = false): Ticket {
   const used = leadRoundsTx(c, t.id);
   const note = summaryNote(roundsTx(c, t.id), used, leadRoundsMaxTx(c));
   retireIntent(c, t.id, by.now);
   c.query(
-    "UPDATE work_tickets SET waits='person', holder=NULL, note=?2, rev=rev+1, updated_at=?3 WHERE id=?1",
-  ).run(t.id, note, by.now);
+    "UPDATE work_tickets SET waits='person', holder=NULL, note=?2, rev=rev+?4, updated_at=?3 WHERE id=?1",
+  ).run(t.id, note, by.now, bumped ? 0 : 1);
   logTx(
     c,
     "ticket",
@@ -217,7 +217,7 @@ export function handOverTx(c: Database, t: Ticket, by: By): Ticket {
     null,
     by.now,
   );
-  changedTx(c, "ticket", t.id, t.chat_id, t.state, t.rev + 1, by.now);
+  if (!bumped) changedTx(c, "ticket", t.id, t.chat_id, t.state, t.rev + 1, by.now);
   return ticketTx(c, t.id) ?? t;
 }
 
@@ -225,13 +225,21 @@ export function handOverTx(c: Database, t: Ticket, by: By): Ticket {
  * Open the next lead round of Ticket `t` (for `cause`): the Ticket waits for
  * the lead and an open lead Run waits for a claim, with a journal entry
  * (`lead_round`). When the Ticket's rounds are used it waits for a person
- * instead (handOverTx), and the result is null.
+ * instead (handOverTx), and the result is null. `bumped`: the caller already
+ * raised the Ticket's revision for this change (`t` is the Ticket before it)
+ * and reports the change itself.
  */
-export function openRoundTx(c: Database, t: Ticket, cause: LeadCause, by: By): LeadRun | null {
+export function openRoundTx(
+  c: Database,
+  t: Ticket,
+  cause: LeadCause,
+  by: By,
+  bumped = false,
+): LeadRun | null {
   const used = leadRoundsTx(c, t.id);
   const max = leadRoundsMaxTx(c);
   if (used >= max) {
-    handOverTx(c, t, by);
+    handOverTx(c, t, by, bumped);
     return null;
   }
   c.query(
@@ -241,8 +249,8 @@ export function openRoundTx(c: Database, t: Ticket, cause: LeadCause, by: By): L
   const note = `Waits for the lead (round ${round} of ${max}): ${causeText[cause]}.`;
   retireIntent(c, t.id, by.now);
   c.query(
-    "UPDATE work_tickets SET waits='lead', holder=NULL, note=?2, rev=rev+1, updated_at=?3 WHERE id=?1",
-  ).run(t.id, note, by.now);
+    "UPDATE work_tickets SET waits='lead', holder=NULL, note=?2, rev=rev+?4, updated_at=?3 WHERE id=?1",
+  ).run(t.id, note, by.now, bumped ? 0 : 1);
   const id = ulid();
   c.query(
     `INSERT INTO work_lead_runs(id,ticket_id,ticket_rev,round,cause,state,created_at)
@@ -260,7 +268,7 @@ export function openRoundTx(c: Database, t: Ticket, cause: LeadCause, by: By): L
     null,
     by.now,
   );
-  changedTx(c, "ticket", t.id, t.chat_id, t.state, t.rev + 1, by.now);
+  if (!bumped) changedTx(c, "ticket", t.id, t.chat_id, t.state, t.rev + 1, by.now);
   return findLead(c, id);
 }
 
