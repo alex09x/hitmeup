@@ -219,7 +219,7 @@ export function drawBoard(ctx, data, groups) {
   // Work that stands because a role of the team is unavailable, with the reason.
   const blockers=el("div","stack blockers");blockers.dataset.key="blockers";
   for(const b of data.blockers||[])blockers.append(el("p","note blocker",b.text));
-  const ci=ciBaseLines(data);
+  const ci=ciBaseLines(data,ctx);
   const shownCancelled=showCancelled.get(ctx.project)===true;
   const toggle=el("label","check cancelled-toggle");
   const box=el("input","");

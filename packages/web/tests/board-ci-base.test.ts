@@ -38,6 +38,26 @@ test("green base CI shows a green marker",()=>{
   expect(root.querySelectorAll(".ci-base a")).toEqual([]);
 });
 
+test("a stand state shows its commit, source, time, log link and the fix Request",()=>{
+  const LOG="/v1/projects/ci-a/repos/o%2Fr/ci/log";
+  const stand={...green,source:"stand",changed_at:"2026-12-01T10:00:00Z",log_url:LOG};
+  const [g]=lines(drawBoard(ctxOf(),dataOf([stand]),["dev"]));
+  expect(g.dataset.state).toBe("green");
+  expect(g.querySelector("code").title).toBe(SHA);
+  expect(g.textContent).toContain("stand check");
+  expect(g.querySelector("time").dateTime).toBe("2026-12-01T10:00:00Z");
+  expect(g.querySelector("a").href).toBe(LOG);
+  const bad={...red,source:"stand",changed_at:"2026-12-02T10:00:00Z",run_url:LOG,log_url:LOG};
+  const [r]=lines(drawBoard(ctxOf(),dataOf([bad]),["dev"]));
+  expect(r.dataset.state).toBe("red");
+  expect(r.querySelector("code").title).toBe(SHA);
+  expect(r.textContent).toContain("stand check");
+  expect(r.querySelector(".ci-base__log").href).toBe(LOG);
+  expect(r.querySelector(".ci-base__request").textContent).toBe("R1");
+  const github=lines(drawBoard(ctxOf(),dataOf([{...green,source:"github"}]),["dev"]))[0];
+  expect(github.textContent).toContain("GitHub");
+});
+
 test("red base CI shows the first red commit and the failed run link, then turns green in place",()=>{
   const ctx=ctxOf();
   const first=dataOf([red]);

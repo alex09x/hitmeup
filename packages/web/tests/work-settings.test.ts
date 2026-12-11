@@ -129,6 +129,39 @@ test("a refused save shows the server's text and keeps the row", async () => {
   expect(source(root, "group_max_issues")).toBe("global");
 });
 
+test("main_check is listed with its fields, saves a valid check and refuses an invalid one", async () => {
+  const calls: any[] = [];
+  const api = async (_p: string, o: any = {}) => {
+    calls.push([o.method || "GET", o.body]);
+    if (o.method === "PUT" && o.body.value.timeout_s < 10) throw new Error("`main_check`: timeout_s is too small.");
+    const value = o.method === "PUT" ? o.body.value : null;
+    return {may_edit: true, items: [{key: "main_check", value, source: value ? "project" : "global", global: null}]};
+  };
+  const root = await workSettings({api, scope: "/projects/p"});
+  expect(row(root, "main_check").textContent).toContain("Main check");
+  for (const f of ["command", "profile", "least minutes between runs", "time limit in seconds", "also with GitHub CI", "repository"])
+    expect(field(root, "Main check: " + f)).toBeTruthy();
+  const put = () => (button(row(root, "main_check"), "Save") as any).dispatch("click");
+  // An empty command is refused before anything is sent.
+  await put();
+  expect(calls.length).toBe(1);
+  expect(root.textContent).toContain("Enter the check command");
+  (field(root, "Main check: command") as any).value = "bun\nrun\ncheck";
+  (field(root, "Main check: profile") as any).value = "check";
+  (field(root, "Main check: least minutes between runs") as any).value = "20";
+  (field(root, "Main check: time limit in seconds") as any).value = "5";
+  await put();
+  expect(calls.at(-1)).toEqual(["PUT", {value: {argv: ["bun", "run", "check"], profile: "check", min_interval_minutes: 20, timeout_s: 5, also_with_github: false}}]);
+  expect(root.textContent).toContain("too small");
+  expect(source(root, "main_check")).toBe("global");
+  (field(root, "Main check: time limit in seconds") as any).value = "600";
+  (field(root, "Main check: repository") as any).value = "o/r";
+  await put();
+  expect(calls.at(-1)![1].value).toMatchObject({timeout_s: 600, repo: "o/r"});
+  expect(source(root, "main_check")).toBe("project");
+  expect((field(root, "Main check: command") as any).value).toBe("bun\nrun\ncheck");
+});
+
 test("both screens have their addresses", () => {
   expect(link({view: "settings", project: "p", tab: "work"})).toBe("/app/p/p/settings/work");
   expect(route("/app/p/p/settings/work")).toEqual({view: "settings", project: "p", tab: "work"});

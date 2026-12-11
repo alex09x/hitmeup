@@ -13,6 +13,7 @@
 // edits them, anyone else reads them.
 import {el, button, status, message} from "./worker-ui.mjs";
 import type {WorkerContext} from "./worker-ui.ts";
+import {mainCheckControl} from "./main-check-form.mjs";
 
 type Value = number | boolean | string | string[] | null | Record<string, unknown>;
 interface Row {key: string; value: Value; source?: string; global?: Value; default?: Value; set?: boolean}
@@ -41,6 +42,7 @@ const ABOUT: Record<string, {label: string; unit?: string; choices?: string[]; h
   plan_review_rounds: {label: "Plan review rounds"},
   agent_tool_hints: {label: "Agent tool hints", help: "Advice added to the prompts of builder and reviewer agents: which code tools to use, where to build, how to run tests. Empty adds nothing."},
   deploy_rule: {label: "Deploy rule", help: "JSON. How the worker deploys this project by itself: deploy (argv array, no shell), trigger (landing, group_release or schedule), schedule_minutes, repo, migrations_check, healthcheck, rollback, quiet_threshold, quiet_limit_s, quiet_hold_last_s. Commands may use {commit}, {repo} and {project}. Empty: no rule."},
+  main_check: {label: "Main check", help: "The full check the stand runs on the head of the base branch: command (one argument per line, no shell), the check profile, least minutes between runs, time limit, whether it also runs where GitHub CI exists, and the repository when the project binds several. Reset: no check."},
   lead_rounds_max: {label: "Lead rounds per Ticket"},
   lead_model: {label: "Lead agent model", help: "Empty: the strongest model of the machine's catalog."},
 };
@@ -58,6 +60,7 @@ function control(row: Row) {
       try { return JSON.parse(input.value); } catch { throw new Error("The deploy rule is not valid JSON."); }
     }};
   }
+  if (row.key === "main_check") return mainCheckControl(dflt);
   if (Array.isArray(dflt)) {
     const input = el("input", "field") as HTMLInputElement;
     input.type = "text"; input.value = dflt.join(" "); input.placeholder = "key-one key-two";
