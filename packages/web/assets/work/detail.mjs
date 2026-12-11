@@ -25,6 +25,7 @@ import {planLine} from "./plan-journal.mjs";
 import {addSource,dropSaved} from "./draft-store.mjs";
 import {isReviewed,roundNodes,recommendedChoices} from "./question-round.mjs";
 import {askPanel,originPanel,threadPanel,waitBadge} from "./ask-panel.mjs";
+import {leadPanel,LEAD_WAIT} from "./lead-panel.mjs";
 
 // A typed note, specification or chosen answer is a draft of this revision,
 // for the role that saw its form.
@@ -275,6 +276,8 @@ function ticket(ctx,t,path,candidate,link=null) {
   const asked=askPanel(ctx,t,path,keepAsk);
   if(asked)main.append(asked);
   if(t.ask)main.append(threadPanel(ctx,path+"/ask/thread",t.thread,t.may_post===true,keepAsk));
+  const led=leadPanel(ctx,t,path,keepAsk);
+  if(led)main.append(led);
   const rev=(t.runs||[]).find(r=>candidate&&r.purpose==="review"&&r.candidate===candidate.id&&r.verdict);
   if(candidate)main.append(evidence(candidate,comments));
   else main.append(panel("Candidate",line("No current build candidate.")));
@@ -359,6 +362,7 @@ export async function drawDetail(ctx){
     el("h1","h1 work-title",obj.title));
   const badge=ctx.ticket?waitBadge(obj.ask):null;
   if(badge)root.children[1].append(el("span","chip",badge));
+  if(ctx.ticket&&obj.waits==="lead")root.children[1].append(el("span","chip",LEAD_WAIT));
   if(ctx.ticket){
     root.append(anchor("Request "+ctx.request,ctx.link({project:ctx.project,request:ctx.request}),"link"));
     const id=obj.candidate||obj.accepted_candidate;

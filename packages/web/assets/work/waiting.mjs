@@ -13,6 +13,7 @@ import {sync} from "./reconcile.mjs";
 import {authorForm} from "./repository-author.mjs";
 import {stopPanel} from "./stop-panel.mjs";
 import {issuePanel} from "./issue-approval.mjs";
+import {leadFacts} from "./lead-panel.mjs";
 
 export function drawWaiting(ctx, store) {
   const {values:index,errors:failed}=store;
@@ -65,6 +66,7 @@ export function drawWaiting(ctx, store) {
         facts.append(el("p","note","State: "+obj.state+" · Revision "+obj.rev));
         sync(aside.children[1],facts);return;
       }
+      facts.append(...leadFacts(obj));
       if(obj.next_step)facts.append(el("p","note decision-line",obj.next_step));
       const builds=obj.runs||[], id=obj.candidate||obj.accepted_candidate;
       const run=builds.find(r=>r.id===id);
