@@ -55,8 +55,16 @@ export function run(ip: InProject, r: Run): Json {
   return runWithProvider(ip, r, workSource(ip.db, r.id)?.provider ?? null);
 }
 
-/** The earlier result a fix starts from. */
+/**
+ * The earlier result a fix starts from; a build starts from it only when it is
+ * the result of the Run right before it and that result failed its checks.
+ */
 export function previous(ip: InProject, t: Ticket, r: Run): Run | null {
+  if (r.purpose === "build") {
+    const before = workRunBefore(ip.db, r);
+    if (before === null || failedChecks(before) === null) return null;
+    return workPreviousResult(ip.db, r)?.id === before.id ? before : null;
+  }
   if (r.purpose !== "fix") return null;
   if (t.fix_source_id !== null) {
     const b = workRun(ip.db, t.fix_source_id);

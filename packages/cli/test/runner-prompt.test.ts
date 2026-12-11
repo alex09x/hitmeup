@@ -120,6 +120,24 @@ describe("the work text after a failed check", () => {
     expect(p.indexOf("The last Run of this Ticket")).toBeLessThan(p.indexOf("# The Request"));
   });
 
+  test("with the earlier result in the folder, it says so and does not say it was not kept", () => {
+    const p = handoffPrompt(
+      "shop/builder",
+      handoff({
+        previous: { ref: "refs/heads/hmu/web-1/r1", head_sha: "a".repeat(40), run: "R1" },
+        last_failed: {
+          run: "R1",
+          checks: [{ argv: ["bun", "run", "check"], exit: 1, output: "type error in a.ts END" }],
+        },
+      }),
+      "/r/report.md",
+    );
+    expect(p).toContain("That result is in this folder");
+    expect(p).toContain("fix what the listed checks refused");
+    expect(p).not.toContain("was not kept");
+    expect(p).toContain("$ bun run check (exit 1)\ntype error in a.ts END");
+  });
+
   test("a Request asked by another project tells its origin and every message in order", () => {
     const thread = [
       { position: 1, author: "bob", author_project: "shop-b", text: "which API?" },
