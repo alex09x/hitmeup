@@ -45,6 +45,8 @@ export class Lanes {
   issuesRead: number | undefined;
   /** When the worker last looked at which repositories' CI is due. */
   ciAt: number | undefined;
+  /** When the worker should next look at which repositories' main check is due. */
+  mainAt: number | undefined;
   worktrees: string | undefined;
   /** Per role address: its last new lane ended without work (worker-dry.ts). */
   readonly dry = new Map<string, Dry>();

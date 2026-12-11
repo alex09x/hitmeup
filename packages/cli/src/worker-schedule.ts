@@ -18,6 +18,7 @@
 import { join } from "node:path";
 import type { Client } from "@hitmeup/client";
 import { files } from "@hitmeup/client";
+import { mainCheck } from "@hitmeup/proto";
 import { type Env, EXIT_AUTH } from "./env.ts";
 import { api, type Failure } from "./failure.ts";
 import { Stop } from "./host-stop.ts";
@@ -40,6 +41,8 @@ import { Lanes } from "./worker-lane-set.ts";
 import { Managed, runningOf, SWEEP_EVERY_MS, seated, sweep, Wake } from "./worker-lanes-util.ts";
 import { addWaits, limitWaits } from "./worker-limit-wait.ts";
 import { pollLimits } from "./worker-limits-poll.ts";
+import { mainCheckRepos, watchMain } from "./worker-main-check.ts";
+import { machineDeps } from "./worker-main-check-env.ts";
 import { migrate } from "./worker-migrate-send.ts";
 import { loadPolicy, type Policy, report as policyReport } from "./worker-policy.ts";
 import { sayLost } from "./worker-slot-lost.ts";
@@ -235,6 +238,29 @@ export async function pass(
         },
       );
       if (n > 0) env.out(`reported the CI of ${n} base branches\n`);
+    });
+  }
+  // The stand's main check: a new head of a base branch is checked in a fresh copy
+  // (worker-main-check.ts), at the project's least interval. No agent role, no Run.
+  if (
+    !stop.isDraining &&
+    !lanes.busy.has("main-check\0") &&
+    (lanes.mainAt === undefined || Date.now() >= lanes.mainAt)
+  ) {
+    lanes.mainAt = Date.now() + CI_CHECK_MS;
+    lanes.spawn("main-check\0", undefined, async () => {
+      const n = await watchMain(
+        c,
+        config,
+        await mainCheckRepos(c, (v) => mainCheck.MainCheck.parse(v)),
+        machineDeps(config, p, grants),
+        (l) => env.out(`${l}\n`),
+        Date.now,
+        (at) => {
+          lanes.mainAt = at;
+        },
+      );
+      if (n > 0) env.out(`reported the main check of ${n} base branches\n`);
     });
   }
   const lostRoles: InstallSlot[] = [];
