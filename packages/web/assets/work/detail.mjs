@@ -25,6 +25,7 @@ import {planLine} from "./plan-journal.mjs";
 import {addSource,dropSaved} from "./draft-store.mjs";
 import {isReviewed,roundNodes,recommendedChoices} from "./question-round.mjs";
 import {askPanel,originPanel,threadPanel,waitBadge} from "./ask-panel.mjs";
+import {chainLines} from "./chain-lines.mjs";
 import {leadPanel,LEAD_WAIT} from "./lead-panel.mjs";
 
 // A typed note, specification or chosen answer is a draft of this revision,
@@ -195,6 +196,8 @@ function request(ctx,r,path) {
   if(r.text)body.append(panel("Request",el("p","bodytext work-text request-text",r.text.replace(/\r\n?/g,"\n"))));
   const origin=originPanel(r.origin);
   if(origin)body.append(origin,threadPanel(ctx,path+"/thread",r.thread,r.may_post===true,(name,label,fields)=>keep(ctx,r,path,name,label,fields)));
+  const chain=chainLines(r.chain);
+  if(chain)body.append(panel("Sent to other projects",chain));
   if(r.spec)body.append(panel("Specification",comments.field("spec",r.spec,"div","work-text")));
   // A plan Run shows what its agent does, as a build Run does on its Ticket.
   if(r.shape_runs?.length)body.append(panel("Coordinator Runs",...r.shape_runs.map(s=>{

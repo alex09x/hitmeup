@@ -38,6 +38,7 @@ import type { Chat } from "../messaging/chat.ts";
 import { checkPost, readFloor } from "../messaging/rights.ts";
 import { type InProject, isAdmin } from "../projects.ts";
 import { type AppState, now as stNow } from "../state.ts";
+import { chainView } from "../work/ask-view.ts";
 import { baseCiView } from "../work/base-ci.ts";
 import * as work from "../work/core.ts";
 import { limitWaits } from "../work/limit-wait.ts";
@@ -109,7 +110,9 @@ export function board(c: Context, st: AppState): Response {
   const seen = new Set(all.map(([r]) => r.id));
   b.request_groups = requestGroups(ip.db).flatMap((g) => {
     const items = g.requests.filter((i) => seen.has(i.request_id));
-    return items.length === 0 ? [] : [{ ...g, requests: items }];
+    return items.length === 0
+      ? []
+      : [{ ...g, requests: items, chain: chainView(ip.db, "group", g.id) }];
   });
   b.groups_need_approval = projectSettings(ip.db).groups_need_approval;
   b.may_manage_groups = isAdmin(ip.me);

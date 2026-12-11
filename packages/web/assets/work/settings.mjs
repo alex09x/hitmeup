@@ -16,8 +16,9 @@ import {repositoryAuthors} from "./repository-author.mjs";
 import {repoLinks} from "./repo-link.mjs";
 import {agentsSettings} from "./agents.mjs";
 import {rulesSettings} from "./rules.mjs";
+import {chainSettings} from "./chain-rules.mjs";
 import {workSettings,globalDefaults} from "./work-settings.mjs";
-const tabs={team:"Team",work:"Work",rules:"Rules",defaults:"Global defaults",people:"People",appearance:"Appearance",security:"Security",machines:"Machines and team",agents:"Agents"};
+const tabs={team:"Team",work:"Work",rules:"Rules",chain:"Chain",defaults:"Global defaults",people:"People",appearance:"Appearance",security:"Security",machines:"Machines and team",agents:"Agents"};
 export async function settings(ctx){
   const personal=!ctx.project;
   const root=el("section","board-view",el("h1","h1","Settings")),scopes=el("nav","row"),nav=el("nav","tabs");
@@ -25,7 +26,7 @@ export async function settings(ctx){
   const project=ctx.project||ctx.lastProject;
   if(project)scopes.append(anchor("Project · "+project,ctx.link({project,view:"settings",tab:"team"}),"pill"+(personal?"":" pill--on")));
   scopes.append(anchor("My account",ctx.link({view:"settings",tab:"appearance"}),"pill"+(personal?" pill--on":"")));
-  for(const t of personal?["machines","agents","defaults","appearance","security"]:["team","work","rules","people"]){
+  for(const t of personal?["machines","agents","defaults","appearance","security"]:["team","work","rules","chain","people"]){
     const a=anchor(tabs[t],ctx.link({view:"settings",project:ctx.project,tab:t}),"tab"+(ctx.tab===t?" tab--on":""));
     if(ctx.tab===t)a.setAttribute("aria-current","page");nav.append(a);
   }
@@ -40,6 +41,7 @@ export async function settings(ctx){
   }
   if(ctx.tab==="work")root.append(await workSettings(ctx));
   if(ctx.tab==="defaults")root.append(await globalDefaults(ctx));
+  if(ctx.tab==="chain")root.append(await chainSettings(ctx));
   if(ctx.tab==="rules")root.append(await rulesSettings(ctx));
   if(ctx.tab==="people"){
     const {items}=await ctx.api(ctx.scope+"/members",{signal:ctx.readSignal});

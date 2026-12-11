@@ -143,7 +143,9 @@ async function screen(m: Mode): Promise<HTMLElement> {
   const root = el("section", "panel", el("h2", "h3", m.title), el("p", "note", m.blurb));
   const list = el("div", "stack");
   const draw = (view: View) => {
-    list.replaceChildren(...view.items.map(r => renderRow(m, r, view.may_edit, draw)));
+    // A project's chain rules and depth limit have their own tab (Chain).
+    const rows = m.scoped ? view.items.filter(r => !r.key.startsWith("chain_")) : view.items;
+    list.replaceChildren(...rows.map(r => renderRow(m, r, view.may_edit, draw)));
     hint.textContent = view.may_edit ? "" : m.readOnly;
   };
   const hint = el("p", "note"); hint.dataset.key = "settings-readonly";

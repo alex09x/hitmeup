@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 import {el,anchor,hue,errorBox} from "./ui.mjs";
+import {chainLines} from "./chain-lines.mjs";
 
 // Groups of Requests on the board: a card per group with its Requests (and
 // their issue numbers), the grouper's reasons and the state. A person who owns
@@ -94,6 +95,8 @@ function card(g,ctx,data,manage){
     rel.dataset.release=g.released_at?"done":g.release_failed_at?"failed":"running";
     node.append(rel);
   }
+  const chain=chainLines(g.chain);
+  if(chain)node.append(chain);
   if(manage&&g.state==="waiting_for_person"&&g.release_failed_at){
     const retry=el("button","btn btn--primary","Retry release");
     retry.type="button";retry.dataset.act="retry";

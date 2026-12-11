@@ -46,6 +46,8 @@ test("c5: the count is kept and shown on the board; a group without a made branc
   expect((await report(t, lander, "g1", -1)).status).toBe(400);
   const none = (await get(t, t.alex, "/board")) as { request_groups: Record<string, unknown>[] };
   expect(none.request_groups[0]).toMatchObject({ code: "g1", behind: null, behind_base: null });
+  // The group cards of the board carry the chain lines like the group listing does.
+  expect(none.request_groups[0]).toHaveProperty("chain");
   expect(await ok(report(t, lander, "g1", 2))).toMatchObject({
     code: "g1",
     behind: 2,
