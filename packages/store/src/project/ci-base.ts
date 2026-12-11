@@ -20,6 +20,7 @@
 // was taken stays open, for whoever works on it.
 
 import type { Database } from "bun:sqlite";
+import { CI_LOG_MAX, type CiSource } from "@hitmeup/proto";
 import { read, write } from "../conn.ts";
 import { immediate } from "../tx.ts";
 import type { ProjectDb } from "./index.ts";
@@ -36,6 +37,10 @@ export interface CiReport {
   excerpt: string | null;
   first_red_sha: string | null;
   last_green_sha: string | null;
+  /** Who ran the check (the watcher's GitHub CI when left out). */
+  source?: CiSource | undefined;
+  /** The log of the run, kept as far as `CI_LOG_MAX` allows (none when left out). */
+  log?: string | null | undefined;
 }
 
 /** The kept state of one repository's base branch. */
@@ -48,6 +53,10 @@ export interface CiBase {
   last_green_sha: string | null;
   run_url: string | null;
   excerpt: string | null;
+  /** Who wrote the state: the GitHub CI watcher or the stand's main check. */
+  source: CiSource;
+  /** The log of the last run, bounded to `CI_LOG_MAX` characters; null when none was reported. */
+  log: string | null;
   /** The Request of the red period (kept after it, until the next one). */
   request_id: string | null;
   changed_at: number;
@@ -72,7 +81,11 @@ export interface CiPlan {
 }
 
 const COLUMNS = `repo, branch, state, head_sha, first_red_sha, last_green_sha, run_url, excerpt,
-  request_id, changed_at, updated_at`;
+  source, log, request_id, changed_at, updated_at`;
+
+/** The log of a report as the state keeps it: none when empty, cut to `CI_LOG_MAX` characters. */
+const keptLog = (log: string | null | undefined): string | null =>
+  log === null || log === undefined || log === "" ? null : log.slice(0, CI_LOG_MAX);
 
 /** The kept state of repository `repo`, read on connection `c`, or null before the first report. */
 export const baseTx = (c: Database, repo: string): CiBase | null =>
@@ -95,6 +108,8 @@ export function ciNext(prev: CiBase | null, rep: CiReport, now: number): CiBase 
   const same = prev !== null && prev.branch === rep.branch;
   const before = same ? prev : null;
   const requestId = before?.request_id ?? null;
+  const source = rep.source ?? "github";
+  const log = keptLog(rep.log);
   if (rep.state === "green") {
     return {
       repo: rep.repo,
@@ -105,6 +120,8 @@ export function ciNext(prev: CiBase | null, rep: CiReport, now: number): CiBase 
       last_green_sha: rep.head_sha,
       run_url: null,
       excerpt: null,
+      source,
+      log,
       request_id: requestId,
       changed_at: before?.state === "green" ? before.changed_at : now,
       updated_at: now,
@@ -122,6 +139,8 @@ export function ciNext(prev: CiBase | null, rep: CiReport, now: number): CiBase 
     last_green_sha: before?.last_green_sha ?? rep.last_green_sha,
     run_url: rep.run_url,
     excerpt: rep.excerpt,
+    source,
+    log,
     request_id: requestId,
     changed_at: continues ? before.changed_at : now,
     updated_at: now,
@@ -189,11 +208,12 @@ export function ciBaseReport(db: ProjectDb, rep: CiReport, by: By, plan: CiPlan)
         }
       }
       tx.query(
-        `INSERT INTO ci_base(${COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+        `INSERT INTO ci_base(${COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
          ON CONFLICT(repo) DO UPDATE SET branch=excluded.branch, state=excluded.state,
            head_sha=excluded.head_sha, first_red_sha=excluded.first_red_sha,
            last_green_sha=excluded.last_green_sha, run_url=excluded.run_url,
-           excerpt=excluded.excerpt, request_id=excluded.request_id,
+           excerpt=excluded.excerpt, source=excluded.source, log=excluded.log,
+           request_id=excluded.request_id,
            changed_at=excluded.changed_at, updated_at=excluded.updated_at`,
       ).run(
         base.repo,
@@ -204,6 +224,8 @@ export function ciBaseReport(db: ProjectDb, rep: CiReport, by: By, plan: CiPlan)
         base.last_green_sha,
         base.run_url,
         base.excerpt,
+        base.source,
+        base.log,
         base.request_id,
         base.changed_at,
         base.updated_at,

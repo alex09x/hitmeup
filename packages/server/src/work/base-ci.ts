@@ -50,6 +50,8 @@ export function baseCiView(ip: InProject): CiBaseView[] {
       first_red_sha: b.first_red_sha,
       last_green_sha: b.last_green_sha,
       run_url: b.run_url,
+      source: b.source,
+      has_log: b.log !== null,
       request: request?.code ?? null,
       changed_at: rfc3339(b.changed_at),
     };

@@ -104,6 +104,8 @@ export async function base(c: Context, st: AppState): Promise<Response> {
     first_red_sha: b.first_red_sha,
     last_green_sha: b.last_green_sha,
     run_url: b.run_url,
+    source: b.source,
+    has_log: b.log !== null,
     request: request === null ? null : { id: request.id, code: request.code, state: request.state },
     opened: out.opened !== null,
     closed: out.closed !== null,

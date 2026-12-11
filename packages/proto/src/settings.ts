@@ -15,6 +15,7 @@
 import { z } from "zod";
 import { CHAIN_DEPTH_LIMITS, ChainRules } from "./chain.ts";
 import { DeployRule } from "./deploy.ts";
+import { MainCheck } from "./main-check.ts";
 import { EntryKey, RULES_KEYS_ERROR, RULES_KEYS_MAX, RULES_KEYS_UNIQUE_ERROR } from "./rules.ts";
 
 const seconds = (min: number, max: number, dflt: number) =>
@@ -103,6 +104,8 @@ export const SCHEMAS = {
     .default(""),
   /** How the worker deploys the project by itself (null: no rule, nothing is deployed). */
   deploy_rule: DeployRule.nullable().default(null),
+  /** The full check the stand runs on the head of the base branch (null: no check). */
+  main_check: MainCheck.nullable().default(null),
   /** Lead rounds per Ticket before a person decides (1 to 10; 2). */
   lead_rounds_max: z
     .number()

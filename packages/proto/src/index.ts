@@ -36,6 +36,7 @@ export * from "./issue.ts";
 export * from "./json-map.ts";
 export * as lead from "./lead.ts";
 export * from "./limits.ts";
+export * as mainCheck from "./main-check.ts";
 export * from "./mask.ts";
 export * from "./mention.ts";
 export * from "./name.ts";

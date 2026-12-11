@@ -17,6 +17,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import { CI_LOG_MAX } from "@hitmeup/proto";
 import { open, read } from "../src/conn.ts";
 import * as migrate from "../src/migrate.ts";
 import {
@@ -31,6 +32,7 @@ import {
 import { closeProject, openProject } from "../src/project/index.ts";
 import { PROJECT } from "../src/schema/index.ts";
 import { lineIn, newBoard } from "./board-support.ts";
+import { projectBelow } from "./migrate-support.ts";
 import { tempDir } from "./support.ts";
 
 const ALL = "P1";
@@ -210,4 +212,123 @@ test("a red base holds every Ticket but those of its own fix main Request", () =
   expect(read(b.db, (c) => ciHolds(c, "web", "trunk", "OTHER"))).toBeNull();
   send(report("green", "c"), { open: null, close: null });
   expect(read(b.db, (c) => ciHolds(c, "web", "main", "OTHER"))).toBeNull();
+});
+
+const standRed = (head: string, more: Partial<CiReport> = {}): CiReport =>
+  report("red", head, {
+    source: "stand",
+    run_url: "/v1/projects/shop/ci/base/web/log",
+    excerpt: "FAIL one test",
+    log: `full log of ${head}\nFAIL one test`,
+    ...more,
+  });
+
+test("a stand report keeps its source and log; a report without them is a GitHub one", () => {
+  const { b, plan, send } = world();
+  const gh = send(report("green", "a"), { open: null, close: null });
+  expect(gh.base).toMatchObject({ source: "github", log: null });
+  const red = send(standRed("b"), plan("fixmain", "b"));
+  expect(red.base).toMatchObject({ source: "stand", log: "full log of b\nFAIL one test" });
+  expect(ciBase(b.db, "web")).toMatchObject({
+    state: "red",
+    source: "stand",
+    log: "full log of b\nFAIL one test",
+    run_url: "/v1/projects/shop/ci/base/web/log",
+  });
+  // A GitHub report after it takes the state back as its own: the last writer wins.
+  send(report("red", "c"), plan("fixmain2", "c"));
+  expect(ciBase(b.db, "web")).toMatchObject({ source: "github", log: null });
+  // A stand green keeps its log, and the repeated writes leave one row.
+  send(
+    { ...report("green", "d"), source: "stand", log: "all passed" },
+    { open: null, close: null },
+  );
+  expect(ciBase(b.db, "web")).toMatchObject({ state: "green", source: "stand", log: "all passed" });
+  expect(ciBases(b.db)).toHaveLength(1);
+});
+
+test("a log is kept as far as its limit allows, and an empty one is none", () => {
+  const { b, plan, send } = world();
+  send(standRed("a", { log: "x".repeat(CI_LOG_MAX + 500) }), plan("fixmain", "a"));
+  expect(ciBase(b.db, "web")?.log).toHaveLength(CI_LOG_MAX);
+  send(standRed("b", { log: "" }), plan("fixmain2", "b"));
+  expect(ciBase(b.db, "web")?.log).toBeNull();
+});
+
+test("a red stand report opens exactly one urgent Request; a green one cancels it while untaken", () => {
+  const { b, plan, closing, send } = world();
+  send({ ...report("green", "a"), source: "stand" }, { open: null, close: null });
+  const out = send(standRed("b"), plan("fixmain", "b"));
+  expect(out).toMatchObject({ started: true, ended: false });
+  expect(out.opened).toMatchObject({ code: "fixmain", state: "inbox", priority: "urgent" });
+  // The same red again, and a newer red commit, open nothing more.
+  for (const x of [
+    send(standRed("b"), plan("fixmain2", "b")),
+    send(standRed("c"), plan("fixmain3", "c")),
+  ]) {
+    expect(x).toMatchObject({ started: false, opened: null, closed: null });
+  }
+  const urgent = read(b.db, (c) =>
+    c
+      .query("SELECT count(*) AS n FROM work_requests WHERE priority='urgent' AND title='fix main'")
+      .get(),
+  );
+  expect(urgent).toEqual({ n: 1 });
+  expect(read(b.db, (c) => ciHolds(c, "web", "main", "OTHER"))).toMatchObject({
+    state: "red",
+    source: "stand",
+  });
+  const first = out.opened;
+  if (first === null) throw new Error("no Request");
+  const done = send(
+    { ...report("green", "d"), source: "stand", log: "ok" },
+    closing(first.thread_id),
+  );
+  expect(done).toMatchObject({ started: false, ended: true });
+  expect(done.closed).toMatchObject({ id: first.id, state: "cancelled" });
+  expect(ciBase(b.db, "web")).toMatchObject({
+    state: "green",
+    source: "stand",
+    first_red_sha: null,
+  });
+  expect(read(b.db, (c) => ciHolds(c, "web", "main", "OTHER"))).toBeNull();
+});
+
+test("c5: a project of v113 gets source github and no log on its rows, and the new columns hold their rules", () => {
+  const path = projectBelow(114, (c) => {
+    c.run(`
+      INSERT INTO principals(id,name,kind,account_id,role,created_at)
+        VALUES('A','alex','human','ACCOUNT','owner',1);
+      INSERT INTO ci_base(repo,branch,state,head_sha,run_url,excerpt,changed_at,updated_at)
+        VALUES('web','main','red','${sha("a")}','https://example.test/run/1','FAIL',1,2);`);
+  });
+  const before = new Database(path);
+  expect(before.query("SELECT value FROM meta WHERE key='schema_version'").get()).toEqual({
+    value: "113",
+  });
+  const kept = before.query("SELECT * FROM ci_base").all();
+  before.close();
+
+  closeProject(openProject(path));
+  const raw = new Database(path);
+  const v = raw.query("SELECT value FROM meta WHERE key='schema_version'").get() as {
+    value: string;
+  };
+  expect(Number(v.value)).toBe(PROJECT[PROJECT.length - 1]?.[0] ?? 0);
+  expect(Number(v.value)).toBeGreaterThanOrEqual(114);
+  expect(raw.query("SELECT * FROM ci_base").all()).toEqual(
+    kept.map((r) => ({ ...(r as Record<string, unknown>), source: "github", log: null })),
+  );
+  const ins = (source: string, log: string | null) =>
+    raw.run(
+      `INSERT INTO ci_base(repo,branch,state,head_sha,source,log,changed_at,updated_at)
+       VALUES (?1,'main','green','x',?2,?3,1,1)`,
+      [`r-${source}-${log?.length ?? 0}`, source, log],
+    );
+  ins("stand", "log");
+  ins("github", null);
+  expect(() => ins("jenkins", null)).toThrow();
+  expect(() => ins("stand", "x".repeat(CI_LOG_MAX + 1))).toThrow();
+  ins("stand", "x".repeat(CI_LOG_MAX));
+  raw.close();
 });

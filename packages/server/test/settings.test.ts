@@ -60,6 +60,7 @@ test("a project without overrides reports every documented default from the glob
     ["plan_review_rounds", 3, "global"],
     ["agent_tool_hints", "", "global"],
     ["deploy_rule", null, "global"],
+    ["main_check", null, "global"],
     ["lead_rounds_max", 2, "global"],
     ["lead_model", "", "global"],
   ]);
@@ -168,6 +169,39 @@ test("deploy_rule: off by default, a valid rule round-trips, an invalid one is r
   );
   const back = await ok(resetOwn(t, t.alex, "deploy_rule"));
   expect(row(back, "deploy_rule")).toMatchObject({ value: null, source: "global" });
+});
+
+test("main_check: off by default, a valid check round-trips, an invalid one is refused", async () => {
+  const t = await team();
+  expect(row(await rows(t, t.alex), "main_check")).toMatchObject({ value: null, source: "global" });
+  const check = {
+    argv: ["prog", "check", "--full"],
+    profile: "check",
+    min_interval_minutes: 30,
+    timeout_s: 1200,
+    also_with_github: true,
+    repo: "web",
+  };
+  const set = await ok(setOwn(t, t.alex, "main_check", check));
+  expect(row(set, "main_check")).toMatchObject({ value: check, source: "project" });
+  expect(row(await rows(t, t.alex), "main_check")?.value).toEqual(check);
+  for (const bad of [
+    { ...check, argv: [] },
+    { ...check, min_interval_minutes: 0 },
+    { ...check, min_interval_minutes: 10_081 },
+    { ...check, timeout_s: 0 },
+    { ...check, timeout_s: 86_401 },
+    { ...check, unknown: true },
+  ]) {
+    await expectError(await setOwn(t, t.alex, "main_check", bad), 400, "request.invalid");
+  }
+  await expectError(
+    await setGlobal(t, t.alex, "main_check", { ...check, argv: [] }),
+    400,
+    "request.invalid",
+  );
+  const back = await ok(resetOwn(t, t.alex, "main_check"));
+  expect(row(back, "main_check")).toMatchObject({ value: null, source: "global" });
 });
 
 test("wrong types and values out of range are invalid requests", async () => {

@@ -109,9 +109,79 @@ test("the built-in defaults are the documented ones", () => {
     plan_review_rounds: 3,
     agent_tool_hints: "",
     deploy_rule: null,
+    main_check: null,
     lead_rounds_max: 2,
     lead_model: "",
   });
+});
+
+test("main_check is off by default, takes a full check, refuses an empty argv, a bad bound or an unknown key", () => {
+  const full = {
+    argv: ["prog", "check", "--full"],
+    profile: "check",
+    min_interval_minutes: 30,
+    timeout_s: 1800,
+    also_with_github: true,
+    repo: "web",
+  };
+  expect(settings.defaults().main_check).toBeNull();
+  const good = settings.check("main_check", full);
+  expect(good).toEqual({ ok: true, value: full });
+  // Left out: the interval, the time limit and the GitHub switch take their defaults.
+  const small = settings.check("main_check", { argv: ["prog"], profile: "check" });
+  expect(small).toEqual({
+    ok: true,
+    value: {
+      argv: ["prog"],
+      profile: "check",
+      min_interval_minutes: 15,
+      timeout_s: 1800,
+      also_with_github: false,
+    },
+  });
+  for (const bad of [
+    { ...full, argv: [] },
+    { ...full, argv: [""] },
+    { ...full, profile: "" },
+    { ...full, profile: "  " },
+    { ...full, min_interval_minutes: 0 },
+    { ...full, min_interval_minutes: 10_081 },
+    { ...full, min_interval_minutes: 1.5 },
+    { ...full, timeout_s: 9 },
+    { ...full, timeout_s: 86_401 },
+    { ...full, also_with_github: "yes" },
+    { ...full, extra: 1 },
+  ]) {
+    expect(settings.check("main_check", bad).ok).toBe(false);
+  }
+  expect(settings.check("main_check", { ...full, min_interval_minutes: 1, timeout_s: 10 }).ok).toBe(
+    true,
+  );
+  expect(
+    settings.check("main_check", { ...full, min_interval_minutes: 10_080, timeout_s: 86_400 }).ok,
+  ).toBe(true);
+  expect(settings.check("main_check", null).ok).toBe(false);
+});
+
+test("main_check: a project value round-trips and a reset returns the row to null", () => {
+  const db = project(server());
+  expect(rowOf(db, "main_check")).toEqual({
+    key: "main_check",
+    value: null,
+    source: "global",
+    global: null,
+  });
+  const v = {
+    argv: ["prog", "check"],
+    profile: "check",
+    min_interval_minutes: 5,
+    timeout_s: 600,
+    also_with_github: false,
+  };
+  setProjectSetting(db, "main_check", v, "A");
+  expect(rowOf(db, "main_check")).toMatchObject({ value: v, source: "project" });
+  resetProjectSetting(db, "main_check", "A");
+  expect(rowOf(db, "main_check")).toMatchObject({ value: null, source: "global" });
 });
 
 test("plan_approval takes auto or person, plan_review_rounds 1..10", () => {

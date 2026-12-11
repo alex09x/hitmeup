@@ -265,6 +265,44 @@ test("c4: a claim with a green CI state moves the deploy to running, and a secon
   expect(() => claimDeploy(w.b.db, "missing", "worker-1")).toThrow(StoreError);
 });
 
+test("a claim goes ahead on a green stand report at the commit and is refused on a red one", () => {
+  const w = world({ trigger: "landing" });
+  const stand = (state: "green" | "red", head: string) =>
+    ciBaseReport(
+      w.b.db,
+      {
+        repo: "web",
+        branch: "main",
+        state,
+        head_sha: sha(head),
+        run_url: state === "red" ? "/v1/projects/shop/ci/base/web/log" : null,
+        excerpt: state === "red" ? "FAIL one test" : null,
+        first_red_sha: null,
+        last_green_sha: null,
+        source: "stand",
+        log: "full log",
+      },
+      w.b.by(w.clock.t),
+      { open: null, close: null },
+    );
+  stand("green", "a");
+  const d = one(deploysDue(w.b.db));
+  const got = claimDeploy(w.b.db, d.id, "worker");
+  expect(got.applied).toBe(true);
+  expect(got.deploy).toMatchObject({ id: d.id, state: "running", claimed_by: "worker" });
+  w.deployed(d);
+
+  stand("green", "b");
+  const e = one(deploysDue(w.b.db));
+  w.clock.t += MIN;
+  stand("red", "b");
+  const refused = claimDeploy(w.b.db, e.id, "worker");
+  expect(refused.applied).toBe(false);
+  expect(refused.deploy).toMatchObject({ id: e.id, state: "refused", started_at: null });
+  expect(refused.deploy.reason).toContain("red");
+  expect(refused.deploy.reason).toContain(sha("b"));
+});
+
 test("a claim after the rule was removed is refused", () => {
   const w = world({ trigger: "landing" });
   w.ci("green", "a");

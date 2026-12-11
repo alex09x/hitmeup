@@ -17,6 +17,14 @@ import { z } from "zod";
 /** The most characters of the log excerpt of the failed jobs a report may carry. */
 export const CI_EXCERPT_MAX = 12_000;
 
+/** The most characters of the log of a stand run that the state keeps (the server cuts a longer one). */
+export const CI_LOG_MAX = 100_000;
+
+/** Who wrote the state: GitHub's CI (the worker's watcher) or the stand's own main check. */
+export const CI_SOURCES = ["github", "stand"] as const;
+export const CiSource = z.enum(CI_SOURCES, { error: "The source is github or stand." });
+export type CiSource = z.infer<typeof CiSource>;
+
 const sha = z
   .string()
   .regex(/^[0-9A-Za-z]{4,64}$/, { error: "A commit is its hash." })
@@ -50,6 +58,13 @@ export const CiBaseReport = z
     first_red_sha: shaOrNull,
     /** The last commit the watcher saw green before the red; used when the server has not seen one. */
     last_green_sha: shaOrNull,
+    /** Who ran the check (github when left out). */
+    source: CiSource.optional(),
+    /** The whole log of the run (a stand run's; the server cuts it to `CI_LOG_MAX` characters). */
+    log: z
+      .string()
+      .nullish()
+      .transform((v) => v ?? null),
   })
   .superRefine((r, ctx) => {
     if (r.state !== "red") return;
@@ -80,6 +95,10 @@ export interface CiBaseView {
   last_green_sha: string | null;
   /** Red: the page of the failed run. */
   run_url: string | null;
+  /** Who ran the check: GitHub's CI or the stand's main check. */
+  source: CiSource;
+  /** Whether the state keeps the log of the run (served by a project route). */
+  has_log: boolean;
   /** Red: the Request "fix main" opened for the period (its code), when there is one. */
   request: string | null;
   /** When the state last changed. */
