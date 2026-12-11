@@ -25,6 +25,7 @@ import { line } from "./msgfmt.ts";
 import { type EndOfRun, loadRouting } from "./route-config.ts";
 import type { Runner } from "./runner.ts";
 import { checkCandidate } from "./runner-build.ts";
+import type { EndCommandOptions } from "./runner-end-command.ts";
 import { forCandidate, transport } from "./runner-git-author.ts";
 import { clean } from "./runner-place.ts";
 import * as kept from "./runner-state.ts";
@@ -222,8 +223,8 @@ export async function settle(r: Runner, k: kept.Kept, given?: string): Promise<v
   await forget(r, k);
 }
 
-/** Drop the folder and the record of `k`. */
-export async function forget(r: Runner, k: kept.Kept): Promise<void> {
+/** The end-of-run options of Runner `r`: the setting from the worker file, the Run log as the sink. */
+export function endOptions(r: Runner): EndCommandOptions {
   // The end-of-run setting is the machine owner's: the worker file on this
   // machine, read by the worker and by a standalone Runner alike.
   let setting: EndOfRun | undefined;
@@ -232,10 +233,12 @@ export async function forget(r: Runner, k: kept.Kept): Promise<void> {
   } catch (e) {
     r.say(`end-of-run commands not run: ${(e as Error).message}`);
   }
-  await clean(transport(r.cfg.git_env), r.cfg, r.state, k.handoff, {
-    setting,
-    log: (l) => r.say(l),
-  });
+  return { setting, log: (l) => r.say(l) };
+}
+
+/** Drop the folder and the record of `k`. */
+export async function forget(r: Runner, k: kept.Kept): Promise<void> {
+  await clean(transport(r.cfg.git_env), r.cfg, r.state, k.handoff, endOptions(r));
   try {
     kept.forget(r.state, kept.keptId(k));
   } catch (e) {

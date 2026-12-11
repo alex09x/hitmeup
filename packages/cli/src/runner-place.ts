@@ -16,10 +16,9 @@ import { join } from "node:path";
 import { activity } from "@hitmeup/proto";
 import { at } from "./json.ts";
 import type { RunnerConfig } from "./runner-config.ts";
-import { findCopies } from "./runner-copies.ts";
-import { type EndCommandOptions, runEndCommands } from "./runner-end-command.ts";
+import type { EndCommandOptions } from "./runner-end-command.ts";
+import { endAndRemove } from "./runner-end-ledger.ts";
 import type { Git } from "./runner-git.ts";
-import { removeRun } from "./runner-remove.ts";
 import { storeOf } from "./runner-store.ts";
 import { laneRoot } from "./worker-lanes.ts";
 
@@ -83,27 +82,12 @@ export async function clean(
     // Nothing to let go of.
   }
   const dir = runDir(state, repo, id);
-  // The owner's end-of-run commands go first, once per copy (by real path),
-  // while the folder still exists. The scan runs without a command too: a
-  // folder that cannot be read keeps the Run.
-  const found = findCopies(dir);
-  if (end.setting !== undefined) {
-    for (const copy of found.copies) await runEndCommands(copy, end);
-  }
-  const log = end.log ?? ((line: string) => process.stderr.write(`${line}\n`));
-  for (const e of found.errors) {
-    try {
-      log(`end-of-run scan failed for ${e.path}: ${e.reason}`);
-    } catch {
-      // A log that fails is no fault of the Run.
-    }
-  }
-  // A partial view deletes nothing.
-  if (found.errors.length > 0) return;
-  // What a program left there that cannot be removed is no fault of the
-  // settled Run (Rust ignores these errors too).
-  removeRun(dir, runsRoot(state));
-  for (const name of ["ws", "check", "review", "shape", "lead", "merge-output", "marks"]) {
+  // The owner's end-of-run commands go first, once per copy (by real path,
+  // through the Run's ledger), while the folder still exists. A folder that
+  // cannot be read keeps the Run, and its ledger with it.
+  const ended = await endAndRemove(dir, runsRoot(state), indexPath(state, id, "ended"), end);
+  if (ended.kept) return;
+  for (const name of ["ws", "check", "review", "shape", "lead", "merge-output", "marks", "ended"]) {
     discard(indexPath(state, id, name));
   }
 }
