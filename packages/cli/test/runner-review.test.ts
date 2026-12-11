@@ -12,11 +12,14 @@
 // message. The Runner finds the JSON in it and reads it as strictly as the file.
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Feed } from "../src/run-activity.ts";
 import { runAcp } from "../src/runner-acp.ts";
+import { Git } from "../src/runner-git.ts";
+import { reviewChanges } from "../src/runner-git-merge.ts";
+import { ocrStep } from "../src/runner-purpose.ts";
 import {
   CORRECTIONS,
   changesPrompt,
@@ -236,6 +239,9 @@ describe("a verdict given as the last message", () => {
     expect(not).toContain("goes on without it");
     const plain = changesPrompt("b".repeat(40), "a".repeat(40), "/r/paths");
     expect(plain).not.toContain("ocr");
+    expect(plain).toContain("merge-base");
+    expect(plain).toContain("came with a newer base");
+    expect(plain).toContain("not judged");
   });
 
   test("check evidence keeps the argv as it ran, beside its masked shown line", () => {
@@ -354,5 +360,109 @@ describe("a verdict given as the last message", () => {
         "bun install",
       );
     });
+  });
+});
+
+// The reviewer judges the candidate's own change: from the merge-base of the
+// base and the head, in the changed paths, the patch and the external step.
+
+const git = () => new Git(["PATH", "HOME"], { name: "T", email: "t@example.org" });
+const plain = async (dir: string, list: string[]) =>
+  Git.said(await git().run(dir, undefined, list), list);
+
+/** A repository with `main` (a.txt) and a candidate branch from it that adds own.txt. */
+async function repo() {
+  const root = mkdtempSync(join(tmpdir(), "hmu-rbase-"));
+  const seed = join(root, "seed");
+  await plain(root, ["init", "--quiet", "-b", "main", seed]);
+  writeFileSync(join(seed, "a.txt"), "one\n");
+  await plain(seed, ["add", "."]);
+  await plain(seed, ["commit", "--quiet", "-m", "first"]);
+  const fork = await plain(seed, ["rev-parse", "HEAD"]);
+  await plain(seed, ["checkout", "--quiet", "-b", "cand"]);
+  writeFileSync(join(seed, "own.txt"), "mine\n");
+  await plain(seed, ["add", "."]);
+  await plain(seed, ["commit", "--quiet", "-m", "own"]);
+  const head = await plain(seed, ["rev-parse", "HEAD"]);
+  await plain(seed, ["checkout", "--quiet", "main"]);
+  const scope = join(root, "scope");
+  mkdirSync(scope);
+  return { root, seed, fork, head, scope, mirror: join(seed, ".git") };
+}
+
+/** A new commit on `main` with the file `name`; its ID. */
+async function advance(seed: string, name: string) {
+  writeFileSync(join(seed, name), "newer\n".repeat(50));
+  await plain(seed, ["add", "."]);
+  await plain(seed, ["commit", "--quiet", "-m", `add ${name}`]);
+  return plain(seed, ["rev-parse", "HEAD"]);
+}
+
+const ownOnly = '{"status":"A","path":"own.txt"}\n';
+
+describe("the reviewer's change from the merge-base", () => {
+  test("a base that moved on adds none of its files to the list or the patch", async () => {
+    const r = await repo();
+    const tip = await advance(r.seed, "newer.txt");
+    const ev = await reviewChanges(git(), r.mirror, tip, r.head, r.scope);
+    expect(readFileSync(ev.paths, "utf8")).toBe(ownOnly);
+    const patch = readFileSync(ev.patch as string, "utf8");
+    expect(patch).toContain("diff --git a/own.txt b/own.txt");
+    expect(patch).not.toContain("newer.txt");
+  });
+
+  test("a base that is an ancestor of the head gives the same list and patch as before", async () => {
+    const r = await repo();
+    const ev = await reviewChanges(git(), r.mirror, r.fork, r.head, r.scope);
+    expect(readFileSync(ev.paths, "utf8")).toBe(ownOnly);
+    const direct = await plain(r.seed, [
+      "diff",
+      "--binary",
+      "--full-index",
+      "--no-renames",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-color",
+      r.fork,
+      r.head,
+    ]);
+    expect(readFileSync(ev.patch as string, "utf8").trimEnd()).toBe(direct);
+  });
+
+  test("with no common history the given base is used and nothing fails", async () => {
+    const r = await repo();
+    await plain(r.seed, ["checkout", "--quiet", "--orphan", "other"]);
+    await plain(r.seed, ["rm", "-rf", "--quiet", "."]);
+    writeFileSync(join(r.seed, "x.txt"), "x\n");
+    await plain(r.seed, ["add", "."]);
+    await plain(r.seed, ["commit", "--quiet", "-m", "unrelated"]);
+    const orphan = await plain(r.seed, ["rev-parse", "HEAD"]);
+    const ev = await reviewChanges(git(), r.mirror, orphan, r.head, r.scope);
+    const paths = readFileSync(ev.paths, "utf8");
+    expect(paths).toContain('{"status":"D","path":"x.txt"}');
+    expect(paths).toContain('{"status":"A","path":"a.txt"}');
+    expect(paths).toContain('{"status":"A","path":"own.txt"}');
+  });
+
+  test("the external review step gets the merge-base as BASE", async () => {
+    const r = await repo();
+    const tip = await advance(r.seed, "newer.txt");
+    const job = {
+      cfg: {
+        review: { argv: ["sh", "-c", 'echo "$0 $1"', "BASE", "HEAD"] },
+        max_output_bytes: 1 << 20,
+      },
+      j: {},
+    } as unknown as Parameters<typeof ocrStep>[0];
+    const note = await ocrStep(job, git(), r.mirror, tip, r.head, r.scope);
+    expect(note.record.ran).toBe(true);
+    expect(readFileSync(note.file as string, "utf8")).toStartWith(`${r.fork} ${r.head}`);
+  });
+
+  test("the prompt says the change is measured from the merge-base", () => {
+    const p = changesPrompt("b".repeat(40), "a".repeat(40), "/r/paths");
+    expect(p).toContain("merge-base");
+    expect(p).toContain("came with a newer base");
+    expect(p).toContain("not judged");
   });
 });

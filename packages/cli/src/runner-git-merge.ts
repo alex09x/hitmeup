@@ -26,6 +26,7 @@ import {
 import { join } from "node:path";
 import { delegation } from "@hitmeup/proto";
 import { Git, type PushError } from "./runner-git.ts";
+import { reviewBase } from "./runner-review-base.ts";
 
 /** Run git on the mirror with its standard output in file `out`. */
 async function toFile(
@@ -152,6 +153,8 @@ export async function reviewChanges(
   scope: string,
   max = REVIEW_PATCH_BYTES,
 ) {
+  // The candidate's own change: from the merge-base, not from the base tip.
+  base = await reviewBase(git, mirror, base, head);
   const raw = join(scope, "changed-paths.raw");
   await diffNames(git, mirror, base, head, raw, "--name-status");
   const paths = join(scope, "changed-paths.jsonl");

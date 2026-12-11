@@ -34,7 +34,7 @@ export function changesPrompt(
     patch !== undefined
       ? `Read the complete patch in ${patch} as part of the change.`
       : "The patch for the change is not given: it is too large or it is not text. The changed-path list is complete. Use it for criteria about which files changed.";
-  return `The change is the comparison the Runner made between base commit ${base} and candidate ${head}. The complete list of changed paths and their status is in ${paths}. ${diff} Use the change to decide what this candidate changed. The snapshot has no Git history.\n${ocr === undefined ? "" : ocrPrompt(ocr)}`;
+  return `The change is the candidate's own change: the comparison the Runner made from commit ${base} (the merge-base of the base and the candidate, or the base itself when they share no history) to candidate ${head}. Files that came with a newer base, including their size or format, are not the candidate's and are not judged. The complete list of changed paths and their status is in ${paths}. ${diff} Use the change to decide what this candidate changed. The snapshot has no Git history.\n${ocr === undefined ? "" : ocrPrompt(ocr)}`;
 }
 
 /** What the Runner's external review step left: the output file, and its record. */
@@ -55,7 +55,7 @@ const RUN_THEM =
   "No Runner check follows your review, so run the checks yourself in this checkout before you decide: the project's format check, its lint (as the repository's instructions name them) and the focused tests of the parts the change touches, with the code tools you have on this checkout. Judge each test criterion by what you ran. In the reason of each criterion you judged by a check, name the commands you ran and their results. If the change touches no product code (the Ticket is an action by the project's rules: an API call, a check, a write into its repository), there is no format check, lint or test to run: judge the criteria from what the change and the report show, and do not give cannot_check for a missing test runner.";
 
 const UNTOUCHED =
-  "Do not mark a criterion not_met, and do not return the Ticket, for something that lives in files the candidate did not touch. The changed-path list is given and it is complete.\n";
+  "Do not mark a criterion not_met, and do not return the Ticket, for something that lives in files the candidate did not touch. The changed-path list is given and it is complete. It is measured from the merge-base: a file that came with a newer base is not the candidate's.\n";
 const CHECK_YOURSELF =
   "The hand-off has the check output of this candidate. Decide the criteria that this output can answer (for example that named tests ran and passed) yourself. Do not mark them cannot_check or not_met for a missing report.\n";
 const TESTS_EVIDENCE = `A check's tail ends with a line "${RESULT_MARK}": the Runner's own result of the tests that check ran, built from its output (test files that passed, test files that failed, neighbor tests skipped). It is evidence. Close a criterion of the form 'existing tests still pass', or one that names test files listed in it, from this result: met when the listed files passed and none failed, not_met when a listed file failed (name it in the reason). Do not give cannot_check for it and do not ask for a person. A test the result lists as skipped, or does not list at all, has no result: for those only, give cannot_check, or judge by your own run of that test.\n`;

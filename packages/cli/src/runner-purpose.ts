@@ -33,6 +33,7 @@ import {
   verdictFollow,
   verdictTaken,
 } from "./runner-review.ts";
+import { reviewBase } from "./runner-review-base.ts";
 import { changedPaths } from "./runner-review-ts.ts";
 import { hasRules, rulesSection, runRulesLast } from "./runner-rules.ts";
 import {
@@ -154,7 +155,7 @@ export async function shapeRun(job: Job): Promise<Record<string, unknown>> {
 }
 
 /** The external review step; whatever goes wrong in it is a record, never a failed Run. */
-async function ocrStep(
+export async function ocrStep(
   job: Job,
   git: ReturnType<typeof transport>,
   mirrorDir: string,
@@ -166,7 +167,8 @@ async function ocrStep(
     return await runOcr({
       git,
       mirror: mirrorDir,
-      base,
+      // The same range as the reviewer's: from the merge-base, not the base tip.
+      base: await reviewBase(git, mirrorDir, base, head),
       head,
       scope,
       command: job.cfg.review,
@@ -208,6 +210,7 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
   const ev = await reviewChanges(git, m, base, head, scope);
   const dir = join(scope, "tree");
   await git.export(m, { dir, index: indexPath(job.j.state, job.id, "review") }, head);
+  const from = await reviewBase(git, m, base, head);
   const ocr = await ocrStep(job, git, m, base, head, scope);
   const open = openDir(scope);
   try {
@@ -224,7 +227,7 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
       file,
       head,
       ids,
-      changesPrompt(base, head, ev.paths, ev.patch, ocr),
+      changesPrompt(from, head, ev.paths, ev.patch, ocr),
       after,
       changedPaths(ev.paths),
     );
