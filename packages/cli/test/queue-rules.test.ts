@@ -20,9 +20,13 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RULES_KEY_MAX, RULES_KEYS_MAX, RULES_MISSING_MAX, work } from "@hitmeup/proto";
-import { prepareRuled, queueRules } from "../src/queue-job.ts";
+import { prepareRuled } from "../src/queue-job.ts";
 import { forChecks, parseQueuePolicy } from "../src/queue-policy.ts";
+import { queueRules, queueRulesFor } from "../src/queue-rules.ts";
+import { FILE } from "../src/route-config.ts";
+import type { Done } from "../src/runner-exec.ts";
 import { Git } from "../src/runner-git.ts";
+import { stateDir } from "../src/worker-state.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "hmu-queue-rules-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -120,6 +124,7 @@ async function landing(
     q,
     new Promise<string>(() => {}),
     (t) => said.push(t),
+    join(dir, "no-config"),
   );
   const checks = body.checks as { exit: number; tail: string }[];
   return { body, tail: checks[0]?.tail ?? "", exit: checks[0]?.exit, said: said.join("\n") };
@@ -203,4 +208,47 @@ test("a Queue policy without a command reports the named entry missing", async (
     },
   );
   expect(q.missing).toContain("release-runbook: no rules source command is set on this machine");
+});
+
+/** A temp config dir whose routing file holds `routing`. */
+function configWith(name: string, routing: Record<string, unknown>): string {
+  const config = join(dir, name);
+  mkdirSync(stateDir(config), { recursive: true });
+  writeFileSync(join(stateDir(config), FILE), JSON.stringify(routing));
+  return config;
+}
+
+/** A fake run function: records each argv and prints the key. */
+function fakeRun() {
+  const argvs: string[][] = [];
+  const run = async (argv: string[]) => {
+    argvs.push(argv);
+    return { ok: () => true, why: () => "", out: `text of ${argv.at(-1)}` } as unknown as Done;
+  };
+  return { argvs, run };
+}
+
+const withKey = { rules: { text: "", keys: ["release-runbook"] } };
+
+test("c1: a policy without a command takes the routing command", async () => {
+  const config = configWith("route-only", { rules_command: ["routed-kb", "get"] });
+  const f = fakeRun();
+  const q = await queueRulesFor({}, config, withKey, { run: f.run });
+  expect(f.argvs).toEqual([["routed-kb", "get", "release-runbook"]]);
+  expect(q.missing).toBeUndefined();
+});
+
+test("c2: a policy command wins over a different routing command", async () => {
+  const config = configWith("route-both", { rules_command: ["routed-kb", "get"] });
+  const f = fakeRun();
+  await queueRulesFor({ rules_command: ["policy-kb", "get"] }, config, withKey, { run: f.run });
+  expect(f.argvs).toEqual([["policy-kb", "get", "release-runbook"]]);
+});
+
+test("c3: with neither set, the entry is missing for lack of a command", async () => {
+  const config = configWith("route-none", {});
+  const f = fakeRun();
+  const q = await queueRulesFor({}, config, withKey, { run: f.run });
+  expect(f.argvs).toEqual([]);
+  expect(q.missing).toContain("no rules source command is set on this machine");
 });

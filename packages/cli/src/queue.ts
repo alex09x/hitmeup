@@ -312,9 +312,15 @@ class QueueWorker {
     const landing: Obj = { ...q };
     if (q.phase === "checking") {
       const said = (t: string) => this.say(`${name(q)}: ${t}`);
-      const prepared = prepareRuled(this.state, this.cfg, this.addr, q, cut, said).then((v) => ({
-        done: v,
-      }));
+      const prepared = prepareRuled(
+        this.state,
+        this.cfg,
+        this.addr,
+        q,
+        cut,
+        said,
+        this.env.configDir,
+      ).then((v) => ({ done: v }));
       let body: Obj | undefined;
       while (body === undefined) {
         const r = await Promise.race([

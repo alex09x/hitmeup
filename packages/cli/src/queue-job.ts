@@ -23,6 +23,7 @@ import { line } from "./msgfmt.ts";
 import { groupBranch, requireBranch, syncBranch, syncConflictWhy } from "./queue-group.ts";
 import { samePatch } from "./queue-patch.ts";
 import { renumberAtLanding, renumberNote } from "./queue-renumber-git.ts";
+import { queueRulesFor } from "./queue-rules.ts";
 import { notAllowed } from "./runner-build.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { conflict, refreshConflictDiffs } from "./runner-conflict.ts";
@@ -42,7 +43,7 @@ import { commonHistory, delta, queueMerge, updateBase } from "./runner-git-merge
 import { Job } from "./runner-job.ts";
 import { indexPath, runDir } from "./runner-place.ts";
 import { missingNote } from "./runner-rules.ts";
-import { type RulesSourceOptions, resolveRules } from "./runner-rules-source.ts";
+import type { RulesSourceOptions } from "./runner-rules-source.ts";
 import { useStore } from "./runner-store.ts";
 
 export const config = (why: string) => fail("client.config", why);
@@ -100,22 +101,6 @@ async function conflictNamed(
   }
 }
 
-/**
- * Entry `q` with the knowledge-base entries of its rules fetched on this machine, the
- * same way as for every other role, and the note naming each missing entry
- * and why (undefined when none is missing), for the Queue's log. The Queue
- * runs no agent and its checks are commands that do not read the rules, so
- * the rules reach the checks in no way.
- */
-export async function queueRules(
-  cfg: Pick<RunnerConfig, "rules_command">,
-  q: Obj,
-  o: RulesSourceOptions = {},
-): Promise<{ entry: Obj; missing: string | undefined }> {
-  const entry = await resolveRules(cfg, q, o);
-  return { entry, missing: missingNote(entry) };
-}
-
 /** The outcomes of a landing the server keeps facts with: the note on missing entries goes there. */
 const NOTED = new Set(["intent", "recheck", "red"]);
 
@@ -131,8 +116,10 @@ export async function prepareRuled(
   q: Obj,
   cancel: Promise<string>,
   say: (t: string) => void,
+  configDir: string,
+  o: RulesSourceOptions = {},
 ): Promise<Obj> {
-  const ruled = await queueRules(cfg, q);
+  const ruled = await queueRulesFor(cfg, configDir, q, o);
   if (ruled.missing !== undefined) say(ruled.missing.trimEnd());
   const out = await prepare(state, cfg, addr, ruled.entry, cancel, say);
   const note = missingNote(ruled.entry, RULES_MISSING_MAX)?.trimEnd();

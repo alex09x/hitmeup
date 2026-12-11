@@ -18,7 +18,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { queueRules } from "../src/queue-job.ts";
+import { queueRules } from "../src/queue-rules.ts";
 import { build } from "../src/runner-build.ts";
 import { RunnerConfig } from "../src/runner-config.ts";
 import { coordinatePrompt } from "../src/runner-coordinate.ts";
