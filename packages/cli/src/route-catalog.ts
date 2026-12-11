@@ -156,9 +156,20 @@ export function chooseRun(
   h: unknown,
   v: (k: string) => string | undefined,
   now: number,
+  note: (line: string) => void = () => {},
 ) {
-  const fam = at(at(h, "candidate"), "family");
-  const avoid = role === "review" ? (typeof fam === "string" ? fam.trim() : "") : undefined;
+  const purpose = at(at(h, "run"), "purpose");
+  let avoid: string | undefined;
+  if (role === "review" && purpose === "plan_review") {
+    // A plan has no build: the family to avoid is the planner's, and an unknown one avoids none.
+    const pf = at(at(h, "planner"), "family");
+    const planner = typeof pf === "string" ? pf.trim() : "";
+    if (planner !== "") avoid = planner;
+    else note("The planner's family is unknown, so the plan review goes to any available agent.\n");
+  } else if (role === "review") {
+    const fam = at(at(h, "candidate"), "family");
+    avoid = typeof fam === "string" ? fam.trim() : "";
+  }
   // A build that was escalated asks for a stronger agent than the one that failed review.
   const stronger = role === "build" ? escalationOf(h) : undefined;
   return pick(config, c, role, workText(h), avoid, v, now, stronger);
