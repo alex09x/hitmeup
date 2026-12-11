@@ -23,6 +23,7 @@ import {story} from "./run-activity.mjs";
 import {check} from "./activity-rows.mjs";
 import {planLine} from "./plan-journal.mjs";
 import {addSource,dropSaved} from "./draft-store.mjs";
+import {isReviewed,roundNodes,recommendedChoices} from "./question-round.mjs";
 import {askPanel,originPanel,threadPanel,waitBadge} from "./ask-panel.mjs";
 
 // A typed note, specification or chosen answer is a draft of this revision,
@@ -158,7 +159,9 @@ export function answerBody(round,options){
 }
 function questions(s,act,path,mayPost,ctx,obj){
   const pending=s.status==="questions", choices=[],form=el("form","stack"),picks={};
-  for(const [i,q] of s.questions.entries()){
+  const reviewed=isReviewed(s);
+  if(reviewed)form.append(...roundNodes(s,choices,picks,pending&&mayPost));
+  for(const [i,q] of (reviewed?[]:s.questions.entries())){
     const set=el("fieldset","stack",el("legend","",q.text));
     picks["q"+i]=[];
     q.options.forEach((name,n)=>{
@@ -174,7 +177,9 @@ function questions(s,act,path,mayPost,ctx,obj){
   if(pending&&mayPost){
     const save=el("button","btn btn--primary","Send answers");save.type="submit";form.append(save);
     form.onsubmit=e=>{e.preventDefault();void act.send(path+"/answer",answerBody(s.round,choices),"POST");};
-    act.add("Use all recommended answers","/answer",{round:s.round,recommended:true},"btn btn--line");
+    // After a review the reviewer's answers stay; the recommendation fills the open ones.
+    if(reviewed)act.add("Use recommended answers for the open questions","/answer",answerBody(s.round,recommendedChoices(s)),"btn btn--line");
+    else act.add("Use all recommended answers","/answer",{round:s.round,recommended:true},"btn btn--line");
     keep(ctx,obj,path,"answers:"+s.round,"Answers to questions",picks);
   }
   act.box.prepend(form);
