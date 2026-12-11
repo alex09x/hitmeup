@@ -45,6 +45,7 @@ import {
 import { checkedWithFix } from "./runner-fmt-fix.ts";
 import type { Git } from "./runner-git.ts";
 import {
+  amendedMessage,
   checkCandidate,
   forBuild,
   singleCandidate,
@@ -52,6 +53,7 @@ import {
   transport,
   verifyAuthors,
 } from "./runner-git-author.ts";
+import { headMessage } from "./runner-git-tree.ts";
 import type { Job } from "./runner-job.ts";
 import { runLimitMs } from "./runner-limit.ts";
 import { discard, indexPath, runDir } from "./runner-place.ts";
@@ -164,8 +166,10 @@ async function work(
     );
     conflictListing = c?.listing;
     const conflicts = evidence(h, c, baseSha);
+    let startMessage: string | undefined;
     try {
       await git.scratch(ws.dir);
+      startMessage = await headMessage(git, ws.dir);
     } catch (e) {
       throw new Error(`no copy of the base: ${(e as Error).message}`);
     }
@@ -218,10 +222,14 @@ async function work(
         real = false;
       }
       if (!real) throw new Error("the folder of the Run was replaced: nothing is taken from it");
-      const message = ticketMessage(str(h, "ticket", "title"), str(h, "ticket", "name"));
+      let message = ticketMessage(str(h, "ticket", "title"), str(h, "ticket", "name"));
+      // The agent may have amended the message of its checkout's HEAD: that is a change too.
+      const nowMessage = marked ? undefined : await headMessage(git, ws.dir);
+      const amended = nowMessage !== undefined && nowMessage !== startMessage;
+      if (amended) message = amendedMessage(nowMessage, str(h, "ticket", "name"));
       let taken: string | undefined;
       try {
-        taken = await snapshotFix(git, m, ws, c, [baseSha, start], message);
+        taken = await snapshotFix(git, m, ws, c, [baseSha, start], message, amended);
       } catch (e) {
         throw new Error(`its work could not be taken: ${(e as Error).message}`);
       }

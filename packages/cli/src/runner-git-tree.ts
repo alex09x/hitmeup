@@ -52,13 +52,27 @@ export async function scratchRepo(git: Git, dir: string): Promise<void> {
   await git.plain(dir, ["commit", "--quiet", "--allow-empty", "-m", "where this Run starts"]);
 }
 
-/** Take the files of `tree.dir` as a commit on top of `parent`; undefined when nothing differs. */
+/** The message of HEAD in the checkout `dir`; undefined when it is not a repository or HEAD cannot be read. */
+export async function headMessage(git: Git, dir: string): Promise<string | undefined> {
+  if (!existsSync(join(dir, ".git"))) return undefined;
+  try {
+    return await git.plain(dir, ["show", "-s", "--format=%B", "HEAD", "--"]);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Take the files of `tree.dir` as a commit on top of `parent`; undefined when nothing differs.
+ * With `amended` (the agent changed the message of its HEAD) an unchanged tree still gives a commit.
+ */
 export async function snapshotTree(
   git: Git,
   mirror: string,
   tree: Tree,
   parent: string,
   message: string,
+  amended = false,
 ): Promise<string | undefined> {
   await git.at(mirror, tree, ["read-tree", "--end-of-options", parent]);
   await git.at(mirror, tree, ["add", "--all"]);
@@ -69,6 +83,6 @@ export async function snapshotTree(
     "--end-of-options",
     `${parent}^{tree}`,
   ]);
-  if (files === before) return undefined;
+  if (files === before && !amended) return undefined;
   return git.ok(mirror, ["commit-tree", files, "-p", parent, "-m", message]);
 }

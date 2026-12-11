@@ -287,10 +287,11 @@ export const snapshotFix = (
   c: Conflict | undefined,
   ends: [string, string],
   message: string,
+  amended = false,
 ) =>
   c !== undefined
     ? resolve(git, mirror, tree, c, ends, message)
-    : git.snapshot(mirror, tree, ends[1], message);
+    : git.snapshot(mirror, tree, ends[1], message, amended);
 
 /** The evidence of this round: the earlier rounds' paths (their diffs dropped), and this conflict's. */
 export function evidence(handoff: unknown, c: Conflict | undefined, base: string): Evidence {

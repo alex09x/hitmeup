@@ -183,8 +183,9 @@ export class Git {
     tree: Tree,
     parent: string,
     message: string,
+    amended = false,
   ): Promise<string | undefined> {
-    return snapshotTree(this, mirror, tree, parent, message);
+    return snapshotTree(this, mirror, tree, parent, message, amended);
   }
 
   /** The merge tree of `a` and `b` in the mirror; undefined when they do not merge cleanly. */

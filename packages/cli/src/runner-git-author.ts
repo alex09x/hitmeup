@@ -148,6 +148,41 @@ export async function reviewedMessage(
   }
 }
 
+/** A line below the title that names a co-author or a generating tool. */
+function attributed(message: string): boolean {
+  return message
+    .split("\n")
+    .slice(1)
+    .some((l) => {
+      const t = l.trimStart().toLowerCase();
+      return (
+        t.startsWith("co-authored-by:") ||
+        t.startsWith("generated with ") ||
+        t.startsWith("🤖 generated with")
+      );
+    });
+}
+
+/**
+ * The message the agent amended its HEAD to: a one-line title, a blank line, a body that may be
+ * longer, and the Ticket line last (an issue line may follow it). It throws why a message is refused.
+ */
+export function amendedMessage(raw: string, ticket: string): string {
+  const message = raw.trim();
+  const lines = message.split("\n");
+  if (message.includes("\0") || (lines[0] ?? "").trim() === "" || (lines[1] ?? "") !== "") {
+    throw new Error("The amended commit message needs a one-line title and a blank line after it.");
+  }
+  if (attributed(message)) {
+    throw new Error("The amended commit message has a co-author or generated line.");
+  }
+  const kept = message.replace(/(?:\n(?:Fixes|Refs) #\d+)+$/gi, "");
+  if (!kept.endsWith(`\n\nTicket: ${ticket}`)) {
+    throw new Error(`The amended commit message must end with the line "Ticket: ${ticket}".`);
+  }
+  return message;
+}
+
 /** Every commit from `base` to `head` is the identity's own, with no co-author or generated line. */
 export async function verifyAuthors(
   git: Git,
@@ -180,19 +215,7 @@ export async function verifyAuthors(
         `Commit ${id} has a different Git author or committer. A clean build from the current base is needed.`,
       );
     }
-    const body = parts.slice(4).join("\n");
-    const tagged = body
-      .split("\n")
-      .slice(1)
-      .some((l) => {
-        const t = l.trimStart().toLowerCase();
-        return (
-          t.startsWith("co-authored-by:") ||
-          t.startsWith("generated with ") ||
-          t.startsWith("🤖 generated with")
-        );
-      });
-    if (tagged)
+    if (attributed(parts.slice(4).join("\n")))
       throw new Error(
         `Commit ${id} has a co-author or generated attribution. A clean build is needed.`,
       );
