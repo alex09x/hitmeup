@@ -12,6 +12,7 @@
 // that keeps the worker's status snapshot current (worker-drain.ts).
 
 import type { Failure } from "./failure.ts";
+import type { Unsent } from "./worker-deploy-report.ts";
 import type { Dry } from "./worker-dry.ts";
 
 /** The lanes that run now. */
@@ -26,6 +27,10 @@ export class Lanes {
   draining = false;
   /** Whether new Runs are held back (a deploy's quiet window). Unlike a drain, the worker goes on and unsettled work is recovered. */
   holdNew = false;
+  /** The deploy rules (project, digest of the argv set) already said not to be approved on this machine. */
+  readonly deploySaid = new Set<string>();
+  /** The finished deploys whose report the server has not acknowledged (by deploy id): sent again by a later pass. */
+  readonly deployUnsent = new Map<string, Unsent>();
   /** Called when a lane starts, ends or names its work: the worker keeps its status snapshot current. */
   changed: () => void = () => {};
   readonly #tasks = new Set<Promise<void>>();
@@ -99,5 +104,16 @@ export class Lanes {
   /** Agent lanes now, in all. */
   agentLanes(): number {
     return [...this.busy.values()].filter((t) => t !== undefined).length;
+  }
+
+  /** The Run lanes now (shape, build, review): the agent lanes less the chat answers. */
+  runLanes(): number {
+    let n = 0;
+    for (const [key, tool] of this.busy) {
+      if (tool === undefined) continue;
+      if (this.roles.get(key.split("\0")[0] ?? "") === "chat") continue;
+      n += 1;
+    }
+    return n;
   }
 }

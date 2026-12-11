@@ -29,6 +29,7 @@ import { local, login, machine } from "./worker-auth.ts";
 import { active, type Cached, cap, eligible, refresh } from "./worker-catalog.ts";
 import { serveChecks } from "./worker-chat.ts";
 import { CI_CHECK_MS, ciRepos, watchCi } from "./worker-ci.ts";
+import { deploysDue, runDeploys } from "./worker-deploy.ts";
 import { clearLeftovers, drainRequested, snapshotter } from "./worker-drain.ts";
 import { clearDry, heldBack, noteDry, positionOf } from "./worker-dry.ts";
 import { groupReleasesDue, runGroupReleases } from "./worker-group-release-run.ts";
@@ -201,6 +202,14 @@ export async function pass(
     lanes.spawn("group-releases\0", undefined, async () => {
       const n = await runGroupReleases(c, config, env.var, stop, (l) => env.out(`${l}\n`));
       if (n > 0) env.out(`released ${n} groups\n`);
+    });
+  }
+  // The deploys the projects' rules made due: each waits for the quiet window, runs and is
+  // reported. It is no agent Run and is not counted as one; a drain starts none.
+  if (!stop.isDraining && !lanes.busy.has("deploys\0") && deploysDue(config, Date.now())) {
+    lanes.spawn("deploys\0", undefined, async () => {
+      const n = await runDeploys(c, config, stop, (l) => env.out(`${l}\n`), lanes);
+      if (n > 0) env.out(`ran ${n} deploys\n`);
     });
   }
   // The issues of linked repositories whose intake is on: each is read when its
