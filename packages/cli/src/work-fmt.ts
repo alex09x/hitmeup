@@ -80,6 +80,16 @@ function marks(t: Json): string {
 const ticketLine = (t: Json) =>
   `  ${pad(s(t, "name"), 10)} ${pad(cap(s(t, "state")), 9)} ${s(t, "title")}${marks(t)}\n`;
 
+/** The journal entries of plan approval, said in words; the note says who and why. */
+const PLAN_OPS: Record<string, string | undefined> = {
+  plan_approved: "plan approved by the reviewer",
+  plan_review_return: "plan returned by the reviewer",
+  plan_person_call: "reviewer asks a person to decide",
+  plan_decided: "plan decided by a person",
+  plan_decision_return: "plan returned by a person",
+  plan_review_person: "plan sent to a person",
+};
+
 function journal(v: Json): string {
   let out = "Journal:\n";
   for (const e of list(v, "log")) {
@@ -91,6 +101,9 @@ function journal(v: Json): string {
     if (to !== undefined && from !== undefined && from !== to) {
       moved = `${cap(from)} → ${cap(to)}`;
     }
+    const plan = PLAN_OPS[s(e, "op")];
+    if (plan !== undefined)
+      moved = from !== undefined && to !== undefined && from !== to ? `${plan} (${moved})` : plan;
     const note = maybeStr(e, "note");
     const when = [...s(e, "at")].slice(0, 16).join("");
     out += `  rev ${pad(shown(at(e, "rev")), 3)} ${when}  ${moved}, by @${s(e, "by")}${note === undefined ? "" : `  "${line(note)}"`}\n`;

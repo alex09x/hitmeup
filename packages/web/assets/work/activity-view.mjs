@@ -14,6 +14,7 @@ import {verdictNode,verdictHead} from "./verdict-note.mjs";
 import {noteToggle} from "./reconcile.mjs";
 import {chip,row,check} from "./activity-rows.mjs";
 import {statsRow,timeline} from "./activity-overview.mjs";
+import {planLine} from "./plan-journal.mjs";
 import {filterBar,flatList,changedFiles} from "./activity-filters.mjs";
 
 // A Run's activity (run-activity.ts, run-overview.ts): the overview of the
@@ -144,6 +145,11 @@ export function activityBody(r,live,now=Date.now()){
   let key=chosen.get(id)||"all";
   if(!o.filters.some(f=>f.key===key))key="all";
   const body=el("div","act",statsRow(o));
+  // The plan approval entries of the Request journal: who decided and why.
+  for(const e of r.plan_entries||[]){
+    const text=planLine(e);
+    if(text!==null)body.append(el("p","act-plan",text));
+  }
   if(hidden>0)body.append(el("p","act-cut","The first "+hidden+(hidden===1?" entry is":" entries are")+
     " not shown. The counts are for the last "+entries.length+". The timeline starts at the first entry shown."));
   const slot=el("div","act-view",...view(m,key));

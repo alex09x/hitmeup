@@ -153,7 +153,6 @@ function giveBack(
   const body = `${r.code}: Plan review ${run.round} returned the draft to the planner with remarks.`;
   const line =
     reply.post === null ? null : lineTx(db, tx, lineOf(reply.post, r.thread_id), body, reply.max);
-  record(tx, r, "shaping", by, "plan_review_return", `Returned by ${name}: ${remarks}`, line);
   // This return is not saved on its row yet.
   const used =
     (tx
@@ -161,7 +160,17 @@ function giveBack(
         "SELECT count(*) AS n FROM work_plan_reviews WHERE request_id=?1 AND state='done' AND verdict='return'",
       )
       .get(r.id)?.n ?? 0) + 1;
-  if (used >= effectivePlanReviewRoundsTx(tx)) {
+  const limit = effectivePlanReviewRoundsTx(tx);
+  record(
+    tx,
+    r,
+    "shaping",
+    by,
+    "plan_review_return",
+    `Returned by ${name} (round ${used} of ${limit}): ${remarks}`,
+    line,
+  );
+  if (used >= limit) {
     const fresh = requestTx(tx, r.id);
     if (fresh !== null) holdForPerson(tx, fresh, by, heldReason(tx, "limit"));
     return { state: "shaping", waits: "person" };

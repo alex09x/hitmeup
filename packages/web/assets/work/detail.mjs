@@ -21,6 +21,7 @@ import {trackFields,showKept} from "./form-drafts.mjs";
 import {activityBody} from "./activity-view.mjs";
 import {story} from "./run-activity.mjs";
 import {check} from "./activity-rows.mjs";
+import {planLine} from "./plan-journal.mjs";
 import {addSource,dropSaved} from "./draft-store.mjs";
 import {askPanel,originPanel,threadPanel,waitBadge} from "./ask-panel.mjs";
 
@@ -104,6 +105,8 @@ function journal(obj) {
     const time=journalTime(e.at);
     const s=sources.get(e.run_id);
     const attribution=s?[s.agent,s.purpose,reported(s.provider),s.family||"family not recorded"].join(" · "):null;
+    const plan=planLine(e);
+    if(plan!==null)return el("li","plan-entry",time," · "+[plan,e.from&&e.to&&e.from!==e.to?e.from+" → "+e.to:null,attribution].filter(Boolean).join(" · "));
     return el("li","",time," · "+[e.by,e.op,e.from&&e.to?e.from+" → "+e.to:null,e.note,attribution].filter(Boolean).join(" · "));
   });
   return panel("History",rows.length?el("ul","list",...rows):line("No changes yet."));
