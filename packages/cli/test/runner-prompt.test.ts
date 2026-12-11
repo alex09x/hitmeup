@@ -45,6 +45,25 @@ const handoff = (more: Record<string, unknown>) => ({
   ...more,
 });
 
+describe("the builder prompt tells it to run the profile's checks first", () => {
+  const rule =
+    "run on the build node (with the code tools you have) the format commands and the type-check commands among the checks listed above";
+
+  test("a profile with checks gets the instruction after the rules heading, naming no tool", () => {
+    const p = handoffPrompt("shop/builder", handoff({}), "/r/report.md");
+    expect(p).toContain(rule);
+    expect(p.indexOf(rule)).toBeGreaterThan(p.indexOf("# Rules of this run"));
+    const sentence = p.slice(p.indexOf(rule), p.indexOf("\n", p.indexOf(rule)));
+    expect(sentence).not.toMatch(/biome|tsc/i);
+  });
+
+  test("a profile without checks keeps NO_CHECKS and gets no such instruction", () => {
+    const p = handoffPrompt("shop/builder", handoff({ profile: { checks: [] } }), "/r/report.md");
+    expect(p).toContain("No Runner check follows when you stop");
+    expect(p).not.toContain("the format commands and the type-check commands");
+  });
+});
+
 describe("the builder prompt on the ts profile", () => {
   const ts = handoff({ profile: { name: "ts", checks: [["bun", "run", "check"]] } });
 

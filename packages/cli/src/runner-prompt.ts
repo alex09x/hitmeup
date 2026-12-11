@@ -30,6 +30,10 @@ export const conflictPrompt = (base: string, candidate: string) =>
 export const FORMAT_RULE =
   "- Before you end your work, run the formatter that the repository's instructions name, on the files you changed, so the checks do not fail on formatting.\n";
 
+/** Fixed and tool-free: the commands are the ones the hand-off lists as checks. */
+export const CHECK_RUN_RULE =
+  "- Before you stop, run on the build node (with the code tools you have) the format commands and the type-check commands among the checks listed above, on the files you changed, and fix what they report before you end.\n";
+
 /** Fixed and project-free: the Queue renumbers a new migration at landing. */
 export const MIGRATION_RULE =
   "- If the change adds a database migration, number it with the next free number visible in this checkout. The Queue assigns the final number when it lands the Ticket, so do not spend rounds renumbering when someone else has taken a number.\n";
@@ -115,6 +119,7 @@ export function handoffPrompt(addr: string, h: unknown, report: string, more = "
     "- The result is the files you leave in this folder when you stop (what its .gitignore names is left out). You may use git here to look at your changes; nothing is pushed by you, and there is no remote.\n" +
     after +
     FORMAT_RULE +
+    (none ? "" : CHECK_RUN_RULE) +
     MIGRATION_RULE +
     tsBuilderTests(h) +
     `- When you are done, write what you did, what you did not do${reportMore}, and what a reviewer must know (a few plain lines) into the file ${report}${tsReportTests(h)}\n` +
