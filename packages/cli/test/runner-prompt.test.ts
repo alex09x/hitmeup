@@ -26,6 +26,17 @@ test("shape planning keeps each Ticket independently green without release rules
   expect(p).toContain("every project, regardless of release or deployment rules");
 });
 
+test("shape planning writes stability criteria as repeated one-at-a-time runs", () => {
+  const p = shapePrompt("data.json", "result.json", '"builder"');
+  expect(p).toContain("'test X passes N times in a row, one at a time'");
+  expect(p).toContain("N is at most 10");
+  expect(p).toContain("the reviewer asks the Runner for exactly such a run");
+  // The earlier rules stay.
+  expect(p).toContain("Make at most twelve Tickets");
+  expect(p).toContain("Do not include commands, addresses, or profile contents");
+  expect(p).toContain("Do not write a criterion that all existing tests of the project pass");
+});
+
 const handoff = (more: Record<string, unknown>) => ({
   ticket: { name: "web#2", title: "The page", text: "make it", criteria: [] },
   request: { code: "web", title: "Site", spec: "the spec" },
