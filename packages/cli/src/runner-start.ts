@@ -110,16 +110,18 @@ export async function pinnedBase(
 }
 
 /**
- * The failure text of an earlier result that cannot be fetched: the ref is absent from the
- * repository, or something else failed (its own git message). One such failure puts the
- * Ticket to waiting for the lead, since another Run would fail the same way.
+ * The failure text of a result that cannot be fetched (the earlier result of a fix, or the
+ * candidate of a review: `whose`): the ref is absent from the repository, or something else
+ * failed (its own git message). One such failure puts the Ticket to waiting for the lead,
+ * since another Run would fail the same way.
  */
-async function unfetchable(
+export async function unfetchable(
   git: Git,
   m: string,
   ref: string,
   sha: string,
   message: string,
+  whose = "of the Run before",
 ): Promise<string> {
   const short = sha.slice(0, 8);
   let absent = false;
@@ -131,8 +133,8 @@ async function unfetchable(
   const todo = "Restore the result and resume the Ticket, or end the Ticket.";
   return leadNow(
     absent
-      ? `the result ref ${ref} (commit ${short}) of the Run before is not in the repository. ${todo}`
-      : `the result ref ${ref} (commit ${short}) of the Run before could not be fetched: ${message}. ${todo}`,
+      ? `the result ref ${ref} (commit ${short}) ${whose} is not in the repository. ${todo}`
+      : `the result ref ${ref} (commit ${short}) ${whose} could not be fetched: ${message}. ${todo}`,
   );
 }
 

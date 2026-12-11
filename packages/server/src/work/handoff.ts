@@ -16,6 +16,7 @@ import { links } from "@hitmeup/store/src/project/links.ts";
 import { returnedFromDone } from "@hitmeup/store/src/project/request-groups-fix.ts";
 import { madeGroupBranch } from "@hitmeup/store/src/project/request-groups-order.ts";
 import { previousReview } from "@hitmeup/store/src/project/review-context.ts";
+import { landedCandidate } from "@hitmeup/store/src/project/review-landed.ts";
 import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
 import type { Request, Ticket } from "@hitmeup/store/src/project/work.ts";
 import { workRequest, workTicketById } from "@hitmeup/store/src/project/work.ts";
@@ -124,6 +125,10 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
   // A review is told the scope the candidate's checks ran in, not the setting as it is now.
   const effective = projectSettings(ip.db);
   let testScope: string | undefined = effective.ticket_test_scope;
+  const delegation = runData(ip.db, req, t);
+  // A delegated part keeps the repository base.
+  const groupBranch =
+    delegation !== null && "part" in delegation ? null : madeGroupBranch(ip.db, req.id);
   if (r.purpose === "review") {
     const b = build !== null && build.id === r.candidate_id ? build : null;
     if (b === null) throw gone();
@@ -137,6 +142,8 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
     }
     const family = buildFamily(ip, b);
     const prior = previousReview(ip.db, r);
+    // Sent back from Done and returned unchanged: the candidate already lies in the group branch.
+    const landed = groupBranch === null ? null : landedCandidate(ip.db, t.id, b.id, groupBranch);
     testScope = checkScope(b) ?? undefined;
     candidate = {
       ...(testScope === undefined ? {} : { test_scope: testScope }),
@@ -149,6 +156,9 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
       ...(prior === null ? {} : { previous_review: prior }),
       ...resubmitted(ip.db, b),
       ...earlierAcceptance(ip.db, b),
+      ...(landed === null || groupBranch === null
+        ? {}
+        : { landed: { branch: groupBranch, ticket: `${t.code}#${t.n}`, ...landed } }),
     };
   }
   // A build or a fix that follows a result whose checks failed is told what failed:
@@ -180,10 +190,6 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
           .filter((l) => l.state === "active")
           .map((l) => l.alias)
       : [];
-  const delegation = runData(ip.db, req, t);
-  // A delegated part keeps the repository base.
-  const groupBranch =
-    delegation !== null && "part" in delegation ? null : madeGroupBranch(ip.db, req.id);
   return {
     ...runLimit(ip, roleOf(r.purpose)),
     ...(linked.length === 0 ? {} : { linked_projects: linked }),

@@ -22,6 +22,7 @@ import type { Database } from "bun:sqlite";
 import type { groups } from "@hitmeup/proto";
 import { read } from "../conn.ts";
 import type { ProjectDb } from "./index.ts";
+import { landingPathsTx } from "./review-landed.ts";
 import { changedTx, logTx, requestTx } from "./work.ts";
 import { askStateTx } from "./work-ask-answer.ts";
 import { openTx, retireTx } from "./work-dispatch.ts";
@@ -161,10 +162,28 @@ export function sendBackTx(
     if (t === null) continue;
     const label = source === "review" ? "The group review" : "The CI of the group's PR";
     const note = `${label} of group ${group.code} found: ${why.join(" | ")}`.slice(0, 2_000);
+    // The files the Ticket's landing touched, as the Queue read them: kept only when they are
+    // exactly one landing's, with that landing's commit; else they are unknown.
+    const files = landingPathsTx(
+      c,
+      group.id,
+      t.id,
+      landed.find((l) => l.ticket.toLowerCase() === t.name.toLowerCase())?.files,
+    );
     c.query(
-      `INSERT INTO request_group_fixes(group_id, ticket_id, source, head, why, attributed, created_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7)`,
-    ).run(group.id, t.id, source, head, note, attributed ? 1 : 0, at);
+      `INSERT INTO request_group_fixes(group_id, ticket_id, source, head, why, attributed, created_at, paths, paths_head)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)`,
+    ).run(
+      group.id,
+      t.id,
+      source,
+      head,
+      note,
+      attributed ? 1 : 0,
+      at,
+      files === null ? null : JSON.stringify(files.paths),
+      files?.head ?? null,
+    );
     reopenTx(c, t, note, actor, at);
     sent.push(t.name);
     if (!attributed) unattributed.push(t.name);

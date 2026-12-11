@@ -26,6 +26,7 @@ import { openTx } from "./work-dispatch.ts";
 import { cannotCheckNote, lackOf, STRONGER_FAILED, toPersonTx } from "./work-escalation.ts";
 import { limitTx } from "./work-fix-rounds.ts";
 import { resubmit } from "./work-resubmit.ts";
+import { leadReviewTx } from "./work-review-lead.ts";
 import { ROLE_REVIEWER } from "./work-run-assignment.ts";
 import { conflictUnavailable, lineTx, MAX_FAILED } from "./work-run-end.ts";
 import type { End, VerdictOutcome } from "./work-run-route.ts";
@@ -375,6 +376,8 @@ export function finishReview(
     return [state, waits, unavailable ? NEEDS_CONFLICT_REVIEW : null, null];
   }
   if (end.kind === "result") throw rule("A review cannot publish a build.");
+  const lead = end.kind === "failed" ? leadReason(end.why) : undefined;
+  if (lead !== undefined) return leadReviewTx(tx, t, lead, now);
   let outcome: VerdictOutcome | null = null;
   let verdict: string | null = null;
   if (end.kind === "review") {

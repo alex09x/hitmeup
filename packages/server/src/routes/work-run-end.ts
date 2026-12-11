@@ -181,6 +181,10 @@ export async function end(c: Context, st: AppState): Promise<Response> {
     what = `Run ${run8} failed: ${cut(why.trim(), 160)}`;
     body =
       run.purpose === "review" ? `${name}: Review. ${what}` : `${name}: Running → Ready. ${what}`;
+    // A review that sends the Ticket to the lead at once names its whole reason.
+    const toLead = leadReason(why);
+    if (run.purpose === "review" && toLead !== undefined)
+      body = cut(`${name}: Review. Run ${run8} failed: ${toLead}`, limits.bodyChars);
     e = { kind: "failed", why };
   }
   // The agent's own words go into the thread as words, marked so.

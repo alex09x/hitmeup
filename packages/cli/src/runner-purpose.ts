@@ -36,6 +36,7 @@ import {
 } from "./runner-review.ts";
 import { reviewBase } from "./runner-review-base.ts";
 import { baselineSizeSection, oversizedAtBase, revisionSection } from "./runner-review-context.ts";
+import { candidateChange, landedChange, landedOf, landedSection } from "./runner-review-landed.ts";
 import { REPEAT_REQUEST_BYTES, RERUN, RERUN_ENV, withRepeats } from "./runner-review-rerun.ts";
 import { changedPaths } from "./runner-review-ts.ts";
 import { hasRules, rulesSection, runRulesLast } from "./runner-rules.ts";
@@ -205,19 +206,32 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
   const repo = field(at(h, "repo"), "name");
   const git = transport(job.cfg.git_env);
   const m = await useStore(git, job.cfg, job.j.state, repo);
-  await git.fetchCommit(m, m, ref, head);
+  // A landed candidate is read from its group branch, never from its (deleted) result ref.
+  const landed = landedOf(cand);
+  const change =
+    landed === undefined
+      ? await candidateChange(git, m, ref, base, head)
+      : await landedChange(git, m, field(at(h, "repo"), "url"), base, head, landed);
   const run = runDir(job.j.state, repo, job.id);
   rmSync(run, { recursive: true, force: true });
   mkdirSync(run, { recursive: true });
   const scope = job.fresh("review");
-  const ev = await reviewChanges(git, m, base, head, scope);
+  const ev = await reviewChanges(
+    git,
+    m,
+    change.from,
+    change.commit,
+    scope,
+    undefined,
+    change.exact,
+  );
   const dir = join(scope, "tree");
-  await git.export(m, { dir, index: indexPath(job.j.state, job.id, "review") }, head);
+  await git.export(m, { dir, index: indexPath(job.j.state, job.id, "review") }, change.commit);
   // As the builder's checkout: a repository of its own, so tools that need git state accept it.
   // It is a scratch copy of the exported head; the candidate in the store is not touched.
   await git.scratch(dir);
-  const from = await reviewBase(git, m, base, head);
-  const ocr = await ocrStep(job, git, m, base, head, scope);
+  const from = change.exact ? change.from : await reviewBase(git, m, change.from, change.commit);
+  const ocr = await ocrStep(job, git, m, change.from, change.commit, scope);
   const open = openDir(scope);
   try {
     const file = join(scope, VERDICT);
@@ -234,16 +248,13 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
     const paths = changedPaths(ev.paths);
     const revision = await revisionSection(h, git, m, head, scope);
     const sizes = baselineSizeSection(await oversizedAtBase(git, m, from, paths));
-    const words = reviewPrompt(
-      h,
-      file,
-      head,
-      ids,
-      changesPrompt(from, head, ev.paths, ev.patch, ocr) + revision + sizes,
-      after,
-      paths,
-      session,
-    );
+    const landedOn = change.exact ? landed?.branch : undefined;
+    const changes =
+      changesPrompt(from, change.commit, ev.paths, ev.patch, ocr, landedOn) +
+      (landed === undefined ? "" : landedSection(landed, change, head)) +
+      revision +
+      sizes;
+    const words = reviewPrompt(h, file, head, ids, changes, after, paths, session);
     const [argv, stdin] = withPrompt(job, words);
     const more: [string, string][] = [
       ["HMU_RUN_VERDICT", file],
@@ -261,7 +272,7 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
       (said) => verdictTaken(() => readNamed(open, VERDICT, max), said, max),
       () => rmSync(file, { force: true }),
     );
-    const host = jobHost(job, git, m, head);
+    const host = jobHost(job, git, m, change.commit);
     const follow = job.continues(argv)
       ? withRepeats(
           fix.follow,
