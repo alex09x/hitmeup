@@ -125,7 +125,12 @@ test("a ticket goes by hand to accepted and back for a fix", () => {
   expect(t.waits).toBe("person");
   // The journal has every change, each with its line.
   const log = workLog(b.db, "T1");
-  expect(log.length).toBe(t.rev);
+  // The Ticket came back for a fix once (fix_round 1), so the criteria edit also
+  // restarts the count of failed reviews: one more entry, same revision (370b1210).
+  expect(log.length).toBe(t.rev + 1);
+  const restarted = log.filter((l) => l.op === "count_restarted");
+  expect(restarted.length).toBe(1);
+  expect(restarted[0]?.rev).toBe(t.rev);
   expect(log.every((l) => l.message_id !== null)).toBe(true);
   // Each new Ticket is in its Request's journal and thread too.
   const r = request(b, "site");
