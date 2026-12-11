@@ -16,7 +16,7 @@
 
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { delegation, RULES_MISSING_MAX, review } from "@hitmeup/proto";
+import { delegation, GROUP_CONFLICT_PATHS_MAX, RULES_MISSING_MAX, review } from "@hitmeup/proto";
 import { type Failure, fail } from "./failure.ts";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
@@ -188,6 +188,12 @@ export async function prepare(
         action: "red",
         manual: true,
         why: syncConflictWhy(onto, branch, synced.conflicts),
+        group_conflict: {
+          branch: onto,
+          paths: synced.conflicts
+            .filter((p) => p !== "" && p.length <= 500)
+            .slice(0, GROUP_CONFLICT_PATHS_MAX),
+        },
       };
   }
   const old = await git_(git.base(m, url, onto ?? branch));

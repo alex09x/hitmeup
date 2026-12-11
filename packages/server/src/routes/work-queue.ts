@@ -64,6 +64,7 @@ import { rulesBlock } from "../work/rules.ts";
 import { acceptedByPerson, evidence } from "../work/runs-core.ts";
 import { findAgent } from "./agent-views.ts";
 import { inProjectAs, intParam } from "./reading.ts";
+import { groupFix } from "./work-queue-group.ts";
 import { Action, offer, prepare, wireAction } from "./work-queue-step.ts";
 import { AllowedReq, receipt } from "./work-run-input.ts";
 import { profileView } from "./work-setup.ts";
@@ -327,10 +328,15 @@ export async function step(c: Context, st: AppState): Promise<Response> {
     ? post(ip, t, r.thread_id, limits, now)
     : null;
   const prepared = prepare(ip, q, req);
+  const fix =
+    req.action === "red" && req.group_conflict !== undefined
+      ? groupFix(ip, t, req.group_conflict, req.why, limits, now)
+      : null;
   const v = queueStep(ip.db, id, req.fence, who, { key: req.key, digest }, prepared, {
     ticket: ticketLine,
     request: requestLine,
     max: limits.bodyChars,
+    fix,
   });
   notify(st.hub, ip.project.id);
   return c.json(JSON.parse(v));

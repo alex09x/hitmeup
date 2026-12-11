@@ -35,6 +35,7 @@ import {
   stagingRef,
 } from "./queue.ts";
 import { type GithubStep, githubApply, githubUnheld, isGithub } from "./queue-github.ts";
+import { type GroupFix, groupConflictTx } from "./queue-group-conflict.ts";
 import { capability } from "./queue-policy.ts";
 import { requestLine } from "./queue-request-line.ts";
 import { type By, type Post, requestTx, type Ticket, ticketTx } from "./work.ts";
@@ -53,7 +54,14 @@ export type Step =
   | { kind: "renew" }
   | { kind: "intent"; old: string; head: string; checks: string }
   | { kind: "recheck"; id: string; old: string; head: string; facts: string }
-  | { kind: "red"; why: string; manual: boolean; facts: string | null }
+  | {
+      kind: "red";
+      why: string;
+      manual: boolean;
+      facts: string | null;
+      /** The base did not merge into the group branch: the Ticket waits for the lead. */
+      group?: { branch: string; paths: string[] };
+    }
   | { kind: "unknown"; why: string | null }
   | { kind: "refused"; base: string; why: string }
   | { kind: "contained"; base: string }
@@ -64,6 +72,8 @@ export interface Lines {
   ticket: Post | null;
   request: Post | null;
   max: number;
+  /** The Request to fix a group branch, used only for a group conflict with none open. */
+  fix?: GroupFix | null;
 }
 
 /** What a step did: the Ticket's state, the entry's phase, and the note for the thread. */
@@ -136,7 +146,12 @@ export function queueStep(
         if (candidate === null || capability(tx, device, candidate) !== true) throw gone();
       }
       const pausing = step.kind === "refused" && q.refusals === 2;
-      const [state, phase, note] = apply(tx, db.projectId, q, t, step, now);
+      let applied: Applied;
+      if (step.kind === "red" && step.group !== undefined) {
+        before(tx, q, t);
+        applied = groupConflictTx(db, tx, q, t, step.why, step.facts, lines.fix ?? null, by);
+      } else applied = apply(tx, db.projectId, q, t, step, now);
+      const [state, phase, note] = applied;
       if (note !== null) {
         const line =
           lines.ticket === null ? null : lineTx(db, tx, lines.ticket, noteOf(t, note), lines.max);

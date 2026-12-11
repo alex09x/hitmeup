@@ -21,6 +21,7 @@ import { groups } from "@hitmeup/proto";
 import { read, write } from "../conn.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
+import { groupConflictClearedTx } from "./queue-group-conflict.ts";
 
 /** A started group whose branch the Queue has still to make. */
 export interface PendingBranch {
@@ -121,7 +122,9 @@ export function branchBehind(
         now(db),
         base,
       );
-      return g.behind !== behind || g.behind_base !== base;
+      // Up to date with the base: a Ticket that waited for the lead on a conflict goes on.
+      const freed = behind === 0 ? groupConflictClearedTx(tx, g.id, now(db)) : 0;
+      return g.behind !== behind || g.behind_base !== base || freed > 0;
     }),
   );
 }

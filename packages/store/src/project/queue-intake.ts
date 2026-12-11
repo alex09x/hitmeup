@@ -131,7 +131,8 @@ export function queueAdmissions(db: ProjectDb): [string, number, string][] {
       .query<{ id: string; rev: number; build: string }, []>(
         `SELECT t.id AS id,t.rev AS rev,b.id AS build FROM work_tickets t
               JOIN work_runs b ON b.id=t.accepted_candidate_id
-              WHERE t.state='accepted' AND t.queue_hold=0 AND NOT EXISTS(
+              WHERE t.state='accepted' AND t.queue_hold=0
+                AND t.waits IS NOT 'lead' AND NOT EXISTS(
                   SELECT 1 FROM work_requests r WHERE r.id=t.request_id AND r.origin IS NOT NULL)
               ORDER BY (SELECT max(seq) FROM work_log l WHERE l.item_kind='ticket'
                         AND l.item_id=t.id AND l.to_state='accepted' AND l.from_state<>'accepted'), t.id`,
@@ -166,6 +167,8 @@ export function queueAdmit(
       if (t === null) throw notFound();
       const buildId = t.accepted_candidate_id;
       if (buildId === null || t.rev !== rev || t.state !== "accepted" || t.queue_hold) return false;
+      // Waiting for the lead on a group-branch conflict: not before the branch is up to date.
+      if (t.waits === "lead") return false;
       const b = runTx(tx, buildId);
       if (b === null) throw notFound();
       const request = requestTx(tx, t.request_id);

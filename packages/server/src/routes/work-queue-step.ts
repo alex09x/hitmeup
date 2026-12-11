@@ -14,7 +14,7 @@
 // its records: the very commit and base, the profile revision, every check
 // passed, on a machine of the same owner.
 
-import { oneLine, RULES_MISSING_MAX, review, ulid } from "@hitmeup/proto";
+import { GroupConflict, oneLine, RULES_MISSING_MAX, review, ulid } from "@hitmeup/proto";
 import { StoreError } from "@hitmeup/store";
 import { agentOwner } from "@hitmeup/store/src/project/agents.ts";
 import type { Entry, Step } from "@hitmeup/store/src/project/queue.ts";
@@ -96,6 +96,8 @@ export const Action = z.discriminatedUnion("action", [
     checks: z.array(CheckReq).default(() => []),
     /** The base the candidate did not merge with, and the conflicted files. */
     conflicts: review.ConflictEvidence.default(() => []),
+    /** The base did not merge into the group branch: the Ticket waits for the lead. */
+    group_conflict: GroupConflict.optional(),
     rules_missing: rulesMissing,
   }),
   z.object({ action: z.literal("unknown"), why: z.string().nullish() }),
@@ -179,6 +181,7 @@ export function wireAction(a: Action): Record<string, unknown> {
       if (a.manual) w.manual = true;
       if (a.checks.length > 0) w.checks = a.checks.map(wireCheck);
       if (a.conflicts === null || a.conflicts.length > 0) w.conflicts = a.conflicts;
+      if (a.group_conflict !== undefined) w.group_conflict = a.group_conflict;
       return withMissing(w, a);
     }
     case "unknown":
@@ -278,6 +281,7 @@ export function prepare(ip: InProject, q: Entry, a: Action): Step {
         kind: "red",
         why: bounded(a.why, 2000, "why", false),
         manual: a.manual,
+        ...(a.group_conflict === undefined ? {} : { group: a.group_conflict }),
         // The knowledge-base entries of the rules that were missing stay with the refusal too.
         facts: factsWithMissing(keep ? factsOf(checks, a.conflicts, null) : null, a),
       };
