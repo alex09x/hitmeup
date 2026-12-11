@@ -212,6 +212,9 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
   const ev = await reviewChanges(git, m, base, head, scope);
   const dir = join(scope, "tree");
   await git.export(m, { dir, index: indexPath(job.j.state, job.id, "review") }, head);
+  // As the builder's checkout: a repository of its own, so tools that need git state accept it.
+  // It is a scratch copy of the exported head; the candidate in the store is not touched.
+  await git.scratch(dir);
   const from = await reviewBase(git, m, base, head);
   const ocr = await ocrStep(job, git, m, base, head, scope);
   const open = openDir(scope);
