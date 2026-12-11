@@ -164,11 +164,13 @@ test("two rejections open two fix rounds, the third a stronger agent's, then a p
     (i) => i.name === "site#1",
   ) as Json;
   expect(item.open).toEqual(open);
-  // An agent may not send it back; a person may, once more.
+  // An agent may not send it back. A person's return at the limit keeps the
+  // round and is the stronger agent's fix (c91180d1); the stronger build that
+  // fails review goes to a person again, who may return it once more.
   await expectError(await go(t, who[1], 1, "ready"), 422, "work.move_refused");
-  expect((await ok(go(t, t.alex, 1, "ready"))).fix_round).toBe(3);
+  const back = await ok(go(t, t.alex, 1, "ready"));
+  expect([back.fix_round, back.escalated]).toEqual([2, true]);
   expect(await round(t, who, 4)).toBe("review");
-  await expectError(await go(t, t.alex, 1, "ready"), 422, "work.move_refused");
   expect((await ok(go(t, t.alex, 1, "accepted"))).state).toBe("accepted");
 });
 
