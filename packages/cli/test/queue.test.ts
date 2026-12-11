@@ -156,7 +156,7 @@ describe("hmu queue --once", () => {
   type Scenario = "accepted" | "unaccepted" | "conflict" | "contained";
 
   /** A real repository whose candidate, for `scenario`, meets a base that moved (or already holds it). */
-  async function prepared(scenario: Scenario) {
+  async function prepared(scenario: Scenario, extra: Record<string, unknown> = {}) {
     const d = tmp();
     const g = new Git(["PATH", "HOME"], owner);
     const plain = async (cwd: string, list: string[]) =>
@@ -232,7 +232,9 @@ describe("hmu queue --once", () => {
         conflicts: scenario === "accepted" ? evidence : [],
         person_accepted: scenario === "accepted",
         checked: { run: "R1", head, base, profile_rev: 1, checks: [] },
+        ...((extra.source as object | undefined) ?? {}),
       },
+      ...Object.fromEntries(Object.entries(extra).filter(([k]) => k !== "source")),
     };
     const out: string[] = [];
     const env: Env = {
@@ -262,6 +264,31 @@ describe("hmu queue --once", () => {
     expect((intent as { checked_by?: unknown }).checked_by).toBeUndefined();
     const remote = (await r.g.run(r.d, undefined, ["ls-remote", "--", r.url])).out;
     expect(remote).toContain(`${String(intent.head)}\trefs/heads/main`);
+  }, 30_000);
+
+  test("the reviewer's landing note lands once in the body, after the Ticket line and before Fixes", async () => {
+    const note = "Wording as the reviewer asked.";
+    const r = await prepared("accepted", {
+      source: { landing_note: note },
+      issue: 5,
+      issue_final: true,
+    });
+    expect(r.acts).toEqual(["intent", "observed"]);
+    const body = await Git.said(
+      await r.g.run(r.d, undefined, ["--git-dir", r.url, "log", "-1", "--format=%B", "main"]),
+      ["log"],
+    );
+    expect(body.trimEnd()).toBe(`The page\n\nTicket: web#1\n\n${note}\nFixes #5`);
+    expect(body.split(note).length).toBe(2);
+  }, 30_000);
+
+  test("a landing note with an attribution line is refused, not landed", async () => {
+    const r = await prepared("accepted", {
+      source: { landing_note: "Fine.\nCo-Authored-By: Someone <a@b.example>" },
+    });
+    expect(r.acts).toEqual(["red"]);
+    const red = steps.find((s) => s.action === "red") ?? {};
+    expect(String(red.why)).toContain("landing note");
   }, 30_000);
 
   test("the same resolution without a person's Accept is checked again, not landed", async () => {

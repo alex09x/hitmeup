@@ -103,6 +103,8 @@ export const Finding = z.strictObject({
 export const Verdict = z.strictObject({
   criteria: z.array(Criterion),
   findings: z.array(Finding).default(() => []),
+  /** Text for the body of the landing commit; see landingNoteError. */
+  landing_note: z.string().optional(),
 });
 export const ReviewOcr = z.strictObject({
   ran: z.boolean(),
@@ -127,6 +129,30 @@ export type ReviewEnd = z.infer<typeof ReviewEnd>;
 
 /** The most characters of a criterion's reason in a verdict. */
 export const REASON_MAX = 2000;
+
+/** The most characters of a verdict's landing note. */
+export const LANDING_NOTE_MAX = 1000;
+
+const ATTRIBUTION = ["co-authored-by:", "generated with ", "🤖 generated with"];
+const TRAILER = /^(?:ticket:|fixes\s+#|refs\s+#)/i;
+
+/**
+ * Why `note` cannot go into the body of a landing commit; undefined if it can. The note is
+ * data: plain text of bounded length with no co-author or generated-with line and no line
+ * that reads as the Ticket, Fixes or Refs line.
+ */
+export function landingNoteError(note: string): string | undefined {
+  if (note.trim() === "" || [...note].length > LANDING_NOTE_MAX || /[\0\r]/.test(note)) {
+    return `A landing note is text of at most ${LANDING_NOTE_MAX} characters without carriage returns.`;
+  }
+  for (const l of note.split("\n")) {
+    const t = l.trimStart().toLowerCase();
+    if (ATTRIBUTION.some((a) => t.startsWith(a)) || TRAILER.test(t)) {
+      return "A landing note has no co-author, generated-with, Ticket, Fixes or Refs line.";
+    }
+  }
+  return undefined;
+}
 
 const bounded = (s: string, max: number) =>
   s.trim() !== "" && [...s].length <= max && !s.includes("\0");
@@ -158,6 +184,10 @@ export function verdictError(v: Verdict, assigned: Iterable<string>): string | u
   }
   if (missing.size > 0) return "Give a verdict on every criterion.";
   if (v.findings.length > 20) return "A verdict has at most 20 findings.";
+  if (v.landing_note !== undefined) {
+    const bad = landingNoteError(v.landing_note);
+    if (bad !== undefined) return bad;
+  }
   for (const f of v.findings) {
     if (!repoPath(f.path) || f.line === 0 || !bounded(f.text, 500)) {
       return "A finding needs a repository-relative path, positive line and text.";
@@ -167,6 +197,7 @@ export function verdictError(v: Verdict, assigned: Iterable<string>): string | u
   const wire = {
     criteria: v.criteria.map(({ id, outcome, reason }) => ({ id, outcome, reason })),
     findings: v.findings.map(({ path, line, text }) => ({ path, line, text })),
+    ...(v.landing_note === undefined ? {} : { landing_note: v.landing_note }),
   };
   if (jsonBytes(wire) > VERDICT_BYTES)
     return `A verdict is at most ${VERDICT_BYTES} bytes of JSON.`;

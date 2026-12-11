@@ -15,7 +15,7 @@
 
 import { hostname } from "node:os";
 import { dirname } from "node:path";
-import { delegation, GitAuthor, gitAuthorError, NEEDED } from "@hitmeup/proto";
+import { delegation, GitAuthor, gitAuthorError, NEEDED, review } from "@hitmeup/proto";
 import { Git, type GitIdentity } from "./runner-git.ts";
 
 /** git for transport only: no identity, so no commit can be made. */
@@ -118,6 +118,22 @@ export function ticketMessage(
   const fixes =
     issue === undefined || issue === null ? "" : `\n${final ? "Fixes" : "Refs"} #${issue}`;
   return `${title}\n\nTicket: ${ticket}${fixes}`;
+}
+
+/**
+ * `message` with the reviewer's landing `note` once in its body: after the Ticket line, before
+ * the Fixes or Refs line. A message that has the note already is returned as it is.
+ */
+export function withLandingNote(message: string, note: string | undefined): string {
+  if (note === undefined) return message;
+  const why = review.landingNoteError(note);
+  if (why !== undefined) throw new Error(why);
+  const text = note.trim();
+  const m = /(?:\n(?:Fixes|Refs) #\d+)+$/i.exec(message);
+  const [body, issue] = m === null ? [message, ""] : [message.slice(0, m.index), m[0]];
+  // Present means a whole paragraph of the body, not a prefix of other text.
+  const has = body.endsWith(`\n\n${text}`) || body.includes(`\n\n${text}\n\n`);
+  return has ? message : `${body}\n\n${text}${issue}`;
 }
 
 /** The reviewed message of `head`, kept on a moved base; undefined when it is not one. */

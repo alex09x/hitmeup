@@ -53,6 +53,7 @@ import { notify } from "../hub.ts";
 import { type InProject, isAdmin } from "../projects.ts";
 import { type AppState, now as stNow } from "../state.ts";
 import { ticket } from "../work/core.ts";
+import { landingNote } from "../work/landing-note.ts";
 import { admit, maintain, post } from "../work/queue.ts";
 import { rulesBlock } from "../work/rules.ts";
 import { acceptedByPerson, evidence } from "../work/runs-core.ts";
@@ -135,6 +136,7 @@ function handoff(ip: InProject, q: Entry): Record<string, unknown> | null {
   const remaining = siblings.some(
     (other) => other.id !== t0.id && !["done", "cancelled", "superseded"].includes(other.state),
   );
+  const note = landingNote(ip.db, t.id, cand.id);
   return {
     ...base,
     ...(issue === null ? {} : { issue, issue_final: !remaining }),
@@ -154,6 +156,7 @@ function handoff(ip: InProject, q: Entry): Record<string, unknown> | null {
       ref: cand.ref_name,
       conflicts: evidence(cand),
       person_accepted: acceptedByPerson(ip.db, q.ticket, cand),
+      ...(note === undefined ? {} : { landing_note: note }),
       delegated: out !== null && carriesProof(out),
       checked: offer(ip, cand, p.checks),
     },

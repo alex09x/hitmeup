@@ -33,6 +33,7 @@ import {
   ticketMessage,
   transport,
   verifyAuthors,
+  withLandingNote,
 } from "./runner-git-author.ts";
 import { landingRemote } from "./runner-git-folder.ts";
 import { commonHistory, delta, queueMerge, updateBase } from "./runner-git-merge.ts";
@@ -204,9 +205,18 @@ export async function prepare(
   // The issue a Request came from: its number goes into the landing commit as 'Fixes #N'.
   const issue = typeof q.issue === "number" && Number.isInteger(q.issue) ? q.issue : undefined;
   const final = q.issue_final !== false;
-  const message =
-    (await git_(reviewedMessage(git, m, head, ticket, issue, final))) ??
-    ticketMessage(field(q, "title"), ticket, issue, final);
+  const note = at(source, "landing_note");
+  let message: string;
+  try {
+    message = withLandingNote(
+      (await git_(reviewedMessage(git, m, head, ticket, issue, final))) ??
+        ticketMessage(field(q, "title"), ticket, issue, final),
+      typeof note === "string" ? note : undefined,
+    );
+  } catch (e) {
+    if ((e as Failure).errorCode !== undefined) throw e;
+    return { action: "red", manual: true, why: (e as Error).message };
+  }
   const headMessage = await git_(git.ok(m, ["show", "-s", "--format=%B", head, "--"]));
   if (old === base && (await git_(git.contains(m, old, head))) && headMessage === message)
     next = head;

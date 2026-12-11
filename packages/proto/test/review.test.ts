@@ -74,6 +74,31 @@ describe("review", () => {
     expect(conflictVerdictError(verdict("met"), [])).toBeUndefined();
   });
 
+  test("a landing note is optional, bounded and free of attribution lines", () => {
+    const v = (landing_note?: string) =>
+      Verdict.parse({ criteria: [{ id: "c1", outcome: "met" }], landing_note });
+    expect(verdictError(v(), ["c1"])).toBeUndefined();
+    expect(verdictError(v("Reword the title.\nSecond line."), ["c1"])).toBeUndefined();
+    expect(verdictError(v("x".repeat(review.LANDING_NOTE_MAX)), ["c1"])).toBeUndefined();
+    expect(verdictError(v("x".repeat(review.LANDING_NOTE_MAX + 1)), ["c1"])).toBeDefined();
+    for (const bad of [
+      "",
+      " \n",
+      "a\r\nb",
+      "a\0b",
+      "a\nCo-Authored-By: A <a@b.example>",
+      "  generated with a tool",
+      "🤖 Generated with a tool",
+      "Ticket: web#2",
+      "fixes #3",
+      "Refs #4",
+    ])
+      expect(verdictError(v(bad), ["c1"])).toBeDefined();
+    // Old verdicts without the field parse as before, and extra fields stay refused.
+    expect(Verdict.safeParse({ criteria: [] }).success).toBe(true);
+    expect(Verdict.safeParse({ criteria: [], note: "x" }).success).toBe(false);
+  });
+
   test("a reason of 2000 characters passes and a longer one is refused with the limit", () => {
     const v = (reason: string) =>
       Verdict.parse({ criteria: [{ id: "c1", outcome: "not_met", reason }], findings: [] });
