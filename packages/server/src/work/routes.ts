@@ -22,6 +22,7 @@ import * as delegate from "../routes/work-delegate.ts";
 import * as fixRounds from "../routes/work-fix-rounds.ts";
 import * as groups from "../routes/work-groups.ts";
 import * as issues from "../routes/work-issues.ts";
+import * as lead from "../routes/work-lead.ts";
 import * as planReview from "../routes/work-plan-review.ts";
 import * as queue from "../routes/work-queue.ts";
 import * as clean from "../routes/work-queue-clean.ts";
@@ -116,6 +117,10 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("POST", `${p}/shape-runs/claim`, shape.claim);
   on("POST", `${p}/shape-runs/:id/renew`, shape.renew);
   on("POST", `${p}/shape-runs/:id/end`, shape.end);
+  on("POST", `${p}/lead-runs/claim`, lead.claim);
+  on("POST", `${p}/lead-runs/:id/renew`, lead.renew);
+  on("POST", `${p}/lead-runs/:id/end`, lead.end);
+  on("POST", `${r}/:r/tickets/:n/lead/answer`, lead.answer);
   on("POST", `${p}/plan-reviews/claim`, planReview.claim);
   on("POST", `${p}/plan-reviews/:id/renew`, planReview.renew);
   on("POST", `${p}/plan-reviews/:id/end`, planReview.end);

@@ -38,6 +38,7 @@ import { rfc3339 } from "../secret.ts";
 import { askView, askWait, originView } from "./ask-view.ts";
 import { refusalView } from "./check-view.ts";
 import { named } from "./core.ts";
+import { leadView } from "./lead-view.ts";
 import { conflictUnchecked, nextStep } from "./next-step.ts";
 
 type Json = Record<string, unknown>;
@@ -235,6 +236,7 @@ export function ticketView(db: ProjectDb, t: Ticket, floor: number): Json {
     fix_round: t.fix_round,
     max_fix_rounds: max,
     escalated: t.escalated,
+    lead: leadView(db, t.id),
     open_criteria: openCriteria(db, t),
     failed_reviews: t.failed_reviews,
     candidate: t.candidate_id,

@@ -17,6 +17,7 @@ import { listProjects } from "@hitmeup/store/src/server/projects.ts";
 import { notify } from "../hub.ts";
 import { getProjectDb } from "../projects.ts";
 import { type AppState, now as stNow } from "../state.ts";
+import { expireLeads } from "./lead-expire.ts";
 import { admit, maintain, reviewRoster } from "./queue.ts";
 import { expireOverdue } from "./runs-core.ts";
 import { expirePlanReviews, expire as expireShapes } from "./shape.ts";
@@ -35,6 +36,7 @@ export function sweepRuns(st: AppState): void {
         maintain(p.id, "expire runs", () => expireOverdue(p, db, limits, now)) +
         maintain(p.id, "expire shape runs", () => expireShapes(p, db, limits, now)) +
         maintain(p.id, "expire plan reviews", () => expirePlanReviews(p, db, limits, now)) +
+        maintain(p.id, "expire lead runs", () => expireLeads(db, now)) +
         maintain(p.id, "admit Queue", () => admit(p, db, limits, now)) +
         maintain(p.id, "review roster", () => reviewRoster(p, db, limits, now, null));
       if (n > 0) notify(st.hub, p.id);
