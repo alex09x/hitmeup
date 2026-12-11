@@ -18,6 +18,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { manualClock } from "@hitmeup/server/src/clock.ts";
 import { EXIT_OK } from "../src/index.ts";
+import { session } from "../src/io.ts";
 import { Harness } from "./harness.ts";
 import { ok } from "./hosting.ts";
 import {
@@ -372,6 +373,13 @@ printf '%s' '{"criteria":[{"id":"c1","outcome":"met"}]}' > "$HMU_RUN_VERDICT"`,
   );
   await agentWithPolicy(h, "reviewer", "reviewer", "review-family", reviewer);
   await enrollQueue(h, origin);
+  // This test is the person's flow: a person answers the round and moves the plan.
+  // Since fa83b48e (question round as input of the plan review Run) the default
+  // plan_approval `auto` sends a round to the status `review` when a reviewer of
+  // another family exists; `person` keeps the old status `questions`.
+  await session(h.env()).client.call("PUT", "/v1/projects/shop/settings/plan_approval", {
+    body: { value: "person" },
+  });
   const made = await ok(h, ["-p", "shop", "request", "new", "#dev", BRIEF, "--code", "site"]);
   expect(made).toContain("The Coordinator can take it");
   expect(made).toContain("request move site shaping");
