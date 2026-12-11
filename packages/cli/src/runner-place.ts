@@ -11,13 +11,15 @@
 // Where a Run's files are, and how its activity is reported
 // (crates/hmu/src/runner_place.rs).
 
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { activity } from "@hitmeup/proto";
 import { at } from "./json.ts";
 import type { RunnerConfig } from "./runner-config.ts";
+import { findCopies } from "./runner-copies.ts";
 import { type EndCommandOptions, runEndCommands } from "./runner-end-command.ts";
 import type { Git } from "./runner-git.ts";
+import { removeRun } from "./runner-remove.ts";
 import { storeOf } from "./runner-store.ts";
 import { laneRoot } from "./worker-lanes.ts";
 
@@ -58,6 +60,9 @@ export function runDir(state: string, repo: string, id: string): string {
   return root !== undefined ? join(root, repo, "runs", lower) : join(state, "work", lower);
 }
 
+/** The root that holds Run folders: the lane root, else the Runner's work folder. */
+export const runsRoot = (state: string): string => laneRoot() ?? join(state, "work");
+
 /** Where the Runner keeps its own index files for Run `id` (not in the Run's folder). */
 export const indexPath = (state: string, id: string, name: string) =>
   join(state, "index", `${id.toLowerCase()}.${name}`);
@@ -78,34 +83,29 @@ export async function clean(
     // Nothing to let go of.
   }
   const dir = runDir(state, repo, id);
-  // The owner's end-of-run commands go first, once per checkout, while the folder still exists.
-  for (const checkout of checkoutsIn(dir)) await runEndCommands(checkout, end);
+  // The owner's end-of-run commands go first, once per copy (by real path),
+  // while the folder still exists. The scan runs without a command too: a
+  // folder that cannot be read keeps the Run.
+  const found = findCopies(dir);
+  if (end.setting !== undefined) {
+    for (const copy of found.copies) await runEndCommands(copy, end);
+  }
+  const log = end.log ?? ((line: string) => process.stderr.write(`${line}\n`));
+  for (const e of found.errors) {
+    try {
+      log(`end-of-run scan failed for ${e.path}: ${e.reason}`);
+    } catch {
+      // A log that fails is no fault of the Run.
+    }
+  }
+  // A partial view deletes nothing.
+  if (found.errors.length > 0) return;
   // What a program left there that cannot be removed is no fault of the
   // settled Run (Rust ignores these errors too).
-  discard(dir);
+  removeRun(dir, runsRoot(state));
   for (const name of ["ws", "check", "review", "shape", "lead", "merge-output", "marks"]) {
     discard(indexPath(state, id, name));
   }
-}
-
-/**
- * The checkouts directly inside a Run folder: `tree` (the agent's checkout,
- * when it exists) first, then every other subfolder with a `.git` entry
- * (file or directory), by name.
- */
-export function checkoutsIn(dir: string): string[] {
-  const out: string[] = [];
-  if (existsSync(join(dir, "tree"))) out.push(join(dir, "tree"));
-  try {
-    const names = readdirSync(dir, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && e.name !== "tree" && existsSync(join(dir, e.name, ".git")))
-      .map((e) => e.name)
-      .sort();
-    for (const n of names) out.push(join(dir, n));
-  } catch {
-    // No folder, no checkouts.
-  }
-  return out;
 }
 
 /** A folder an invocation is done with; a program left behind may still hold it. */

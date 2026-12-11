@@ -11,7 +11,15 @@
 // The end of a Run runs the machine owner's end-of-run commands, if any.
 
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Routing } from "../src/route-config.ts";
@@ -19,7 +27,8 @@ import { runEndCommands } from "../src/runner-end-command.ts";
 import type { Git } from "../src/runner-git.ts";
 import { clean, runDir } from "../src/runner-place.ts";
 
-const root = mkdtempSync(join(tmpdir(), "hmu-end-"));
+// The command gets the copy's real path, so the folder is a real one (macOS /var is a link).
+const root = realpathSync(mkdtempSync(join(tmpdir(), "hmu-end-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 let n = 0;
