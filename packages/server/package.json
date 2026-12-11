@@ -14,5 +14,8 @@
     "commander": "14.0.1",
     "hono": "4.9.8",
     "zod": "4.1.12"
+  },
+  "devDependencies": {
+    "@hitmeup/client": "workspace:*"
   }
 }

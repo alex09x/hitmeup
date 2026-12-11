@@ -17,6 +17,7 @@ import * as checks from "./agent-checks.ts";
 import * as agents from "./agents.ts";
 import * as ci from "./ci.ts";
 import { ciRepos } from "./ci-repos.ts";
+import * as deploys from "./deploys.ts";
 import * as groupReleases from "./group-releases.ts";
 import * as groupReviews from "./group-reviews.ts";
 import * as groupers from "./groupers.ts";
@@ -55,6 +56,10 @@ export function workerRoutes(on: (method: Method, path: string, h: Handler) => v
   on("POST", "/worker/projects/:p/groups/:code/release/start", groupReleases.start);
   on("POST", "/worker/projects/:p/groups/:code/release", groupReleases.report);
   on("POST", "/worker/projects/:p/release-tag", groupReleases.tagReport);
+  on("GET", "/worker/deploy-jobs", deploys.jobs);
+  on("POST", "/worker/projects/:p/deploys/:id/claim", deploys.claim);
+  on("POST", "/worker/projects/:p/deploys/:id/report", deploys.report);
+  on("GET", "/projects/:p/deploys", deploys.journal);
   const a = "/me/workers/:id/agents";
   on("GET", a, agents.show);
   on("POST", a, agents.create);

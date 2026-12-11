@@ -13,6 +13,7 @@
 export * as admin from "./admin.ts";
 export * from "./ca.ts";
 export * from "./client.ts";
+export * as deploys from "./deploy.ts";
 export * from "./error.ts";
 export * as login from "./login.ts";
 export * as messages from "./messaging.ts";
