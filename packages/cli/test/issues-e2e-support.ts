@@ -15,6 +15,9 @@
 
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { getProjectDb } from "@hitmeup/server/src/projects.ts";
+import { approvePlan } from "@hitmeup/server/test/plan-approve.ts";
+import { workPlanReviewPending } from "@hitmeup/store/src/project/work-plan-review.ts";
 import { github } from "../src/github.ts";
 import { creds } from "../src/index.ts";
 import { login } from "../src/worker-auth.ts";
@@ -23,6 +26,7 @@ import { loadMachine } from "../src/worker-state.ts";
 import { type FakeGithub, fakeGh, startFakeGithub } from "./fake-github.ts";
 import type { Harness } from "./harness.ts";
 import { ok } from "./hosting.ts";
+import { projectId } from "./messaging-support.ts";
 import { agent, policyFor, shopRepo } from "./runner-support.ts";
 
 export type Json = Record<string, unknown>;
@@ -301,6 +305,9 @@ export async function unattended(h: Harness, n: number): Promise<string[]> {
   };
   const said: string[] = [];
   said.push(await run("shop/planner", "--shape"));
+  // The plan review (a fake reviewer of another family) approves each waiting plan; no person acts.
+  const db = getProjectDb(h.srv.state.projects, projectId(h, "shop"));
+  for (const r of workPlanReviewPending(db)) approvePlan(db, r.code, "reviewer", "Plan covers it.");
   for (let i = 0; i < n; i++) {
     said.push(await run("shop/builder"));
     said.push(await run("shop/reviewer"));

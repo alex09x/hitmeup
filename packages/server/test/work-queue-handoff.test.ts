@@ -13,7 +13,7 @@
 // the issue number and URL (no Rust counterpart).
 
 import { expect, test } from "bun:test";
-import { building, go, post, send, site, ticket } from "./board.ts";
+import { building, go, post, reqMove, send, site, ticket } from "./board.ts";
 import { accepted, queueDevice, take } from "./queue.ts";
 import { build, finish as endOf, family, reviewer, verdict } from "./review.ts";
 import { allowed, runner, runnerDevice, tokenOf, webProfile } from "./runs.ts";
@@ -74,6 +74,8 @@ test("the hand-off of an issue Request carries the issue number and URL", async 
     tickets: [{ title: "Fix it", criteria: ["It opens."], profile: "web" }],
   });
   await ok(finish(t, planner, q, "draft", plan));
+  // The planner does not accept its plan: a person stands in for the plan review.
+  await ok(reqMove(t, t.alex, code, "building"));
   await build(t, builder, list, "build", "end");
   const h = await ok(
     post(t, rev, "/runs/claim", { key: "review", machine: "studio", allowed: list }),

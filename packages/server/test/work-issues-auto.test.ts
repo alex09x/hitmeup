@@ -9,16 +9,18 @@
  */
 
 // The automatic path of a trusted author's issue Request (no Rust
-// counterpart): Shaping, plan approval, acceptance and the Queue happen with
-// no person when the setting is on, and stop for a person as before whenever
-// something needs one.
+// counterpart): Shaping happens with no person when the setting is on; the
+// plan is accepted by the plan review (or a person), never by the planner, and
+// everything stops for a person as before whenever something needs one.
 
 import { expect, test } from "bun:test";
+import { getProjectDb } from "../src/projects.ts";
 import { get, post, reqMove, send } from "./board.ts";
+import { approvePlan } from "./plan-approve.ts";
 import { queueDevice } from "./queue.ts";
 import { build, finish as endOf, family, reviewer, verdict } from "./review.ts";
 import { allowed, claim, end, runnerDevice, tokenOf, webProfile } from "./runs.ts";
-import { ask, coordinator, finish, report } from "./shape.ts";
+import { ask, coordinatorDevice, finish, report } from "./shape.ts";
 import { type Json, ok, type Team, team } from "./team.ts";
 
 const draft = () =>
@@ -37,12 +39,15 @@ async function setup(auto: boolean) {
   await ok(send(t, "PUT", t.alex, "/repos/web/link", link));
   const d = await runnerDevice(t, "builder", 1);
   await family(t, "builder", d.device_id, "first");
+  // The planner's family differs from the plan reviewer's, as the review requires.
+  const p = await coordinatorDevice(t, "planner", 3);
+  await family(t, "planner", p.device_id, "first");
   return {
     t,
     list: allowed(profile),
     builder: await tokenOf(t, d),
     rev: await reviewer(t, "reviewer", 2, "second"),
-    planner: await coordinator(t, "planner", 3),
+    planner: await tokenOf(t, p),
     lander: await queueDevice(t, "lander", 4),
   };
 }
@@ -62,7 +67,7 @@ const issue = (t: Team, author: string) =>
 const waitingFor = async (t: Team, code: unknown) =>
   ((await get(t, t.alex, "/waiting")).items as Json[]).filter((i) => i.name === code);
 
-test("a trusted issue with the setting on reaches the Queue with no person", async () => {
+test("a trusted issue's draft is not self-approved; once accepted it reaches the Queue", async () => {
   const { t, list, builder, rev, planner } = await setup(true);
   const made = await issue(t, "acme");
   expect([made.state, made.auto, made.approval]).toEqual(["shaping", true, "none"]);
@@ -72,10 +77,19 @@ test("a trusted issue with the setting on reaches the Queue with no person", asy
   const q = await ok(ask(t, planner, "shape", list));
   expect((q.request as Json).code).toBe(code);
   const ended = await ok(finish(t, planner, q, "draft", draft()));
-  expect(ended.request_state).toBe("building");
+  // The planner does not accept its own plan: the Request waits in Shaping for the plan review.
+  expect(ended.request_state).toBe("shaping");
+  const drafted = await get(t, t.alex, `/requests/${code}`);
+  expect([drafted.state, drafted.accepted_spec_rev, drafted.tickets]).toEqual([
+    "shaping",
+    null,
+    [],
+  ]);
+  // The plan reviewer approves it; no person acts.
+  approvePlan(getProjectDb(t.srv.state.projects, t.pid), code, "reviewer", "The plan covers it.");
+  expect(await waitingFor(t, code)).toEqual([]);
   const r = await get(t, t.alex, `/requests/${code}`);
   expect([r.state, r.accepted_spec_rev]).toEqual(["building", r.spec_rev]);
-  expect(ended.rev).toBe(r.rev);
   const path = `/requests/${code}/tickets/1`;
   expect((await get(t, t.alex, path)).state).toBe("ready");
   await build(t, builder, list, "build", "end");
@@ -120,6 +134,7 @@ test("an unmet criterion or a red check is not accepted automatically", async ()
   const code = String((await issue(t, "acme")).code);
   const q = await ok(ask(t, planner, "shape", list));
   await ok(finish(t, planner, q, "draft", draft()));
+  approvePlan(getProjectDb(t.srv.state.projects, t.pid), code, "reviewer", "The plan covers it.");
   const path = `/requests/${code}/tickets/1`;
   // A red check: the Ticket goes back to Ready, never to Review.
   const red = await ok(claim(t, builder, "red", list));

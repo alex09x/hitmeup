@@ -26,7 +26,6 @@ import { originOf } from "./work-ask.ts";
 import { askAnsweredTx } from "./work-ask-answer.ts";
 import { noteAnswerTx, reachedTx, STOPPED } from "./work-ask-rounds.ts";
 import { postPlannerTx } from "./work-ask-thread.ts";
-import { autoBuildTx } from "./work-auto.ts";
 import { finish, validateReturn } from "./work-comment-outcomes.ts";
 import { blocked, manualRecovery, pending } from "./work-comments.ts";
 import { inbound, openingCommit } from "./work-delegate.ts";
@@ -281,13 +280,9 @@ export function workShapeEnd(
       tx.query(
         "UPDATE work_shape_runs SET state=?2,base_sha=?3,end_key=?4,end_digest=?5 WHERE id=?1",
       ).run(id, state, base, reply.key, reply.digest);
-      let request_state = status === "answered" ? "done" : "shaping";
-      let rev = r.rev + 1;
-      // A trusted issue's draft is approved by itself; anything that needs a person stays a draft.
-      if (status === "draft" && r.auto && autoBuildTx(db, tx, r, by, reply.post, reply.max)) {
-        request_state = "building";
-        rev = requestTx(tx, r.id)?.rev ?? rev;
-      }
+      // A draft stays in Shaping: a plan reviewer (plan_approval auto) or a person accepts it.
+      const request_state = status === "answered" ? "done" : "shaping";
+      const rev = r.rev + 1;
       const json = JSON.stringify({ request_state, shape: status, rev, why, report });
       tx.query("UPDATE work_shape_runs SET outcome=?2 WHERE id=?1").run(id, json);
       return json;
