@@ -32,6 +32,7 @@ import {
 import { dmThread, message } from "../src/project/message-reads.ts";
 import { insertPrincipal } from "../src/project/principals.ts";
 import { human, lost, post, sendAs } from "./a2a-support.ts";
+import { projectBelow } from "./migrate-support.ts";
 import { ME } from "./replica-support.ts";
 import { tempDir, thrown } from "./support.ts";
 
@@ -109,6 +110,56 @@ function ask(
   );
 }
 
+/** The tables, indexes and triggers of the file at `path`, as created. */
+function objects(path: string): unknown[] {
+  const c = new Database(path, { readonly: true });
+  const all = c
+    .query(
+      "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name",
+    )
+    .all();
+  c.close();
+  return all;
+}
+
+/**
+ * The rows of the project file at `from`, in a new file made by the real
+ * migrations 1 to 46: each table v46 had gets the columns it had then. It
+ * replaces a hand rewind of a current file that fell behind the schema:
+ * 0f52c0c4 (v106, ci_base) broke it ("table ci_base already exists"), and
+ * the drops dee4cc34, 0d99bcea and 3e22df3b added for v106 to v120 needed
+ * one more with each new migration.
+ */
+function asV46(from: string): string {
+  return projectBelow(47, (c) => {
+    c.run("PRAGMA foreign_keys=OFF");
+    c.query("ATTACH ?1 AS cur").run(from);
+    const columns = (table: string, schema: string) =>
+      c
+        .query<{ name: string }, [string, string]>("SELECT name FROM pragma_table_info(?1, ?2)")
+        .all(table, schema)
+        .map(({ name }) => name);
+    const tables = c
+      .query<{ name: string }, []>(
+        "SELECT name FROM main.sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*' AND name<>'meta'",
+      )
+      .all();
+    for (const { name } of tables) {
+      const now = new Set(columns(name, "cur"));
+      const list = columns(name, "main")
+        .filter((col) => now.has(col))
+        .map((col) => `"${col}"`)
+        .join(",");
+      if (list !== "")
+        c.run(`INSERT INTO main."${name}"(${list}) SELECT ${list} FROM cur."${name}"`);
+    }
+    c.run("INSERT OR REPLACE INTO main.meta SELECT * FROM cur.meta WHERE key<>'schema_version'");
+    c.run("DETACH cur");
+    // Nothing handed yet, as before v47.
+    c.run("UPDATE deliveries SET handed_at=NULL");
+  });
+}
+
 describe("A2A request keys", () => {
   test("the call's credential is checked inside the send", () => {
     const f = setup();
@@ -152,71 +203,36 @@ describe("A2A request keys", () => {
     expect(a2aMessageKey(f.db, f.peer, "k-2")).toBeNull();
   });
 
-  // A real upgrade: the file goes back to v46 and every migration since runs
-  // again on open (about 1 s alone, several under a loaded suite), so this
-  // one test gets more than bun's 5 s default.
+  // A real upgrade: a v46 file holding the request, and every migration since
+  // runs on open (about 1 s alone, several under a loaded suite), so this one
+  // test gets more than bun's 5 s default.
   test("the upgrade keeps older keys and counts older requests handed", () => {
     const f = setup();
     ask(f, ["M1", "AG"], ["k-1", "d1"], 7, 100);
     closeProject(f.db);
-    // As a v46 file had it: no keys kept, nothing handed (and none of the
-    // later versions' tables).
-    const c = new Database(f.path);
-    const triggers = c
-      .query<{ name: string }, []>(
-        "SELECT name FROM sqlite_schema WHERE type='trigger' AND name GLOB 'work_setup_*'",
-      )
-      .all();
-    for (const { name } of triggers) c.run(`DROP TRIGGER ${name}`);
-    c.run(
-      "DROP TABLE work_sources; DROP TABLE work_reported_devices; DROP TABLE work_setup_epoch;",
-    );
-    // Versions 106 to 120. The v119 column goes with request_groups below.
-    c.run(`DROP TABLE project_pause; DROP TABLE work_review_followups;
-           DROP TABLE work_chain_lines; DROP TABLE work_shape_answers; DROP TABLE work_lead_runs;
-           DROP TABLE deploys; DROP TABLE work_plan_reviews;
-           DROP TABLE work_branches_cleaned; DROP TABLE work_flaky_tests; DROP TABLE ci_base;`);
-    // Versions 70 to 85; referencing tables go first.
-    c.run(`DROP TABLE work_ticket_landing; DROP TABLE link_revoke_outbox; DROP TABLE project_rules_revisions; DROP TABLE project_rules; DROP TABLE work_ask_chains; DROP TABLE work_ask_jobs; DROP TABLE work_ask_outbox; DROP TABLE work_ask_messages;
-           DROP TABLE work_ask_origins; DROP TABLE work_asks;
-           DROP TRIGGER worker_team_seat_independent; DROP TRIGGER worker_team_seat_deleted;
-           DROP TRIGGER worker_team_role_deleted;
-           DROP TABLE work_shape_run_usage; DROP TABLE work_run_usage;
-           DROP TABLE work_shape_run_activity_sources; DROP TABLE work_shape_run_activity;
-           DROP TABLE work_run_activity_sources; DROP TABLE work_run_activity;
-           DROP TABLE work_run_routes;
-           DROP TABLE work_git_authors;
-           DROP TABLE worker_team_seats; DROP TABLE worker_team_functional_roles;
-           DROP TABLE worker_team_grants; DROP TABLE worker_team_roles;
-           DROP TABLE worker_teams; DROP TABLE worker_team_workers;
-           DROP TABLE work_comment_runs; DROP TABLE work_comment_returns;
-           DROP TABLE work_comment_messages; DROP TABLE work_comment_threads;
-           DROP TABLE work_comment_receipts;`);
-    c.run(`DROP TABLE a2a_message_keys; UPDATE deliveries SET handed_at=NULL;
-           DROP TABLE a2a_imports; DROP TABLE a2a_remote_contexts; DROP TABLE a2a_outbox; DROP TABLE a2a_remotes;
-           DROP TABLE dm_members; DROP INDEX group_members_by_principal; DROP TABLE agent_runtime;
-           DROP TABLE work_shape_tickets; DROP TABLE work_shape_runs; DROP TABLE work_shapes;
-           DROP TABLE work_peer_parts; DROP TABLE work_peer_cancels; DROP TABLE work_peer_receipts; DROP TABLE work_peer_outbox;
-           DROP TABLE work_delegations; DROP TABLE work_peer_maps;
-           DROP TABLE work_queue; DROP TABLE work_queue_devices;
-           DROP TABLE work_runs; DROP TABLE work_runners; DROP TABLE work_profiles;
-           DROP TABLE work_repos;
-           DROP TABLE work_dispatch; DROP TABLE work_log; DROP TABLE work_blocks;
-           DROP TABLE request_group_fixes; DROP TABLE request_group_items; DROP TABLE request_groups;
-           DROP TABLE intake_batch_items; DROP TABLE intake_batches;
-           DROP TABLE work_tickets; DROP TABLE work_requests;
-           DROP TABLE settings;
-           UPDATE meta SET value='46' WHERE key='schema_version';`);
-    // SQLite made `sqlite_sequence` for v66's AUTOINCREMENT table and
-    // refuses to DROP it. Rust deletes its schema row; Bun's SQLite runs in
-    // defensive mode (no writable_schema), so its rows go instead: the
-    // upgrade makes the table again whatever is there.
-    c.run("DELETE FROM sqlite_sequence; VACUUM;");
+    const path = asV46(f.path);
+    // As a v46 file had it: the key only on the task's message link, no keys
+    // kept, nothing handed.
+    expect(objects(path)).toEqual(objects(projectBelow(47)));
+    const c = new Database(path, { readonly: true });
+    const all = (q: string) => c.query(q).all();
+    expect(all("SELECT value FROM meta WHERE key='schema_version'")).toEqual([{ value: "46" }]);
+    expect(all("SELECT peer_id FROM a2a_peers")).toEqual([{ peer_id: f.peer }]);
+    expect(all("SELECT id, request_message_id FROM a2a_tasks")).toEqual([
+      { id: "T-M1", request_message_id: "M1" },
+    ]);
+    expect(all("SELECT id FROM messages WHERE id='M1'")).toEqual([{ id: "M1" }]);
+    expect(all("SELECT task_id, message_id, a2a_message_id FROM a2a_task_messages")).toEqual([
+      { task_id: "T-M1", message_id: "M1", a2a_message_id: "k-1" },
+    ]);
+    expect(all("SELECT handed_at FROM deliveries WHERE message_id='M1'")).toEqual([
+      { handed_at: null },
+    ]);
     c.close();
-    const db = openProject(f.path, ME);
+    const db = openProject(path, ME);
     const peer = a2aPeers(db)[0]?.peer_id ?? "";
     expect(a2aMessageKey(db, peer, "k-1")).toEqual({ digest: null, task_id: "T-M1" });
-    const r = new Database(f.path, { readonly: true });
+    const r = new Database(path, { readonly: true });
     const handed = r
       .query<{ h: number | null }, []>(
         "SELECT handed_at AS h FROM deliveries WHERE message_id='M1'",
