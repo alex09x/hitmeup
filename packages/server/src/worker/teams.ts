@@ -126,7 +126,7 @@ function view(
     if (refused !== undefined) repo.refused = refused.why;
     profile = profileView(t.team.profile);
   }
-  return {
+  const out: Json = {
     mode: "team",
     worker_id: devices ? t.worker_id : null,
     group: t.group,
@@ -134,6 +134,10 @@ function view(
     profile,
     roles,
   };
+  // The machine settings its routing file lacks: its owner and admins read them beside the team.
+  const missing = report?.missing;
+  if (devices && missing !== undefined && missing.length > 0) out.missing = missing;
+  return out;
 }
 
 const Setup = z.strictObject({

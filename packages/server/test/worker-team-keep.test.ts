@@ -104,6 +104,53 @@ test("the team view gives the reason on a role the machine reported unavailable,
   expect((await roles()).some((r) => "unavailable" in r)).toBe(false);
 });
 
+test("the team view carries the machine's missing settings for an admin, and omits them otherwise and when none is missing", async () => {
+  const s = testServer();
+  const [owner] = login(s, "owner");
+  await project(s, owner, "alpha");
+  const [id, token] = await teamMachine(s, owner, 44);
+  const checks = [["mitts", "test"]];
+  const digest = createHash("sha256")
+    .update(canonicalJson({ checks, timeout_s: 600 }))
+    .digest("hex");
+  const recipes = ["shape", "build", "review", "queue", "chat"].map((role) => ({
+    role,
+    recipe: role,
+    family: "gpt",
+    tool: "codex",
+    model: "gpt-6",
+  }));
+  const report = { recipes, templates: [{ name: "rust", checks, timeout_s: 600, digest }] };
+  const put = async (extra: Json) =>
+    (
+      await call(s, "PUT", "/v1/worker/report", token, {
+        ...report,
+        slot: 1,
+        active: null,
+        ...extra,
+      })
+    ).status;
+  const missing = [
+    {
+      key: "end_of_run",
+      effect: "Copies of finished Runs are not cleaned up.",
+      example: 'end_of_run = "cleanup-tool {run}"',
+    },
+  ];
+  expect(await put({})).toBe(204);
+  await ok(call(s, "PUT", PATH, owner, setup(id)));
+  const view = async () => await ok(call(s, "GET", PATH, owner));
+  expect("missing" in (await view())).toBe(false);
+  expect(await put({ missing })).toBe(204);
+  expect((await view()).missing).toEqual(missing);
+  // A reader of the project does not see the machine's diagnostics.
+  const [other] = login(s, "reader");
+  const seen = await call(s, "GET", PATH, other);
+  if (seen.status === 200) expect("missing" in ((await seen.json()) as Json)).toBe(false);
+  expect(await put({ missing: [] })).toBe(204);
+  expect("missing" in (await view())).toBe(false);
+});
+
 test("a team set up with no template has no checks; a later save keeps the team's own", async () => {
   const s = testServer();
   const [owner] = login(s, "owner");

@@ -75,6 +75,13 @@ export async function projectTeamSettings(ctx: WorkerContext): Promise<HTMLEleme
       for(const role of active.filter(r=>r.role!=="chat"||r.unavailable))root.append(el("p","worker-role-summary",el("strong","",verbs[role.role]||role.role),
         role.agent?" · @"+role.agent:"",
         role.unavailable?el("span","error worker-role-unavailable"," · unavailable: "+role.unavailable):""));
+      // Settings the machine's routing file lacks (owners and admins only: the server sends none to others).
+      const missing:any[]=state.missing||[];
+      if(missing.length){
+        const box=el("div","worker-missing",el("p","note","This machine's routing file lacks these settings:"));
+        for(const m of missing)box.append(el("p","worker-missing-item",el("strong","",m.key)," · "+m.effect+" Example: ",el("code","",m.example)));
+        root.append(box);
+      }
       root.append(el("p","note","For every Run Jev picks the agent, model and effort among this machine's agents (My account → Agents); a review always runs on another family's model."));
     }
     if(!["owner","admin"].includes(ctx.role||""))return root;

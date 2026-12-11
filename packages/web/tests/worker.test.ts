@@ -207,6 +207,22 @@ test("the team page shows an unavailable chat role with the reason, and hides an
   expect(await page({unavailable: "chat install failed"})).toContain("unavailable: chat install failed");
   expect(await page({})).not.toContain("unavailable");
 });
+test("the team page lists each missing machine setting with its effect and example, and nothing when none is missing", async () => {
+  const page = async (extra: Record<string, unknown>) => await projectTeamSettings({scope: "/projects/p", role: "admin", api: async (p: string) =>
+    p === "/me/workers" ? {items: []} : {mode: "team", roles: [{role: "review", agent: "rev"}], ...extra}});
+  const missing = [
+    {key: "rules_command", effect: "Rules entries named in a handoff are not read.", example: "rules_command = \"rules-tool --entry {entry}\""},
+    {key: "end_of_run", effect: "Copies of finished Runs are not cleaned up.", example: "end_of_run = \"cleanup-tool {run}\""}];
+  const root = await page({missing});
+  const text = (root as any).textContent as string;
+  for (const m of missing) { expect(text).toContain(m.key); expect(text).toContain(m.effect); }
+  expect(all(root).filter(v => v.tagName === "code").map(v => v.textContent)).toEqual(missing.map(m => m.example));
+  for (const none of [{}, {missing: []}]) {
+    const quiet = await page(none);
+    expect(all(quiet).some(v => v.tagName === "code")).toBe(false);
+    expect((quiet as any).textContent).not.toContain("routing file");
+  }
+});
 test("an unanswered project POST holds the page's reload until an answer settles it", async () => {
   resetForms(); let answer = false;
   const root = await newProject({api: async (p) => {
