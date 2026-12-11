@@ -180,6 +180,16 @@ export const Unavailable = z.strictObject({
   why: line(300),
 });
 
+/** The machine settings a worker can lack in its routing file. */
+export const MISSING_KEYS = ["rules_command", "end_of_run"] as const;
+
+/** One missing machine setting: what does not work without it and a sample line (placeholders only). */
+export const Missing = z.strictObject({
+  key: z.enum(MISSING_KEYS),
+  effect: line(300),
+  example: line(300),
+});
+
 /** Bounded metadata a machine publishes. */
 export const WorkerReport = z.strictObject({
   recipes: z.array(Recipe).max(64),
@@ -198,8 +208,11 @@ export const WorkerReport = z.strictObject({
   refused: z.array(Refusal).max(64).optional(),
   /** The roles this machine could not install, with the reasons; absent when none. */
   unavailable: z.array(Unavailable).max(256).optional(),
+  /** The machine settings missing in its routing file; absent when none is. */
+  missing: z.array(Missing).max(8).optional(),
 });
 
+export type Missing = z.infer<typeof Missing>;
 export type Unavailable = z.infer<typeof Unavailable>;
 export type Price = z.infer<typeof Price>;
 export type ModelOffer = z.infer<typeof ModelOffer>;

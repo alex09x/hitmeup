@@ -18,11 +18,11 @@
 import { join } from "node:path";
 import type { Client } from "@hitmeup/client";
 import { files } from "@hitmeup/client";
-import { mainCheck } from "@hitmeup/proto";
+import { type Missing, mainCheck } from "@hitmeup/proto";
 import { type Env, EXIT_AUTH } from "./env.ts";
 import { api, type Failure } from "./failure.ts";
 import { Stop } from "./host-stop.ts";
-import { type Limits, limitsBlocked, loadLimits } from "./route-config.ts";
+import { type Limits, limitsBlocked, loadLimits, loadRouting } from "./route-config.ts";
 import { addLimits } from "./route-limits.ts";
 import { onSaved } from "./route-quota.ts";
 import { local, login, machine } from "./worker-auth.ts";
@@ -45,6 +45,7 @@ import { pollLimits } from "./worker-limits-poll.ts";
 import { mainCheckRepos, watchMain } from "./worker-main-check.ts";
 import { machineDeps } from "./worker-main-check-env.ts";
 import { migrate } from "./worker-migrate-send.ts";
+import { missingSettings, sayMissing } from "./worker-missing.ts";
 import { loadPolicy, type Policy, report as policyReport } from "./worker-policy.ts";
 import { sayLost } from "./worker-slot-lost.ts";
 import { stateDir } from "./worker-state.ts";
@@ -84,8 +85,10 @@ function machineReport(
   c: Cached | undefined,
   refused: { project_id: string; repo: string; why: string }[] = [],
   unavailable: { project_id: string; repo: string; role: string; why: string }[] = [],
+  missing: Missing[] = [],
 ) {
   const r = policyReport(p);
+  if (missing.length > 0) r.missing = missing;
   if (refused.length > 0) r.refused = refused;
   if (unavailable.length > 0) r.unavailable = unavailable;
   addLimits(r, config, c, p, Date.now());
@@ -135,6 +138,13 @@ export async function pass(
     throw local((e as Error).message);
   }
   const blocked = limitsBlocked(limits, stateDir(config), env.var);
+  let missing: Missing[];
+  try {
+    missing = missingSettings(loadRouting(config));
+  } catch (e) {
+    throw local((e as Error).message);
+  }
+  sayMissing(lanes, (s) => env.out(s), missing);
   // The Codex week, and the Claude week while it is held, beside the lanes (worker-limits-poll.ts).
   pollLimits(config, env.var, catalog, p, lanes);
   const managed = catalog !== undefined && active(catalog) ? catalog : undefined;
@@ -149,6 +159,7 @@ export async function pass(
         managed,
         locks.refusals(),
         locks.unavailables(),
+        missing,
       ),
     });
   } catch (e) {
@@ -307,6 +318,7 @@ export async function pass(
             managed,
             locks.refusals(),
             locks.unavailables(),
+            missing,
           ),
         })
         .catch((e) => {
@@ -411,7 +423,17 @@ export async function pass(
   if (started > 0) {
     await c
       .call("PUT", "/v1/worker/report", {
-        body: machineReport(config, p, limits, lanes, blocked, managed, locks.refusals()),
+        body: machineReport(
+          config,
+          p,
+          limits,
+          lanes,
+          blocked,
+          managed,
+          locks.refusals(),
+          [],
+          missing,
+        ),
       })
       .catch((e) => {
         throw api(e);

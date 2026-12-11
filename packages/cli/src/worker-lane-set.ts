@@ -38,6 +38,8 @@ export class Lanes {
   said: string | undefined;
   catalogSaid: string | undefined;
   migrationSaid: string | undefined;
+  /** The missing machine settings were written to the log (once per process). */
+  missingSaid = false;
   /** The roles said to have lost their grant, each with its cause. */
   readonly lost = new Map<string, string>();
   readonly floors = new Map<string, string>();
