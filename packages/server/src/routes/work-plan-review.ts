@@ -24,6 +24,7 @@ import { workLog, workRequest } from "@hitmeup/store/src/project/work.ts";
 import {
   type ClaimedPlanReview,
   PLAN_REVIEW_LEASE_MS,
+  workPlanner,
   workPlanReview,
   workPlanReviewClaim,
   workPlanReviewClaimAgain,
@@ -107,6 +108,8 @@ function handoff(ip: InProject, snap: ClaimedPlanReview, now: number) {
       answers: parse(s.answers),
       plan: parse(s.plan),
     },
+    // The family of the agent that wrote the draft; null when unknown (the key stays).
+    planner: { family: workPlanner(ip.db, r.id)?.family?.trim() || null },
     decisions: decisions(ip, r.id),
     ...rulesBlock(ip.db),
   };

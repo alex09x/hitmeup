@@ -264,7 +264,13 @@ test("the plan review table is made on a fresh database and on one at v111 witho
 
   closeProject(openProject(path));
   const raw = new Database(path);
-  expect(dump(raw)).toEqual(kept);
+  // Later migrations add columns with defaults (work_tickets.lead_rounds, v115); rows are kept.
+  const withDefaults = kept.map((rows, i) =>
+    TABLES[i] === "work_tickets"
+      ? rows.map((r) => ({ ...(r as Record<string, unknown>), lead_rounds: 0 }))
+      : rows,
+  );
+  expect(dump(raw)).toEqual(withDefaults);
   expect(raw.query("SELECT count(*) AS n FROM work_plan_reviews").get()).toEqual({ n: 0 });
   const v = raw.query("SELECT value FROM meta WHERE key='schema_version'").get() as {
     value: string;

@@ -111,6 +111,11 @@ export function plannerTx(c: Database, id: string): Planner | null {
     .get(id);
 }
 
+/** `plannerTx` for a caller that holds a ProjectDb, not a connection. */
+export function workPlanner(db: ProjectDb, id: string): Planner | null {
+  return read(db, (c) => plannerTx(c, id));
+}
+
 /**
  * The ids (oldest change first) of the Requests whose draft waits for a plan
  * review at `now`, or only `only` when it does. A draft waits when plans are

@@ -13,6 +13,7 @@
 // that is not renewed expires in the sweep.
 
 import { expect, test } from "bun:test";
+import { write } from "@hitmeup/store/src/conn.ts";
 import { workPlanReview } from "@hitmeup/store/src/project/work-plan-review.ts";
 import { getProjectDb } from "../src/projects.ts";
 import { sweepRuns } from "../src/work/sweep.ts";
@@ -216,6 +217,29 @@ test("a person's return with a note sends the draft back, and the next review se
   const seen = next.decisions as Json[];
   expect(seen.map((d) => d.op)).toEqual(["plan_decision_return"]);
   expect(String(seen[0]?.note)).toContain("Keep it simple.");
+});
+
+test("the claim names the family of the Shape Run that wrote the draft", async () => {
+  const s = await setup();
+  await drafted(s);
+  const h = await ok(claim(s.t, s.other, "review"));
+  expect(h.planner).toEqual({ family: "first" });
+});
+
+test("the claim says planner.family is null when the Shape Run has no recorded family", async () => {
+  for (const blank of [null, "  "]) {
+    const s = await setup();
+    await drafted(s);
+    // The server refuses a first claim for an unknown planner family, so the family is lost after it:
+    // the replay of the claim (an older plan, a source row without a family) still answers.
+    const first = await ok(claim(s.t, s.other, "review"));
+    expect(first.planner).toEqual({ family: "first" });
+    const db = getProjectDb(s.t.srv.state.projects, s.t.pid);
+    write(db, (c) => c.run("UPDATE work_sources SET family=?1", [blank]));
+    const h = await ok(claim(s.t, s.other, "review"));
+    expect((h.run as Json).id).toBe((first.run as Json).id);
+    expect(h.planner).toEqual({ family: null });
+  }
 });
 
 test("the sweep expires a plan review that was not renewed", async () => {
