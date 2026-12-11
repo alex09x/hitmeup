@@ -91,6 +91,17 @@ test("a bad signature, an unknown or inactive link, or another project changes n
   stop(a, b);
 });
 
+test("an offer of a chain rule keeps its depth and source on the Request it makes", async () => {
+  const [a, b] = await linkedPair();
+  const offer = { ...OFFER, chain: { depth: 3, source: "site" } };
+  const r = await answer(await signed(a, b, envelope(a, b, ulid(), 1, offer)));
+  expect(r.outcome).toBe("applied");
+  expect(
+    count(b, "SELECT count(*) AS n FROM work_ask_origins WHERE depth=3 AND chain_source='site'"),
+  ).toBe(1);
+  stop(a, b);
+});
+
 test("a signed operation on an inactive link spends no nonce and changes nothing", async () => {
   const [a, b] = await linkedPair();
   const nonces = () =>

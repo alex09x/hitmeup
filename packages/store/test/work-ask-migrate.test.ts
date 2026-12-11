@@ -71,7 +71,10 @@ test("a project of v81 migrates to the ask tables without loss", () => {
           const r = { ...(row as Record<string, unknown>) };
           if (t === "work_requests") for (const k of LATER) delete r[k];
           // A column a later version added to work_tickets.
-          if (t === "work_tickets") delete r.escalated;
+          if (t === "work_tickets") {
+            delete r.escalated;
+            delete r.lead_rounds;
+          }
           return r;
         }),
     );

@@ -20,12 +20,13 @@ import { read } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import type { ProjectDb } from "./index.ts";
 
-/** An ask out: a Ticket asks the project over `link_id`. Open while `outcome` is null. */
+/** An ask out: a Ticket (or a chain rule) asks the project over `link_id`. Open while `outcome` is null. */
 export interface Ask {
   link_id: string;
   /** Made in the asking project when first sent: with the link it is the key of the offer. */
   id: string;
-  ticket_id: string;
+  /** The Ticket that asks; null for a chain ask (its source is `source_kind`/`source_id`). */
+  ticket_id: string | null;
   title: string;
   text: string;
   /** The principal that asked, and the name the peer is told. */
@@ -34,7 +35,11 @@ export interface Ask {
   /** The peer's Request code and its state as last received. */
   peer_request: string | null;
   peer_state: string | null;
-  /** `done`, `cancelled`, `answered`, `withdrawn` or `revoked` (the link), once it ended. */
+  /**
+   * `done`, `cancelled`, `answered`, `withdrawn` or `revoked` (the link), once
+   * it ended; a chain ask that was never sent is `stopped` (the depth limit) or
+   * `skipped` (its link was not active).
+   */
   outcome: string | null;
   /** JSON: the landed commits of `done`, the last note of `cancelled`, the `text` of `answered`. */
   outcome_data: string | null;
@@ -42,7 +47,18 @@ export interface Ask {
   updated_at: number;
   /** The ask to the same project this one objects to; null for the first of a chain. */
   previous_ask: string | null;
+  /** A chain ask's source here: a `group` or a `request`, and its id; null for a Ticket's ask. */
+  source_kind: ChainSourceKind | null;
+  source_id: string | null;
+  /** The chain rule and the event that made a chain ask; null for a Ticket's ask. */
+  rule_id: string | null;
+  event_key: string | null;
+  /** The depth of the Request a chain ask makes over there; 0 for a Ticket's ask. */
+  depth: number;
 }
+
+/** What a chain ask comes from. */
+export type ChainSourceKind = "group" | "request";
 
 /** Where a Request came in by an ask. */
 export interface AskOrigin {
@@ -58,6 +74,10 @@ export interface AskOrigin {
   created_at: number;
   /** The ask (over the same link) this one objects to; null for the first of a chain. */
   previous_ask: string | null;
+  /** Its depth in a chain of rule asks; 0 when a Ticket asked. */
+  depth: number;
+  /** The name of the chain ask's source in the asking project; null when a Ticket asked. */
+  chain_source: string | null;
 }
 
 /** The asks received over `link` before ask `ask` of the same chain, oldest first (not `ask` itself). */
@@ -77,10 +97,11 @@ export const workAskChain = (db: ProjectDb, link: string, ask: string) =>
   read(db, (c) => originChain(c, link, ask));
 
 export const ASK_COLS = `link_id, id, ticket_id, title, text, asker, asker_name, peer_request,
-  peer_state, outcome, outcome_data, created_at, updated_at, previous_ask`;
+  peer_state, outcome, outcome_data, created_at, updated_at, previous_ask, source_kind, source_id,
+  rule_id, event_key, depth`;
 
 const ORIGIN_COLS = `request_id, link_id, ask_id, origin_project, origin_ticket, origin_title,
-  asker, undeliverable, created_at, previous_ask`;
+  asker, undeliverable, created_at, previous_ask, depth, chain_source`;
 
 type OriginRow = Omit<AskOrigin, "undeliverable"> & { undeliverable: number };
 
@@ -91,6 +112,16 @@ export function getAsk(c: Database, link: string, id: string): Ask | null {
   return c
     .query<Ask, [string, string]>(`SELECT ${ASK_COLS} FROM work_asks WHERE link_id=?1 AND id=?2`)
     .get(link, id);
+}
+
+/** The chain asks of source `kind`/`id`, the oldest first. */
+export function asksOfSource(c: Database, kind: ChainSourceKind, id: string): Ask[] {
+  return c
+    .query<Ask, [string, string]>(
+      `SELECT ${ASK_COLS} FROM work_asks WHERE source_kind=?1 AND source_id=?2
+        ORDER BY created_at, id`,
+    )
+    .all(kind, id);
 }
 
 /** The ask that holds Ticket `ticket` now, if one does. */
@@ -163,6 +194,10 @@ export const workOpenAsk = (db: ProjectDb, ticket: string) => read(db, (c) => op
 
 /** The asks of Ticket `ticket`, the newest first. */
 export const workAsks = (db: ProjectDb, ticket: string) => read(db, (c) => asksOf(c, ticket));
+
+/** The chain asks of group or Request `id`, the oldest first. */
+export const workChainAsks = (db: ProjectDb, kind: ChainSourceKind, id: string) =>
+  read(db, (c) => asksOfSource(c, kind, id));
 
 /** The origin of Request `request`. */
 export const workAskOrigin = (db: ProjectDb, request: string) =>

@@ -54,6 +54,8 @@ export function startJobTx(
 ): boolean {
   const own = getAsk(tx, link, ask);
   if (own === null || own.outcome !== null) return false;
+  // A chain ask has no Ticket for the coordinator to answer from.
+  if (own.ticket_id === null) return false;
   // At the round limit the conversation stopped: no new coordinator job.
   if (reachedTx(tx, link, ask)) return false;
   return (

@@ -17,6 +17,7 @@ import { ApiError } from "@hitmeup/proto";
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
 import { type Post, workTicketById } from "@hitmeup/store/src/project/work.ts";
 import type { Ask } from "@hitmeup/store/src/project/work-ask.ts";
+import { workChainThread } from "@hitmeup/store/src/project/work-chain-lines.ts";
 import type { Project } from "@hitmeup/store/src/server/projects.ts";
 import { chatBy } from "../messaging/chat.ts";
 import type { AppState } from "../state.ts";
@@ -59,7 +60,12 @@ export function lineAs(
   return typeof r === "string" ? null : r;
 }
 
-/** A line in the thread of the Ticket that asked `a`, as the person who asked; null when they may not write there. */
+/**
+ * A line in the thread of the Ticket that asked `a` (of the source Request, for
+ * a chain ask), as the person who asked; null when they may not write there.
+ * A group has no thread of its own: the line of a chain ask whose source is a
+ * group goes into the thread of the group's first Request.
+ */
 export function askerLine(
   st: AppState,
   project: Project,
@@ -67,6 +73,14 @@ export function askerLine(
   a: Ask,
   now: number,
 ): Post | null {
+  if (a.ticket_id === null) {
+    const r =
+      a.source_kind !== null && a.source_id !== null
+        ? workChainThread(db, a.source_kind, a.source_id)
+        : null;
+    if (r === null) return null;
+    return lineAs(st, project, db, a.asker, r.chat_id, r.thread_id, "The ask ended.", now);
+  }
   const t = workTicketById(db, a.ticket_id);
   if (t === null) return null;
   return lineAs(st, project, db, a.asker, t.chat_id, t.thread_id, "The ask ended.", now);

@@ -121,6 +121,9 @@ export function pump(from: Board, to: Board, toLink: string, now: number): strin
             text: String(ev.text),
             asker: String(ev.asker),
             previous: typeof ev.previous === "string" ? ev.previous : null,
+            // The chain fields of an offer a chain rule sent (an object, apart from the flat ones).
+            chain:
+              (JSON.parse(e.event) as { chain?: { depth: number; source: string } }).chain ?? null,
           },
           to.by(now),
           lineIn("P1", `RL${n}`, `RL${n}`, now),

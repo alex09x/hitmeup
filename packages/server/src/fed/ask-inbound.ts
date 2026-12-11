@@ -100,6 +100,7 @@ function offer(
     text: ev.text,
     asker: ev.asked_by,
     previous: ev.previous ?? null,
+    chain: ev.chain ?? null,
   };
   // An offer that was taken is answered with its Request before a group or a
   // writer is chosen: the answer got lost, and this project may have changed.
@@ -150,7 +151,12 @@ function update(
   let u: { state: string | null; outcome: string | null; data: string | null };
   if (ev.kind === "state") u = { state: ev.state, outcome: null, data: null };
   else if (ev.kind === "done") {
-    u = { state: null, outcome: "done", data: JSON.stringify({ commits: ev.commits }) };
+    // `result` is there for a chain ask only; the store keeps it for the line on the source card.
+    const data =
+      ev.result === undefined
+        ? { commits: ev.commits }
+        : { commits: ev.commits, result: ev.result };
+    u = { state: null, outcome: "done", data: JSON.stringify(data) };
   } else if (ev.kind === "answered") {
     u = { state: null, outcome: "answered", data: JSON.stringify({ text: ev.text }) };
   } else if (ev.kind === "cancelled") {

@@ -38,7 +38,7 @@ const gone = () => new StoreError({ kind: "run_gone" });
 function snapshot(tx: Parameters<typeof jobTx>[0], job: AskJob): Omit<ClaimedAskJob, "job"> | null {
   const ask = getAsk(tx, job.link_id, job.ask_id);
   if (ask === null || ask.outcome !== null) return null;
-  const ticket = ticketTx(tx, ask.ticket_id);
+  const ticket = ask.ticket_id === null ? null : ticketTx(tx, ask.ticket_id);
   const request = ticket === null ? null : requestTx(tx, ticket.request_id);
   if (ticket === null || request === null) return null;
   const thread = threadTx(tx, job.link_id, job.ask_id);

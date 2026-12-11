@@ -135,7 +135,8 @@ export function postTicketSideTx(
 ): AskMessage {
   const own = getAsk(tx, link, ask);
   if (own === null) throw notFound();
-  const t = ticketTx(tx, own.ticket_id);
+  // A chain ask has no Ticket whose thread this side writes from.
+  const t = own.ticket_id === null ? null : ticketTx(tx, own.ticket_id);
   if (t === null) throw notFound();
   senderTx(tx, projectId, t.chat_id, by, t.request_seq);
   const again = message(tx, link, ask, m.id);

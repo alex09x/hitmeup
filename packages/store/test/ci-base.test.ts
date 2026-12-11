@@ -72,6 +72,8 @@ test("a project of v105 migrates with its data intact, priority normal, and an e
         .map((row) => {
           const r = { ...(row as Record<string, unknown>) };
           if (t === "work_requests") delete r.priority;
+          // A later migration adds this column with a default (v115).
+          if (t === "work_tickets") delete r.lead_rounds;
           return r;
         }),
     );

@@ -45,6 +45,8 @@ export interface AskOffer {
   asker: string;
   /** The earlier ask over this link that this one objects to. */
   previous?: string | null;
+  /** Set when a chain rule of the asking project sent it: the depth of the Request made here and its source there. */
+  chain?: { depth: number; source: string } | null;
 }
 
 const notFound = () => new StoreError({ kind: "not_found" });
@@ -60,7 +62,9 @@ function receivedTx(tx: Database, o: AskOffer): Request | null {
     r.text !== o.text ||
     old.origin_ticket !== o.ticket_name ||
     old.origin_title !== o.ticket_title ||
-    old.previous_ask !== (o.previous ?? null)
+    old.previous_ask !== (o.previous ?? null) ||
+    old.depth !== (o.chain?.depth ?? 0) ||
+    old.chain_source !== (o.chain?.source ?? null)
   ) {
     throw new StoreError({ kind: "idempotency_key_reused" });
   }
@@ -92,6 +96,9 @@ export function workReceiveAsk(db: ProjectDb, o: AskOffer, by: By, post: Post): 
         throw rule("An ask needs a title and words.");
       const previous = o.previous ?? null;
       if (previous !== null) checkPreviousReceived(tx, o.link, previous);
+      const chain = o.chain ?? null;
+      if (chain !== null && (!Number.isInteger(chain.depth) || chain.depth < 1))
+        throw rule("A chain ask's depth is 1 or more.");
       const chat = post.msg.chat_id;
       senderTx(tx, db.projectId, chat, by, null);
       const id = ulid();
@@ -110,7 +117,8 @@ export function workReceiveAsk(db: ProjectDb, o: AskOffer, by: By, post: Post): 
       ).run(id, code, o.title, o.text, chat, post.msg.id, by.actor, by.now, seq);
       tx.query(
         `INSERT INTO work_ask_origins(request_id,link_id,ask_id,origin_project,origin_ticket,
-                origin_title,asker,created_at,previous_ask) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)`,
+                origin_title,asker,created_at,previous_ask,depth,chain_source)
+                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)`,
       ).run(
         id,
         o.link,
@@ -121,6 +129,8 @@ export function workReceiveAsk(db: ProjectDb, o: AskOffer, by: By, post: Post): 
         o.asker,
         by.now,
         previous,
+        chain?.depth ?? 0,
+        chain?.source ?? null,
       );
       // The thread of the new ask starts with the old one: the planner reads the whole history.
       if (previous !== null) {

@@ -18,6 +18,7 @@
 import type { Database } from "bun:sqlite";
 import { originOf } from "./work-ask.ts";
 import { enqueueAsk } from "./work-ask-outbox.ts";
+import { CHAIN_OP, cut } from "./work-chain-lines.ts";
 
 /** The longest note an outcome carries (the wire limit of a note). */
 const NOTE_MAX = 500;
@@ -36,16 +37,43 @@ function landed(tx: Database, request: string): { title: string; sha: string }[]
     .filter((c) => c.sha !== null);
 }
 
-/** The last words written on Request `request`, or null. */
+/** The last words written on Request `request` (not a line of its own chain asks), or null. */
 function lastNote(tx: Database, request: string): string | null {
   const row = tx
     .query<{ note: string }, [string]>(
       `SELECT note FROM work_log WHERE item_kind='request' AND item_id=?1
-          AND note IS NOT NULL AND trim(note)<>'' ORDER BY seq DESC LIMIT 1`,
+          AND note IS NOT NULL AND trim(note)<>'' AND substr(op,1,6)<>'${CHAIN_OP}'
+        ORDER BY seq DESC LIMIT 1`,
     )
     .get(request);
   if (row === null) return null;
   return [...row.note.trim()].slice(0, NOTE_MAX).join("");
+}
+
+/** The links of Request `request`: the pull request and the release of its group. */
+function linksOf(tx: Database, request: string): string[] {
+  const g = tx
+    .query<{ pr_url: string | null; release_url: string | null }, [string]>(
+      `SELECT g.pr_url AS pr_url, g.release_url AS release_url FROM request_group_items i
+         JOIN request_groups g ON g.id=i.group_id WHERE i.request_id=?1`,
+    )
+    .get(request);
+  return [g?.pr_url ?? null, g?.release_url ?? null].filter(
+    (u): u is string => u !== null && u !== "",
+  );
+}
+
+/**
+ * The result of Request `request` for the project whose chain rule asked for
+ * it: its last note, then the landed commits and the links, cut to a note.
+ */
+export function chainResultTx(tx: Database, request: string): string {
+  const parts: string[] = [];
+  const note = lastNote(tx, request);
+  if (note !== null) parts.push(note);
+  for (const c of landed(tx, request)) parts.push(`${c.title} ${c.sha.slice(0, 12)}`);
+  parts.push(...linksOf(tx, request));
+  return cut(parts.join("\n"), NOTE_MAX);
 }
 
 /**
@@ -75,10 +103,15 @@ export function askStateTx(tx: Database, request: string, state: string, now: nu
   if (o === null || o.undeliverable) return;
   let event: Record<string, unknown>;
   if (state === "done") {
+    // A chain ask gets the result too: it is written into its source's thread there.
+    const result = o.depth > 0 ? chainResultTx(tx, request) : "";
     event = {
       kind: "update",
       outcome: "done",
-      data: JSON.stringify({ commits: landed(tx, request) }),
+      data: JSON.stringify({
+        commits: landed(tx, request),
+        ...(result === "" ? {} : { result }),
+      }),
     };
   } else if (state === "cancelled") {
     event = {

@@ -21,6 +21,7 @@ import { type Ask, getAsk, holdName, openAsk } from "./work-ask.ts";
 import { dropAskOutbox, enqueueAsk } from "./work-ask-outbox.ts";
 import { noteAnswerTx, refuseIfReachedTx } from "./work-ask-rounds.ts";
 import { hasEndedBlocker } from "./work-blocks.ts";
+import { chainEndTx, chainMovedTx } from "./work-chain-lines.ts";
 import { openTx } from "./work-dispatch.ts";
 import { lineTx } from "./work-run-end.ts";
 import { blockersTx, senderTx } from "./work-sender.ts";
@@ -76,6 +77,11 @@ export function endAskTx(
     )
     .run(a.link_id, a.id, outcome, data, by.now);
   if (closed.changes === 0) return;
+  // A chain ask holds no Ticket: its end is a line on its source card.
+  if (a.ticket_id === null) {
+    chainEndTx(db, tx, a, outcome, data, by, post);
+    return;
+  }
   const t = ticketTx(tx, a.ticket_id);
   if (!release || t === null || t.state !== "backlog") return;
   const ready = promotable(tx, t);
@@ -214,7 +220,9 @@ export function applyAskUpdate(
     const seen = { ...a, peer_request: request, peer_state: state };
     endAskTx(db, tx, seen, u.outcome, u.data, { actor: a.asker, role: null, now }, post, true);
     changed = true;
-  } else if (changed) {
+  } else if (changed && a.ticket_id === null) {
+    chainMovedTx(tx, a, now);
+  } else if (changed && a.ticket_id !== null) {
     // The board shows the peer's state: streams are told, the Ticket is not
     // changed (a person's edit of it is not made stale by the peer's move).
     const t = ticketTx(tx, a.ticket_id);
