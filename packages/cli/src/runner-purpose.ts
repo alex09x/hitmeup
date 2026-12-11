@@ -22,7 +22,7 @@ import { reviewChanges } from "./runner-git-merge.ts";
 import type { Job } from "./runner-job.ts";
 import { runLimitMs } from "./runner-limit.ts";
 import { runOcr } from "./runner-ocr.ts";
-import { discard, indexPath, runDir } from "./runner-place.ts";
+import { indexPath, runDir } from "./runner-place.ts";
 import { closeDir, openDir, readNamed } from "./runner-report.ts";
 import { jobHost, runRepeats } from "./runner-rerun.ts";
 import {
@@ -109,7 +109,7 @@ export async function shapeRun(job: Job): Promise<Record<string, unknown>> {
   const run = runDir(job.j.state, name, job.id);
   rmSync(run, { recursive: true, force: true });
   mkdirSync(run, { recursive: true });
-  const scope = job.fresh("shape");
+  const scope = await job.fresh("shape");
   const tree = join(scope, "tree");
   // A plan reads the files; its folder is no repository.
   await git.copy(m, { dir: tree, index: indexPath(job.j.state, job.id, "shape") }, base);
@@ -130,7 +130,7 @@ export async function shapeRun(job: Job): Promise<Record<string, unknown>> {
       }),
     );
     if (names.length === 0) throw new Error("No approved profile.");
-    const [argv, stdin] = withPrompt(job, shapeWords(h, data, resultFile, names[0], scope));
+    const [argv, stdin] = await withPrompt(job, shapeWords(h, data, resultFile, names[0], scope));
     const ran = await job.agent(argv, tree, stdin, runLimitMs(job.cfg, h), [
       ["HMU_SHAPE_RESULT", resultFile],
     ]);
@@ -149,7 +149,7 @@ export async function shapeRun(job: Job): Promise<Record<string, unknown>> {
         throw new Error(publicRefusal(job.j.state, job.id, e, raw));
       throw e;
     }
-    discard(scope);
+    await job.drop(scope);
     const end: Record<string, unknown> = { shape: { base_sha: base, result: parsed[0] } };
     attach(end, parsed[1]);
     return end;
@@ -215,7 +215,7 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
   const run = runDir(job.j.state, repo, job.id);
   rmSync(run, { recursive: true, force: true });
   mkdirSync(run, { recursive: true });
-  const scope = job.fresh("review");
+  const scope = await job.fresh("review");
   const ev = await reviewChanges(
     git,
     m,
@@ -255,7 +255,7 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
       revision +
       sizes;
     const words = reviewPrompt(h, file, head, ids, changes, after, paths, session);
-    const [argv, stdin] = withPrompt(job, words);
+    const [argv, stdin] = await withPrompt(job, words);
     const more: [string, string][] = [
       ["HMU_RUN_VERDICT", file],
       [RERUN_ENV, rerunFile],
@@ -287,7 +287,7 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
     const done = await job.agent(argv, dir, stdin, runLimitMs(job.cfg, h), more, follow);
     if (!done.ok()) throw new Error(done.why("the reviewer"));
     const verdict = fix.result(done.out);
-    discard(scope);
+    await job.drop(scope);
     return { candidate: id, base_sha: base, head_sha: head, verdict, ocr: ocr.record };
   } finally {
     closeDir(open);

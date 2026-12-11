@@ -179,10 +179,13 @@ export const longPrompt = (file: string) =>
  * for one argument (the knowledge-base entries of the project's rules can make it so) is
  * written whole to a file of the Run, and the argument names that file.
  */
-export function withPrompt(job: Job, prompt: string): [string[], string | undefined] {
+export async function withPrompt(
+  job: Job,
+  prompt: string,
+): Promise<[string[], string | undefined]> {
   if (job.cfg.prompt !== "arg") return [[...job.j.argv], prompt];
   if (Buffer.byteLength(prompt) <= ARG_PROMPT_MAX) return [[...job.j.argv, prompt], undefined];
-  const file = join(job.fresh("prompt"), PROMPT_FILE);
+  const file = join(await job.fresh("prompt"), PROMPT_FILE);
   writeFileSync(file, prompt);
   return [[...job.j.argv, longPrompt(file)], undefined];
 }

@@ -133,6 +133,6 @@ export async function runManaged(
     catalog: true,
     cancel: never,
   });
-  const done = await job.agent(argv, job.fresh("tree"), "do it", 20_000, []);
+  const done = await job.agent(argv, await job.fresh("tree"), "do it", 20_000, []);
   if (!done.ok()) throw new Error(`the agent failed: ${done.err}`);
 }

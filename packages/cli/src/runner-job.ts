@@ -14,7 +14,7 @@
 // profile's checks each in a clean copy of the result, and where a Run's
 // files are.
 
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { activity, delegation, type usage } from "@hitmeup/proto";
 import { at } from "./json.ts";
@@ -36,10 +36,12 @@ import {
 } from "./runner-check-scope.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { driverOf } from "./runner-driver.ts";
+import type { EndCommandOptions } from "./runner-end-command.ts";
 import { type Done, local } from "./runner-exec.ts";
 import type { Git } from "./runner-git.ts";
 import { changedPaths } from "./runner-git-merge.ts";
-import { type Activity, discard, indexPath, isObj, parts, runDir, str } from "./runner-place.ts";
+import { type Activity, indexPath, isObj, parts, runDir, str } from "./runner-place.ts";
+import { endScope, freshScope, type ScopeRun } from "./runner-scope.ts";
 import { Tail } from "./runner-tail.ts";
 
 /** How often new entries are sent while a program runs (ms). */
@@ -70,6 +72,8 @@ export interface JobInit {
   catalog?: boolean;
   /** What ends the Run from outside (a lost claim, a stop). */
   cancel: Promise<string>;
+  /** The end-of-run setting and the Run log, for the scopes discarded while the Run runs. */
+  end?: EndCommandOptions;
 }
 
 /**
@@ -105,12 +109,26 @@ export class Job {
     return isObj(at(this.j.handoff, "delegation"));
   }
 
-  /** A fresh folder `name` in the Run's folder. */
-  fresh(name: string): string {
-    const dir = join(runDir(this.j.state, str(this.j.handoff, "repo", "name"), this.id), name);
-    rmSync(dir, { recursive: true, force: true });
-    mkdirSync(dir, { recursive: true });
-    return dir;
+  /** Scope folders kept after an end-of-run scan error: not made again. */
+  readonly kept = new Set<string>();
+  get #scopes(): ScopeRun {
+    const end = this.j.end ?? {};
+    return { state: this.j.state, id: this.id, folder: this.folder, end, kept: this.kept };
+  }
+
+  /** The Run's folder, which holds its scopes. */
+  get folder(): string {
+    return runDir(this.j.state, str(this.j.handoff, "repo", "name"), this.id);
+  }
+
+  /** A fresh scope `name` in the Run's folder (see freshScope); throws (logged) over a kept one. */
+  fresh(name: string): Promise<string> {
+    return freshScope(name, this.#scopes);
+  }
+
+  /** End the copies in scope folder `dir` (or the whole Run folder), then remove it; false when a scan error kept it. */
+  drop(dir: string): Promise<boolean> {
+    return endScope(dir, this.#scopes);
   }
 
   /** The variables an invocation in `cwd` gets: its own temporary folder and `more`. */
@@ -349,7 +367,7 @@ export class Job {
         out.push(skippedFact(argv));
         continue;
       }
-      const scope = this.fresh(`check-${step}`);
+      const scope = await this.fresh(`check-${step}`);
       const dir = join(scope, "tree");
       try {
         await git.export(m, { dir, index: idx }, head);
@@ -365,7 +383,7 @@ export class Job {
       writeFileSync(listing, touched.map((p) => `${p}\n`).join(""));
       if (affected && namesChanged(argv)) {
         if (touched.length === 0) {
-          discard(scope);
+          await this.drop(scope);
           out.push(leftFact(argv, LEFT_EMPTY_TAIL));
           continue;
         }
@@ -382,7 +400,7 @@ export class Job {
         ...more,
       ];
       const [entry, done] = await this.watched(command, dir, timeoutMs, inputs);
-      discard(scope);
+      await this.drop(scope);
       broken = !done.ok();
       out.push(ranFact(argv, entry, done, command, skippedNeighbors));
     }

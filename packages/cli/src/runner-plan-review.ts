@@ -16,12 +16,12 @@
 // forms is a refusal (kept like a shape refusal) and the review fails, so
 // the plan is never approved by an unreadable answer.
 
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { planReview } from "@hitmeup/proto";
 import { at, list } from "./json.ts";
 import type { Job } from "./runner-job.ts";
 import { runLimitMs } from "./runner-limit.ts";
-import { discard } from "./runner-place.ts";
 import { questionReviewRun, readsQuestions } from "./runner-question-review.ts";
 import { closeDir, openDir, readNamed } from "./runner-report.ts";
 import { rulesSection, runRulesLast } from "./runner-rules.ts";
@@ -120,13 +120,14 @@ export async function planReviewRun(job: Job): Promise<Record<string, unknown>> 
   const h = job.handoff;
   // A Run that reads the planner's question round has its own prompt and result.
   if (readsQuestions(h)) return questionReviewRun(job);
-  const scope = job.fresh("plan-review");
+  const scope = await job.fresh("plan-review");
   // The agent works in an empty folder: a plan review has no repository.
-  const tree = job.fresh("plan-review/tree");
+  const tree = join(scope, "tree");
+  mkdirSync(tree);
   const resultFile = join(scope, "plan-review.json");
   const open = openDir(scope);
   try {
-    const [argv, stdin] = withPrompt(job, planReviewPrompt(h, resultFile));
+    const [argv, stdin] = await withPrompt(job, planReviewPrompt(h, resultFile));
     const ran = await job.agent(argv, tree, stdin, runLimitMs(job.cfg, h), [
       ["HMU_PLAN_REVIEW_RESULT", resultFile],
     ]);
@@ -145,7 +146,7 @@ export async function planReviewRun(job: Job): Promise<Record<string, unknown>> 
         throw new Error(publicRefusal(job.j.state, job.id, e, raw));
       throw e;
     }
-    discard(scope);
+    await job.drop(scope);
     return { review: result };
   } finally {
     closeDir(open);

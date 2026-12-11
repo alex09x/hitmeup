@@ -49,6 +49,8 @@ export type Ledger = {
   done: (path: string) => boolean;
   /** Whether a call for `path` started (a `begin` line). */
   begun: (path: string) => boolean;
+  /** Every path the ledger holds, begun or done. */
+  paths: () => string[];
   /** Paths with `begin` and no `done`, in the order they began. */
   pending: () => string[];
   /** Append `begin PATH`, flushed. Throws when the line is not on the disk. */
@@ -137,6 +139,7 @@ export function openLedger(file: string, put?: Put): Ledger {
   return {
     done: (path) => entries.get(path) === true,
     begun: (path) => entries.has(path),
+    paths: () => [...entries.keys()],
     pending: () => [...entries].filter(([, done]) => !done).map(([path]) => path),
     begin: (path) => {
       appendLine(file, `begin ${path}`, put);
@@ -158,6 +161,14 @@ function present(path: string): boolean {
     return false;
   }
 }
+
+/** How `endAndRemove` treats a scope folder discarded while its Run runs. */
+export type ScopeOptions = {
+  /** The folder itself is a copy when it holds a `.git` entry or is named `tree`. */
+  self?: boolean;
+  /** Real folders a link target must not be, lie in or hold: they are only unlinked. */
+  spare?: string[];
+};
 
 /** What `endAndRemove` did. */
 export type Ended = {
@@ -213,12 +224,14 @@ async function endCopy(
  * command is still called for every copy found, nothing is removed and the
  * result says the folder was kept. A ledger that cannot be read or written
  * keeps the folder too, and no command runs for a copy without its `begin`.
+ * `scope` is set for a scope folder ended while its Run still runs.
  */
 export async function endAndRemove(
   dir: string,
   root: string,
   ledgerFile: string,
   end: EndCommandOptions = {},
+  scope: ScopeOptions = {},
 ): Promise<Ended> {
   const say = (line: string) => {
     try {
@@ -227,7 +240,7 @@ export async function endAndRemove(
       // A log that fails is no fault of the Run.
     }
   };
-  const found = findCopies(dir);
+  const found = findCopies(dir, { self: scope.self === true });
   let ledgerOk = true;
   if (end.setting !== undefined) {
     let ledger: Ledger | undefined;
@@ -256,6 +269,6 @@ export async function endAndRemove(
   if (found.errors.length > 0 || !ledgerOk) return { kept: true };
   // What a program left there that cannot be removed is no fault of the
   // settled Run.
-  removeRun(dir, root);
+  removeRun(dir, root, scope.spare);
   return { kept: false };
 }

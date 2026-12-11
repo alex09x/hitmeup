@@ -90,8 +90,12 @@ function remove(path: string): void {
   }
 }
 
-/** Remove the Run folder `dir` whole; `root` holds the Run folders. Never throws. */
-export function removeRun(dir: string, root: string): void {
+/**
+ * Remove the Run folder `dir` whole; `root` holds the Run folders. A link
+ * target that is, lies in or holds one of `spare` is only unlinked (a scope
+ * ended while its Run runs spares the rest of the Run folder). Never throws.
+ */
+export function removeRun(dir: string, root: string, spare: string[] = []): void {
   const rootReal = realOr(root);
   let isLink: boolean;
   try {
@@ -116,5 +120,9 @@ export function removeRun(dir: string, root: string): void {
   } else {
     remove(dir);
   }
-  for (const t of targets) remove(t);
+  const spared = spare.map(realOr);
+  for (const t of targets) {
+    if (spared.some((s) => t === s || inside(t, s) || inside(s, t))) continue;
+    remove(t);
+  }
 }

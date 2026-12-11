@@ -57,7 +57,7 @@ import { builtOn, headCommit, headMessage } from "./runner-git-tree.ts";
 import type { Job } from "./runner-job.ts";
 import { leadRun } from "./runner-lead.ts";
 import { runLimitMs } from "./runner-limit.ts";
-import { discard, indexPath, runDir } from "./runner-place.ts";
+import { indexPath, runDir } from "./runner-place.ts";
 import { planReviewRun } from "./runner-plan-review.ts";
 import { conflictPrompt, handoffPrompt } from "./runner-prompt.ts";
 import { reviewRun, shapeRun } from "./runner-purpose.ts";
@@ -181,7 +181,7 @@ async function work(
   const run = runDir(state, repo, id);
   rmSync(run, { recursive: true, force: true });
   mkdirSync(run, { recursive: true });
-  const agentDir = job.fresh("agent");
+  const agentDir = await job.fresh("agent");
   let conflictListing: string | undefined;
   try {
     const ws = { dir: join(agentDir, "tree"), index: indexPath(state, id, "ws") };
@@ -219,7 +219,7 @@ async function work(
       if (builder(h))
         more += promptAt(h, "the JSON array file named by HMU_COMMENT_ANSWERS", agentDir);
       const prompt = handoffPrompt(job.j.addr, h, said, more);
-      const [argv, stdin] = withPrompt(job, prompt);
+      const [argv, stdin] = await withPrompt(job, prompt);
       const ran = await job.agent(argv, ws.dir, stdin, runLimitMs(job.cfg, h), commentEnv(h, said));
       // Its own words: the file it was asked to write, else what it said last.
       let words: string | undefined;
@@ -264,7 +264,7 @@ async function work(
       } catch (e) {
         throw new Error(`its work could not be taken: ${(e as Error).message}`);
       }
-      discard(agentDir);
+      await job.drop(agentDir);
       if (marked) return [unchangedEnd(h, taken !== undefined), undefined];
       if (taken === undefined) throw new Error("the agent changed nothing");
       // The base as it is now: a result is checked on top of it.
@@ -309,7 +309,7 @@ async function work(
       closeDir(pinnedDir);
     }
   } finally {
-    discard(agentDir);
+    await job.drop(agentDir);
     if (conflictListing !== undefined) rmSync(conflictListing, { force: true });
   }
 }

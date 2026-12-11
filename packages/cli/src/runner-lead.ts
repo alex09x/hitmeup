@@ -257,7 +257,7 @@ export async function leadDecide(
       repeat,
       data,
     );
-    const [argv, stdin] = withPrompt(job, s.words);
+    const [argv, stdin] = await withPrompt(job, s.words);
     const more: [string, string][] = [
       ["HMU_LEAD_RESULT", result],
       ["HMU_RUN_DECISION", result],
@@ -326,7 +326,7 @@ export async function leadRun(job: Job): Promise<Record<string, unknown>> {
   rmSync(run, { recursive: true, force: true });
   mkdirSync(run, { recursive: true });
   const repeat = await repeatOf(job, git, m);
-  const scope = job.fresh("lead");
+  const scope = await job.fresh("lead");
   const tree = join(scope, "tree");
   try {
     // The lead reads the files; its folder is no repository, and it cannot write to it.

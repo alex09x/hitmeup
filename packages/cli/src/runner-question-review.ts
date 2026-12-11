@@ -15,12 +15,12 @@
 // proto rules against the round's questions; a result that fails them ends the
 // Run as failed (the server then sends the whole round to a person).
 
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { questionReview, type shape } from "@hitmeup/proto";
 import { at, list } from "./json.ts";
 import type { Job } from "./runner-job.ts";
 import { runLimitMs } from "./runner-limit.ts";
-import { discard } from "./runner-place.ts";
 import { closeDir, openDir, readNamed } from "./runner-report.ts";
 import { rulesSection, runRulesLast } from "./runner-rules.ts";
 import { publicRefusal } from "./runner-shape.ts";
@@ -131,13 +131,14 @@ export function parseQuestionReview(
 /** A question review Run: the reviewer's answers; an invalid result fails the Run. */
 export async function questionReviewRun(job: Job): Promise<Record<string, unknown>> {
   const h = job.handoff;
-  const scope = job.fresh("question-review");
+  const scope = await job.fresh("question-review");
   // The agent works in an empty folder: a question review has no repository.
-  const tree = job.fresh("question-review/tree");
+  const tree = join(scope, "tree");
+  mkdirSync(tree);
   const resultFile = join(scope, "question-review.json");
   const open = openDir(scope);
   try {
-    const [argv, stdin] = withPrompt(job, questionReviewPrompt(h, resultFile));
+    const [argv, stdin] = await withPrompt(job, questionReviewPrompt(h, resultFile));
     const ran = await job.agent(argv, tree, stdin, runLimitMs(job.cfg, h), [
       ["HMU_PLAN_REVIEW_RESULT", resultFile],
     ]);
@@ -156,7 +157,7 @@ export async function questionReviewRun(job: Job): Promise<Record<string, unknow
         throw new Error(publicRefusal(job.j.state, job.id, e, raw));
       throw e;
     }
-    discard(scope);
+    await job.drop(scope);
     // The field of the end body that carries a question review.
     return { question_review: result };
   } finally {

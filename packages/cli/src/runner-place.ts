@@ -87,7 +87,17 @@ export async function clean(
   // cannot be read keeps the Run, and its ledger with it.
   const ended = await endAndRemove(dir, runsRoot(state), indexPath(state, id, "ended"), end);
   if (ended.kept) return;
-  for (const name of ["ws", "check", "review", "shape", "lead", "merge-output", "marks", "ended"]) {
+  for (const name of [
+    "ws",
+    "check",
+    "review",
+    "shape",
+    "lead",
+    "merge-output",
+    "marks",
+    "ended",
+    "kept-scopes",
+  ]) {
     discard(indexPath(state, id, name));
   }
 }

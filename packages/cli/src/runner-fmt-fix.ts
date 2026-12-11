@@ -21,7 +21,7 @@ import { at } from "./json.ts";
 import type { Git } from "./runner-git.ts";
 import { singleCandidate, verifyAuthors } from "./runner-git-author.ts";
 import type { Job } from "./runner-job.ts";
-import { discard, indexPath } from "./runner-place.ts";
+import { indexPath } from "./runner-place.ts";
 
 type Fact = Record<string, unknown>;
 
@@ -89,7 +89,7 @@ async function fixAndRecheck(
 ): Promise<[Fact[], string, number] | undefined> {
   const t = at(at(job.handoff, "profile"), "timeout_s");
   const timeoutMs = (typeof t === "number" ? t : 900) * 1000;
-  const scope = job.fresh("fmt-fix");
+  const scope = await job.fresh("fmt-fix");
   const tree = { dir: join(scope, "tree"), index: indexPath(job.j.state, job.id, "fmt") };
   let entry: number;
   let candidate: string | undefined;
@@ -104,7 +104,7 @@ async function fixAndRecheck(
     // Still one commit on its base, as a kept candidate must be.
     candidate = await singleCandidate(git, m, base, candidate, message);
   } finally {
-    discard(scope);
+    await job.drop(scope);
   }
   await verifyAuthors(git, m, base, candidate);
   return [await job.checks(git, m, base, candidate), candidate, entry];

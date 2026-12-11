@@ -33,7 +33,7 @@ import { parseBunTest } from "./runner-check-tests.ts";
 import type { Done } from "./runner-exec.ts";
 import type { Git } from "./runner-git.ts";
 import type { Job } from "./runner-job.ts";
-import { discard, indexPath } from "./runner-place.ts";
+import { indexPath } from "./runner-place.ts";
 
 /** The most characters of the whole result text. */
 export const RERUN_TEXT_MAX = 6000;
@@ -48,7 +48,8 @@ export const NO_TEST_CHECK =
 export interface Copy {
   dir: string;
   scope: string;
-  drop(): void;
+  /** End the copy with the end-of-run command and remove its folder (awaited when it is a promise). */
+  drop(): unknown;
 }
 
 /** What the executor needs from the Run: a copy per process and the watched run of a command. */
@@ -130,7 +131,7 @@ async function once(
       ];
       [, done] = await host.watched(expandChanged(argv, files), copy.dir, timeoutMs, inputs);
     } finally {
-      copy.drop();
+      await copy.drop();
     }
     const exit = done.stopped === undefined ? (done.exit ?? -1) : -1;
     r.secs += done.secs;
@@ -204,15 +205,21 @@ export function jobHost(job: Job, git: Git, m: string, head: string): RepeatHost
     handoff: job.handoff,
     watched: (argv, dir, timeoutMs, inputs) => job.watched(argv, dir, timeoutMs, inputs),
     async prepare(name) {
-      const scope = job.fresh(name);
+      const scope = await job.fresh(name);
       const dir = join(scope, "tree");
       try {
         await git.export(m, { dir, index: indexPath(job.j.state, job.id, "rerun") }, head);
       } catch (e) {
-        discard(scope);
+        await job.drop(scope);
         throw new Error(`no copy of the result for a repeat: ${(e as Error).message}`);
       }
-      return { dir, scope, drop: () => discard(scope) };
+      return {
+        dir,
+        scope,
+        drop: async () => {
+          await job.drop(scope);
+        },
+      };
     },
   };
 }

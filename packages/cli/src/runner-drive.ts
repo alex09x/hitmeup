@@ -24,7 +24,7 @@ import { Job } from "./runner-job.ts";
 import { catalogRouter } from "./runner-lead-route.ts";
 import { missingNote } from "./runner-rules.ts";
 import { resolveRulesFor } from "./runner-rules-source.ts";
-import { forget, renew, settle } from "./runner-settle.ts";
+import { endOptions, forget, renew, settle } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import type { Watch } from "./runner-watch.ts";
 
@@ -143,6 +143,8 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
       ...(chosen.still ? { still: chosen.still } : {}),
       ...(chosen.after ? { after: chosen.after } : {}),
       ...(chosen.agent !== undefined ? { catalog: true } : {}),
+      // The scopes the Run discards while it runs end the way its folder does at its end.
+      end: endOptions(r),
     });
     const built = build(job).then((r) => ({ kind: "built" as const, r }));
     type Out =

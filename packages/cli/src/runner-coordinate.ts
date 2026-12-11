@@ -27,10 +27,11 @@ import { streams } from "./run-activity.ts";
 import type { Runner } from "./runner.ts";
 import { Job } from "./runner-job.ts";
 import { runLimitMs } from "./runner-limit.ts";
-import { discard } from "./runner-place.ts";
+import { discard, indexPath } from "./runner-place.ts";
 import { closeDir, openDir, readNamed } from "./runner-report.ts";
 import { missingNote, reportWithRules, rulesSection, runRulesLast } from "./runner-rules.ts";
 import { resolveRulesFor } from "./runner-rules-source.ts";
+import { endOptions } from "./runner-settle.ts";
 import { str, withPrompt } from "./runner-start.ts";
 
 /** The most the reply file may hold (bytes). */
@@ -113,6 +114,17 @@ export function readReply(dir: string): string {
   } finally {
     closeDir(open);
   }
+}
+
+/**
+ * End the copies in a coordinator job's folder with the end-of-run command and
+ * remove it: its scope, and one an earlier claim of the same message left
+ * (its reply was not taken). The job's ledger and list of kept scopes go too,
+ * unless a scan error kept the folder.
+ */
+async function endJob(j: Job, state: string): Promise<void> {
+  if (!(await j.drop(j.folder))) return;
+  for (const name of ["ended", "kept-scopes"]) discard(indexPath(state, j.id, name));
 }
 
 /**
@@ -202,39 +214,52 @@ export async function coordinatePass(r: Runner): Promise<boolean> {
       ...(chosen.still ? { still: chosen.still } : {}),
       ...(chosen.after ? { after: chosen.after } : {}),
       ...(chosen.agent !== undefined ? { catalog: true } : {}),
+      end: endOptions(r),
     });
-    const scope = j.fresh("coordinate");
+    let scope: string;
+    try {
+      scope = await j.fresh("coordinate");
+    } catch (e) {
+      // An earlier claim's folder kept after a scan error: its copies were
+      // ended through the ledger; the rest of the job folder is ended too.
+      await failed((e as Error).message);
+      await endJob(j, r.state);
+      return true;
+    }
+    // A failed job's copy is ended and removed at once; nothing in it is sent again.
+    const failedAndEnded = async (why: string) => {
+      await failed(why);
+      await endJob(j, r.state);
+      return true;
+    };
     const dir = join(scope, "tree");
     mkdirSync(dir, { recursive: true });
     const replyFile = join(scope, "reply.txt");
     ruled = handoff;
     const missing = missingNote(handoff);
     if (missing !== undefined) r.say(`coordinator job ${message}: ${missing.trimEnd()}`);
-    const [argv, stdin] = withPrompt(j, coordinatePrompt(handoff, replyFile));
     let ran: Awaited<ReturnType<Job["agent"]>>;
     try {
+      const [argv, stdin] = await withPrompt(j, coordinatePrompt(handoff, replyFile));
       ran = await j.agent(argv, dir, stdin, runLimitMs(r.cfg, handoff), [
         ["HMU_COORDINATE_REPLY", replyFile],
       ]);
     } catch (e) {
-      await failed((e as Error).message);
-      return true;
+      return failedAndEnded((e as Error).message);
     }
-    if (!ran.ok()) {
-      await failed(ran.why("the Coordinator"));
-      return true;
-    }
+    if (!ran.ok()) return failedAndEnded(ran.why("the Coordinator"));
     let reply: string;
     try {
       reply = readReply(scope);
     } catch (e) {
-      await failed(`The Coordinator did not leave a readable reply: ${(e as Error).message}`);
-      return true;
+      return failedAndEnded(
+        `The Coordinator did not leave a readable reply: ${(e as Error).message}`,
+      );
     }
     r.say(`coordinator job ${message}: replied`);
     // Kept until the server takes it: the reply file goes only after that. The
     // end carries each missing knowledge-base entry of the rules and why, whole.
-    if (await end(jobEnd(handoff, { reply }))) discard(scope);
+    if (await end(jobEnd(handoff, { reply }))) await endJob(j, r.state);
     return true;
   } finally {
     clearInterval(renew);

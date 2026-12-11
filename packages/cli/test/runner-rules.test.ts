@@ -229,7 +229,7 @@ describe("a prompt too long for one argument", () => {
     );
     const p = handoffPrompt("shop/builder", h, "/r/report.md");
     expect(Buffer.byteLength(p)).toBeGreaterThan(150_000);
-    const [argv, stdin] = withPrompt(job("arg"), p);
+    const [argv, stdin] = await withPrompt(job("arg"), p);
     expect(stdin).toBeUndefined();
     expect(argv.slice(0, 2)).toEqual(["agent", "--run"]);
     const arg = argv[2] ?? "";
@@ -240,10 +240,10 @@ describe("a prompt too long for one argument", () => {
     expect(p).toContain(`### b-key\n${"b".repeat(50_000)}`);
   });
 
-  test("a short prompt is the argument itself; stdin takes any length", () => {
-    expect(withPrompt(job("arg"), "short")).toEqual([["agent", "--run", "short"], undefined]);
+  test("a short prompt is the argument itself; stdin takes any length", async () => {
+    expect(await withPrompt(job("arg"), "short")).toEqual([["agent", "--run", "short"], undefined]);
     const long = "x".repeat(ARG_PROMPT_MAX + 1);
-    expect(withPrompt(job("stdin"), long)).toEqual([["agent", "--run"], long]);
+    expect(await withPrompt(job("stdin"), long)).toEqual([["agent", "--run"], long]);
   });
 });
 

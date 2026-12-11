@@ -76,9 +76,11 @@ function ancestorsOf(runFolder: string, real: string): Set<string> {
  * Find the copies under `runFolder`. No fixed depth and no folder limit; links
  * are followed; a set of real paths guarantees the walk ends and that a copy
  * reached by two ways counts once. A copy is not entered. A link to a folder
- * above the Run folder is skipped, a dangling link holds nothing.
+ * above the Run folder is skipped, a dangling link holds nothing. With `self`
+ * (a scope folder inside the Run folder) the folder itself is a copy when it
+ * holds a `.git` entry or is named `tree`.
  */
-export function findCopies(runFolder: string): Scan {
+export function findCopies(runFolder: string, opts: { self?: boolean } = {}): Scan {
   const copies: string[] = [];
   const errors: ScanError[] = [];
   let root: string;
@@ -88,6 +90,14 @@ export function findCopies(runFolder: string): Scan {
   } catch (e) {
     if (!GONE.has(codeOf(e) ?? "")) errors.push({ path: runFolder, reason: reasonOf(e) });
     return { copies, errors };
+  }
+  if (opts.self === true) {
+    try {
+      if (basename(resolve(runFolder)) === "tree" || basename(root) === "tree" || hasGit(root))
+        return { copies: [root], errors };
+    } catch (e) {
+      return { copies, errors: [{ path: root, reason: reasonOf(e) }] };
+    }
   }
   const above = ancestorsOf(runFolder, root);
   const seen = new Set<string>([root]);
