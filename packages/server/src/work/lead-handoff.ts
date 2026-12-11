@@ -23,11 +23,12 @@ import { principal } from "@hitmeup/store/src/project/principals.ts";
 import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
 import { type Ticket, workBlockers, workLog } from "@hitmeup/store/src/project/work.ts";
 import { workComments } from "@hitmeup/store/src/project/work-comments.ts";
-import { type Run, workRunsOf } from "@hitmeup/store/src/project/work-runs.ts";
-import { workRepos } from "@hitmeup/store/src/project/work-setup.ts";
+import { type Run, workRun, workRunsOf } from "@hitmeup/store/src/project/work-runs.ts";
+import { workProfile, workRepos } from "@hitmeup/store/src/project/work-setup.ts";
 import { LEASE_MS } from "@hitmeup/store/src/project/work-shape-attempts.ts";
 import type { z } from "zod";
 import type { InProject } from "../projects.ts";
+import { profileView } from "../routes/work-setup.ts";
 import { seen, tickets } from "./core.ts";
 import { name as shownName, words } from "./view.ts";
 
@@ -118,6 +119,15 @@ function earlierOf(db: ProjectDb, t: Ticket): lead.HandoffRound[] {
   });
 }
 
+/** The candidate's ref, head and the Ticket's profile, for a repeat request; null without a kept candidate. */
+function repeatOf(db: ProjectDb, t: Ticket): lead.Handoff["repeat"] {
+  const b = t.candidate_id === null ? null : workRun(db, t.candidate_id);
+  if (b === null || b.ref_name === null || b.head_sha === null) return null;
+  const p = t.profile === null ? null : workProfile(db, t.profile, null);
+  if (p === null) return null;
+  return { ref: b.ref_name, head_sha: b.head_sha, profile: profileView(p) };
+}
+
 /**
  * The base commit of main for the lead's pinned copy: the base branch's
  * newest known head, else the base of the Ticket's newest Run.
@@ -177,6 +187,7 @@ export function leadHandoff(ip: InProject, snap: ClaimedLead, now: number): lead
       .filter((x) => x.id !== t.id)
       .map((x) => ({ name: name(x), title: x.title, state: x.state })),
     earlier: earlierOf(ip.db, t),
+    repeat: repeatOf(ip.db, t),
     repo: {
       name: repo.name,
       url: repo.url,

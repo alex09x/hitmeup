@@ -168,6 +168,17 @@ export const Handoff = z.strictObject({
   words: z.array(HandoffWord).default(() => []),
   tickets: z.array(HandoffTicket).default(() => []),
   earlier: z.array(HandoffRound).default(() => []),
+  /**
+   * What a repeat request needs: the candidate's ref and head commit and the
+   * Ticket's profile (its check commands). None when the Ticket has no kept candidate.
+   */
+  repeat: maybe(
+    z.strictObject({
+      ref: z.string(),
+      head_sha: z.string(),
+      profile: z.record(z.string(), z.unknown()),
+    }),
+  ),
   /** A pinned read-only copy of the repository is made at this commit of main. */
   repo: z.strictObject({
     name: z.string(),
