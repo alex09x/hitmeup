@@ -13,7 +13,7 @@
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { delegation, groups, work as workProto } from "@hitmeup/proto";
+import { delegation, groups, leadNow, work as workProto } from "@hitmeup/proto";
 import { at } from "./json.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import type { Git } from "./runner-git.ts";
@@ -106,6 +106,33 @@ export async function pinnedBase(
   return pinned;
 }
 
+/**
+ * The failure text of an earlier result that cannot be fetched: the ref is absent from the
+ * repository, or something else failed (its own git message). One such failure puts the
+ * Ticket to waiting for the lead, since another Run would fail the same way.
+ */
+async function unfetchable(
+  git: Git,
+  m: string,
+  ref: string,
+  sha: string,
+  message: string,
+): Promise<string> {
+  const short = sha.slice(0, 8);
+  let absent = false;
+  try {
+    absent = (await git.remote(m, m, ref)) === undefined;
+  } catch {
+    absent = false;
+  }
+  const todo = "Restore the result and resume the Ticket, or end the Ticket.";
+  return leadNow(
+    absent
+      ? `the result ref ${ref} (commit ${short}) of the Run before is not in the repository. ${todo}`
+      : `the result ref ${ref} (commit ${short}) of the Run before could not be fetched: ${message}. ${todo}`,
+  );
+}
+
 /** Where a Run starts: the result of the Run before when there is one, else `base`. */
 export async function startCommit(git: Git, m: string, h: unknown, base: string): Promise<string> {
   const earlier = isObj(at(h, "previous"))
@@ -120,7 +147,7 @@ export async function startCommit(git: Git, m: string, h: unknown, base: string)
     // The result of the Run before is a ref of the store (candidates are never pushed anywhere).
     await git.fetchCommit(m, m, str(earlier, "ref"), prev);
   } catch (e) {
-    throw new Error(`the result of the Run before could not be fetched: ${(e as Error).message}`);
+    throw new Error(await unfetchable(git, m, str(earlier, "ref"), prev, (e as Error).message));
   }
   if (at(at(h, "delegation"), "direction") === "in" && !(await git.contains(m, base, prev))) {
     throw new Error("The previous delegated result does not include the agreed base.");

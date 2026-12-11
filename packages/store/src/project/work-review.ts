@@ -14,7 +14,7 @@
 // review's verdict moves the Ticket.
 
 import type { Database } from "bun:sqlite";
-import { refusal } from "@hitmeup/proto";
+import { leadReason, refusal } from "@hitmeup/proto";
 import { read } from "../conn.ts";
 import { isKind, StoreError } from "../error.ts";
 import type { ProjectDb } from "./index.ts";
@@ -64,9 +64,11 @@ export function settleBuild(
   green: boolean,
   count: boolean,
   now: number,
+  leadNow: string | undefined = undefined,
 ): [string, boolean] {
   retireIntent(c, t, now);
-  const failed = green ? 0 : t.failed_runs + Number(count);
+  let failed = green ? 0 : t.failed_runs + Number(count);
+  if (!green && leadNow !== undefined) failed = MAX_FAILED;
   const state = green ? "review" : "ready";
   const lead = !green && failed >= MAX_FAILED;
   const waits = green || lead;
@@ -76,7 +78,7 @@ export function settleBuild(
   c.query(
     `UPDATE work_tickets SET state=?2, waits=?3, holder=NULL, failed_runs=?4,
            rev=rev+1, updated_at=?5, note=CASE WHEN ?6 THEN ?7 ELSE note END WHERE id=?1`,
-  ).run(t.id, state, who, failed, now, lead ? 1 : 0, leadNote());
+  ).run(t.id, state, who, failed, now, lead ? 1 : 0, leadNow ?? leadNote());
   if (!waits) openTx(c, t.id, t.rev + 1, retryPurpose(c, t, t.purpose), now);
   return [state, waits];
 }
@@ -350,7 +352,9 @@ export function finishReview(
       run.purpose !== "verify" &&
       inbound(tx, t.request_id) === null &&
       conflictUnavailable(tx, facts);
-    const [state, settled] = settleBuild(tx, t, green || unavailable, count, now);
+    // A Run whose earlier result cannot be fetched sends its Ticket to the lead after this one failure.
+    const leadWhy = end.kind === "failed" ? leadReason(end.why) : undefined;
+    const [state, settled] = settleBuild(tx, t, green || unavailable, count, now, leadWhy);
     const waits = green || unavailable ? buildReady(tx, project, t, run, facts, now) : settled;
     return [state, waits, unavailable ? NEEDS_CONFLICT_REVIEW : null, null];
   }

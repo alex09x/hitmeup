@@ -21,6 +21,7 @@
 import {
   ApiError,
   activity,
+  leadReason,
   RouteShape,
   review,
   routeError,
@@ -194,9 +195,18 @@ export async function end(c: Context, st: AppState): Promise<Response> {
     if (!(err instanceof ApiError && denied.has(err.code))) throw err;
     post = null;
   }
+  // A failure that sends the Ticket to the lead at once says so, with its own reason.
+  const lead = e.kind === "failed" ? leadReason(e.why) : undefined;
+  const stuckBody =
+    lead === undefined
+      ? stuck(name, what)
+      : cut(
+          `${name}: Running → Ready. Run ${run8} failed: ${lead} It waits for the lead.`,
+          limits.bodyChars,
+        );
   const done = workEndRun(ip.db, id, req.fence, said, e, by, {
     post,
-    stuck_body: stuck(name, what),
+    stuck_body: stuckBody,
     body_chars: limits.bodyChars,
   });
   if ("done" in done) {

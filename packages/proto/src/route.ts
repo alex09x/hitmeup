@@ -35,6 +35,20 @@ export const refusal = (why: string) =>
   why.startsWith(REFUSED) ? why.slice(REFUSED.length).trim() : undefined;
 
 /**
+ * Starts the failure text of a Run that cannot succeed again as it is (its
+ * earlier result cannot be fetched). One such failure puts the Ticket to
+ * waiting for the lead at once, with the text as the note.
+ */
+export const LEAD_NOW = "Waits for the lead: ";
+
+/** The failure text of a Run that sends its Ticket to the lead at once, for `why`. */
+export const leadNow = (why: string) => `${LEAD_NOW}${why}`;
+
+/** The reason, if `why` is the failure text of such a Run. */
+export const leadReason = (why: string) =>
+  why.startsWith(LEAD_NOW) ? why.slice(LEAD_NOW.length).trim() : undefined;
+
+/**
  * Starts the failure text of an escalated build (a stronger agent was asked
  * for) that found no stronger agent on the machine. The Ticket then goes to a
  * person with that reason, at once.
