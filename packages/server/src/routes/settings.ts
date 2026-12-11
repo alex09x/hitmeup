@@ -36,6 +36,7 @@ import { invalid } from "../errors.ts";
 import { notify } from "../hub.ts";
 import { type InProject, isAdmin } from "../projects.ts";
 import { type AppState, now } from "../state.ts";
+import { name } from "../work/view.ts";
 import { inProjectAs } from "./reading.ts";
 
 /** The setting named in the path; an unknown name is not found. */
@@ -94,9 +95,14 @@ export function resetGlobal(c: Context, st: AppState): Response {
   return c.json(globalView(st, who));
 }
 
+const pauseView = (ip: InProject) => {
+  const pause = projectPause(ip.db);
+  return pause === null ? null : { ...pause, paused_by_name: name(ip.db, pause.paused_by) };
+};
+
 const projectView = (ip: InProject) => ({
   items: projectRows(ip.db),
-  pause: projectPause(ip.db),
+  pause: pauseView(ip),
   may_edit: ip.me.kind === "human" && isAdmin(ip.me),
 });
 

@@ -103,7 +103,10 @@ export function board(c: Context, st: AppState): Response {
   });
   const b = boardView(ip, now, requests);
   const pause = projectPause(ip.db);
-  b.pause = pause === null ? null : { ...pause, why: PROJECT_PAUSED_WHY };
+  b.pause =
+    pause === null
+      ? null
+      : { ...pause, paused_by_name: name(ip.db, pause.paused_by), why: PROJECT_PAUSED_WHY };
   b.held = held(st.db, ip, now);
   // A role its machine cannot install: work stands, and the board says why.
   b.blockers = unavailableRoles(st.db, ip);

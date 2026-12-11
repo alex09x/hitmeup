@@ -19,6 +19,7 @@ import {trackedSend,pendingSend,forgetSend,onSends} from "./pending-sends.mjs";
 import {groupsSection} from "./groups-board.mjs";
 import {ciBaseLines} from "./ci-base.mjs";
 import {decisionCard,isDecision} from "./plan-call.mjs";
+import {pauseBanner,pausedWhy} from "./pause-view.mjs";
 
 const reqCols = ["inbox","shaping","building","done"];
 const ticketCols = ["backlog","ready","running","review","done"];
@@ -75,7 +76,7 @@ export function stateText(t) {
   return ({ready:"Waits for a Runner",running:"Run in progress",review:"In review",done:"Landed"})[t.state] || cap(t.state);
 }
 
-function card(item, req, ctx) {
+function card(item, req, ctx, pause) {
   const isRequest = !req;
   // A plan the reviewer sent to a person is a Decision card of its own kind.
   if (isRequest && item.state==="shaping" && isDecision(item)) return decisionCard(item,ctx);
@@ -113,7 +114,7 @@ function card(item, req, ctx) {
   }
   const manual=isRequest&&!item.delegated&&item.coordinator===false&&
     (item.state==="inbox"||(item.state==="shaping"&&!item.spec_rev));
-  const message = manual?"No agent plans here. You write the specification and Tickets.":wait?.why || (isRequest ? cap(item.state) : stateText(item));
+  const message = manual?"No agent plans here. You write the specification and Tickets.":wait?.why || pausedWhy(item,pause,isRequest) || (isRequest ? cap(item.state) : stateText(item));
   const style = wait ? "you" : ({running:"run",review:"review",done:"done"})[item.state] || "wait";
   // In the Done lane "Done" says nothing new; a cancelled card still says so.
   if (item.state!=="done") node.append(el("span","state state--"+style,el("span","state__dot"),el("span","state__text",message)));
@@ -223,6 +224,9 @@ export function drawBoard(ctx, data, groups) {
   // Work that stands because a role of the team is unavailable, with the reason.
   const blockers=el("div","stack blockers");blockers.dataset.key="blockers";
   for(const b of data.blockers||[])blockers.append(el("p","note blocker",b.text));
+  // The project pause: a banner with its time and actor while it lasts.
+  const paused=el("div","stack pause-host");paused.dataset.key="pause-host";
+  paused.append(...[pauseBanner(data.pause)].filter(Boolean));
   const ci=ciBaseLines(data,ctx);
   const shownCancelled=showCancelled.get(ctx.project)===true;
   const toggle=el("label","check cancelled-toggle");
@@ -230,7 +234,7 @@ export function drawBoard(ctx, data, groups) {
   box.type="checkbox";box.checked=shownCancelled;
   box.setAttribute("aria-label","Show cancelled");
   toggle.append(box," Show cancelled");
-  const section = el("section","board-view",el("div","spread",el("div","stack",el("div","h3",ctx.project),el("h1","h1","Work board")),waits),ci,held,blockers,composer(ctx,groups,data.planner_places,data.work_group_hints),toggle);
+  const section = el("section","board-view",el("div","spread",el("div","stack",el("div","h3",ctx.project),el("h1","h1","Work board")),waits),paused,ci,held,blockers,composer(ctx,groups,data.planner_places,data.work_group_hints),toggle);
   box.addEventListener("change",()=>{
     setShowCancelled(ctx.project,box.checked);
     const now=snapshots.get(section);
@@ -251,8 +255,8 @@ export function drawBoard(ctx, data, groups) {
   // done and superseded Tickets on the Ticket board.
   const requests = shownCancelled?data.requests:data.requests.filter(r=>r.state!=="cancelled");
   const tickets = data.requests.flatMap(r => r.tickets.filter(t=>shownCancelled||t.state!=="cancelled").map(t => [t,r]));
-  const reqGrid = lanes(reqCols,requests.map(r => card(r,null,ctx)),"No Requests",ctx.project,"requests");
-  const tGrid = lanes(ticketCols,tickets.map(([t,r]) => card(t,r,ctx)),"No Tickets",ctx.project,"tickets");
+  const reqGrid = lanes(reqCols,requests.map(r => card(r,null,ctx,data.pause)),"No Requests",ctx.project,"requests");
+  const tGrid = lanes(ticketCols,tickets.map(([t,r]) => card(t,r,ctx,data.pause)),"No Tickets",ctx.project,"tickets");
   function highlight(code) {
     for (const c of tGrid.querySelectorAll(".card"))
       c.classList.toggle("card--rel",c.dataset.request===code);
@@ -305,6 +309,8 @@ export function updateBoard(root,fresh,oldData,data,ctx){
   // The held notes appear and go in place; the draft above is not touched.
   const heldHost=root.querySelector(".held"),heldFresh=fresh.querySelector(".held");
   if(heldHost&&heldFresh)sync(heldHost,heldFresh);
+  const pauseHost=root.querySelector(".pause-host"),pauseFresh=fresh.querySelector(".pause-host");
+  if(pauseHost&&pauseFresh)sync(pauseHost,pauseFresh);
   const blockHost=root.querySelector(".blockers"),blockFresh=fresh.querySelector(".blockers");
   if(blockHost&&blockFresh)sync(blockHost,blockFresh);
   const ciHost=root.querySelector(".ci-base"),ciFresh=fresh.querySelector(".ci-base");

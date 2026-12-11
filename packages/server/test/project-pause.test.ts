@@ -52,7 +52,10 @@ test("only project managers can pause or resume, and the authenticated pause sur
   srv.stop();
 
   const restarted = testServer(dir, srv.clock);
-  expect((await ok(call(restarted, "GET", `${path}/settings`, ira))).pause).toEqual(first);
+  expect((await ok(call(restarted, "GET", `${path}/settings`, ira))).pause).toEqual({
+    ...first,
+    paused_by_name: "mina",
+  });
   expect((await ok(call(restarted, "GET", `${path}/board`, ira))).pause).toMatchObject({
     ...first,
     why: expect.stringContaining("New work waits"),

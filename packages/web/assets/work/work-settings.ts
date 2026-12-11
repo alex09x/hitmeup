@@ -15,10 +15,12 @@ import {el, button, status, message} from "./worker-ui.mjs";
 import type {WorkerContext} from "./worker-ui.ts";
 import {mainCheckControl} from "./main-check-form.mjs";
 import {link} from "./data.mjs";
+import {pauseFacts} from "./pause-view.mjs";
 
 type Value = number | boolean | string | string[] | null | Record<string, unknown>;
 interface Row {key: string; value: Value; source?: string; global?: Value; default?: Value; set?: boolean}
-interface View {items: Row[]; may_edit: boolean}
+interface Pause {paused_at: number; paused_by: string; paused_by_name?: string | null; why?: string}
+interface View {items: Row[]; may_edit: boolean; pause?: Pause | null}
 
 /// What a row is called and, for a choice, the values it takes.
 const ABOUT: Record<string, {label: string; unit?: string; choices?: string[]; help?: string}> = {
@@ -139,17 +141,42 @@ function renderRow(m: Mode, row: Row, may: boolean, apply: (v: View) => void): H
   return node;
 }
 
+/// Whether the project is paused, when and by whom, and the control that
+/// pauses or resumes it (for an owner or an admin of the project only).
+function pausePanel(m: Mode, view: View, reload: () => Promise<void>): HTMLElement {
+  const pause = view.pause ?? null;
+  const note = status();
+  const state = el("b", "", pause ? "Paused" : "Running");
+  state.dataset.key = "pause-state";
+  const box = el("div", "stack", el("div", "spread", el("span", "stack", el("b", "", "Project pause"),
+    el("span", "note", "A paused project starts no new shaping, building, review or Queue work. Runs already accepted finish.")), state));
+  box.dataset.key = "project-pause";
+  if (pause) box.append(pauseFacts(pause));
+  if (!view.may_edit) return box;
+  const action = pause ? "resume" : "pause";
+  const control = button(pause ? "Resume project" : "Pause project", pause ? "btn" : "btn btn--primary", async () => {
+    note.textContent = "";
+    try { await m.ctx.api(m.ctx.scope + "/" + action, {method: "POST", body: {}, signal: m.ctx.signal}); await reload(); }
+    catch (e) { note.textContent = message(e); }
+  });
+  box.append(el("div", "row", control), note);
+  return box;
+}
+
 async function screen(m: Mode): Promise<HTMLElement> {
   const root = el("section", "panel", el("h2", "h3", m.title), el("p", "note", m.blurb));
   const list = el("div", "stack");
+  const pausing = el("div", "stack");
+  const reload = async () => { draw(await m.ctx.api(m.path, {signal: m.ctx.readSignal || m.ctx.signal})); };
   const draw = (view: View) => {
+    if (m.scoped) pausing.replaceChildren(pausePanel(m, view, reload));
     // A project's chain rules and depth limit have their own tab (Chain).
     const rows = m.scoped ? view.items.filter(r => !r.key.startsWith("chain_")) : view.items;
     list.replaceChildren(...rows.map(r => renderRow(m, r, view.may_edit, draw)));
     hint.textContent = view.may_edit ? "" : m.readOnly;
   };
   const hint = el("p", "note"); hint.dataset.key = "settings-readonly";
-  root.append(hint, list);
+  root.append(pausing, hint, list);
   try { draw(await m.ctx.api(m.path, {signal: m.ctx.readSignal || m.ctx.signal})); }
   catch (e) { root.append(el("p", "error", message(e))); }
   return root;
