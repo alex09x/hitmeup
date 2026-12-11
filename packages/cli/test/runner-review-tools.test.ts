@@ -11,6 +11,8 @@
 // A review Run gives a tool the same environment and a checkout of the same
 // kind as a build Run: a fake tool in PATH sees the same inherited variables,
 // finds a git repository at the head, and its error line reaches the Run log.
+// A command that fails in a review Run keeps the first lines of what it
+// printed, in every event format an agent reports it in.
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -38,6 +40,10 @@ const saved = { ...process.env };
 process.env.PATH = `${bin}:${process.env.PATH ?? ""}`;
 process.env.TOOLREC = rec;
 process.env.USER_SETTING = "kept-for-the-tool";
+// A synthetic secret in the agent's environment: the Run's log must never show it.
+const SECRET = "synthetic-value-of-a-service-token";
+process.env.SYNTH_SERVICE_TOKEN = SECRET;
+process.env.FIXTURE_SHELL_MODES = "noisy,errs,quiet";
 afterAll(() => {
   process.env = saved;
 });
@@ -48,6 +54,12 @@ writeFileSync(
   tool,
   `#!/bin/sh
 if [ "$1" = fail ]; then echo "faketool: the build node refused this checkout" >&2; exit 3; fi
+many() { i=0; while [ $i -lt 400 ]; do echo "$1 line $i"; i=$((i+1)); done; }
+if [ "$1" = noisy ]; then many out; many err >&2; exit 7; fi
+if [ "$1" = errs ]; then
+  echo "faketool: sign-in refused, SERVICE_TOKEN=$SYNTH_SERVICE_TOKEN" >&2; many err >&2; exit 7
+fi
+if [ "$1" = quiet ]; then exit 7; fi
 k="$1"
 env | grep -v '^HMU_' | grep -v -e '^TMPDIR=' -e '^PWD=' -e '^OLDPWD=' -e '^_=' -e '^SHLVL=' | sort > "$TOOLREC/$k.env"
 pwd -P > "$TOOLREC/$k.pwd"
@@ -216,3 +228,82 @@ describe("a failing tool in a review Run", () => {
     expect(failed.at(-1)?.output).toContain("faketool: the build node refused this checkout");
   }, 60_000);
 });
+
+// The fixture agent runs the tool three times (long stdout and stderr, long
+// stderr that names a secret, no output; each exits with 7) and reports the
+// failures in one event format. `prefix`: what the format puts before the
+// command's own first line; `silent`: what a failure without output shows.
+const FIXTURE = join(import.meta.dir, "fixtures", "fixture-failing-shell.ts");
+const acpAgent = (shape: string) => [process.execPath, FIXTURE, shape];
+/** A program with a stream agent's name that runs the fixture in that format. */
+function named(name: string): string {
+  const dir = join(d, "agents");
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, name);
+  writeFileSync(path, `#!/bin/sh\nexec "${process.execPath}" "${FIXTURE}" ${name}\n`);
+  chmodSync(path, 0o755);
+  return path;
+}
+const FORMATS: [string, () => string[], string | undefined, string, string | undefined][] = [
+  [
+    "Claude stream-json",
+    () => [named("claude"), "--output-format", "stream-json"],
+    undefined,
+    "Exit code 7\n",
+    "Exit code 7",
+  ],
+  ["Codex exec --json", () => [named("codex"), "exec", "--json"], undefined, "", "Exit code 7"],
+  [
+    "ACP content blocks",
+    () => acpAgent("content"),
+    "acp",
+    "```\nExit code 7\n",
+    "```\nExit code 7\n```",
+  ],
+  ["ACP terminal output", () => acpAgent("terminal"), "acp", "", "Exit code 7"],
+  ["ACP raw output string", () => acpAgent("raw"), "acp", "", undefined],
+  ["ACP raw output streams", () => acpAgent("streams"), "acp", "", "Exit code 7"],
+];
+
+describe.each(FORMATS)(
+  "failed commands in a review Run, %s",
+  (name, argv, protocol, prefix, silent) => {
+    const seen: (Seen & { n?: number; title?: string })[] = [];
+    const last = (title: string) => seen.filter((e) => e.title === title).at(-1);
+
+    test("the review ends and each failed command is one entry", async () => {
+      process.env.FIXTURE_SHELL_VERDICT = OK;
+      const end = await reviewRun(job("review", argv(), protocol, seen));
+      expect(end.verdict.criteria[0]?.outcome).toBe("met");
+      const commands = new Set(
+        seen.filter((e) => e.title?.startsWith("faketool ")).map((e) => e.n),
+      );
+      expect(commands.size).toBe(3);
+      for (const mode of ["noisy", "errs", "quiet"]) {
+        expect(last(`faketool ${mode}`)?.state).toBe("failed");
+      }
+    }, 60_000);
+
+    test("long stdout and stderr begin with their first lines, in a bounded excerpt", () => {
+      const out = last("faketool noisy")?.output ?? "";
+      expect(out.startsWith(`${prefix}out line 0\nout line 1\nout line 2\n`)).toBe(true);
+      expect(out).toContain("err line 399");
+      expect([...out].length).toBeLessThanOrEqual(4000);
+      const err = last("faketool errs")?.output ?? "";
+      expect(
+        err.startsWith(`${prefix}faketool: sign-in refused, SERVICE_TOKEN=***\nerr line 0\n`),
+      ).toBe(true);
+      expect([...err].length).toBeLessThanOrEqual(4000);
+      // Streams reported apart: stderr begins with its first lines after a long stdout too.
+      if (name === "ACP raw output streams") expect(out).toContain("\nerr line 0\nerr line 1\n");
+    });
+
+    test("a failure without output stays readable", () => {
+      expect(last("faketool quiet")?.output ?? null).toBe(silent ?? null);
+    });
+
+    test("the secret of the agent's environment is nowhere in the log", () => {
+      expect(JSON.stringify(seen)).not.toContain(SECRET);
+    });
+  },
+);

@@ -12,8 +12,9 @@
 // (crates/hitmeup-proto/src/activity.rs): an ordered list of short entries.
 // Each entry keeps its number, so a later report of the same number updates
 // it. Titles are one line: a file, a command, a query. A command keeps the
-// end of its output, masked line by line; never a file's contents. Exported
-// from the package as the `activity` namespace.
+// end of its output, masked line by line (a failed one its first lines too);
+// never a file's contents. Exported from the package as the `activity`
+// namespace.
 
 import { z } from "zod";
 import { mask } from "./mask.ts";
@@ -46,7 +47,7 @@ export const EntryShape = z.strictObject({
   kind: Kind,
   title: z.string(),
   state: State.optional(),
-  /** The end of a command's output, as `output` makes it. */
+  /** A command's output: its end, or an excerpt of a failed one; what `output` leaves as it is. */
   output: z.string().optional(),
 });
 
@@ -59,6 +60,9 @@ const length = (s: string) => [...s].length;
 const noControls = (s: string, keepTabs: boolean) =>
   [...s].filter((c) => (keepTabs && c === "\t") || !/\p{Cc}/u.test(c)).join("");
 
+/** One line of output as an entry keeps it: masked, without control characters but tabs. */
+export const outputLine = (l: string): string => noControls(mask(l.replace(/\r+$/, "")), true);
+
 /**
  * The end of `s` as an entry keeps it: each line masked and without control
  * characters but tabs, at most OUTPUT_MAX characters taken by whole lines
@@ -66,10 +70,7 @@ const noControls = (s: string, keepTabs: boolean) =>
  * server refuses output this would change.
  */
 export function output(s: string): string {
-  const lines = s
-    .replace(/\n+$/, "")
-    .split("\n")
-    .map((l) => noControls(mask(l.replace(/\r+$/, "")), true));
+  const lines = s.replace(/\n+$/, "").split("\n").map(outputLine);
   const all = lines.reduce((sum, l) => sum + length(l) + 1, 0);
   if (all <= OUTPUT_MAX) return lines.join("\n");
   // Room for the lines after the first line that says what went.

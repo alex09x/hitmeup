@@ -12,7 +12,8 @@
 // (crates/hmu/src/run_activity.rs and run_activity_acp.rs): Claude Code's
 // `--output-format stream-json`, Codex's `exec --json`, ACP v1
 // `session/update`. A tool call becomes an entry with its file, command or
-// query as the title; its result only changes the entry's state.
+// query as the title; its result only changes the entry's state and, for a
+// command or a failed call, its output (run-activity-output.ts).
 
 import { realpathSync } from "node:fs";
 import { basename } from "node:path";
@@ -21,14 +22,16 @@ import {
   ACP_KINDS,
   acpSaid,
   acpState,
+  acpWhat,
   arr,
   bare,
+  codexSaid,
   firstLine,
-  generic,
   o,
   s,
   textOf,
 } from "./run-activity-json.ts";
+import { type Heard, heard, type Said, shown } from "./run-activity-output.ts";
 import { SessionUsage } from "./run-usage.ts";
 
 export { textOf };
@@ -67,6 +70,10 @@ export class Feed {
   #first = 0;
   readonly #ids = new Map<string, number>();
   readonly #changed = new Set<number>();
+  /** What each tool call printed, bounded: a call that fails later still has its first lines. */
+  readonly #said = new Map<number, Said>();
+  /** The calls whose output or state changed since their output was last shown. */
+  readonly #stale = new Set<number>();
   /** The agent's last words, for a stream that has no other final text. */
   lastMessage: string | undefined;
   /** ACP sends a message in chunks: the one being written. */
@@ -150,23 +157,49 @@ export class Feed {
     const n = this.next();
     this.#add(id, "message", first, undefined, at);
     const known = id === undefined ? undefined : this.#ids.get(id);
-    this.output(known ?? n, text.trim());
+    this.#put(known ?? n, activity.output(text.trim()));
   }
 
-  /** The output so far of command entry `n` or the whole text of a note (its end, masked); other kinds keep none. */
-  output(n: number, text: string): void {
-    const tail = activity.output(text);
+  /** `text`, masked and bounded, as entry `n`'s output when it says something new. */
+  #put(n: number, text: string): void {
     const e = this.#at(n);
-    const keeps = e?.kind === "command" || e?.kind === "message" || e?.state === "failed";
-    if (e !== undefined && keeps && tail.trim() !== "" && e.output !== tail) {
-      e.output = tail;
+    if (e !== undefined && text.trim() !== "" && e.output !== text) {
+      e.output = text;
       this.#changed.add(n);
     }
   }
 
-  #outputOf(id: string, text: string): void {
-    const n = this.#ids.get(id);
-    if (n !== undefined) this.output(n, text);
+  /** Whether the call `id` has not ended yet. */
+  #open(id: unknown): boolean {
+    const st = typeof id === "string" ? this.#at(this.#ids.get(id) ?? -1)?.state : undefined;
+    return st !== "done" && st !== "failed";
+  }
+
+  /**
+   * What an event tells of the output of call `n`. A command keeps it; a call
+   * of another kind only once it has failed, but its terminal's output always.
+   * `open`: the call had not ended before the event.
+   */
+  #hear(n: number | undefined, h: Heard, open = true): void {
+    const e = n === undefined ? undefined : this.#at(n);
+    if (n === undefined || e === undefined) return;
+    const was = this.#said.get(n);
+    const now = heard(was, h, e.kind === "command" || e.state === "failed", open);
+    if (now === undefined || now === was) return;
+    this.#said.set(n, now);
+    this.#stale.add(n);
+  }
+
+  /** The output of the calls that printed or changed state, as their state shows it; other kinds keep none unless failed. */
+  #show(): void {
+    for (const n of this.#stale) {
+      const e = this.#at(n);
+      const said = this.#said.get(n);
+      const failed = e?.state === "failed";
+      if (e !== undefined && said !== undefined && (e.kind === "command" || failed))
+        this.#put(n, shown(said, failed));
+    }
+    this.#stale.clear();
   }
 
   #set(n: number, state: State | undefined): void {
@@ -174,6 +207,7 @@ export class Feed {
     if (e !== undefined && state !== undefined && e.state !== state) {
       e.state = state;
       this.#changed.add(n);
+      this.#stale.add(n);
     }
   }
 
@@ -205,6 +239,7 @@ export class Feed {
 
   /** The entries that are new or changed since the last call. */
   take(): Entry[] {
+    this.#show();
     const out = [...this.#changed]
       .sort((a, b) => a - b)
       .flatMap((n) => {
@@ -245,7 +280,7 @@ export class Feed {
       } else if (type === "user" && ct === "tool_result") {
         const id = s(c, "tool_use_id");
         this.#done(id, o(c).is_error === true);
-        this.#outputOf(id, textOf(o(c).content));
+        this.#hear(this.#ids.get(id), { whole: [textOf(o(c).content)] });
       }
     }
   }
@@ -256,7 +291,14 @@ export class Feed {
     if (typeof id !== "string") return;
     const type = o(v).type;
     let state: State | undefined = type === "item.completed" ? "done" : "running";
-    if (item.status === "failed" || item.status === "declined") state = "failed";
+    if (
+      item.status === "failed" ||
+      item.status === "declined" ||
+      (item.type === "command_execution" &&
+        typeof item.exit_code === "number" &&
+        item.exit_code !== 0)
+    )
+      state = "failed";
     let kind: Kind;
     let text: string;
     switch (item.type) {
@@ -289,7 +331,7 @@ export class Feed {
         return;
     }
     this.#add(id, kind, text, state, at);
-    if (typeof item.aggregated_output === "string") this.#outputOf(id, item.aggregated_output);
+    this.#hear(this.#ids.get(id), codexSaid(item));
   }
 
   /** One ACP `session/update`'s `update`. */
@@ -307,10 +349,9 @@ export class Feed {
       const text =
         this.#what(kind, u) ?? (typeof title === "string" ? this.#relWords(bare(title)) : "");
       const id = typeof o(u).toolCallId === "string" ? (o(u).toolCallId as string) : undefined;
+      const open = this.#open(id);
       this.#add(id, kind, text, acpState(o(u).status) ?? "running", at);
-      const n = id === undefined ? undefined : this.#ids.get(id);
-      const out = acpSaid(u);
-      if (n !== undefined && out !== undefined) this.output(n, out);
+      this.#hear(id === undefined ? undefined : this.#ids.get(id), acpSaid(u), open);
     } else if (what === "tool_call_update") {
       const id = o(u).toolCallId;
       const n = typeof id === "string" ? this.#ids.get(id) : undefined;
@@ -318,10 +359,11 @@ export class Feed {
       // The input often comes after the call itself.
       const text = this.#what(this.#at(n)?.kind ?? "other", u);
       if (text !== undefined) this.#retitle(n, text);
+      // The output may come before the failure, in an update of its own.
+      const open = this.#open(id);
       const st = acpState(o(u).status);
       if (st !== undefined) this.#set(n, st);
-      const out = acpSaid(u);
-      if (out !== undefined) this.output(n, out);
+      this.#hear(n, acpSaid(u), open);
     } else if (what === "usage_update") {
       this.usage.update(o(u));
     }
@@ -342,33 +384,7 @@ export class Feed {
     this.#add(undefined, kind, text, state, at);
   }
 
-  /** What a tool call did, from its input; else its title when more than a tool's name. */
   #what(kind: Kind, u: unknown): string | undefined {
-    const raw = o(u).rawInput;
-    const v = (k: string) => {
-      const x = o(raw)[k];
-      return typeof x === "string" && x.trim() !== "" ? x : undefined;
-    };
-    let found: string | undefined;
-    if (kind === "command") {
-      const c = o(raw).command;
-      // A command as argv (its words) or as one string.
-      let line = typeof c === "string" ? c : undefined;
-      if (Array.isArray(c)) {
-        const w = c.filter((x): x is string => typeof x === "string");
-        line = w.length > 0 ? w.join(" ") : undefined;
-      }
-      found = line === undefined ? undefined : this.#relWords(line.trim());
-    } else if (kind === "read" || kind === "edit") {
-      const p = s(arr(o(u).locations)[0], "path") || v("file_path") || v("path");
-      found = p === undefined || p === "" ? undefined : this.rel(p);
-    } else if (kind === "search") {
-      found = v("pattern") ?? v("query");
-    }
-    if (found !== undefined && found !== "") return found;
-    const t = o(u).title;
-    if (typeof t !== "string") return undefined;
-    const b = bare(t);
-    return generic(b) ? undefined : this.#relWords(b);
+    return acpWhat(kind, u, (p) => this.rel(p));
   }
 }
