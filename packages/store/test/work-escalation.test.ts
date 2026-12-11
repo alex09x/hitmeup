@@ -9,17 +9,16 @@
  */
 
 // Escalation after repeated failed reviews: the failed review that uses the
-// last fix round sends the Ticket to a stronger agent (with the review
-// comments), a second failed review gives it to a person, no stronger agent
-// gives it to a person at once, a review that passes starts the count again,
-// and the group of the Ticket waits while the Ticket does.
+// last fix round hands the Ticket to the lead. Older escalated builds may
+// still finish, and groups wait while their Tickets need a decision.
 
 import { expect, test } from "bun:test";
 import { noStronger } from "@hitmeup/proto";
 import { requestGroup } from "../src/project/request-groups.ts";
 import { sweepEnds } from "../src/project/request-groups-end.ts";
+import { previousReview } from "../src/project/review-context.ts";
 import { workReviewVerdicts } from "../src/project/work-escalation.ts";
-import { workOpenCriteria } from "../src/project/work-fix-rounds.ts";
+import { workOpenCriteria, workSetMaxFixRounds } from "../src/project/work-fix-rounds.ts";
 import { BASE, GREEN, resubmitWorld, sha, type World } from "./resubmit-support.ts";
 
 /** A fix by the builder that ends green with head `h`: the Ticket's new candidate. */
@@ -62,21 +61,42 @@ test("the failed reviews before the limit are fixes by the same builders, not es
   expect([t.state, t.fix_round, t.escalated]).toEqual(["ready", 2, false]);
 });
 
-test("the review that uses the last fix round sends the Ticket to a stronger agent", () => {
+test("the configured limit pauses automatic review and hands all verdicts to the lead", () => {
   const w = resubmitWorld();
-  failed(w, 3);
-  const t = w.ticket();
-  expect([t.state, t.waits, t.fix_round, t.escalated]).toEqual(["ready", null, 2, true]);
-  expect(t.note).toContain("stronger agent");
+  w.who("LEAD", "coordinator", "claude", 3);
+  workSetMaxFixRounds(w.db, 1, "O");
+  w.built();
+  // A fix round opened outside review must leave the automatic return budget intact.
+  w.sql((c) => c.run("UPDATE work_tickets SET fix_round=1 WHERE id='T1'"));
+  w.reviewed("not_met");
   expect(dispatch(w)).toEqual(["fix"]);
-  expect(t.fix_source_id).not.toBeNull();
-  // The stronger build reads every earlier review comment.
-  expect(workReviewVerdicts(w.db, "T1")).toHaveLength(3);
+  rebuilt(w, "b");
+  w.reviewed("not_met");
+  const t = w.ticket();
+  expect([t.state, t.waits, t.fix_round]).toEqual(["review", "lead", 1]);
+  expect(t.note).toContain("review return limit");
+  expect(dispatch(w)).toEqual([]);
+  expect(t.candidate_id).not.toBeNull();
+  expect(workReviewVerdicts(w.db, "T1").map((r) => r.verdict)).toEqual([
+    "Not enough.",
+    "Not enough.",
+  ]);
 });
+
+/** Old databases can already have an escalated fix in flight. */
+function legacyFix(w: World) {
+  failed(w, 2);
+  rebuilt(w, "c");
+  w.sql((c) =>
+    c.run(
+      "UPDATE work_tickets SET state='ready', waits=NULL, escalated=1, fix_source_id=candidate_id, candidate_id=NULL WHERE id='T1'",
+    ),
+  );
+}
 
 test("a stronger build that fails review waits for a person with the reason and the open criteria", () => {
   const w = resubmitWorld();
-  failed(w, 3);
+  legacyFix(w);
   rebuilt(w, "e");
   const verdict = JSON.stringify({
     criteria: [
@@ -106,7 +126,7 @@ test("a stronger build that fails review waits for a person with the reason and 
 
 test("a stronger build that finds no stronger agent sends the Ticket straight to a person", () => {
   const w = resubmitWorld();
-  failed(w, 3);
+  legacyFix(w);
   const candidate = w.ticket().fix_source_id;
   const fix = w.fix();
   w.end(fix, w.builder, {
@@ -136,11 +156,68 @@ test("a failed build that is not escalated does not take the straight way to a p
 
 test("a review that passes starts the count of failed reviews again", () => {
   const w = resubmitWorld();
-  failed(w, 3);
+  failed(w, 1);
   rebuilt(w, "e");
   w.reviewed("met");
   const t = w.ticket();
   expect([t.state, t.fix_round, t.escalated]).toEqual(["accepted", 0, false]);
+});
+
+test("a revision with resolved findings is accepted and its minor observation opens one follow-up", () => {
+  const w = resubmitWorld();
+  const before = w.built();
+  const finish = (
+    build: ReturnType<typeof w.built>,
+    verdict: object,
+    outcome: "met" | "not_met",
+  ) => ({
+    kind: "review" as const,
+    candidate: build.id,
+    base_sha: build.base_sha ?? "",
+    head_sha: build.head_sha ?? "",
+    verdict: JSON.stringify(verdict),
+    outcome,
+  });
+  const findings = [{ path: "main.ts", line: 2, text: "Heading is absent", kind: "contract" }];
+  w.end(
+    w.claim("review", w.reviewer, before.id),
+    w.reviewer,
+    finish(before, { criteria: [], findings }, "not_met"),
+  );
+  rebuilt(w, "e");
+  const after = w.run(w.ticket().candidate_id ?? "");
+  const run = w.claim("review", w.reviewer, after.id);
+  expect(previousReview(w.db, run)).toMatchObject({
+    head_sha: before.head_sha,
+    same_criteria: true,
+    verdict: { findings },
+  });
+  const end = finish(
+    after,
+    {
+      criteria: [],
+      findings: [],
+      observations: [{ path: "main.ts", line: 8, text: "Consider a more descriptive local name" }],
+    },
+    "met",
+  );
+  w.end(run, w.reviewer, end);
+  w.end(run, w.reviewer, end);
+  expect(w.ticket().state).toBe("accepted");
+  const followups = w.sql((c) =>
+    c
+      .query<{ request_id: string; state: string; text: string }, []>(
+        "SELECT request_id, state, text FROM work_tickets WHERE id<>'T1'",
+      )
+      .all(),
+  );
+  expect(followups).toEqual([
+    {
+      request_id: "R1",
+      state: "backlog",
+      text: "Review of R-1#1\n\nmain.ts:8 Consider a more descriptive local name",
+    },
+  ]);
 });
 
 /** Group `g1` in work with Request `R1`, and a second group that waits for another cause. */
@@ -162,14 +239,11 @@ test("a group waits while a Ticket of it waits for a person, and goes on when no
   const w = resubmitWorld();
   group(w);
   failed(w, 3);
-  sweepEnds(w.db);
-  expect(requestGroup(w.db, "g1")?.state).toBe("working");
-  w.end(w.fix(), w.builder, { kind: "failed", why: noStronger("none is stronger") });
   expect(sweepEnds(w.db)).toBeGreaterThan(0);
   const waiting = requestGroup(w.db, "g1");
   expect(waiting?.state).toBe("waiting_for_person");
   expect(waiting?.wait_reason).toContain("R-1#1");
-  expect(waiting?.wait_reason).toContain("No stronger agent is available");
+  expect(waiting?.wait_reason).toContain("review return limit");
   // Nothing changes while the Ticket waits.
   const rev = waiting?.rev;
   sweepEnds(w.db);

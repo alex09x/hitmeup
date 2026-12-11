@@ -92,7 +92,7 @@ function rewriteTx(c: Database, t: Ticket, d: Of<"rewrite">, by: By, line: strin
     `UPDATE work_tickets SET title=?2, text=?3, criteria=?4, criteria_rev=criteria_rev+1, profile=?5,
             state='ready', purpose='build', waits=NULL, holder=NULL, note=?6,
             fix_source_id=NULL, candidate_id=NULL, accepted_candidate_id=NULL, fix_round=0,
-            failed_reviews=0, escalated=0, failed_runs=0, rev=rev+1, updated_at=?7 WHERE id=?1`,
+            review_returns=0, failed_reviews=0, escalated=0, failed_runs=0, rev=rev+1, updated_at=?7 WHERE id=?1`,
   ).run(t.id, d.title, d.text, criteriaJson(d.criteria), d.profile, d.reason, by.now);
   openTx(c, t.id, t.rev + 1, "build", by.now);
   changeTx(c, t, "ready", "lead_rewrite", d.reason, by, line);
@@ -173,7 +173,7 @@ function acceptTx(
   retireTx(c, t.id, by.now);
   c.query(
     `UPDATE work_tickets SET state='accepted', accepted_candidate_id=?2, waits=NULL, holder=NULL,
-            note=?3, queue_hold=0, rev=rev+1, updated_at=?4 WHERE id=?1`,
+            note=?3, queue_hold=0, review_returns=0, rev=rev+1, updated_at=?4 WHERE id=?1`,
   ).run(t.id, candidate.id, d.reason, by.now);
   c.query("DELETE FROM work_ticket_landing WHERE ticket_id=?1").run(t.id);
   changeTx(c, t, "accepted", "lead_accept", d.reason, by, line);

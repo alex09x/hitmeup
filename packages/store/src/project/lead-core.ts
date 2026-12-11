@@ -182,7 +182,7 @@ export function summaryNote(rounds: readonly LeadRound[], used: number, max: num
 
 /** Why a Ticket came to the lead, in words. */
 export const causeText: Record<LeadCause, string> = {
-  stronger_failed: "the stronger agent's build also failed review",
+  stronger_failed: "the ticket reached its review return limit",
   no_stronger: "no stronger agent is available",
   cannot_check: "a review could not check the criteria",
 };

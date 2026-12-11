@@ -114,6 +114,7 @@ export function workEditTicket(
                    accepted_candidate_id=CASE WHEN ?10 THEN NULL ELSE accepted_candidate_id END,
                    failed_runs=CASE WHEN ?11 THEN 0 ELSE failed_runs END,
                    fix_round=CASE WHEN ?10 THEN 0 ELSE fix_round END,
+                   review_returns=CASE WHEN ?10 THEN 0 ELSE review_returns END,
                    escalated=CASE WHEN ?10 THEN 0 ELSE escalated END
                  WHERE id=?1`,
       ).run(

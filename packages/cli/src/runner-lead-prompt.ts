@@ -57,7 +57,7 @@ export function writeLeadData(h: unknown, dir: string): void {
 
 const CAUSES: Record<string, string> = {
   stronger_failed:
-    "its reviews failed again after a build by a stronger agent, so another build is not the answer by itself",
+    "it reached the review return limit. Read the complete review history in runs.json and decide how the Ticket should proceed",
   no_stronger:
     "its reviews failed as often as the project allows and no stronger agent was available to build it again",
   cannot_check:

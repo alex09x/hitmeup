@@ -157,6 +157,22 @@ test("c2: the merge waits for a green CI, happens once, and the issues are close
   expect(state(b)).toBe("done");
 });
 
+test("a nonblocking observation leaves Done Tickets alone and the group can open its PR", () => {
+  const b = stand();
+  landAll(b);
+  sweepEnds(b.db);
+  diff(b);
+  const answer = { observations: [{ file: "a.txt", why: "Consider a clearer example." }] };
+  expect(verdict(b, answer).applied).toBe(true);
+  expect(verdict(b, answer).applied).toBe(false);
+  expect(job(b)?.action).toBe("pr");
+  expect(workTicketById(b.db, "T1")?.state).toBe("done");
+  expect(workTicketById(b.db, "T2")?.state).toBe("done");
+  expect(
+    write(b.db, (c) => c.query("SELECT text FROM work_requests WHERE state='inbox'").all()),
+  ).toEqual([{ text: "Review of group g1\n\na.txt: Consider a clearer example." }]);
+});
+
 test("an issue is closed only after the merge, and only the Queue of the repository reports", () => {
   const b = stand();
   toCi(b);

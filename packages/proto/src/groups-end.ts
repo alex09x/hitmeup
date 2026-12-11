@@ -40,6 +40,7 @@ export const EndReport = z.discriminatedUnion("kind", [
     head: sha,
     diff: z.string().max(MAX_REVIEW_DIFF + 1_024),
     tickets: z.array(LandedTicket).max(500),
+    oversized_at_base: z.array(path).max(5_000).optional(),
   }),
   /** The group's one PR is open for `head` (the reviewed one). */
   z.strictObject({
@@ -63,6 +64,11 @@ export const EndReport = z.discriminatedUnion("kind", [
 ]);
 export type EndReport = z.infer<typeof EndReport>;
 
+const GroupObservation = z.strictObject({
+  file: path.optional(),
+  why: z.string().trim().min(1).max(2_000),
+});
+
 /** The review agent's verdict on the group's whole diff. */
 export const ReviewVerdict = z.strictObject({
   head: sha,
@@ -77,5 +83,6 @@ export const ReviewVerdict = z.strictObject({
     )
     .max(MAX_FINDINGS)
     .default([]),
+  observations: z.array(GroupObservation).max(MAX_FINDINGS).optional(),
 });
 export type ReviewVerdict = z.infer<typeof ReviewVerdict>;

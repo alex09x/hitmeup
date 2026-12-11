@@ -43,7 +43,7 @@ interface TicketRow {
 const NAME = `r.code || '#' || t.n`;
 
 /** The Ticket named `request#n` (any case), with its Request's code in the name. */
-const ticketNamed = (c: Database, name: string): TicketRow | null =>
+export const ticketNamed = (c: Database, name: string): TicketRow | null =>
   c
     .query<TicketRow, [string]>(
       `SELECT t.id AS id, t.request_id AS request_id, t.state AS state, t.rev AS rev, ${NAME} AS name

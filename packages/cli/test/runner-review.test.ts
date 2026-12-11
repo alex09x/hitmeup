@@ -32,6 +32,11 @@ import {
   verdictInWords,
   verdictTaken,
 } from "../src/runner-review.ts";
+import {
+  baselineSizeSection,
+  oversizedAtBase,
+  revisionSection,
+} from "../src/runner-review-context.ts";
 import { withRepeats } from "../src/runner-review-rerun.ts";
 
 const MET = '{"criteria":[{"id":"c1","outcome":"met"}]}';
@@ -444,6 +449,53 @@ async function advance(seed: string, name: string) {
 const ownOnly = '{"status":"A","path":"own.txt"}\n';
 
 describe("the reviewer's change from the merge-base", () => {
+  test("a touched file already above 400 lines is identified as pre-existing", async () => {
+    const r = await repo();
+    try {
+      writeFileSync(join(r.seed, "a.txt"), "baseline\n".repeat(401));
+      await plain(r.seed, ["add", "."]);
+      await plain(r.seed, ["commit", "--quiet", "-m", "Long baseline"]);
+      const base = await plain(r.seed, ["rev-parse", "HEAD"]);
+      const oversized = await oversizedAtBase(git(), r.mirror, base, ["a.txt", "new.txt"]);
+      expect(oversized).toEqual(["a.txt"]);
+      const prompt = baselineSizeSection(oversized);
+      expect(prompt).toContain('["a.txt"]');
+      expect(prompt).toContain(
+        "An already oversized file does not violate the rule solely for its existing size.",
+      );
+    } finally {
+      rmSync(r.root, { recursive: true, force: true });
+    }
+  });
+
+  test("revision context uses an exact comparison even for a rewritten candidate", async () => {
+    const r = await repo();
+    try {
+      const revised = await advance(r.seed, "revision.txt");
+      const prompt = await revisionSection(
+        {
+          candidate: {
+            previous_review: {
+              head_sha: r.head,
+              same_criteria: true,
+              verdict: { findings: ["prior finding"] },
+            },
+          },
+        },
+        git(),
+        r.mirror,
+        revised,
+        r.scope,
+      );
+      expect(prompt).toContain("prior finding");
+      expect(prompt).toContain("Carry forward each previously met criterion");
+      const patch = readFileSync(join(r.scope, "revision", "candidate.diff"), "utf8");
+      expect(patch).toContain("deleted file mode");
+      expect(patch).toContain("b/revision.txt");
+    } finally {
+      rmSync(r.root, { recursive: true, force: true });
+    }
+  });
   test("a base that moved on adds none of its files to the list or the patch", async () => {
     const r = await repo();
     const tip = await advance(r.seed, "newer.txt");

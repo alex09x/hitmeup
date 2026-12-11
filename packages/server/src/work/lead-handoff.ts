@@ -37,25 +37,19 @@ type HandoffWord = z.infer<typeof lead.HandoffWord>;
 /** The hand-off is complete: no cap on Runs, words or note length. */
 const ALL_RUNS = Number.MAX_SAFE_INTEGER;
 
-const verdictOf = (r: Run): review.Verdict | null => {
-  if (r.verdict === null) return null;
-  try {
-    const v = review.Verdict.safeParse(JSON.parse(r.verdict));
-    return v.success ? v.data : null;
-  } catch {
-    return null;
-  }
-};
-
 const handoffRun = (r: Run): lead.HandoffRun | null => {
   if (r.purpose !== "build" && r.purpose !== "fix" && r.purpose !== "review") return null;
+  const verdict = review.storedVerdict(r.verdict);
   const note = r.report ?? r.why;
   return {
     id: r.id,
     purpose: r.purpose,
     state: r.state,
-    note,
-    verdict: verdictOf(r),
+    note:
+      verdict === null && r.verdict !== null
+        ? [note, r.verdict].filter((s) => s !== null).join("\n")
+        : note,
+    verdict,
     // A review names the candidate it judged; a build or fix is the candidate it made.
     candidate: r.purpose === "review" ? r.candidate_id : r.id,
     at: r.ended_at ?? r.created_at,

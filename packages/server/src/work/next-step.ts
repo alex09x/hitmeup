@@ -55,8 +55,8 @@ export function nextStep(
     if (t.escalated && t.fix_round >= max) {
       return "A stronger agent was tried and the criteria are still not met (or none was available). Read the open criteria, then accept the candidate, return it once more, or end the Ticket as Cancelled or Superseded.";
     }
-    if (max > 0 && t.fix_round >= max) {
-      return "The fix rounds are used up. Accept the candidate, end the Ticket as Cancelled or Superseded, or return it: a stronger agent then builds the fix.";
+    if (t.note?.startsWith("The review return limit was reached")) {
+      return "Automatic review is paused at the return limit. Read the review history, then accept the candidate, return it for a fix, or end the Ticket as Cancelled or Superseded.";
     }
     return "No reviewer takes this by itself. Check the candidate and its checks, then accept it or return it for a fix.";
   }

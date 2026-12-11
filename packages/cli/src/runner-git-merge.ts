@@ -152,9 +152,10 @@ export async function reviewChanges(
   head: string,
   scope: string,
   max = REVIEW_PATCH_BYTES,
+  exact = false,
 ) {
   // The candidate's own change: from the merge-base, not from the base tip.
-  base = await reviewBase(git, mirror, base, head);
+  if (!exact) base = await reviewBase(git, mirror, base, head);
   const raw = join(scope, "changed-paths.raw");
   await diffNames(git, mirror, base, head, raw, "--name-status");
   const paths = join(scope, "changed-paths.jsonl");

@@ -50,14 +50,18 @@ function review(w: World, outcome: "not_met" | "cannot_check") {
   });
 }
 
-/** A Ticket whose reviews failed three times in a row: its next build is by a stronger agent. */
+/** An existing Ticket already marked for a stronger fix under the old policy. */
 function escalated(w: World) {
   w.built();
   review(w, "not_met");
-  for (const h of ["b", "c"]) {
-    rebuilt(w, h);
-    review(w, "not_met");
-  }
+  rebuilt(w, "b");
+  review(w, "not_met");
+  rebuilt(w, "c");
+  w.sql((c) =>
+    c.run(
+      "UPDATE work_tickets SET state='ready', waits=NULL, escalated=1, fix_source_id=candidate_id, candidate_id=NULL WHERE id='T1'",
+    ),
+  );
 }
 
 const dispatch = (w: World) =>
@@ -89,7 +93,7 @@ test("c1: a stronger build that fails review waits for the lead, and a lead Run 
   const t = w.ticket();
   expect([t.state, t.waits, t.escalated]).toEqual(["review", "lead", true]);
   expect(t.note).toContain("Waits for the lead (round 1 of 2)");
-  expect(t.note).toContain("stronger agent's build also failed review");
+  expect(t.note).toContain("review return limit");
   expect(leadRuns(w)).toEqual([{ round: 1, cause: "stronger_failed", state: "open" }]);
   expect(dispatch(w)).toBe(0);
 });

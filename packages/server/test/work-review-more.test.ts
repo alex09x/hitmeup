@@ -151,12 +151,17 @@ async function round(t: Team, [list, builder, rev]: readonly [unknown, string, s
   return (await ok(post(t, rev, finish(h), verdict(h, `v${n}`, "not_met")))).ticket_state;
 }
 
-test("two rejections open two fix rounds, the third a stronger agent's, then a person sees what is not met", async () => {
+test("two returns open fix rounds, then review pauses and a person sees what is not met", async () => {
   const t = await team();
   const who = await reviewSetup(t);
-  for (const n of [0, 1, 2, 3]) expect(await round(t, who, n)).toBe(n === 3 ? "review" : "ready");
+  for (const n of [0, 1, 2]) expect(await round(t, who, n)).toBe(n === 2 ? "review" : "ready");
   const tk = await ticket1(t);
-  expect([tk.fix_round, tk.max_fix_rounds, tk.waits, tk.escalated]).toEqual([2, 2, "person", true]);
+  expect([tk.fix_round, tk.max_fix_rounds, tk.waits, tk.escalated]).toEqual([
+    2,
+    2,
+    "person",
+    false,
+  ]);
   const open = [{ id: "c1", reason: "The main heading is missing" }];
   expect(tk.open_criteria).toEqual(open);
   expect((await ok(claim(t, who[1], "next", who[0]))).run).toBeNull();
@@ -174,6 +179,23 @@ test("two rejections open two fix rounds, the third a stronger agent's, then a p
   expect((await ok(go(t, t.alex, 1, "accepted"))).state).toBe("accepted");
 });
 
+test("the revised candidate can pass with a nonblocking observation", async () => {
+  const t = await team();
+  const [list, builder, rev] = await reviewSetup(t);
+  await round(t, [list, builder, rev], 0);
+  await build(t, builder, list, "revision-build", "revision-end");
+  const h = await ok(claim(t, rev, "revision-review", list));
+  expect((h.candidate as Json).previous_review).toMatchObject({ same_criteria: true });
+  const v = verdict(h, "revision-verdict", "met");
+  ((v.review as Json).verdict as Json).observations = [
+    { path: "index.html", line: 2, text: "Consider a more descriptive example." },
+  ];
+  expect((await ok(post(t, rev, finish(h), v))).ticket_state).toBe("accepted");
+  expect((await ok(post(t, rev, finish(h), v))).ticket_state).toBe("accepted");
+  const followup = await get(t, t.alex, "/requests/site/tickets/2");
+  expect(followup.state).toBe("backlog");
+});
+
 test("an admin sets the fix rounds within the escalation limits", async () => {
   const t = await team();
   const who = await reviewSetup(t);
@@ -184,8 +206,7 @@ test("an admin sets the fix rounds within the escalation limits", async () => {
   expect((await set(t.alex, 10)).ok).toBe(false);
   expect((await ok(set(t.alex, 1))).max_fix_rounds).toBe(1);
   expect(await round(t, who, 0)).toBe("ready");
-  expect(await round(t, who, 1)).toBe("ready");
-  expect(await round(t, who, 2)).toBe("review");
+  expect(await round(t, who, 1)).toBe("review");
 });
 
 const REASONS = [

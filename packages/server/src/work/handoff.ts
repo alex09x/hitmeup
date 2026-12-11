@@ -15,6 +15,7 @@ import { review } from "@hitmeup/proto";
 import { links } from "@hitmeup/store/src/project/links.ts";
 import { returnedFromDone } from "@hitmeup/store/src/project/request-groups-fix.ts";
 import { madeGroupBranch } from "@hitmeup/store/src/project/request-groups-order.ts";
+import { previousReview } from "@hitmeup/store/src/project/review-context.ts";
 import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
 import type { Request, Ticket } from "@hitmeup/store/src/project/work.ts";
 import { workRequest, workTicketById } from "@hitmeup/store/src/project/work.ts";
@@ -135,6 +136,7 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
       });
     }
     const family = buildFamily(ip, b);
+    const prior = previousReview(ip.db, r);
     testScope = checkScope(b) ?? undefined;
     candidate = {
       ...(testScope === undefined ? {} : { test_scope: testScope }),
@@ -144,6 +146,7 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
       head_sha: b.head_sha,
       family,
       checks: reviewChecks(b),
+      ...(prior === null ? {} : { previous_review: prior }),
       ...resubmitted(ip.db, b),
       ...earlierAcceptance(ip.db, b),
     };

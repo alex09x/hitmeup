@@ -85,8 +85,8 @@ test("the Nth failed mixed review escalates and keeps the note", () => {
   rebuilt(w, "c");
   review(w, MIXED, "not_met");
   const t = w.ticket();
-  expect([t.state, t.waits, t.fix_round, t.escalated]).toEqual(["ready", null, 2, true]);
-  expect(t.note).toContain("stronger agent");
+  expect([t.state, t.waits, t.fix_round, t.escalated]).toEqual(["review", "person", 2, false]);
+  expect(t.note).toContain("review return limit");
   expect(t.note).toContain("c3: needs a live server");
 });
 

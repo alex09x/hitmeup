@@ -31,13 +31,14 @@
 //   what it did is kept with the Run: a repeat answers as the first did.
 
 import type { Database } from "bun:sqlite";
-import { delegation } from "@hitmeup/proto";
+import { delegation, review as reviewProto } from "@hitmeup/proto";
 import { write } from "../conn.ts";
 import { isKind, StoreError } from "../error.ts";
 import type { Once } from "../ops.ts";
 import { immediate } from "../tx.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
 import { writeTx } from "./messages.ts";
+import { followUpTx } from "./review-followup.ts";
 import { type By, changedTx, logTx, type Post, type Ticket, ticketTx } from "./work.ts";
 import { finish as finishComments } from "./work-comment-outcomes.ts";
 import { finishRun, liveGuard, verifyHead } from "./work-delegate.ts";
@@ -346,6 +347,25 @@ export function workEndRun(
       const done = runTx(tx, id);
       if (done === null) throw new StoreError({ kind: "not_found" });
       finishRun(db, tx, t, done, green || kept !== null, waits, as, lines.post);
+      if (end.kind === "review") {
+        // Some older verdicts are plain text. Only structured observations open work.
+        for (const f of reviewProto.storedVerdict(verdict)?.observations ?? []) {
+          followUpTx(
+            db,
+            tx,
+            {
+              key: `ticket:${run.id}`,
+              label: `${t.code}#${t.n}`,
+              request: t.request_id,
+              chat: t.chat_id,
+              profile: t.profile,
+            },
+            `${f.path}:${f.line} ${f.text}`,
+            as.actor,
+            as.now,
+          );
+        }
+      }
       return { done };
     }),
   );

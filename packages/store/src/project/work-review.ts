@@ -23,13 +23,7 @@ import { routeToLeadTx } from "./lead-route.ts";
 import { type By, changedTx, logTx, type Post, type Ticket, ticketTx } from "./work.ts";
 import { carriesProof, inbound, outbound, part, retryPurpose } from "./work-delegate.ts";
 import { openTx } from "./work-dispatch.ts";
-import {
-  cannotCheckNote,
-  escalationNote,
-  lackOf,
-  STRONGER_FAILED,
-  toPersonTx,
-} from "./work-escalation.ts";
+import { cannotCheckNote, lackOf, STRONGER_FAILED, toPersonTx } from "./work-escalation.ts";
 import { limitTx } from "./work-fix-rounds.ts";
 import { resubmit } from "./work-resubmit.ts";
 import { ROLE_REVIEWER } from "./work-run-assignment.ts";
@@ -255,13 +249,20 @@ function decide(
   // A review that passes ends the run of failed reviews: the count starts again.
   if (verdict === "met") return ["accepted", false, null, 0, "Accepted this checked candidate."];
   if (verdict === "not_met") {
-    // limitTx is the setting "failed reviews before escalation" less one (the
-    // fix rounds). This review is failed review number fix_round + 1: with the
-    // setting at N, reviews 1..N-1 return an ordinary fix and review N escalates.
-    if (t.fix_round < limitTx(c))
-      return ["ready", false, "fix", t.fix_round + 1, "Ready for another fix."];
-    if (!t.escalated) return ["ready", false, "fix", t.fix_round, escalationNote(t.fix_round + 1)];
-    return ["review", true, null, t.fix_round, STRONGER_FAILED, "stronger_failed"];
+    const limit = limitTx(c);
+    const count =
+      c
+        .query<{ review_returns: number }, [string]>(
+          "UPDATE work_tickets SET review_returns=review_returns+1 WHERE id=?1 RETURNING review_returns",
+        )
+        .get(t.id)?.review_returns ?? 1;
+    // Only completed reviews count here. A person or the Queue can also open fix rounds.
+    if (count <= limit && !t.escalated)
+      return ["ready", false, "fix", Math.min(t.fix_round + 1, limit), "Ready for another fix."];
+    const note = t.escalated
+      ? STRONGER_FAILED
+      : `The review return limit was reached after ${count} returns. A lead decision is needed.`;
+    return ["review", true, null, t.fix_round, note, "stronger_failed"];
   }
   if (verdict === "cannot_check") {
     const note = "A person checks the remaining criteria.";
@@ -305,14 +306,13 @@ export function settle(
     failed,
     now,
   );
-  // The fix reads what the review could not check.
-  const note = state === "ready" ? decided + cannotCheckNote(verdictText) : decided;
+  // Retain unverified criteria for the fix or person deciding a returned ticket.
+  const note = verdict === "not_met" ? decided + cannotCheckNote(verdictText) : decided;
   retireIntent(c, t, now);
-  // The fix rounds are used and the Ticket goes back to be built: by a stronger agent.
-  const escalating = state === "ready" && t.fix_round >= limitTx(c);
   c.query(
     `UPDATE work_tickets SET state=?2, waits=?3, holder=NULL, failed_reviews=?4,
-           escalated=CASE WHEN ?2='accepted' THEN 0 WHEN ?9 THEN 1 ELSE escalated END,
+           escalated=CASE WHEN ?2='accepted' THEN 0 ELSE escalated END,
+           review_returns=CASE WHEN ?2='accepted' THEN 0 ELSE review_returns END,
            fix_round=?5, purpose=CASE WHEN ?2='ready' THEN 'fix' ELSE purpose END,
            fix_source_id=CASE WHEN ?2='ready' THEN candidate_id ELSE fix_source_id END,
            candidate_id=CASE WHEN ?2='ready' THEN NULL ELSE candidate_id END,
@@ -328,7 +328,6 @@ export function settle(
     state === "accepted" ? build.id : null,
     now,
     note,
-    escalating ? 1 : 0,
   );
   if (next !== null) openTx(c, t.id, t.rev + 1, next, now);
   // Reviews could not settle it: the lead decides when lead rounds remain and an agent can take the role.

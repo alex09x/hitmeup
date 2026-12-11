@@ -28,7 +28,7 @@ const ABOUT: Record<string, {label: string; unit?: string; choices?: string[]; h
   group_max_issues: {label: "Most issues in a group"},
   ticket_test_scope: {label: "Ticket test scope", choices: ["affected", "full"]},
   group_full_test: {label: "Full test at the end of a group"},
-  review_failures_before_escalation: {label: "Failed reviews before escalation"},
+  review_failures_before_escalation: {label: "Ticket review returns before lead escalation"},
   groups_need_approval: {label: "A person approves groups"},
   run_limit_planner_s: {label: "Run time limit: planner", unit: "seconds"},
   run_limit_builder_s: {label: "Run time limit: builder", unit: "seconds"},

@@ -34,6 +34,7 @@ import { now, type ProjectDb } from "./index.ts";
 import { groupRepoTx } from "./request-groups-branch.ts";
 import { attribute, type Problem, sendBackTx } from "./request-groups-fix.ts";
 import { finishTx } from "./request-groups-release.ts";
+import { reviewRequests as requestsOf } from "./request-groups-review.ts";
 import { sweepWaits } from "./request-groups-wait.ts";
 import { projectSettings } from "./settings.ts";
 
@@ -167,15 +168,6 @@ export function sweepEnds(db: ProjectDb): number {
   );
 }
 
-const requestsOf = (c: Database, groupId: string): EndJob["requests"] =>
-  c
-    .query<EndJob["requests"][number], [string]>(
-      `SELECT r.code AS code, r.title AS title, r.issue_number AS issue_number
-         FROM request_group_items i JOIN work_requests r ON r.id=i.request_id
-        WHERE i.group_id=?1 ORDER BY i.position`,
-    )
-    .all(groupId);
-
 const landedOf = (c: Database, branch: string): EndJob["landed"] =>
   c
     .query<EndJob["landed"][number], [string]>(
@@ -283,10 +275,13 @@ export function endReport(
           if (g.state !== "group_review") return no();
           if (g.review_head === report.head) return no();
           return bump(
-            "review_head=?3, review_diff=?4, review_files=?5, review_passed_at=NULL",
+            "review_head=?3, review_diff=?4, review_files=?5, review_oversized_at_base=?6, review_passed_at=NULL",
             report.head,
             report.diff,
             JSON.stringify(report.tickets),
+            report.oversized_at_base === undefined
+              ? null
+              : JSON.stringify(report.oversized_at_base),
           );
         }
         case "pr": {
@@ -352,81 +347,4 @@ export function endReport(
   );
 }
 
-/** A group whose whole diff waits for the review agent. */
-export interface ReviewJob {
-  code: string;
-  branch: string;
-  head: string;
-  diff: string;
-  requests: { code: string; title: string; issue_number: number | null }[];
-  tickets: groups.LandedTicket[];
-}
-
-/** The groups of the project waiting for a review verdict. */
-export function reviewJobs(db: ProjectDb): ReviewJob[] {
-  return read(db, (c) =>
-    c
-      .query<
-        {
-          id: string;
-          code: string;
-          branch: string;
-          head: string;
-          diff: string;
-          files: string | null;
-        },
-        []
-      >(
-        `SELECT id, code, branch, review_head AS head, review_diff AS diff, review_files AS files
-           FROM request_groups
-          WHERE state='group_review' AND review_head IS NOT NULL AND review_passed_at IS NULL
-          ORDER BY seq`,
-      )
-      .all()
-      .map((g) => ({
-        code: g.code,
-        branch: g.branch,
-        head: g.head,
-        diff: g.diff,
-        requests: requestsOf(c, g.id),
-        tickets: JSON.parse(g.files ?? "[]") as groups.LandedTicket[],
-      })),
-  );
-}
-
-/**
- * The review agent's verdict on the head it was asked about. A pass lets the
- * Queue open the PR; findings send the group back (to the Tickets they
- * concern). A verdict about another head, or a second one, changes nothing.
- */
-export function reviewVerdict(
-  db: ProjectDb,
-  code: string,
-  v: groups.ReviewVerdict,
-  actor: string,
-): Applied {
-  return write(db, (c) =>
-    immediate(c, (tx) => {
-      const g = tx
-        .query<G, [string]>(`SELECT ${COLS} FROM request_groups WHERE code=?1 COLLATE NOCASE`)
-        .get(code);
-      if (g === null) throw new StoreError({ kind: "not_found" });
-      const at = now(db);
-      if (g.state !== "group_review" || g.review_head !== v.head || g.review_passed_at !== null)
-        return { applied: false, state: g.state };
-      if (v.pass && v.findings.length === 0) {
-        tx.query(
-          "UPDATE request_groups SET review_passed_at=?2, rev=rev+1, updated_at=?2 WHERE id=?1",
-        ).run(g.id, at);
-        return { applied: true, state: g.state };
-      }
-      const landed = JSON.parse(g.review_files ?? "[]") as groups.LandedTicket[];
-      const problems: Problem[] =
-        v.findings.length === 0
-          ? [{ why: "The review did not pass." }]
-          : v.findings.map((f) => ({ file: f.file, why: f.why }));
-      sendBackTx(tx, g, "review", v.head, problems, landed, actor, at);
-      return { applied: true, state: "working" };
-    }),
-  );
-}
+export { type ReviewJob, reviewJobs, reviewVerdict } from "./request-groups-review.ts";

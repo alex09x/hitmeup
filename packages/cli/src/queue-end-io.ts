@@ -21,6 +21,8 @@ import { type EndGit, type EndGithub, type EndIo, endGroups } from "./queue-end.
 import { git_ } from "./queue-job.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { transport } from "./runner-git-author.ts";
+import { reviewBase } from "./runner-review-base.ts";
+import { oversizedAtBase } from "./runner-review-context.ts";
 import { useStore } from "./runner-store.ts";
 
 type Obj = Record<string, unknown>;
@@ -77,6 +79,11 @@ export async function runEnd(o: EndWorker): Promise<number> {
       diff: (base, head) => git.ok(m, [...DIFF, `${base}...${head}`]),
       files: async (old, head) =>
         (await git.ok(m, [...DIFF, "--name-only", "-z", old, head])).split("\0").filter(Boolean),
+      oversizedAtBase: async (base, head) => {
+        const from = await reviewBase(git, m, base, head);
+        const paths = await reads.files(from, head);
+        return oversizedAtBase(git, m, from, paths);
+      },
     };
     return { git: reads, github: gh };
   };

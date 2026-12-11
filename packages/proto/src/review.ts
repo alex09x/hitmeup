@@ -99,10 +99,12 @@ export const Finding = z.strictObject({
   path: z.string(),
   line: z.number().int().min(0).max(0xffff_ffff),
   text: z.string(),
+  kind: z.enum(["defect", "test", "contract"]).optional(),
 });
 export const Verdict = z.strictObject({
   criteria: z.array(Criterion),
   findings: z.array(Finding).default(() => []),
+  observations: z.array(Finding.omit({ kind: true })).optional(),
   /** Text for the body of the landing commit; see landingNoteError. */
   landing_note: z.string().optional(),
 });
@@ -125,6 +127,17 @@ export const ReviewEnd = z.strictObject({
 export type Criterion = z.infer<typeof Criterion>;
 export type Finding = z.infer<typeof Finding>;
 export type Verdict = z.infer<typeof Verdict>;
+
+/** Read a verdict from storage, including records written before observations. */
+export function storedVerdict(raw: string | null): Verdict | null {
+  if (raw === null) return null;
+  try {
+    const parsed = Verdict.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
 export type ReviewEnd = z.infer<typeof ReviewEnd>;
 
 /** The most characters of a criterion's reason in a verdict. */
@@ -183,12 +196,13 @@ export function verdictError(v: Verdict, assigned: Iterable<string>): string | u
     }
   }
   if (missing.size > 0) return "Give a verdict on every criterion.";
-  if (v.findings.length > 20) return "A verdict has at most 20 findings.";
+  if (v.findings.length + (v.observations?.length ?? 0) > 20)
+    return "A verdict has at most 20 findings.";
   if (v.landing_note !== undefined) {
     const bad = landingNoteError(v.landing_note);
     if (bad !== undefined) return bad;
   }
-  for (const f of v.findings) {
+  for (const f of [...v.findings, ...(v.observations ?? [])]) {
     if (!repoPath(f.path) || f.line === 0 || !bounded(f.text, 500)) {
       return "A finding needs a repository-relative path, positive line and text.";
     }
@@ -196,7 +210,8 @@ export function verdictError(v: Verdict, assigned: Iterable<string>): string | u
   // The size of the JSON Rust writes: fields in order, an absent reason as null.
   const wire = {
     criteria: v.criteria.map(({ id, outcome, reason }) => ({ id, outcome, reason })),
-    findings: v.findings.map(({ path, line, text }) => ({ path, line, text })),
+    findings: v.findings,
+    ...(v.observations === undefined ? {} : { observations: v.observations }),
     ...(v.landing_note === undefined ? {} : { landing_note: v.landing_note }),
   };
   if (jsonBytes(wire) > VERDICT_BYTES)

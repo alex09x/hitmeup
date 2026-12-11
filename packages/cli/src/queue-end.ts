@@ -37,6 +37,7 @@ export interface EndGit {
   diff(base: string, head: string): Promise<string>;
   /** The paths changed between `old` and `head`. */
   files(old: string, head: string): Promise<string[]>;
+  oversizedAtBase?(base: string, head: string): Promise<string[]>;
 }
 
 /** GitHub, as the end of a group needs it. */
@@ -168,11 +169,14 @@ async function readDiff(io: EndIo, j: Job): Promise<void> {
     for (const f of await io.git.files(l.old, l.head)) set.add(f);
     files.set(l.ticket, set);
   }
+  const diff = whole(await io.git.diff(baseSha, head));
+  const oversized = await io.git.oversizedAtBase?.(baseSha, head);
   await report(io, j, {
     kind: "diff",
     head,
-    diff: whole(await io.git.diff(baseSha, head)),
+    diff,
     tickets: [...files].map(([ticket, set]) => ({ ticket, files: [...set].slice(0, 5_000) })),
+    ...(oversized === undefined ? {} : { oversized_at_base: oversized }),
   });
   io.say(`${j.code}: the whole change at ${head.slice(0, 12)} is ready for the group review`);
 }

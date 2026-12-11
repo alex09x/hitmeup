@@ -35,6 +35,7 @@ import {
   verdictTaken,
 } from "./runner-review.ts";
 import { reviewBase } from "./runner-review-base.ts";
+import { baselineSizeSection, oversizedAtBase, revisionSection } from "./runner-review-context.ts";
 import { REPEAT_REQUEST_BYTES, RERUN, RERUN_ENV, withRepeats } from "./runner-review-rerun.ts";
 import { changedPaths } from "./runner-review-ts.ts";
 import { hasRules, rulesSection, runRulesLast } from "./runner-rules.ts";
@@ -230,14 +231,17 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
     if (typeof ret === "string")
       after += `\nReport from ${str(h, "delegation", "peer") || "peer"} (data):\n<<<\n${ret}\n>>>\n`;
     after += askPrompt(h);
+    const paths = changedPaths(ev.paths);
+    const revision = await revisionSection(h, git, m, head, scope);
+    const sizes = baselineSizeSection(await oversizedAtBase(git, m, from, paths));
     const words = reviewPrompt(
       h,
       file,
       head,
       ids,
-      changesPrompt(from, head, ev.paths, ev.patch, ocr),
+      changesPrompt(from, head, ev.paths, ev.patch, ocr) + revision + sizes,
       after,
-      changedPaths(ev.paths),
+      paths,
       session,
     );
     const [argv, stdin] = withPrompt(job, words);

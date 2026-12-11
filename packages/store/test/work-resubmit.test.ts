@@ -86,21 +86,16 @@ test("an unchanged end resets the failed Runs and never leaves the Ticket waitin
   }
 });
 
-test("the fix round limit still applies to a resubmitted candidate", () => {
+test("the review return limit still applies to a resubmitted candidate", () => {
   const w = resubmitWorld();
   w.built();
-  // One round left of the default two.
-  w.sql((c) => c.query("UPDATE work_tickets SET fix_round=1 WHERE id='T1'").run());
-  w.reviewed("not_met");
-  expect(w.ticket().fix_round).toBe(2);
-  w.end(w.fix(), w.builder, unchanged(sha("a")));
-  expect(w.ticket().state).toBe("review");
-  // The limit is used: a new "not met" sends the Ticket to a stronger agent, not yet to a person.
-  w.reviewed("not_met");
-  const e = w.ticket();
-  expect([e.state, e.waits, e.fix_round, e.escalated]).toEqual(["ready", null, 2, true]);
-  w.end(w.fix(), w.builder, unchanged(sha("a")), "k-stronger");
-  // The stronger agent's candidate failed review too: a person decides.
+  for (const round of [1, 2]) {
+    w.reviewed("not_met");
+    expect(w.ticket().fix_round).toBe(round);
+    w.end(w.fix(), w.builder, unchanged(sha("a")), `k${round}`);
+    expect(w.ticket().state).toBe("review");
+  }
+  // A new "not met" uses the limit. There is no coordinator in this fixture.
   w.reviewed("not_met");
   const t = w.ticket();
   expect([t.state, t.waits, t.fix_round]).toEqual(["review", "person", 2]);

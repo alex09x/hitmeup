@@ -149,6 +149,18 @@ export function newRequestTx(
   note: string | null = null,
 ): Request {
   senderTx(tx, db.projectId, r.chat_id, by, null);
+  return insertRequestTx(db, tx, r, by, post, note);
+}
+
+/** Insert an Inbox Request after the caller has authorized the operation. */
+export function insertRequestTx(
+  db: ProjectDb,
+  tx: Database,
+  r: NewRequest,
+  by: By,
+  post: Post,
+  note: string | null = null,
+): Request {
   const seq = writeTx(db, tx, post.msg, [], post.recipients, post.limits);
   try {
     tx.query(

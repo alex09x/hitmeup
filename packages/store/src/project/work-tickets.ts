@@ -307,6 +307,7 @@ export function moveTicketTx(
     `UPDATE work_tickets SET state=?2, purpose=?3, accepted_candidate_id=?4, waits=?5, holder=?6,
                    note=?7, rev=rev+1, updated_at=?8,
                    fix_round=CASE WHEN ?13 THEN 0 ELSE fix_round+?11 END,
+                   review_returns=CASE WHEN ?13 OR ?2='accepted' THEN 0 ELSE review_returns END,
                    escalated=CASE WHEN ?13 THEN 0 WHEN ?12 THEN 1 ELSE escalated END,
                    fix_source_id=CASE WHEN ?9 AND candidate_id IS NOT NULL THEN candidate_id ELSE fix_source_id END,
                    candidate_id=CASE WHEN ?9 THEN NULL ELSE candidate_id END,

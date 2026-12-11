@@ -57,7 +57,7 @@ export const SCHEMAS = {
   /**
    * Consecutive failed reviews of a Ticket before it escalates. The fix
    * rounds of `/fix-rounds` are this minus one: with 3, a Ticket gets two
-   * fix rounds and the third failed review escalates it.
+   * fix rounds and the third return pauses automatic review for a lead decision.
    */
   review_failures_before_escalation: z
     .number()
