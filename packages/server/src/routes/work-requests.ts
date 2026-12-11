@@ -48,6 +48,7 @@ import type { InProject } from "../projects.ts";
 import { type AppState, now as stNow } from "../state.ts";
 import { requestThread } from "../work/ask-view.ts";
 import * as work from "../work/core.ts";
+import { roundView } from "../work/round-view.ts";
 import { splitRequest } from "../work/split.ts";
 import { logView, requestView, shapeView, sourceShown, ticketView, title } from "../work/view.ts";
 import { inProjectAs } from "./reading.ts";
@@ -100,7 +101,8 @@ export function whole(ip: InProject, key: string): Json {
   const v = requestView(ip.db, r, chat, work.person(ip));
   v.may_post = ip.me.kind === "human" && mayPost(ip, chat);
   v.may_cancel = mayCancel(ip, r, v.may_post === true);
-  v.shape = shapeView(workShape(ip.db, r.id));
+  const shape = shapeView(workShape(ip.db, r.id));
+  v.shape = shape === null ? null : { ...shape, ...roundView(ip.db, r.id) };
   // Each plan Run with what its agent did, as a Ticket's Runs show it.
   v.shape_runs = workItemSources(ip.db, r.id).map((s) => {
     const run = sourceShown(s);

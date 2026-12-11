@@ -18,7 +18,7 @@
 // - `POST …/requests/{r}/plan-decision`: a person decides the question of a
 //   plan review: picks an option, or returns the draft with a note.
 
-import { ApiError, planReview, SHAPE_BYTES, ulid } from "@hitmeup/proto";
+import { ApiError, planReview, type questionReview, SHAPE_BYTES, ulid } from "@hitmeup/proto";
 import { isKind, StoreError } from "@hitmeup/store";
 import { workLog, workRequest } from "@hitmeup/store/src/project/work.ts";
 import {
@@ -94,6 +94,8 @@ function handoff(ip: InProject, snap: ClaimedPlanReview, now: number) {
       fence: review.fence,
       purpose: "plan_review",
       round: review.round,
+      // What the Run reads: the draft `plan`, or the `questions` of the planner's round.
+      input: review.input,
       spec_rev: review.spec_rev,
       lease_ms: PLAN_REVIEW_LEASE_MS,
       lease_remaining_ms: Math.max(review.lease_until - now, 0),
@@ -180,19 +182,22 @@ const Done = z.object({
   fence: z.number().int(),
   key: z.string(),
   review: planReview.PlanReviewResultShape.nullish(),
+  // The result of a question review; the store reads it against the round's questions.
+  question_review: z.unknown().optional(),
   failed: z.string().nullish(),
 });
 
 /** `POST /v1/projects/{p}/plan-reviews/{id}/end`. */
 export async function end(c: Context, st: AppState): Promise<Response> {
   const req = await jsonBody(c, Done, SHAPE_BYTES + st.msgLimits.envelopeBytes);
-  const hasReview = req.review !== undefined && req.review !== null;
-  if (hasReview === (req.failed !== undefined && req.failed !== null))
-    throw invalid("Give one of review or failed.");
+  const given = (v: unknown) => v !== undefined && v !== null;
+  if ([req.review, req.question_review, req.failed].filter(given).length !== 1)
+    throw invalid("Give one of review, question_review or failed.");
   const digest = receipt(req.key, {
     fence: req.fence,
     key: req.key,
     review: req.review ?? null,
+    question_review: req.question_review ?? null,
     failed: req.failed ?? null,
   });
   const limits = st.msgLimits;
@@ -203,10 +208,15 @@ export async function end(c: Context, st: AppState): Promise<Response> {
   if (run === null || run.agent_id !== ip.me.id) throw new StoreError({ kind: "run_gone" });
   const r = workRequest(ip.db, run.request_id);
   if (r === null) throw new StoreError({ kind: "run_gone" });
-  const outcome: PlanReviewEnd =
-    req.review !== undefined && req.review !== null
-      ? req.review
-      : { kind: "failed", why: cut(req.failed ?? "The plan review failed.", 300) };
+  let outcome: PlanReviewEnd;
+  if (given(req.review)) outcome = req.review as planReview.PlanReviewResult;
+  // An unreadable result is not refused here: the store ends the Run as failed and sends the round to a person.
+  else if (given(req.question_review))
+    outcome = {
+      kind: "answers",
+      result: req.question_review as questionReview.QuestionReviewResult,
+    };
+  else outcome = { kind: "failed", why: cut(req.failed ?? "The plan review failed.", 300) };
   const saved = workPlanReviewEnd(
     ip.db,
     id,

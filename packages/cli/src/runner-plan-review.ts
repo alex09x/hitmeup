@@ -22,6 +22,7 @@ import { at, list } from "./json.ts";
 import type { Job } from "./runner-job.ts";
 import { runLimitMs } from "./runner-limit.ts";
 import { discard } from "./runner-place.ts";
+import { questionReviewRun, readsQuestions } from "./runner-question-review.ts";
 import { closeDir, openDir, readNamed } from "./runner-report.ts";
 import { rulesSection, runRulesLast } from "./runner-rules.ts";
 import { publicRefusal } from "./runner-shape.ts";
@@ -117,6 +118,8 @@ export function parsePlanReview(raw: string): planReview.PlanReviewResult {
 /** A plan review Run: the reviewer's result (approve, return or person); an unreadable answer is a refusal. */
 export async function planReviewRun(job: Job): Promise<Record<string, unknown>> {
   const h = job.handoff;
+  // A Run that reads the planner's question round has its own prompt and result.
+  if (readsQuestions(h)) return questionReviewRun(job);
   const scope = job.fresh("plan-review");
   // The agent works in an empty folder: a plan review has no repository.
   const tree = job.fresh("plan-review/tree");

@@ -118,6 +118,16 @@ test("the claim carries the Request text, the answers, the spec, the plan and th
     questions: [{ text: "Which page?", options: ["Home", "About"], recommended: 1 }],
   });
   await ok(finish(s.t, s.planner, q, "questions", questions));
+  // The question round is reviewed first; the reviewer hands its only question to a person.
+  const round = await ok(claim(s.t, s.other, "round"));
+  const handed = { answers: [{ question: 1, kind: "person", why: "A real choice." }] };
+  await ok(
+    post(s.t, s.other, `/plan-reviews/${String((round.run as Json).id)}/end`, {
+      fence: (round.run as Json).fence,
+      key: "round-end",
+      question_review: handed,
+    }),
+  );
   const r0 = await get(s.t, s.t.alex, `/requests/${code}`);
   await ok(
     post(s.t, s.t.alex, `/requests/${code}/answer`, { if_rev: r0.rev, round: 1, choices: "1b" }),
@@ -126,7 +136,8 @@ test("the claim carries the Request text, the answers, the spec, the plan and th
   await ok(finish(s.t, s.planner, q2, "draft", draft()));
   const h = await ok(claim(s.t, s.other, "review"));
   const run = h.run as Json;
-  expect([run.purpose, run.round]).toEqual(["plan_review", 1]);
+  // The review of the question round was the Request's first review.
+  expect([run.purpose, run.round]).toEqual(["plan_review", 2]);
   const req = h.request as Json;
   expect([req.code, req.text]).toEqual([code, "Fix it."]);
   expect(String(req.spec)).toContain("Fix the bug.");
