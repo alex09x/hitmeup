@@ -37,7 +37,7 @@ type End = Record<string, unknown>;
 export const runGone = (e: unknown) =>
   e instanceof ClientError && e.server?.code === "work.run_gone";
 
-const kind = (k: kept.Kept) => (kept.isShape(k) ? "shape-runs" : "runs");
+const kind = kept.runKind;
 
 /** Renew the claim of `k`: whether the Run is still this Runner's; throws when the server gave no word. */
 export async function renew(r: Runner, k: kept.Kept): Promise<boolean> {
@@ -179,7 +179,7 @@ export async function settle(r: Runner, k: kept.Kept, given?: string): Promise<v
   if (r.stop.isSet) return;
   let said = given;
   const name = kept.keptName(k);
-  const shape = kept.isShape(k);
+  const shape = kept.isRequestRun(k);
   let end: End = k.end ?? { failed: "the Runner stopped during the Run" };
   r.endsAfter("kept");
   const head = str(end, "result", "head_sha");

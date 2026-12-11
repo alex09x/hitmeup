@@ -114,7 +114,8 @@ export function catalogBlocked(config: string, c: Cached, now: number): string |
 export function workText(h: unknown): string {
   const s = (v: unknown, k: string) =>
     typeof at(v, k) === "string" ? (at(v, k) as string).trim() : "";
-  if (at(at(h, "run"), "purpose") === "shape")
+  const purpose = at(at(h, "run"), "purpose");
+  if (purpose === "shape" || purpose === "plan_review")
     return `${s(at(h, "request"), "title")}\n${s(at(h, "request"), "text")}`;
   const t = at(h, "ticket");
   let out = `${s(t, "title")}\n${s(t, "text")}\n`;

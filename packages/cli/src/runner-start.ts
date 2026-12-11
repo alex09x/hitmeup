@@ -66,6 +66,8 @@ export function handoffDenied(cfg: RunnerConfig, h: unknown): string | undefined
   ) {
     return delegation.CONSENT_REQUIRED;
   }
+  // A plan review reads no repository: it has only the Request and its draft.
+  if (at(at(h, "run"), "purpose") === "plan_review") return undefined;
   if (at(at(h, "run"), "purpose") === "shape") {
     try {
       approved(cfg, h);

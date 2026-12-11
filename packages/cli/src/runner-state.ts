@@ -42,13 +42,22 @@ export const keptId = (k: Kept) => (typeof run(k).id === "string" ? (run(k).id a
 export const keptFence = (k: Kept) =>
   typeof run(k).fence === "number" ? (run(k).fence as number) : 0;
 export const isShape = (k: Kept) => run(k).purpose === "shape";
+export const isPlanReview = (k: Kept) => run(k).purpose === "plan_review";
+/** Whether the Run of `k` is about a Request (a shape Run or a plan review). */
+export const isRequestRun = (k: Kept) => isShape(k) || isPlanReview(k);
+/** The route family of the Run of `k`: where its claim, renewal, activity and end go. */
+export function runKind(k: Kept): "shape-runs" | "plan-reviews" | "runs" {
+  if (isShape(k)) return "shape-runs";
+  return isPlanReview(k) ? "plan-reviews" : "runs";
+}
 export function keptName(k: Kept): string {
-  const o = k.handoff[isShape(k) ? "request" : "ticket"] as { name?: unknown } | undefined;
+  const o = k.handoff[isRequestRun(k) ? "request" : "ticket"] as { name?: unknown } | undefined;
   return typeof o?.name === "string" ? o.name : "?";
 }
 
 const ASKING = "claim.json";
 const SHAPE_ASKING = "shape-claim.json";
+export const PLAN_ASKING = "plan-review-claim.json";
 const runs = (state: string) => join(state, "runs");
 
 /** `n` random bytes as hex. */
@@ -108,6 +117,7 @@ function claimBody(
 export const asking = (state: string, make: Make) => claimBody(state, ASKING, make, true);
 export const shapeAsking = (state: string, make: Make) =>
   claimBody(state, SHAPE_ASKING, make, true);
+export const planAsking = (state: string, make: Make) => claimBody(state, PLAN_ASKING, make, true);
 /** Queue claims keep the key and take policy from this invocation. */
 export const queueAsking = (state: string, make: Make) => claimBody(state, ASKING, make, false);
 
@@ -121,6 +131,7 @@ export function keep(state: string, k: Kept): void {
 /** The claim key did its work: the next claim gets a new key. */
 export const nextClaim = (state: string) => files.remove(state, ASKING);
 export const nextShapeClaim = (state: string) => files.remove(state, SHAPE_ASKING);
+export const nextPlanClaim = (state: string) => files.remove(state, PLAN_ASKING);
 
 /** The Run with id `id` is settled: its record goes. */
 export const forget = (state: string, id: string) => files.remove(runs(state), `${id}.json`);

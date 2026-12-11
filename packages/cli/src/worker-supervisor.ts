@@ -256,6 +256,9 @@ export async function drive(
         return serveQueue(lenv, addr, true, stop);
       case "shape":
         return serveRunner(lenv, addr, true, true, delegated, stop);
+      case "review":
+        // A reviewer also takes the plan reviews of Requests.
+        return serveRunner(lenv, addr, true, false, delegated, stop, true);
       default:
         return serveRunner(lenv, addr, true, false, delegated, stop);
     }

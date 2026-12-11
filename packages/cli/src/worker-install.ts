@@ -385,7 +385,9 @@ export function recoveryOnlyAt(d: string, role: Role): boolean {
 export function journalsAt(d: string, role: Role): boolean {
   if (recoveryOnlyAt(d, role)) return true;
   if (role === "chat") return false;
-  return ["claim.json", "shape-claim.json"].some((n) => existsSync(join(d, n)));
+  return ["claim.json", "shape-claim.json", "plan-review-claim.json"].some((n) =>
+    existsSync(join(d, n)),
+  );
 }
 
 /** The lanes a role has folders for: 0 and every `lanes/<k>`. */

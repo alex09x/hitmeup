@@ -29,7 +29,7 @@ import type { Watch } from "./runner-watch.ts";
 
 /** Report the agent's activity in order, apart from the Run; the first report is the route. */
 function poster(r: Runner, k: kept.Kept, route: unknown) {
-  const path = `${r.project}/${kept.isShape(k) ? "shape-runs" : "runs"}/${kept.keptId(k)}/activity`;
+  const path = `${r.project}/${kept.runKind(k)}/${kept.keptId(k)}/activity`;
   const fence = at(k.handoff.run, "fence");
   const queue: Record<string, unknown>[] = route === undefined ? [] : [{ fence, route }];
   let refused: string | undefined;
@@ -187,7 +187,7 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
     if (refused !== undefined)
       r.say(`run ${id}: the activity list was not fully taken (${refused}); the Run goes on`);
     if (out.kind === "gone") {
-      const item = kept.isShape(k) ? "Request" : "Ticket";
+      const item = kept.runKind(k) === "runs" ? "Ticket" : "Request";
       r.say(
         `run ${id} of ${name}: stopped (the ${item} was moved or taken, or this device may not run); nothing is sent`,
       );

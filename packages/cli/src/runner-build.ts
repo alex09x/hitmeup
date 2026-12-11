@@ -57,6 +57,7 @@ import { headMessage } from "./runner-git-tree.ts";
 import type { Job } from "./runner-job.ts";
 import { runLimitMs } from "./runner-limit.ts";
 import { discard, indexPath, runDir } from "./runner-place.ts";
+import { planReviewRun } from "./runner-plan-review.ts";
 import { conflictPrompt, handoffPrompt } from "./runner-prompt.ts";
 import { reviewRun, shapeRun } from "./runner-purpose.ts";
 import { closeDir, openDir, readReport } from "./runner-report.ts";
@@ -97,6 +98,13 @@ export async function build(job: Job): Promise<[Record<string, unknown>, string 
   if (purpose === "shape") {
     try {
       return [said(await shapeRun(job)), undefined];
+    } catch (e) {
+      return [said(failed(reason(e))), undefined];
+    }
+  }
+  if (purpose === "plan_review") {
+    try {
+      return [said(await planReviewRun(job)), undefined];
     } catch (e) {
       return [said(failed(reason(e))), undefined];
     }

@@ -39,6 +39,7 @@ import {
 } from "./runner-config.ts";
 import { coordinatePass } from "./runner-coordinate.ts";
 import { doRun } from "./runner-drive.ts";
+import { planReviewPass } from "./runner-plan-claim.ts";
 import { forget, renew, runGone, settle } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
@@ -63,7 +64,12 @@ export class Runner {
     readonly state: string,
     readonly shape: boolean,
     readonly lock: FileLock,
+    /** Whether this Runner is a reviewer's: it also takes plan reviews. */
+    readonly reviews = false,
   ) {}
+
+  /** What the last refused plan review claim said (said once). */
+  planWhy: string | undefined;
 
   say(text: string): void {
     this.env.out(`${text}\n`);
@@ -144,7 +150,9 @@ export class Runner {
     noteWork(undefined);
     const recoveryOnly = this.env.var("HMU_WORKER_RECOVER_ONLY") === "1";
     const claimFile = this.shape ? "shape-claim.json" : "claim.json";
-    const replay = await Bun.file(`${this.state}/${claimFile}`).exists();
+    const planReplay =
+      this.reviews && (await Bun.file(`${this.state}/${kept.PLAN_ASKING}`).exists());
+    const replay = planReplay || (await Bun.file(`${this.state}/${claimFile}`).exists());
     if (recoveryOnly && !replay && !this.stop.isDraining) return "idle";
     if (this.stop.isSet) return "quit";
     // A drain takes no new claim; the replay of a claim already made is recovery and goes on.
@@ -167,6 +175,11 @@ export class Runner {
     // A Coordinator first answers the question another project's planner asked
     // in an ask thread of this project; then it shapes Requests.
     if (this.shape && !replay && !recoveryOnly && (await coordinatePass(this))) return "ran";
+    // A reviewer agent also takes the plan of a Request that waits for a review.
+    if (this.reviews) {
+      const taken = await planReviewPass(this, recoveryOnly || this.stop.isDraining, planReplay);
+      if (taken !== undefined) return taken;
+    }
     const make = (key: string) => {
       const allowed = Object.entries(this.cfg.profiles).flatMap(([name, p]) =>
         Object.entries(this.cfg.repos).map(([repo, r]) => ({
@@ -222,6 +235,11 @@ export class Runner {
       return "idle";
     }
     this.why = undefined;
+    return this.take(h, claimAsked, next);
+  }
+
+  /** Keep the Run of claim answer `h` (asked at `claimAsked`), renew it once, and do it; `next` spends the claim key. */
+  async take(h: Record<string, unknown>, claimAsked: number, next: () => void): Promise<Pass> {
     const lease = this.lease(h);
     const remaining = at(h.run, "lease_remaining_ms");
     const renewBy = claimAsked + (typeof remaining === "number" ? remaining : 0);
@@ -263,6 +281,7 @@ export async function serveRunner(
   shape: boolean,
   delegated: boolean,
   given?: Stop,
+  reviews = false,
 ): Promise<void> {
   if (addr === undefined)
     throw fail("client.usage", "which agent? `hmu --as project/agent runner`.");
@@ -311,7 +330,7 @@ export async function serveRunner(
       `This device needs approval from a project owner or admin: hmu -p ${k.project} runner allow ${k.agent} --device ${k.device_id}`,
     );
   }
-  const r = new Runner(env, own, stop, addr, cfg, state, shape, lock);
+  const r = new Runner(env, own, stop, addr, cfg, state, shape, lock, reviews);
   r.say(`running ${addr} as session ${own.id}: ${r.tool()}`);
   await r.run(once);
 }
