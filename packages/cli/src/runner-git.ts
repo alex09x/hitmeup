@@ -91,6 +91,7 @@ export class Git {
     repo: [string, Tree?] | undefined,
     list: string[],
     stdoutFd?: number,
+    stdin?: string,
   ): Promise<Done> {
     // Found on this process's PATH, as Rust's Command finds it; the child's environment is cleared.
     const argv = [Bun.which("git", { PATH: process.env.PATH ?? "" }) ?? "git", ...FIXED];
@@ -136,6 +137,7 @@ export class Git {
       maxOutput: 256 * 1024,
     };
     if (stdoutFd !== undefined) x.stdoutFd = stdoutFd;
+    if (stdin !== undefined) x.stdin = stdin;
     // Several Runs of a role share its mirror: one git command at a time.
     return repo === undefined ? exec(x) : oneAtATime(repo[0], () => exec(x));
   }

@@ -21,6 +21,7 @@ import { type Failure, fail } from "./failure.ts";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
 import { groupBranch, requireBranch } from "./queue-group.ts";
+import { samePatch } from "./queue-patch.ts";
 import { notAllowed } from "./runner-build.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { conflict, refreshConflictDiffs } from "./runner-conflict.ts";
@@ -244,7 +245,11 @@ export async function prepare(
   }
   const from = await git_(delta(git, m, base, head, join(w, "reviewed.diff")));
   const to = await git_(delta(git, m, old, next, join(w, "candidate.diff")));
-  const sameDiff = from.equals(to);
+  // The rebuilt candidate merged without a conflict (a conflict returned red above). A base that
+  // moved over the same files changes the index lines of the diff, not the candidate's own patch:
+  // an equal patch-id is the same change, and an unchanged one keeps its acceptance.
+  const sameDiff =
+    from.equals(to) || (await samePatch(git, m, [base, head], [old, next], join(w, "patch-id")));
   let conflicts: review.ConflictEvidence = [];
   const accepted = at(source, "person_accepted") === true;
   if (!sameDiff && !accepted) {

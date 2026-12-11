@@ -29,7 +29,7 @@ import { Git, type PushError } from "./runner-git.ts";
 import { reviewBase } from "./runner-review-base.ts";
 
 /** Run git on the mirror with its standard output in file `out`. */
-async function toFile(
+export async function toFile(
   git: Git,
   mirror: string,
   cwd: string,
