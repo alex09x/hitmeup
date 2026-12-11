@@ -69,4 +69,4 @@ test("the ocr record's limits are the proto schema's", async () => {
     expect(res.status).toBeLessThan(500);
     expect((await readRun(t, h)).state).toBe("claimed");
   }
-});
+}, 30_000); // five full review setups; bun's 5 s default is too short on a loaded node
