@@ -26,7 +26,7 @@ export const sha = (c: string) => c.repeat(40);
 export const BASE = sha("b");
 export const GREEN = '{"checks":[{"name":"test","exit":0}]}';
 
-interface Who {
+export interface Who {
   agent: string;
   device: string;
   session: string;

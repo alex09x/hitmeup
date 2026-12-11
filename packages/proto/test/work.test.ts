@@ -31,7 +31,12 @@ describe("work", () => {
     expect(ok(requestMove("shaping", "building", "person"))).toBe(true);
     expect(requestMove("shaping", "building", "coordinator")).toBe("Only a person accepts a spec.");
     expect(ok(requestMove("inbox", "building", "person"))).toBe(false);
-    expect(ok(requestMove("building", "shaping", "person"))).toBe(false);
+    // Replan: back to Shaping, by the lead or a person only.
+    expect(ok(requestMove("building", "shaping", "person"))).toBe(true);
+    expect(ok(requestMove("building", "shaping", "lead"))).toBe(true);
+    expect(ok(requestMove("building", "shaping", "coordinator"))).toBe(false);
+    expect(ok(requestMove("building", "shaping", "machine"))).toBe(false);
+    expect(ok(requestMove("shaping", "inbox", "lead"))).toBe(false);
     expect(ok(requestMove("building", "cancelled", "person"))).toBe(true);
     expect(ok(requestMove("building", "cancelled", "coordinator"))).toBe(false);
     for (const end of ["done", "cancelled"] as const) {

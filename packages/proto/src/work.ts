@@ -38,9 +38,10 @@ export type TicketState = z.infer<typeof TicketState>;
 /**
  * Who asks for a move: a person of the project, an agent with the
  * coordinator role, any other agent or service, the server itself on facts
- * it checked, or the one writer of the base branch (the Queue).
+ * it checked, the one writer of the base branch (the Queue), or the lead (a
+ * lead Run's decision, applied by the store).
  */
-export type Mover = "person" | "coordinator" | "agent" | "machine" | "queue";
+export type Mover = "person" | "coordinator" | "agent" | "machine" | "queue" | "lead";
 
 /** Whether work on a Request can still go on. */
 export const requestOpen = (s: RequestState) => s !== "done" && s !== "cancelled";
@@ -52,6 +53,8 @@ const REQUEST_MOVES: Record<string, readonly Mover[] | undefined> = {
   "inbox>shaping": ["person", "coordinator"],
   "shaping>building": ["person", "machine"],
   "building>done": ["person", "machine"],
+  // Replan: the Request goes back to Shaping (the lead's `replan`, or a person).
+  "building>shaping": ["person", "lead"],
 };
 
 /** Why `by` may not move a Request from `from` to `to`; undefined if it may. */
