@@ -74,6 +74,7 @@ test("a project of v81 migrates to the ask tables without loss", () => {
           if (t === "work_tickets") {
             delete r.escalated;
             delete r.lead_rounds;
+            delete r.review_returns;
           }
           return r;
         }),

@@ -14,14 +14,16 @@ import { bodies, call, type Json, ok, type Team } from "./team.ts";
 
 export const BASE = "/v1/projects/shop";
 
+const base = (t: Team) => `/v1/projects/${t.name}`;
+
 export const get = (t: Team, who: string, path: string) =>
-  ok(call(t.srv, "GET", `${BASE}${path}`, who));
+  ok(call(t.srv, "GET", `${base(t)}${path}`, who));
 
 export const post = (t: Team, who: string, path: string, body: unknown) =>
-  call(t.srv, "POST", `${BASE}${path}`, who, body);
+  call(t.srv, "POST", `${base(t)}${path}`, who, body);
 
 export const send = (t: Team, method: string, who: string, path: string, body: unknown) =>
-  call(t.srv, method, `${BASE}${path}`, who, body);
+  call(t.srv, method, `${base(t)}${path}`, who, body);
 
 /** A Request `site` in #ops, written by alex. */
 export const site = (t: Team) =>

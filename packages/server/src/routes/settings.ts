@@ -17,6 +17,7 @@
 
 import { ApiError, settings } from "@hitmeup/proto";
 import { isKind } from "@hitmeup/store";
+import { projectPause, setProjectPause } from "@hitmeup/store/src/project/pause.ts";
 import {
   projectRows,
   resetProjectSetting,
@@ -95,6 +96,7 @@ export function resetGlobal(c: Context, st: AppState): Response {
 
 const projectView = (ip: InProject) => ({
   items: projectRows(ip.db),
+  pause: projectPause(ip.db),
   may_edit: ip.me.kind === "human" && isAdmin(ip.me),
 });
 
@@ -102,6 +104,19 @@ const projectView = (ip: InProject) => ({
 export function project(c: Context, st: AppState): Response {
   return c.json(projectView(inProjectAs(c, st)));
 }
+
+function scheduling(c: Context, st: AppState, paused: boolean): Response {
+  const ip = inProjectAs(c, st);
+  const pause = refusing(ADMINS_ONLY, () => setProjectPause(ip.db, ip.me.id, paused));
+  notify(st.hub, ip.project.id);
+  return c.json({ pause });
+}
+
+/** `POST /v1/projects/{p}/pause`. */
+export const pauseProject = (c: Context, st: AppState) => scheduling(c, st, true);
+
+/** `POST /v1/projects/{p}/resume`. */
+export const resumeProject = (c: Context, st: AppState) => scheduling(c, st, false);
 
 /** `PUT /v1/projects/{p}/settings/{key}` `{value}`: the project's override. */
 export async function setProject(c: Context, st: AppState): Promise<Response> {

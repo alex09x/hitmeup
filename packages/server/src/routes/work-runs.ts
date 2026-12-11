@@ -20,6 +20,7 @@
 
 import { ApiError, ulid, work } from "@hitmeup/proto";
 import { isKind } from "@hitmeup/store";
+import { PROJECT_PAUSED_WHY, projectPause } from "@hitmeup/store/src/project/pause.ts";
 import type { By } from "@hitmeup/store/src/project/work.ts";
 import { workTicketById } from "@hitmeup/store/src/project/work.ts";
 import { workDispatchSplit } from "@hitmeup/store/src/project/work-dispatch.ts";
@@ -85,6 +86,7 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
   const before = workClaimAgain(ip.db, by, session, { key: req.key, digest });
   if (before !== null) return c.json(again(ip, before, stNow(st)));
   if (replayOnly) return c.json({ run: null });
+  if (projectPause(ip.db) !== null) return c.json({ run: null, why: PROJECT_PAUSED_WHY });
   // Claims that were not renewed give their Tickets back first.
   if (expireOverdue(ip.project, ip.db, limits, now) > 0) notify(st.hub, ip.project.id);
   let why: string | null = null;

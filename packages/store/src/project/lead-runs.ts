@@ -31,6 +31,7 @@ import {
   liveLeadOf,
   openRoundTx,
 } from "./lead-core.ts";
+import { projectPauseTx } from "./pause.ts";
 import { type By, logTx, type Request, requestTx, type Ticket, ticketTx } from "./work.ts";
 import { deviceTx } from "./work-runs.ts";
 import { senderTx } from "./work-sender.ts";
@@ -226,7 +227,7 @@ export function workLeadClaim(
     immediate(c, (tx) => {
       const by: By = { ...asked, now: clock(db) };
       const again = replay(tx, db, by, ask.session, ask.key, ask.digest);
-      if (again !== null) return again;
+      if (again !== null || projectPauseTx(tx) !== null) return again;
       const device = leadDevice(tx, by, ask.session);
       const run = findLead(tx, id);
       if (run === null) throw new StoreError({ kind: "not_found" });

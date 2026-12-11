@@ -120,6 +120,8 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("PUT", "/settings/:key", settings.setGlobal);
   on("DELETE", "/settings/:key", settings.resetGlobal);
   on("GET", "/projects/:p/settings", settings.project);
+  on("POST", "/projects/:p/pause", settings.pauseProject);
+  on("POST", "/projects/:p/resume", settings.resumeProject);
   on("PUT", "/projects/:p/settings/:key", settings.setProject);
   on("DELETE", "/projects/:p/settings/:key", settings.resetProject);
   on("POST", "/projects/:p/links/invites", links.invite);

@@ -19,6 +19,7 @@ import { StoreError } from "../error.ts";
 import { record } from "../ops.ts";
 import { immediate } from "../tx.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
+import { projectPauseTx } from "./pause.ts";
 import {
   type Caller,
   COLUMNS,
@@ -75,7 +76,7 @@ export function queueBeginClaimMode(
       const now = clock(db);
       const s = scope(tx, caller, repo, now);
       const again = replayClaim(db, tx, caller, s, key, policy, now);
-      if (again !== null || replayOnly) return again;
+      if (again !== null || replayOnly || projectPauseTx(tx) !== null) return again;
       tx.query(
         "UPDATE work_queue_devices SET allowed=?2 WHERE device_id=?1 AND allowed IS NOT ?2",
       ).run(s.device, policy);
@@ -99,7 +100,7 @@ export function queueClaim(
       const now = clock(db);
       const s = scope(tx, caller, repo, now);
       const again = replayClaim(db, tx, caller, s, key.key, policy, now);
-      if (again !== null) return again;
+      if (again !== null || projectPauseTx(tx) !== null) return again;
       const rows = tx
         .query<Parameters<typeof queueRow>[0], [string, string]>(
           `SELECT ${COLUMNS} FROM work_queue WHERE url=?1 AND branch=?2

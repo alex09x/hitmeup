@@ -87,7 +87,11 @@ test("c1: a project of v114 migrates: its Tickets keep their rows, with no lead 
     };
     expect(Number(v.value)).toBe(PROJECT[PROJECT.length - 1]?.[0] ?? 0);
     expect(raw.query("SELECT * FROM work_tickets").all()).toEqual(
-      kept.map((r) => ({ ...(r as Record<string, unknown>), lead_rounds: 0 })),
+      // v119 adds review_returns, copied from fix_round.
+      kept.map((row) => {
+        const r = row as Record<string, unknown>;
+        return { ...r, lead_rounds: 0, review_returns: r.fix_round };
+      }),
     );
     const ins = (id: string, state: string) =>
       raw.run(

@@ -28,6 +28,7 @@ import {
   workLeadRenew,
   workLeadRun,
 } from "@hitmeup/store/src/project/lead-runs.ts";
+import { PROJECT_PAUSED_WHY, projectPause } from "@hitmeup/store/src/project/pause.ts";
 import { workRequest, workTicketById } from "@hitmeup/store/src/project/work.ts";
 import { ROLE } from "@hitmeup/store/src/project/work-shape.ts";
 import type { Context } from "hono";
@@ -85,6 +86,7 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
   const before = workLeadClaimAgain(ip.db, asked, sess, req.key, digest);
   if (before !== null) return c.json(handoff(ip, before, now));
   if (replayOnly) return c.json({ run: null });
+  if (projectPause(ip.db) !== null) return c.json({ run: null, why: PROJECT_PAUSED_WHY });
   if (maintain(ip.project.id, "expire lead runs", () => expireLeads(ip.db, now)) !== 0) {
     notify(st.hub, ip.project.id);
   }

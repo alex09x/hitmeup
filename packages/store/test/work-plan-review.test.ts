@@ -264,10 +264,14 @@ test("the plan review table is made on a fresh database and on one at v111 witho
 
   closeProject(openProject(path));
   const raw = new Database(path);
-  // Later migrations add columns with defaults (work_tickets.lead_rounds, v115); rows are kept.
+  // Later migrations add columns with defaults (work_tickets.lead_rounds, v115;
+  // work_tickets.review_returns, v119, copied from fix_round); rows are kept.
   const withDefaults = kept.map((rows, i) =>
     TABLES[i] === "work_tickets"
-      ? rows.map((r) => ({ ...(r as Record<string, unknown>), lead_rounds: 0 }))
+      ? rows.map((row) => {
+          const r = row as Record<string, unknown>;
+          return { ...r, lead_rounds: 0, review_returns: r.fix_round };
+        })
       : rows,
   );
   expect(dump(raw)).toEqual(withDefaults);

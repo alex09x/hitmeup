@@ -30,6 +30,7 @@ import {
   ulid,
 } from "@hitmeup/proto";
 import { isKind, StoreError } from "@hitmeup/store";
+import { PROJECT_PAUSED_WHY, projectPause } from "@hitmeup/store/src/project/pause.ts";
 import type { Post, Request } from "@hitmeup/store/src/project/work.ts";
 import { workRequest } from "@hitmeup/store/src/project/work.ts";
 import { workAskOrigin } from "@hitmeup/store/src/project/work-ask.ts";
@@ -139,6 +140,7 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
   const before = workShapeClaimAgain(ip.db, asked, sess, req.key, digest);
   if (before !== null) return c.json(handoff(ip, before, now));
   if (replayOnly) return c.json({ run: null });
+  if (projectPause(ip.db) !== null) return c.json({ run: null, why: PROJECT_PAUSED_WHY });
   if (
     maintain(ip.project.id, "expire shape runs", () => expire(ip.project, ip.db, limits, now)) !== 0
   ) {

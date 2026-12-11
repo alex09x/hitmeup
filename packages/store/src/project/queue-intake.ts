@@ -19,6 +19,7 @@ import { StoreError } from "../error.ts";
 import { immediate } from "../tx.ts";
 import { deviceLive } from "./agent-sessions.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
+import { projectPauseTx } from "./pause.ts";
 import { type Entry, entry, note, report, reportWithNote } from "./queue.ts";
 import { roster } from "./queue-policy.ts";
 import { groupTargetTx, heldByGroupTx } from "./request-groups-order.ts";
@@ -163,6 +164,7 @@ export function queueAdmit(
 ): boolean {
   return write(db, (c) =>
     immediate(c, (tx) => {
+      if (projectPauseTx(tx) !== null) return false;
       const t = ticketTx(tx, id);
       if (t === null) throw notFound();
       const buildId = t.accepted_candidate_id;

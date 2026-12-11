@@ -20,6 +20,7 @@
 
 import { ApiError, planReview, type questionReview, SHAPE_BYTES, ulid } from "@hitmeup/proto";
 import { isKind, StoreError } from "@hitmeup/store";
+import { PROJECT_PAUSED_WHY, projectPause } from "@hitmeup/store/src/project/pause.ts";
 import { workLog, workRequest } from "@hitmeup/store/src/project/work.ts";
 import {
   type ClaimedPlanReview,
@@ -132,6 +133,7 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
   const before = workPlanReviewClaimAgain(ip.db, asked, sess, req.key, digest);
   if (before !== null) return c.json(handoff(ip, before, now));
   if (replayOnly) return c.json({ run: null });
+  if (projectPause(ip.db) !== null) return c.json({ run: null, why: PROJECT_PAUSED_WHY });
   const expired = maintain(ip.project.id, "expire plan reviews", () =>
     expirePlanReviews(ip.project, ip.db, st.msgLimits, now),
   );

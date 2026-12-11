@@ -171,8 +171,8 @@ describe("A2A request keys", () => {
     c.run(
       "DROP TABLE work_sources; DROP TABLE work_reported_devices; DROP TABLE work_setup_epoch;",
     );
-    // Versions 106 to 119. The v119 column goes with request_groups below.
-    c.run(`DROP TABLE work_review_followups;
+    // Versions 106 to 120. The v119 column goes with request_groups below.
+    c.run(`DROP TABLE project_pause; DROP TABLE work_review_followups;
            DROP TABLE work_chain_lines; DROP TABLE work_shape_answers; DROP TABLE work_lead_runs;
            DROP TABLE deploys; DROP TABLE work_plan_reviews;
            DROP TABLE work_branches_cleaned; DROP TABLE work_flaky_tests; DROP TABLE ci_base;`);

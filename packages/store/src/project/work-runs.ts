@@ -35,6 +35,7 @@ import { immediate } from "../tx.ts";
 import { sessionLive } from "./agent-sessions.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
 import { writeTx } from "./messages.ts";
+import { PROJECT_PAUSED_WHY, projectPauseTx } from "./pause.ts";
 import { atRev, type By, changedTx, logTx, type Post, requestTx, ticketTx } from "./work.ts";
 import type { Claim } from "./work-claim-input.ts";
 import { bind } from "./work-comment-outcomes.ts";
@@ -180,6 +181,8 @@ export function workClaim(
         digest: cl.digest,
       });
       if (again !== null) return { replayed: { status: 200, response: again.id } };
+      if (projectPauseTx(tx) !== null)
+        throw new StoreError({ kind: "work_rule", message: PROJECT_PAUSED_WHY });
       const t = ticketTx(tx, ticketId);
       if (t === null) throw new StoreError({ kind: "not_found" });
       atRev(t.rev, ifRev);

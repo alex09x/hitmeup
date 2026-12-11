@@ -20,6 +20,7 @@ import { isKind, StoreError } from "../error.ts";
 import { sameBytes } from "../ops.ts";
 import { immediate, transaction } from "../tx.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
+import { projectPauseTx } from "./pause.ts";
 import { atRev, type By, type Post, type Request, requestTx } from "./work.ts";
 import { bind } from "./work-comment-outcomes.ts";
 import { inbound, peerWriting } from "./work-delegate.ts";
@@ -255,7 +256,7 @@ export function workShapeClaim(
     immediate(c, (tx) => {
       const by: By = { ...asked, now: clock(db) };
       const again = replay(tx, db, by, ask.session, ask.key, ask.digest);
-      if (again !== null) return again;
+      if (again !== null || projectPauseTx(tx) !== null) return again;
       // A device may shape several Requests at once: its machine's limit
       // bounds how many (one Request is shaped by one Run).
       const device = coordinatorDevice(tx, by, ask.session);

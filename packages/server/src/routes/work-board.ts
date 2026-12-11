@@ -16,6 +16,7 @@
 //   project). Empty for an agent: work reaches an agent as a claim.
 
 import { work as proto } from "@hitmeup/proto";
+import { PROJECT_PAUSED_WHY, projectPause } from "@hitmeup/store/src/project/pause.ts";
 import { queueAttention } from "@hitmeup/store/src/project/queue.ts";
 import { requestGroups } from "@hitmeup/store/src/project/request-groups.ts";
 import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
@@ -101,6 +102,8 @@ export function board(c: Context, st: AppState): Response {
     return v;
   });
   const b = boardView(ip, now, requests);
+  const pause = projectPause(ip.db);
+  b.pause = pause === null ? null : { ...pause, why: PROJECT_PAUSED_WHY };
   b.held = held(st.db, ip, now);
   // A role its machine cannot install: work stands, and the board says why.
   b.blockers = unavailableRoles(st.db, ip);

@@ -20,6 +20,7 @@
 //   verdict on another head, or a second one, changes nothing.
 
 import { ApiError, groups } from "@hitmeup/proto";
+import { projectPause } from "@hitmeup/store/src/project/pause.ts";
 import { reviewJobs, reviewVerdict } from "@hitmeup/store/src/project/request-groups-end.ts";
 import { listMemberships } from "@hitmeup/store/src/server/projects.ts";
 import type { Context } from "hono";
@@ -41,6 +42,7 @@ export function jobs(c: Context, st: AppState): Response {
     const ip = resolveMember(st.db, st.projects, who.account_id, m.project_id);
     if (ip === null || ip.project.state !== "active" || !isAdmin(ip.me) || ip.me.paused_at !== null)
       continue;
+    if (projectPause(ip.db) !== null) continue;
     for (const g of reviewJobs(ip.db)) {
       items.push({
         project: ip.project.name,

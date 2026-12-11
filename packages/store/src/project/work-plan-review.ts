@@ -12,7 +12,8 @@
 // plan of a Request (one spec revision) and judges it. This file holds the
 // Requests that wait for such a review, the claim, the renewal and the
 // expiry of a review Run (the patterns of work-shape-attempts.ts); its end
-// and what it does to the Request come with the Shape Run's end.
+// and what it does to the Request come with the Shape Run's end. Nothing new
+// is claimed while the project is paused (pause.ts).
 
 import type { Database } from "bun:sqlite";
 import { read, write } from "../conn.ts";
@@ -20,6 +21,7 @@ import { isKind, StoreError } from "../error.ts";
 import { sameBytes } from "../ops.ts";
 import { immediate, transaction } from "../tx.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
+import { projectPauseTx } from "./pause.ts";
 import { heldByGroupTx } from "./request-groups-order.ts";
 import { effectivePlanApprovalTx } from "./settings.ts";
 import { atRev, type By, type Request, requestTx } from "./work.ts";
@@ -289,7 +291,7 @@ export function workPlanReviewClaim(
     immediate(c, (tx) => {
       const by: By = { ...asked, now: clock(db) };
       const again = replay(tx, db, by, ask.session, ask.key, ask.digest);
-      if (again !== null) return again;
+      if (again !== null || projectPauseTx(tx) !== null) return again;
       const device = reviewerDevice(tx, by, ask.session);
       const r = requestTx(tx, req);
       if (r === null) throw new StoreError({ kind: "not_found" });

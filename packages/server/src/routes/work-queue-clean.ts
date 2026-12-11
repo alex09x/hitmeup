@@ -18,6 +18,7 @@
 //   `work.rule`).
 
 import { runClean } from "@hitmeup/proto";
+import { projectPause } from "@hitmeup/store/src/project/pause.ts";
 import { closedRunBranches, reportCleaned } from "@hitmeup/store/src/project/run-branches.ts";
 import type { Context } from "hono";
 import { jsonBody } from "../body.ts";
@@ -28,7 +29,9 @@ import { mine } from "./work-queue-groups.ts";
 export async function listRoute(c: Context, st: AppState): Promise<Response> {
   const req = await jsonBody(c, runClean.CleanupRequest);
   const { ip, r } = mine(c, st, req.repo);
-  const body: runClean.CleanupList = { requests: closedRunBranches(ip.db, r.name) };
+  const body: runClean.CleanupList = {
+    requests: projectPause(ip.db) === null ? closedRunBranches(ip.db, r.name) : [],
+  };
   return c.json(body);
 }
 

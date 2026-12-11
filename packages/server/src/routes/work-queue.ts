@@ -21,6 +21,7 @@
 
 import { ApiError, REBUILD, work } from "@hitmeup/proto";
 import { isKind, StoreError } from "@hitmeup/store";
+import { PROJECT_PAUSED_WHY, projectPause } from "@hitmeup/store/src/project/pause.ts";
 import {
   type Caller,
   type Entry,
@@ -204,6 +205,7 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
   } catch (e) {
     return refusal(e);
   }
+  if (projectPause(ip.db) !== null) return c.json({ entry: null, why: PROJECT_PAUSED_WHY });
   if (maintain(ip.project.id, "admit Queue", () => admit(ip.project, ip.db, limits, now)) !== 0) {
     notify(st.hub, ip.project.id);
   }
@@ -257,8 +259,10 @@ export async function branches(c: Context, st: AppState): Promise<Response> {
   if (startApprovedGroups(ip.db) > 0) notify(st.hub, ip.project.id);
   const repo = workRepos(ip.db).find((r) => r.name.toLowerCase() === req.repo.toLowerCase());
   if (repo === undefined) throw new StoreError({ kind: "not_found" });
+  const binding = { name: repo.name, url: repo.url, base: repo.base };
+  if (projectPause(ip.db) !== null) return c.json({ repo: binding, groups: [], made: [] });
   return c.json({
-    repo: { name: repo.name, url: repo.url, base: repo.base },
+    repo: binding,
     // The owner of each branch: the Queue records it on the remote when it makes the branch and
     // adopts a branch of that name only when the record is this project's and this group's.
     groups: pendingBranches(ip.db, repo.name).map((g) => ({

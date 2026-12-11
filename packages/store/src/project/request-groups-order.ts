@@ -24,6 +24,7 @@ import { groups } from "@hitmeup/proto";
 import { read, write } from "../conn.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
+import { projectPauseTx } from "./pause.ts";
 
 const { branchOf } = groups;
 
@@ -103,6 +104,7 @@ export function startGroupTx(c: Database, groupId: string, at: number): string {
 export function startApprovedGroups(db: ProjectDb): number {
   return write(db, (c) =>
     immediate(c, (tx) => {
+      if (projectPauseTx(tx) !== null) return 0;
       const ids = tx
         .query<{ id: string }, []>(
           "SELECT id FROM request_groups WHERE state='approved' ORDER BY seq",

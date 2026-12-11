@@ -16,6 +16,7 @@ import { read, write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { immediate } from "../tx.ts";
 import type { ProjectDb } from "./index.ts";
+import { projectPauseTx } from "./pause.ts";
 import { type By, type Request, requestTx, type Ticket, ticketTx } from "./work.ts";
 import { type Ask, getAsk } from "./work-ask.ts";
 import { type AskJob, cancelJobsTx, JOB_COLS, JOB_LEASE_MS, jobTx } from "./work-ask-job-state.ts";
@@ -53,6 +54,7 @@ function snapshot(tx: Parameters<typeof jobTx>[0], job: AskJob): Omit<ClaimedAsk
 export function workAskJobClaim(db: ProjectDb, agent: string, now: number): ClaimedAskJob | null {
   return write(db, (c) =>
     immediate(c, (tx) => {
+      if (projectPauseTx(tx) !== null) return null;
       const jobs = tx
         .query<AskJob, [number]>(
           `SELECT ${JOB_COLS} FROM work_ask_jobs

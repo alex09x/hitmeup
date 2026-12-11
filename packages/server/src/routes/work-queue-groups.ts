@@ -20,6 +20,7 @@
 
 import { ApiError, groups } from "@hitmeup/proto";
 import { StoreError } from "@hitmeup/store/src/error.ts";
+import { projectPause } from "@hitmeup/store/src/project/pause.ts";
 import { queueEnrolled } from "@hitmeup/store/src/project/queue.ts";
 import { endJobs, endReport, sweepEnds } from "@hitmeup/store/src/project/request-groups-end.ts";
 import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
@@ -49,11 +50,12 @@ export function mine(c: Context, st: AppState, repo: string) {
 export async function endJobsRoute(c: Context, st: AppState): Promise<Response> {
   const req = await jsonBody(c, Req);
   const { ip, r } = mine(c, st, req.repo);
-  if (sweepEnds(ip.db) > 0) notify(st.hub, ip.project.id);
+  const paused = projectPause(ip.db) !== null;
+  if (!paused && sweepEnds(ip.db) > 0) notify(st.hub, ip.project.id);
   return c.json({
     repo: { name: r.name, url: r.url, base: r.base },
     full_test: projectSettings(ip.db).group_full_test,
-    jobs: endJobs(ip.db, r.name),
+    jobs: paused ? [] : endJobs(ip.db, r.name),
   });
 }
 
