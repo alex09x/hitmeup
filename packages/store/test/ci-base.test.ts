@@ -71,8 +71,10 @@ test("a project of v105 migrates with its data intact, priority normal, and an e
         .all()
         .map((row) => {
           const r = { ...(row as Record<string, unknown>) };
+          // priority: added by 0f52c0c4 (v106), the migration under test.
           if (t === "work_requests") delete r.priority;
-          // Later migrations add these columns with a default (v115, v119).
+          // Later migrations add these columns with a default: lead_rounds in
+          // 19759d83 (v115), review_returns in 0d99bcea (v119).
           if (t === "work_tickets") {
             delete r.lead_rounds;
             delete r.review_returns;
@@ -89,6 +91,10 @@ test("a project of v105 migrates with its data intact, priority normal, and an e
   expect(raw.query("SELECT priority FROM work_requests WHERE id='R'").get()).toEqual({
     priority: "normal",
   });
+  // The migration creates ci_base, and it starts empty.
+  expect(
+    raw.query("SELECT name FROM sqlite_master WHERE type='table' AND name='ci_base'").get(),
+  ).toEqual({ name: "ci_base" });
   expect(raw.query("SELECT count(*) AS n FROM ci_base").get()).toEqual({ n: 0 });
   const v = raw.query("SELECT value FROM meta WHERE key='schema_version'").get() as {
     value: string;

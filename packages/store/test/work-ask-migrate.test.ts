@@ -52,7 +52,8 @@ test("a project of v81 migrates to the ask tables without loss", () => {
       VALUES('D1','L1','out',1,'T1',4,'T1','m','web','/repo','main','base','A','offered','{}',1);
     INSERT INTO work_peer_outbox(link_id,delegation_id,direction,generation,event,next_at)
       VALUES('L1','D1','out',1,'{"event":{"kind":"offer"}}',7);`);
-  // (The columns a later version added to work_requests are left out, too.)
+  // (The columns a later version added to work_requests are left out, too:
+  // the issue columns, approval and auto in bfde8573, priority in 0f52c0c4.)
   const LATER = [
     "issue_repo",
     "issue_number",
@@ -70,7 +71,9 @@ test("a project of v81 migrates to the ask tables without loss", () => {
         .map((row) => {
           const r = { ...(row as Record<string, unknown>) };
           if (t === "work_requests") for (const k of LATER) delete r[k];
-          // A column a later version added to work_tickets.
+          // Columns later versions added to work_tickets, each with a default:
+          // escalated in b44c8da7 (v105), lead_rounds in 19759d83 (v115),
+          // review_returns in 0d99bcea (v119).
           if (t === "work_tickets") {
             delete r.escalated;
             delete r.lead_rounds;
@@ -86,7 +89,13 @@ test("a project of v81 migrates to the ask tables without loss", () => {
   closeProject(db);
   const raw = new Database(path);
   expect(dump(raw)).toEqual(before);
-  for (const t of ASK) expect(raw.query(`SELECT count(*) AS n FROM ${t}`).get()).toEqual({ n: 0 });
+  for (const t of ASK) {
+    // The migration creates each ask table, and it starts empty.
+    expect(
+      raw.query("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(t),
+    ).toEqual({ name: t });
+    expect(raw.query(`SELECT count(*) AS n FROM ${t}`).get()).toEqual({ n: 0 });
+  }
   const version = raw.query("SELECT value FROM meta WHERE key='schema_version'").get() as {
     value: string;
   };
