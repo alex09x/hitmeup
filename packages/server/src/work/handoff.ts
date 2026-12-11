@@ -13,6 +13,7 @@
 
 import { review } from "@hitmeup/proto";
 import { links } from "@hitmeup/store/src/project/links.ts";
+import { madeGroupBranch } from "@hitmeup/store/src/project/request-groups-order.ts";
 import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
 import type { Request, Ticket } from "@hitmeup/store/src/project/work.ts";
 import { workRequest, workTicketById } from "@hitmeup/store/src/project/work.ts";
@@ -175,6 +176,10 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
           .filter((l) => l.state === "active")
           .map((l) => l.alias)
       : [];
+  const delegation = runData(ip.db, req, t);
+  // A delegated part keeps the repository base.
+  const groupBranch =
+    delegation !== null && "part" in delegation ? null : madeGroupBranch(ip.db, req.id);
   return {
     ...runLimit(ip, roleOf(r.purpose)),
     ...(linked.length === 0 ? {} : { linked_projects: linked }),
@@ -200,10 +205,16 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
     ...(r.purpose === "fix" && t.escalated ? { escalation: escalation(ip, t) } : {}),
     last_failed: before === null || failed === null ? null : { run: before.id, checks: failed },
     comments: workCommentHandoff(ip.db, r.id),
-    delegation: runData(ip.db, req, t),
+    delegation,
     ticket,
     request: requestBrief(req),
-    repo: { name: r.repo, url: r.repo_url, base: r.base },
+    repo: {
+      name: r.repo,
+      url: r.repo_url,
+      base: r.base,
+      // A Ticket of a group with a made branch is built, fixed and reviewed on that branch.
+      ...(groupBranch === null ? {} : { group_branch: groupBranch }),
+    },
     // The check commands and their full-test-only positions come from the Run's pinned revision.
     profile: profileView(profile),
     ...(testScope === undefined ? {} : { test_scope: testScope }),

@@ -35,7 +35,7 @@ export function changesPrompt(
     patch !== undefined
       ? `Read the complete patch in ${patch} as part of the change.`
       : "The patch for the change is not given: it is too large or it is not text. The changed-path list is complete. Use it for criteria about which files changed.";
-  return `The change is the candidate's own change: the comparison the Runner made from commit ${base} (the merge-base of the base and the candidate, or the base itself when they share no history) to candidate ${head}. Files that came with a newer base, including their size or format, are not the candidate's and are not judged. The complete list of changed paths and their status is in ${paths}. ${diff} Use the change to decide what this candidate changed. The snapshot has no Git history.\n${ocr === undefined ? "" : ocrPrompt(ocr)}`;
+  return `The change is the candidate's own change: the comparison the Runner made from commit ${base} (the merge-base of the branch the candidate will land on and the candidate, or that branch's tip when they share no history; the branch is the base, or the group's branch for a Ticket of a group) to candidate ${head}. Files that came with a newer base, including their size or format, are not the candidate's and are not judged. The complete list of changed paths and their status is in ${paths}. ${diff} Use the change to decide what this candidate changed. The snapshot has no Git history.\n${ocr === undefined ? "" : ocrPrompt(ocr)}`;
 }
 
 /** What the Runner's external review step left: the output file, and its record. */

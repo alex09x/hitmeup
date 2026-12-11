@@ -21,7 +21,7 @@
 
 import type { Database } from "bun:sqlite";
 import { groups } from "@hitmeup/proto";
-import { write } from "../conn.ts";
+import { read, write } from "../conn.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
 
@@ -67,6 +67,18 @@ export function heldByGroupTx(c: Database, requestId: string): string | null {
   return before === null
     ? null
     : `Group ${mine.code}: Request ${before.code} has not landed yet, so this one waits.`;
+}
+
+/**
+ * The branch of the group Request `requestId` is in, once the Queue made it;
+ * null when the Request is in no group or its group's branch is not made.
+ * It reads only (it never starts a group).
+ */
+export function madeGroupBranch(db: ProjectDb, requestId: string): string | null {
+  return read(db, (c) => {
+    const p = placeOf(c, requestId);
+    return p !== null && p.branch !== null && p.branch_made_at !== null ? p.branch : null;
+  });
 }
 
 /** Start approved group `groupId`: it is in work and has its branch. Returns the branch. */

@@ -13,7 +13,7 @@
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { delegation, work as workProto } from "@hitmeup/proto";
+import { delegation, groups, work as workProto } from "@hitmeup/proto";
 import { at } from "./json.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import type { Git } from "./runner-git.ts";
@@ -26,6 +26,18 @@ export const str = (v: unknown, ...path: string[]) => {
 };
 export const isObj = (v: unknown) => v !== null && typeof v === "object" && !Array.isArray(v);
 export const failed = (why: string) => ({ failed: why });
+
+/**
+ * The branch a Run starts from and is measured against: the group's branch when the
+ * hand-off carries one, else the repository base. notAllowed still compares the base.
+ */
+export function startBranch(h: unknown): string {
+  const g = at(at(h, "repo"), "group_branch");
+  if (g === undefined || g === null) return str(h, "repo", "base");
+  if (typeof g !== "string" || !groups.GROUP_BRANCH.test(g))
+    throw new Error("the hand-off names a group branch that is not one");
+  return g;
+}
 
 /** Why the hand-off `h` is not what policy `cfg` allows, if it is not. */
 export function notAllowed(cfg: RunnerConfig, h: unknown): string | undefined {

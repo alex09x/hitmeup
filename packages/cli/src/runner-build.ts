@@ -69,6 +69,7 @@ import {
   isObj,
   notAllowed,
   pinnedBase,
+  startBranch,
   startCommit,
   str,
   withPrompt,
@@ -140,7 +141,8 @@ async function work(
   if (denied !== undefined) throw new Error(`this Runner did not take the Run: ${denied}`);
   const [url, branch, id, repo] = [
     str(h, "repo", "url"),
-    str(h, "repo", "base"),
+    // A Ticket of a group starts from, and is measured against, the group's branch.
+    startBranch(h),
     job.id,
     str(h, "repo", "name"),
   ];
