@@ -65,7 +65,8 @@ export const BOARD_TOOLS = [
   },
   {
     name: "request_list",
-    description: "The Requests of the project, optionally of one state.",
+    description:
+      'The Requests of the project, optionally of one state. A Request whose plan the reviewer sent to a person has `card_kind: "decision"` and its `plan_question`.',
     inputSchema: obj({
       state: { type: "string", minLength: 1, description: "Only Requests in this state." },
     }),

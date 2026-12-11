@@ -30,6 +30,7 @@ import {
   workBoardLandings,
   workBoardShapeRunning,
 } from "@hitmeup/store/src/project/work-places.ts";
+import { workPlanCall } from "@hitmeup/store/src/project/work-plan-review-end.ts";
 import { workRequestRoute } from "@hitmeup/store/src/project/work-run-route.ts";
 import { workShape } from "@hitmeup/store/src/project/work-shape.ts";
 import type { Context } from "hono";
@@ -220,7 +221,16 @@ function requestWaits(
     if (unshaped) w = null;
     else if (r.state !== "shaping" || shape === null || manualSpec) w = ofRequest(hmu, r, tickets);
     else w = shapeWait(hmu, r, shape);
-    if (w !== null) out.push(w);
+    if (w !== null) {
+      // A plan the reviewer sent to a person is a Decision, not an ordinary draft.
+      const call = shape?.status === "draft" ? workPlanCall(ip.db, r.id) : null;
+      if (call !== null) {
+        w.item.card_kind = "decision";
+        w.item.plan_question = call.question;
+        w.item.why = `The plan reviewer asks you to decide: ${call.question.text}`;
+      }
+      out.push(w);
+    }
   }
   for (const t of tickets) {
     const w = ticketWait(ip, r, chat, hmu, t);

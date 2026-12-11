@@ -18,6 +18,7 @@ import {limitLane,toggleLane} from "./lane-limit.mjs";
 import {trackedSend,pendingSend,forgetSend,onSends} from "./pending-sends.mjs";
 import {groupsSection} from "./groups-board.mjs";
 import {ciBaseLines} from "./ci-base.mjs";
+import {decisionCard,isDecision} from "./plan-call.mjs";
 
 const reqCols = ["inbox","shaping","building","done"];
 const ticketCols = ["backlog","ready","running","review","done"];
@@ -76,6 +77,8 @@ export function stateText(t) {
 
 function card(item, req, ctx) {
   const isRequest = !req;
+  // A plan the reviewer sent to a person is a Decision card of its own kind.
+  if (isRequest && item.state==="shaping" && isDecision(item)) return decisionCard(item,ctx);
   const code = req?.code || item.code;
   const id = isRequest ? code : item.name;
   const ended=endStates.includes(item.state);
@@ -90,6 +93,7 @@ function card(item, req, ctx) {
   const node = anchor("",href,css);
   node.dataset.request = code;
   node.dataset.key=(isRequest?"request:":"ticket:")+id;
+  node.dataset.kind=isRequest?"request":"ticket";
   if(!isRequest)node.dataset.ticket=item.id;
   node.append(el("span","card__tag",id),el("span","card__title",item.title));
   // A cancelled or superseded Ticket is not work to land: it counts neither

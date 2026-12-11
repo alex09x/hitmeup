@@ -28,6 +28,7 @@ import {
   workRefusalIsCurrent,
 } from "@hitmeup/store/src/project/work-delegate.ts";
 import { workMaxFixRounds, workOpenCriteria } from "@hitmeup/store/src/project/work-fix-rounds.ts";
+import { workPlanCall } from "@hitmeup/store/src/project/work-plan-review-end.ts";
 import { workRunsOf } from "@hitmeup/store/src/project/work-runs.ts";
 import type { Blocker } from "@hitmeup/store/src/project/work-sender.ts";
 import type { Shape } from "@hitmeup/store/src/project/work-shape.ts";
@@ -145,6 +146,8 @@ export function words(
 export function requestView(db: ProjectDb, r: Request, chat: Chat, person: boolean): Json {
   const inbound = workInbound(db, r.id);
   const said = words(r, person);
+  // The question the reviewer put to a person: shown only while that call is open.
+  const call = workPlanCall(db, r.id);
   return {
     id: r.id,
     code: r.code,
@@ -168,6 +171,8 @@ export function requestView(db: ProjectDb, r: Request, chat: Chat, person: boole
     approval: r.approval,
     hold: r.approval === "pending" ? PENDING_MARK : null,
     auto: r.auto,
+    card_kind: call === null ? null : "decision",
+    plan_question: call === null ? null : call.question,
     priority: r.priority,
     created_by: name(db, r.created_by),
     created_at: rfc3339(r.created_at),

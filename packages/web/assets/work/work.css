@@ -115,6 +115,14 @@ textarea.field { box-sizing: border-box; height: 36px; min-height: 36px; padding
 .card--req { padding: 11px 12px 12px; gap: 6px; background: color-mix(in srgb, var(--hue) 5%, var(--surface)); border-color: color-mix(in srgb, var(--hue) 30%, var(--line)); }
 .card--req .card__title { font-size: 18px; line-height: 23px; font-weight: 600; letter-spacing: -.01em; }
 .card--you, .card--you:hover { border-color: var(--you); box-shadow: 0 2px 8px color-mix(in srgb, var(--you) 12%, transparent); }
+/* A plan the reviewer sent to a person: its own kind, with the question and options. */
+.card--decision { border-style: dashed; border-width: 2px; cursor: default; }
+.decision-head { display: flex; gap: 8px; align-items: center; }
+.decision-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--you); }
+.decision-question { font-weight: 600; margin: 0; }
+.decision-options { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.decision-option { display: flex; gap: 8px; align-items: center; }
+.decision-option--recommended .decision-mark { font-size: 11px; font-weight: 700; color: var(--you); }
 .card--rel, .card--rel:hover { border-color: var(--hue); box-shadow: 0 0 0 1px var(--hue); }
 .card--done .card__tag { background: color-mix(in srgb, var(--hue) 20%, var(--surface)); color: var(--soft); }
 .card--done .card__title { color: var(--muted); font-weight: 400; }

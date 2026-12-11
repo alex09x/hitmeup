@@ -117,11 +117,29 @@ function holdMark(v: Json): string {
   return hold === undefined ? "" : `  [${line(hold, 60)}]`;
 }
 
+/** The mark of a Request whose plan the reviewer sent to a person: `  [decision: the question]`, or nothing. */
+function kindMark(v: Json): string {
+  if (maybeStr(v, "card_kind") !== "decision") return "";
+  const text = maybeStr(at(v, "plan_question"), "text");
+  return text === undefined ? "  [decision]" : `  [decision: ${line(text, 100)}]`;
+}
+
+/** The question of a plan call in full: the options, the recommended one and its reason. */
+function planQuestion(q: unknown): string {
+  if (maybeStr(q, "text") === undefined) return "";
+  const rec = at(q, "recommended");
+  const options = list(q, "options")
+    .map((o, i) => `  ${i + 1}) ${line(String(o), 150)}${rec === i + 1 ? "  (recommended)" : ""}\n`)
+    .join("");
+  return `Plan question: ${s(q as Json, "text")}\n${options}  why: ${s(q as Json, "why")}\n`;
+}
+
 /** One Request in full. */
 export function request(v: Json): string {
   const pending =
     (at(v, "cancel_pending") === true ? "  (a cancel waits for a Ticket that is landing)" : "") +
-    holdMark(v);
+    holdMark(v) +
+    kindMark(v);
   let out = `${s(v, "code")}  ${cap(s(v, "state"))}  rev ${shown(at(v, "rev"))}  ${s(v, "chat")}${pending}\n${s(v, "title")}\nby @${s(v, "created_by")}, thread ${s(v, "thread_id")}\n`;
   out += originText(at(v, "origin"));
   const text = maybeStr(v, "text");
@@ -136,6 +154,7 @@ export function request(v: Json): string {
     out += `Spec (revision ${shown(at(v, "spec_rev"))}, ${accepted}):\n${block(spec)}`;
   }
   out += shapeText(at(v, "shape"));
+  out += planQuestion(at(v, "plan_question"));
   const tickets = list(v, "tickets");
   out +=
     tickets.length === 0 ? "Tickets: none yet.\n" : `Tickets:\n${tickets.map(ticketLine).join("")}`;
@@ -215,7 +234,7 @@ function requestLine(r: Json): string {
     ts.length === 0
       ? "no tickets"
       : `${ts.filter((t) => ENDED.has(str(t, "state"))).length} of ${ts.length} tickets ended`;
-  return `  ${pad(s(r, "code"), 12)} ${pad(cap(s(r, "state")), 9)} ${pad(s(r, "chat"), 8)} ${s(r, "title")}  (${count})${holdMark(r)}\n`;
+  return `  ${pad(s(r, "code"), 12)} ${pad(cap(s(r, "state")), 9)} ${pad(s(r, "chat"), 8)} ${s(r, "title")}  (${count})${holdMark(r)}${kindMark(r)}\n`;
 }
 
 /** A list of Requests. */
@@ -267,7 +286,8 @@ export function waiting(v: Json): string {
       const open = list(w, "open")
         .map((c) => `  ${line(`not met ${s(c, "id")}: ${s(c, "reason")}`, 200)}\n`)
         .join("");
-      return `${s(w, "name")}  ${s(w, "title")}\n  ${s(w, "why")}\n${open}${questions(at(w, "shape"))}${stopText(at(w, "stop"))}${run}`;
+      const decision = maybeStr(w, "card_kind") === "decision" ? "[decision] " : "";
+      return `${s(w, "name")}  ${decision}${s(w, "title")}\n  ${s(w, "why")}\n${planQuestion(at(w, "plan_question"))}${open}${questions(at(w, "shape"))}${stopText(at(w, "stop"))}${run}`;
     })
     .join("");
 }
