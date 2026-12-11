@@ -103,6 +103,8 @@ export interface Poller {
   forget(): void;
 }
 
+const clocks = new Map<string, { now: number }>();
+
 export function poller(h: Harness, fake: FakeGithub): Poller {
   const gh = fakeGh(h.dir, "machine-token");
   const env = (n: string) => ({ HMU_GITHUB_API: fake.apiBase, HMU_GH: gh })[n];
@@ -114,7 +116,10 @@ export function poller(h: Harness, fake: FakeGithub): Poller {
     return d;
   };
   let dir = config();
-  let now = 1_700_000_000_000;
+  // One clock per harness: a second poller in the same state directory must read later than the
+  // first, or its poll is not yet due by the project's interval.
+  const clock = clocks.get(h.dir) ?? { now: 1_700_000_000_000 };
+  clocks.set(h.dir, clock);
   const said: string[] = [];
   return {
     said,
@@ -130,14 +135,14 @@ export function poller(h: Harness, fake: FakeGithub): Poller {
       if (m === undefined) throw new Error("the machine did not enroll");
       const [c] = await login(m);
       // Each poll is a later refresh than the one before, past any interval (7 days).
-      now += 8 * 86_400_000;
+      clock.now += 8 * 86_400_000;
       return pollIssues(
         c,
         dir,
         await issueRepos(c),
         env,
         (l) => said.push(l),
-        () => now,
+        () => clock.now,
       );
     },
   };

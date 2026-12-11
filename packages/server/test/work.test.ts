@@ -51,7 +51,8 @@ test("a Request goes through the board by hand, and every change is a line", asy
   expect(names).toEqual(["site#1"]);
   const back = { to: "ready", if_rev: rev.rev, note: "The h1 is missing." };
   const fix = await ok(post(t, t.alex, "/requests/site/tickets/1/move", back));
-  expect([fix.purpose, fix.fix_round]).toEqual(["fix", 1]);
+  // 370b1210: a person's return with a note starts the fix-round count again.
+  expect([fix.purpose, fix.fix_round]).toEqual(["fix", 0]);
   await ok(go(t, t.carol, 1, "running"));
   await ok(go(t, t.carol, 1, "review"));
   const done = await ok(go(t, t.alex, 1, "accepted"));
@@ -68,7 +69,8 @@ test("a Request goes through the board by hand, and every change is a line", asy
     "site#1: Review → Accepted.",
   ]);
   const log = done.log as Json[];
-  expect(log.length).toBe(8);
+  // 370b1210: the person's return with a note adds a count_restarted line.
+  expect(log.length).toBe(9);
   expect((log[4] as Json).note).toBe("The h1 is missing.");
   // The board has it all.
   const b = await get(t, t.bob, "/board");

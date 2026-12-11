@@ -189,7 +189,8 @@ test("an ordinary failure is no waiting reason and still counts", async () => {
     last = await ok(post(t, builder, `/runs/${String(run.id)}/end`, body));
     expect((await get(t, t.alex, "/requests/site/tickets/1")).wait_reason).toBeNull();
   }
-  expect(last.waits).toBe("person");
+  // bf23b8a4: repeated failed Runs wait for the lead, not for a person.
+  expect(last.waits).toBe("lead");
 });
 
 const make = (t: Team, title: string, text: string) =>
