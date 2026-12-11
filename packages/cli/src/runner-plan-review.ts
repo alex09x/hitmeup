@@ -56,17 +56,26 @@ function decisionLines(h: unknown): string {
 export function planReviewPrompt(h: unknown, result: string): string {
   const request = at(h, "request");
   const shape = at(h, "shape");
+  const round = at(at(h, "run"), "round");
+  const feedback = at(h, "feedback");
+  const later = typeof round === "number" && round >= 2;
   let p =
     "You review the plan of one Request as its independent reviewer. A planner of another model wrote the spec and the plan. You judge them; you change nothing. You have no repository.\n" +
-    "Compare the plan with the Request text and the project's rules, and check:\n" +
-    "1. Covered: everything the Request and its answers ask for is in the spec and the plan.\n" +
-    "2. Nothing extra: the plan holds no work that the Request did not ask for.\n" +
-    "3. Checkable: every criterion is one condition that a reviewer can check.\n" +
-    "4. Order: the dependencies (`blocked_by`, entry numbers from 1) put the Tickets in a workable order.\n" +
-    "5. Forbidden: the plan does not do what the project's rules forbid.\n" +
+    (later
+      ? `This is review round ${round}. The plan was returned before. Check only the remarks of the previous round (below) and whether the planner fixed each of them. Do not look for new faults beyond a plan that now fails to solve the Request.\n`
+      : "This is review round 1: judge the whole plan against the Request.\n") +
+    (later
+      ? ""
+      : "Compare the plan with the Request text and the project's rules, and check:\n" +
+        "1. Covered: everything the Request and its answers ask for is in the spec and the plan.\n" +
+        "2. Nothing extra: the plan holds no work that the Request did not ask for.\n" +
+        "3. Order: the dependencies (`blocked_by`, entry numbers from 1) put the Tickets in a workable order.\n" +
+        "4. Forbidden: the plan does not do what the project's rules forbid.\n") +
+    "Return the plan only if it does not solve the Request, contradicts it, omits a required part, or breaks a contract. " +
+    "A remark about the form of the criteria (split a criterion, word it better, make it explicitly checkable) is never a reason to return: approve and put it in `notes`.\n" +
     `Write one JSON object to ${result}, in one of these forms:\n` +
-    '- {"kind":"approve","why":"The reasons the plan is right"}: the plan passes all five checks.\n' +
-    '- {"kind":"return","remarks":"What the planner must change, point by point"}: the plan fails a check. The planner gets your remarks as feedback and plans again.\n' +
+    '- {"kind":"approve","why":"The reasons the plan is right","notes":[{"ticket":1,"note":"A remark on the form of the criteria of entry 1"}]}: the plan passes the checks. `notes` is optional; `ticket` is a plan entry number from 1 and must be inside the plan, else the result is invalid and you must send it again. Each note is written into the text of that Ticket.\n' +
+    '- {"kind":"return","remarks":"What the planner must change, point by point"}: the plan fails a check in a way named above. The planner gets your remarks as feedback and plans again.\n' +
     '- {"kind":"person","question":{"text":"The question","options":["A","B"],"recommended":1,"why":"Why this option"}}: call a person.\n' +
     "Call a person only for an unresolved real choice: a choice the Request holds that neither the Request text, nor the project's rules, nor the earlier decisions below settle. " +
     "Give a short question, two to five short options, your recommended option as a number starting at 1, and why you recommend it. " +
@@ -80,6 +89,8 @@ export function planReviewPrompt(h: unknown, result: string): string {
     p += fenced("The answers to the questions of the planner", JSON.stringify(answers));
   p += fenced("The spec", text(request, "spec"));
   p += fenced("The plan (tickets)", JSON.stringify(at(shape, "plan") ?? []));
+  if (later && typeof feedback === "string" && feedback.trim() !== "")
+    p += fenced("The remarks of the previous round (check only these)", feedback);
   const decided = decisionLines(h);
   if (decided !== "") p += fenced("The earlier decisions of people on this Request", decided);
   p += rulesSection(h);

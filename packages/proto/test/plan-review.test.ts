@@ -41,3 +41,16 @@ test("plan review results enforce their rules", () => {
     planReview.PlanReviewResult.safeParse({ kind: "approve", why: "x".repeat(1600001) }).success,
   ).toBe(false);
 });
+
+test("an approve result takes a notes list of non-empty notes on plan entries", () => {
+  const ok = {
+    kind: "approve",
+    why: "Complete",
+    notes: [{ ticket: 2, note: "Split criterion 1." }],
+  };
+  expect(planReview.PlanReviewResult.safeParse(ok).success).toBe(true);
+  const empty = { ...ok, notes: [{ ticket: 2, note: "  " }] };
+  expect(planReview.PlanReviewResult.safeParse(empty).success).toBe(false);
+  const zero = { ...ok, notes: [{ ticket: 0, note: "x" }] };
+  expect(planReview.PlanReviewResult.safeParse(zero).success).toBe(false);
+});

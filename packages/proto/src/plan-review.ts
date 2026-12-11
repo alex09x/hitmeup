@@ -12,8 +12,16 @@ import { z } from "zod";
 import { Answer, PlanTicket } from "./shape.ts";
 import { SHAPE_BYTES, TEXT_MAX } from "./shape-limits.ts";
 
+/** A remark of an approve about the form of one Ticket's criteria: the plan entry (from 1) and the note. */
+export const PlanNote = z.strictObject({ ticket: z.number().int(), note: z.string() });
+export type PlanNote = z.infer<typeof PlanNote>;
+
 export const PlanReviewResultShape = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("approve"), why: z.string() }),
+  z.strictObject({
+    kind: z.literal("approve"),
+    why: z.string(),
+    notes: z.array(PlanNote).optional(),
+  }),
   z.strictObject({ kind: z.literal("return"), remarks: z.string() }),
   z.strictObject({
     kind: z.literal("person"),
@@ -36,6 +44,8 @@ export function planReviewError(r: PlanReviewResult): string | undefined {
     return "The plan review result is too large.";
   if (r.kind === "approve" && !validText(r.why, TEXT_MAX))
     return "Give a reason of one to 16000 characters.";
+  if (r.kind === "approve" && r.notes?.some((n) => n.ticket < 1 || !validText(n.note, TEXT_MAX)))
+    return "Give each note a plan entry number from 1 and a text of one to 16000 characters.";
   if (r.kind === "return" && !validText(r.remarks, TEXT_MAX))
     return "Give remarks of one to 16000 characters.";
   if (r.kind === "person") {

@@ -258,3 +258,17 @@ test("the sweep expires a plan review that was not renewed", async () => {
     "work.run_gone",
   );
 });
+
+test("the claim of a later round carries the earlier remarks and the round number", async () => {
+  const s = await setup();
+  await drafted(s);
+  const first = await ok(claim(s.t, s.other, "review"));
+  expect((first.run as Json).round).toBe(1);
+  expect(first.feedback).toBeNull();
+  await ok(end(s.t, s.other, first, "r1", { kind: "return", remarks: "Cover the bug." }));
+  const q = await ok(ask(s.t, s.planner, "shape2", s.list));
+  await ok(finish(s.t, s.planner, q, "draft", draft()));
+  const second = await ok(claim(s.t, s.other, "review2"));
+  expect(second.feedback).toBe("Cover the bug.");
+  expect((second.run as Json).round).toBe(2);
+});

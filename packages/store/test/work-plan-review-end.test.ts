@@ -27,6 +27,7 @@ import {
   journal,
   longSessions,
   QUESTION,
+  redraft,
   refusal,
   reply,
   review,
@@ -197,4 +198,45 @@ test("only the holder of a live review may end it", () => {
   ).toBe("run_gone");
   expect(workRequest(w.db, "RA")?.state).toBe("shaping");
   expect(workTickets(w.db, "RA")).toEqual([]);
+});
+
+const NOTE = { ticket: 2, note: "Split the criterion in two." };
+
+test("an approve with a note on an entry outside the plan is rejected; the plan stays in review", () => {
+  const { w, planner, reviewer } = world();
+  draft(w, "RA", planner);
+  const before = JSON.stringify(workShape(w.db, "RA")?.plan);
+  const out = JSON.parse(
+    review(w, "RA", "P1", reviewer, {
+      kind: "approve",
+      why: "Complete.",
+      notes: [{ ticket: 3, note: "Late." }],
+    }),
+  );
+  expect(out.verdict).toBeNull();
+  expect(out.why).toContain("entry 3");
+  expect(workPlanReview(w.db, "P1")?.state).toBe("failed");
+  expect(workRequest(w.db, "RA")?.state).toBe("shaping");
+  expect(workShape(w.db, "RA")?.status).toBe("draft");
+  expect(workPlanReviewPending(w.db).map((r) => r.id)).toEqual(["RA"]);
+  expect(workTickets(w.db, "RA")).toEqual([]);
+  expect(JSON.stringify(workShape(w.db, "RA")?.plan)).toBe(before);
+  expect(journal(w, "RA", "plan_approved")).toEqual([]);
+});
+
+test("a plan returned in round 1 and approved in round 2 with a note builds, and the note is in the Ticket text", () => {
+  const { w, planner, reviewer } = world();
+  draft(w, "RA", planner);
+  review(w, "RA", "P1", reviewer, { kind: "return", remarks: "Cover the style." });
+  redraft(w, "RA");
+  const out = JSON.parse(
+    review(w, "RA", "P2", reviewer, { kind: "approve", why: "Fixed.", notes: [NOTE] }),
+  );
+  expect(out).toMatchObject({ request_state: "building", verdict: "approve" });
+  expect(workRequest(w.db, "RA")?.state).toBe("building");
+  const [one, two] = workTickets(w.db, "RA");
+  expect(one?.text).toBe("One page.");
+  expect(two?.text).toContain("A sheet.");
+  expect(two?.text).toContain("Split the criterion in two.");
+  expect(journal(w, "RA", "plan_approved")[0]?.note).toContain("Split the criterion in two.");
 });

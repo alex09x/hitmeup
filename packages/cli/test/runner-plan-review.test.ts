@@ -95,8 +95,7 @@ describe("the prompt of a plan review", () => {
   });
 
   test("it names the checks and the three forms of the result file", () => {
-    for (const w of ["Covered", "Nothing extra", "Checkable", "Order", "Forbidden"])
-      expect(p).toContain(w);
+    for (const w of ["Covered", "Nothing extra", "Order", "Forbidden"]) expect(p).toContain(w);
     expect(p).toContain("/r/plan-review.json");
     for (const k of ['"kind":"approve"', '"kind":"return"', '"kind":"person"'])
       expect(p).toContain(k);
@@ -205,5 +204,42 @@ describe("taking plan reviews", () => {
     expect(notForMe(refused)).toContain("different model family");
     expect(notForMe(ClientError.transport("down"))).toBeUndefined();
     expect(notForMe(ClientError.fromServer(wire("work.stale", "old")))).toBeUndefined();
+  });
+});
+
+describe("the prompt of a later plan review round", () => {
+  const later = {
+    ...handoff,
+    run: { ...handoff.run, round: 2 },
+    feedback: "Mention the order in the spec.",
+  };
+  const p = planReviewPrompt(later, "/r/plan-review.json");
+  const first = planReviewPrompt(handoff, "/r/plan-review.json");
+
+  test("round 2 checks only the earlier remarks and carries them", () => {
+    expect(p).toContain("Check only the remarks of the previous round");
+    expect(p).toContain("Mention the order in the spec.");
+    expect(first).toContain("round 1");
+    expect(first).not.toContain("Check only the remarks");
+  });
+
+  test("criteria-form remarks go into approve notes, not a return", () => {
+    expect(p).toContain("is never a reason to return: approve and put it in `notes`");
+    expect(p).toContain('"notes":[{"ticket":1');
+  });
+
+  test("a return is allowed for the four grounds", () => {
+    for (const g of [
+      "does not solve the Request",
+      "contradicts it",
+      "omits a required part",
+      "breaks a contract",
+    ])
+      expect(p).toContain(g);
+  });
+
+  test("checkability of criteria is no ground for a return", () => {
+    expect(p).not.toContain("Checkable");
+    expect(p).not.toContain("one condition that a reviewer can check");
   });
 });
