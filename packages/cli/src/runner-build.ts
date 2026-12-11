@@ -53,7 +53,7 @@ import {
   transport,
   verifyAuthors,
 } from "./runner-git-author.ts";
-import { headMessage } from "./runner-git-tree.ts";
+import { builtOn, headCommit, headMessage } from "./runner-git-tree.ts";
 import type { Job } from "./runner-job.ts";
 import { runLimitMs } from "./runner-limit.ts";
 import { discard, indexPath, runDir } from "./runner-place.ts";
@@ -177,9 +177,11 @@ async function work(
     conflictListing = c?.listing;
     const conflicts = evidence(h, c, baseSha);
     let startMessage: string | undefined;
+    let startCommit: string | undefined;
     try {
       await git.scratch(ws.dir);
       startMessage = await headMessage(git, ws.dir);
+      startCommit = await headCommit(git, ws.dir);
     } catch (e) {
       throw new Error(`no copy of the base: ${(e as Error).message}`);
     }
@@ -235,7 +237,11 @@ async function work(
       let message = ticketMessage(str(h, "ticket", "title"), str(h, "ticket", "name"));
       // The agent may have amended the message of its checkout's HEAD: that is a change too.
       const nowMessage = marked ? undefined : await headMessage(git, ws.dir);
-      const amended = nowMessage !== undefined && nowMessage !== startMessage;
+      // A new commit on top of the start is not an amend: its message is the agent's own.
+      const amended =
+        nowMessage !== undefined &&
+        nowMessage !== startMessage &&
+        !(await builtOn(git, ws.dir, startCommit));
       if (amended) message = amendedMessage(nowMessage, str(h, "ticket", "name"));
       let taken: string | undefined;
       try {

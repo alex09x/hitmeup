@@ -62,6 +62,27 @@ export async function headMessage(git: Git, dir: string): Promise<string | undef
   }
 }
 
+/** The commit HEAD names in the checkout `dir`; undefined when it cannot be read. */
+export async function headCommit(git: Git, dir: string): Promise<string | undefined> {
+  if (!existsSync(join(dir, ".git"))) return undefined;
+  try {
+    return await git.plain(dir, ["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"]);
+  } catch {
+    return undefined;
+  }
+}
+
+/** True when HEAD of `dir` is `start` or built on it: not a replacement of it (an amend). */
+export async function builtOn(git: Git, dir: string, start: string | undefined): Promise<boolean> {
+  if (start === undefined) return false;
+  try {
+    await git.plain(dir, ["merge-base", "--is-ancestor", start, "HEAD"]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Take the files of `tree.dir` as a commit on top of `parent`; undefined when nothing differs.
  * With `amended` (the agent changed the message of its HEAD) an unchanged tree still gives a commit.
