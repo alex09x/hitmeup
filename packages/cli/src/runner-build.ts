@@ -104,6 +104,13 @@ export async function build(job: Job): Promise<[Record<string, unknown>, string 
       return [said(failed(reason(e))), undefined];
     }
   }
+  if (purpose === "lead") {
+    try {
+      return [said(await leadRun(job)), undefined];
+    } catch (e) {
+      return [said(failed(reason(e))), undefined];
+    }
+  }
   if (purpose === "plan_review") {
     try {
       return [said(await planReviewRun(job)), undefined];

@@ -83,7 +83,7 @@ export async function clean(
   // What a program left there that cannot be removed is no fault of the
   // settled Run (Rust ignores these errors too).
   discard(dir);
-  for (const name of ["ws", "check", "review", "shape", "merge-output", "marks"]) {
+  for (const name of ["ws", "check", "review", "shape", "lead", "merge-output", "marks"]) {
     discard(indexPath(state, id, name));
   }
 }

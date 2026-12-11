@@ -12,7 +12,7 @@
 // (crates/hitmeup-client/src/work.rs). A change names the revision it was
 // decided on (`if_rev`); the server answers `work.stale` for an older one.
 
-import type { planReview, SaveRulesRequest, shape } from "@hitmeup/proto";
+import type { lead, planReview, SaveRulesRequest, shape } from "@hitmeup/proto";
 import type { z } from "zod";
 import { patchJson, postJson, putJson } from "./admin.ts";
 import type { Client } from "./client.ts";
@@ -169,3 +169,63 @@ export const rulesSave = (c: Client, p: string, body: z.input<typeof SaveRulesRe
 
 /** The history of the rules, newest first, each revision with its author and time: `{current, revisions}`. */
 export const rulesRevisions = (c: Client, p: string) => getJson(c, `${rulesPath(p)}/revisions`);
+
+const leadRuns = (p: string) => `/v1/projects/${segment(p)}/lead-runs`;
+
+/**
+ * A runner of the coordinator role claims the oldest lead Run whose Ticket
+ * waits for the lead: `{key, machine?, allowed?, provider?}`; the answer is
+ * the hand-off, or `{run: null}`. The same key answers with the first claim;
+ * with `replayOnly` only a claim already made with that key is answered.
+ */
+export const leadClaim = (
+  c: Client,
+  p: string,
+  body: z.input<typeof lead.ClaimBody> | Record<string, unknown>,
+  replayOnly = false,
+) => postJson(c, `${leadRuns(p)}/claim${replayOnly ? "?replay_only=true" : ""}`, body);
+
+/** Keep lead Run `id` (at `fence`) for another lease: `{lease_until}`. */
+export const leadRenew = (c: Client, p: string, id: string, fence: number) =>
+  postJson(c, `${leadRuns(p)}/${segment(id)}/renew`, { fence });
+
+/** End lead Run `id` with the lead's one decision (and the Run's report). */
+export const leadEnd = (
+  c: Client,
+  p: string,
+  id: string,
+  fence: number,
+  key: string,
+  decision: lead.Decision,
+  report?: string,
+) =>
+  postJson(c, `${leadRuns(p)}/${segment(id)}/end`, {
+    fence,
+    key,
+    decision,
+    ...(report === undefined ? {} : { report }),
+  });
+
+/** End lead Run `id` as failed, with the reason; it counts as a lead round. */
+export const leadFail = (
+  c: Client,
+  p: string,
+  id: string,
+  fence: number,
+  key: string,
+  failed: string,
+) => postJson(c, `${leadRuns(p)}/${segment(id)}/end`, { fence, key, failed });
+
+/** A person answers the lead's open question of a Ticket with `{option, text?}`, decided on `ifRev`. */
+export const ticketLeadAnswer = (
+  c: Client,
+  p: string,
+  code: string,
+  n: number,
+  answer: z.input<typeof lead.AnswerBody>,
+  ifRev?: number,
+) =>
+  postJson(c, `${ticket(p, code, n)}/lead/answer`, {
+    ...answer,
+    ...(ifRev === undefined ? {} : { if_rev: ifRev }),
+  });

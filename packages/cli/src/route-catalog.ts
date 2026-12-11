@@ -25,7 +25,7 @@ import { JevError, type Judged, jevBody, judge } from "./route-jev.ts";
 import { held, localText, utcText } from "./route-limits.ts";
 import { pool } from "./route-pool.ts";
 import { type Quota, stored } from "./route-quota.ts";
-import { escalationOf, type Failed, strongerOrder } from "./route-stronger.ts";
+import { escalationOf, type Failed, leadOf, leadOrder, strongerOrder } from "./route-stronger.ts";
 import { type Cached, cap, launch, modelNames, total } from "./worker-catalog.ts";
 import { takeSeat } from "./worker-lanes-util.ts";
 import { loadPolicy, type Role } from "./worker-policy.ts";
@@ -172,7 +172,23 @@ export function chooseRun(
   }
   // A build that was escalated asks for a stronger agent than the one that failed review.
   const stronger = role === "build" ? escalationOf(h) : undefined;
-  return pick(config, c, role, workText(h), avoid, v, now, stronger);
+  return pick(config, c, role, workText(h), avoid, v, now, stronger, leadOf(h));
+}
+
+/** The order of a lead Run's choices, or the refusal when nothing can run it. */
+function leadRule(cands: Candidate[], c: Cached, model: string): [number, string][] {
+  // An agent under its weekly threshold is skipped when the choice is taken, as for an escalation.
+  const out = leadOrder(
+    cands.map((x) => x.agent),
+    c.catalog.agents,
+    model,
+  );
+  if (out.length > 0) return out;
+  const why =
+    model === ""
+      ? "no agent of this machine's catalog may take the lead's work"
+      : `the lead model ${model} (the setting lead_model) is not an enabled model of an agent that may take this work now`;
+  throw refused(why);
 }
 
 /** The chat role: the same chooser, the message as the work Jev reads. */
@@ -193,17 +209,19 @@ async function pick(
   v: (k: string) => string | undefined,
   now: number,
   stronger?: Failed,
+  lead?: { model: string },
 ): Promise<Chosen> {
   const began = performance.now();
   const cands = candidates(config, c, now, avoid);
-  const strongest =
-    stronger === undefined
-      ? undefined
-      : strongerOrder(
-          cands.map((x) => x.agent),
-          stronger,
-          c.catalog.agents,
-        );
+  // A lead Run's model is a rule too: the setting's model, else the strongest.
+  let strongest: [number, string][] | undefined;
+  if (lead !== undefined) strongest = leadRule(cands, c, lead.model);
+  else if (stronger !== undefined)
+    strongest = strongerOrder(
+      cands.map((x) => x.agent),
+      stronger,
+      c.catalog.agents,
+    );
   if (stronger !== undefined && (strongest === undefined || strongest.length === 0)) {
     const was = [stronger.tool, stronger.model, stronger.effort && `effort ${stronger.effort}`]
       .filter((x) => x !== undefined && x !== "")
@@ -288,7 +306,9 @@ async function pick(
   } else if (strongest !== undefined) {
     order = strongest;
     effort = "high";
-    why = "escalation: the most capable model at the highest effort";
+    if (lead === undefined) why = "escalation: the most capable model at the highest effort";
+    else if (lead.model === "") why = "lead: the most capable model at the highest effort";
+    else why = "lead: the model of the setting lead_model at the highest effort";
   } else {
     why = `Jev did not answer: ${failure?.why}`;
   }

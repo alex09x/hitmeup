@@ -18,6 +18,7 @@ import { at } from "./json.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import type { Git } from "./runner-git.ts";
 import type { Job } from "./runner-job.ts";
+import { leadDenied } from "./runner-lead.ts";
 import { approved } from "./runner-shape.ts";
 
 export const str = (v: unknown, ...path: string[]) => {
@@ -80,6 +81,8 @@ export function handoffDenied(cfg: RunnerConfig, h: unknown): string | undefined
   }
   // A plan review reads no repository: it has only the Request and its draft.
   if (at(at(h, "run"), "purpose") === "plan_review") return undefined;
+  // A lead Run reads the repository at its base commit: only the binding is checked.
+  if (at(at(h, "run"), "purpose") === "lead") return leadDenied(cfg, h);
   if (at(at(h, "run"), "purpose") === "shape") {
     try {
       approved(cfg, h);

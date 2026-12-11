@@ -208,7 +208,8 @@ export async function settle(r: Runner, k: kept.Kept, given?: string): Promise<v
   if (answer.ok) {
     const [item, state] = shape
       ? ["Request", str(answer.v, "request_state") || "?"]
-      : ["Ticket", str(answer.v, "ticket_state") || "?"];
+      : // A lead Run's end answers with the Ticket as it is now.
+        ["Ticket", str(answer.v, "ticket_state") || str(answer.v, "ticket", "state") || "?"];
     r.say(endedLine(kept.keptId(k), name, end, said, item, state));
     const why = at(answer.v, "why");
     if (shape && typeof why === "string") r.say(whyLine(why, end, said));

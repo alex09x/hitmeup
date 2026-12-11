@@ -39,6 +39,8 @@ import {
 } from "./runner-config.ts";
 import { coordinatePass } from "./runner-coordinate.ts";
 import { doRun } from "./runner-drive.ts";
+import { leadPass } from "./runner-lead-claim.ts";
+import { leadRouter } from "./runner-lead-route.ts";
 import { planReviewPass } from "./runner-plan-claim.ts";
 import { forget, renew, runGone, settle } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
@@ -70,6 +72,8 @@ export class Runner {
 
   /** What the last refused plan review claim said (said once). */
   planWhy: string | undefined;
+  /** What the last refused lead claim said (said once). */
+  leadWhy: string | undefined;
 
   say(text: string): void {
     this.env.out(`${text}\n`);
@@ -152,7 +156,14 @@ export class Runner {
     const claimFile = this.shape ? "shape-claim.json" : "claim.json";
     const planReplay =
       this.reviews && (await Bun.file(`${this.state}/${kept.PLAN_ASKING}`).exists());
-    const replay = planReplay || (await Bun.file(`${this.state}/${claimFile}`).exists());
+    // Only a Coordinator with a chooser of the lead's model takes lead Runs (leadPass),
+    // so only it replays their claims.
+    const leadReplay =
+      this.shape &&
+      leadRouter(this.env) !== undefined &&
+      (await Bun.file(`${this.state}/${kept.LEAD_ASKING}`).exists());
+    const replay =
+      planReplay || leadReplay || (await Bun.file(`${this.state}/${claimFile}`).exists());
     if (recoveryOnly && !replay && !this.stop.isDraining) return "idle";
     if (this.stop.isSet) return "quit";
     // A drain takes no new claim; the replay of a claim already made is recovery and goes on.
@@ -175,6 +186,11 @@ export class Runner {
     // A Coordinator first answers the question another project's planner asked
     // in an ask thread of this project; then it shapes Requests.
     if (this.shape && !replay && !recoveryOnly && (await coordinatePass(this))) return "ran";
+    // The Coordinator also leads the Tickets whose reviews could not settle them.
+    if (this.shape) {
+      const taken = await leadPass(this, recoveryOnly || this.stop.isDraining, leadReplay);
+      if (taken !== undefined) return taken;
+    }
     // A reviewer agent also takes the plan of a Request that waits for a review.
     if (this.reviews) {
       const taken = await planReviewPass(this, recoveryOnly || this.stop.isDraining, planReplay);

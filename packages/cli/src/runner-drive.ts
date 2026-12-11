@@ -21,6 +21,7 @@ import { streams } from "./run-activity.ts";
 import type { Pass, Runner } from "./runner.ts";
 import { build, handoffDenied } from "./runner-build.ts";
 import { Job } from "./runner-job.ts";
+import { catalogRouter } from "./runner-lead-route.ts";
 import { missingNote } from "./runner-rules.ts";
 import { resolveRulesFor } from "./runner-rules-source.ts";
 import { forget, renew, settle } from "./runner-settle.ts";
@@ -31,7 +32,9 @@ import type { Watch } from "./runner-watch.ts";
 function poster(r: Runner, k: kept.Kept, route: unknown) {
   const path = `${r.project}/${kept.runKind(k)}/${kept.keptId(k)}/activity`;
   const fence = at(k.handoff.run, "fence");
-  const queue: Record<string, unknown>[] = route === undefined ? [] : [{ fence, route }];
+  // A lead Run has no activity list on the server: nothing is sent for it.
+  const silent = kept.isLead(k);
+  const queue: Record<string, unknown>[] = route === undefined || silent ? [] : [{ fence, route }];
   let refused: string | undefined;
   let wake = () => {};
   let closed = false;
@@ -62,11 +65,13 @@ function poster(r: Runner, k: kept.Kept, route: unknown) {
   })();
   return {
     send: (source: unknown, entries: unknown[]) => {
+      if (silent) return;
       queue.push(source !== undefined ? { fence, source, entries } : { fence, entries });
       wake();
     },
     /** The usage an ACP session reports (the Run's total so far). */
     usage: (u: usage.Usage) => {
+      if (silent) return;
       queue.push({ fence, usage: u });
       wake();
     },
@@ -91,7 +96,9 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
   }
   let chosen: Awaited<ReturnType<typeof choose>>;
   try {
-    chosen = await choose(r.cfg.command, k.handoff, r.env.now());
+    // A lead Run outside a worker chooses its model among the machine's catalog too.
+    const lead = kept.isLead(k) ? catalogRouter(r.env) : undefined;
+    chosen = await choose(r.cfg.command, k.handoff, r.env.now(), lead);
   } catch (e) {
     if (!(e instanceof RefusedError)) throw e;
     r.say(`run ${id} of ${name}: ${e.refused.said}`);
@@ -202,7 +209,8 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
     }
     const end =
       out.kind === "built" ? out.r[0] : { failed: "the Runner was stopped during the Run" };
-    if (chosen.route !== undefined) end.route = chosen.route;
+    // A lead Run's end is one decision or a failure, read strictly: it carries no route.
+    if (chosen.route !== undefined && !kept.isLead(k)) end.route = chosen.route;
     k.end = end;
     kept.keep(r.state, k);
     await settle(r, k);

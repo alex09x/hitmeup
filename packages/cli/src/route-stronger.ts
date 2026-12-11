@@ -14,6 +14,8 @@
 // a model other than the one that failed when there is one. Output list price
 // is the hint of capability (a model without a price ranks last but is not
 // dropped), then the highest effort its agent offers. No Jev: the choice is a rule.
+// A lead Run uses the same rule (no failed build to beat) unless the setting
+// `lead_model` names its model.
 
 import type { Agent, Effort } from "@hitmeup/proto";
 import { at } from "./json.ts";
@@ -116,4 +118,27 @@ export function strongerOrder(
   });
   out.sort((x, y) => y.price - x.price || Number(x.same) - Number(y.same) || x.at - y.at);
   return out.map((x) => [x.at, x.model]);
+}
+
+/** The model a lead Run of hand-off `h` asks for (`lead_model`; "" for the strongest); undefined when `h` is no lead Run. */
+export function leadOf(h: unknown): { model: string } | undefined {
+  if (at(at(h, "run"), "purpose") !== "lead") return undefined;
+  const m = at(h, "model");
+  return { model: typeof m === "string" ? m.trim() : "" };
+}
+
+/**
+ * The (candidate index, model) choices of a lead Run among `agents` (the ones
+ * free now), in order. With `model` set (the setting `lead_model`): every
+ * enabled model of that id or alias, in the catalog's order. Empty: every
+ * model by the stronger-agent rule with no failed build to beat, so the most
+ * capable (dearest) first. The lead always runs at the highest effort.
+ */
+export function leadOrder(agents: Agent[], catalog: Agent[], model: string): [number, string][] {
+  if (model === "") return strongerOrder(agents, {}, catalog) ?? [];
+  const out: [number, string][] = [];
+  agents.forEach((a, i) => {
+    for (const m of a.models) if (m.enabled && named(m, model)) out.push([i, m.id]);
+  });
+  return out;
 }

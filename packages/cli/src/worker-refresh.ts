@@ -124,7 +124,7 @@ export function checkLegacy(config: string, m: Machine, s: InstallSlot): void {
       ? (loadRunnerConfig(native, s.role.agent_id).state_dir ?? fallback)
       : fallback;
     if (
-      ["claim.json", "shape-claim.json", "plan-review-claim.json"].some((f) =>
+      ["claim.json", "shape-claim.json", "plan-review-claim.json", "lead-claim.json"].some((f) =>
         existsSync(join(state, f)),
       )
     )

@@ -88,9 +88,19 @@ export async function blocked(now: number): Promise<string | undefined> {
   return current()?.router?.blocked(now);
 }
 
-/** The command and the route of a Run of hand-off `h`; throws a RefusedError. */
-export async function choose(argv: string[], h: unknown, now: number): Promise<Chosen> {
+/**
+ * The command and the route of a Run of hand-off `h`; throws a RefusedError.
+ * Outside a worker, `standalone` (a lead Run's chooser on the machine's
+ * catalog) chooses when given.
+ */
+export async function choose(
+  argv: string[],
+  h: unknown,
+  now: number,
+  standalone?: Router,
+): Promise<Chosen> {
   const slot = current();
+  if (slot === undefined && standalone !== undefined) return standalone.choose(h, now);
   if (slot === undefined) {
     if (argv.some((a) => a.includes(MODEL) || a.includes(EFFORT))) {
       throw refused(
