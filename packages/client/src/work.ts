@@ -12,7 +12,7 @@
 // (crates/hitmeup-client/src/work.rs). A change names the revision it was
 // decided on (`if_rev`); the server answers `work.stale` for an older one.
 
-import type { SaveRulesRequest, shape } from "@hitmeup/proto";
+import type { planReview, SaveRulesRequest, shape } from "@hitmeup/proto";
 import type { z } from "zod";
 import { patchJson, postJson, putJson } from "./admin.ts";
 import type { Client } from "./client.ts";
@@ -53,6 +53,44 @@ export const requestAnswer = (c: Client, p: string, code: string, answer: shape.
 /** Send a Request back to shaping with a note. */
 export const requestReturn = (c: Client, p: string, code: string, ifRev: number, note: string) =>
   postJson(c, `${request(p, code)}/return`, { if_rev: ifRev, note });
+
+const planReviews = (p: string) => `/v1/projects/${segment(p)}/plan-reviews`;
+
+/** A reviewer claims the oldest plan waiting for a review; `key` makes a retry answer with the first claim. */
+export const planReviewClaim = (c: Client, p: string, key: string, machine?: string) =>
+  postJson(c, `${planReviews(p)}/claim`, { key, ...(machine === undefined ? {} : { machine }) });
+
+/** Keep plan review `id` (at `fence`) for another lease. */
+export const planReviewRenew = (c: Client, p: string, id: string, fence: number) =>
+  postJson(c, `${planReviews(p)}/${segment(id)}/renew`, { fence });
+
+/** End plan review `id` with the reviewer's result: approve, return with remarks, or call a person. */
+export const planReviewEnd = (
+  c: Client,
+  p: string,
+  id: string,
+  fence: number,
+  key: string,
+  review: planReview.PlanReviewResult,
+) => postJson(c, `${planReviews(p)}/${segment(id)}/end`, { fence, key, review });
+
+/** End plan review `id` as failed, with the reason. */
+export const planReviewFail = (
+  c: Client,
+  p: string,
+  id: string,
+  fence: number,
+  key: string,
+  failed: string,
+) => postJson(c, `${planReviews(p)}/${segment(id)}/end`, { fence, key, failed });
+
+/** A person decides the question of a plan review: picks an option (the plan is approved), or returns the draft. */
+export const requestPlanDecision = (
+  c: Client,
+  p: string,
+  code: string,
+  decision: planReview.PlanDecision,
+) => postJson(c, `${request(p, code)}/plan-decision`, decision);
 
 /** Move a Request. */
 export const requestMove = (c: Client, p: string, code: string, m: Move) =>

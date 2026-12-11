@@ -19,7 +19,7 @@ import { getProjectDb } from "../projects.ts";
 import { type AppState, now as stNow } from "../state.ts";
 import { admit, maintain, reviewRoster } from "./queue.ts";
 import { expireOverdue } from "./runs-core.ts";
-import { expire as expireShapes } from "./shape.ts";
+import { expirePlanReviews, expire as expireShapes } from "./shape.ts";
 
 /** How often claims that were not renewed are looked for. */
 export const SWEEP_MS = 30_000;
@@ -34,6 +34,7 @@ export function sweepRuns(st: AppState): void {
       const n =
         maintain(p.id, "expire runs", () => expireOverdue(p, db, limits, now)) +
         maintain(p.id, "expire shape runs", () => expireShapes(p, db, limits, now)) +
+        maintain(p.id, "expire plan reviews", () => expirePlanReviews(db, now)) +
         maintain(p.id, "admit Queue", () => admit(p, db, limits, now)) +
         maintain(p.id, "review roster", () => reviewRoster(p, db, limits, now, null));
       if (n > 0) notify(st.hub, p.id);

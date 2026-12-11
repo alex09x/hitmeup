@@ -22,6 +22,7 @@ import * as delegate from "../routes/work-delegate.ts";
 import * as fixRounds from "../routes/work-fix-rounds.ts";
 import * as groups from "../routes/work-groups.ts";
 import * as issues from "../routes/work-issues.ts";
+import * as planReview from "../routes/work-plan-review.ts";
 import * as queue from "../routes/work-queue.ts";
 import * as clean from "../routes/work-queue-clean.ts";
 import * as flaky from "../routes/work-queue-flaky.ts";
@@ -115,6 +116,10 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("POST", `${p}/shape-runs/claim`, shape.claim);
   on("POST", `${p}/shape-runs/:id/renew`, shape.renew);
   on("POST", `${p}/shape-runs/:id/end`, shape.end);
+  on("POST", `${p}/plan-reviews/claim`, planReview.claim);
+  on("POST", `${p}/plan-reviews/:id/renew`, planReview.renew);
+  on("POST", `${p}/plan-reviews/:id/end`, planReview.end);
+  on("POST", `${r}/:r/plan-decision`, planReview.decide);
   on("POST", `${r}/:r/answer`, shape.answer);
   on("POST", `${r}/:r/return`, shape.returnDraft);
   on("GET", "/projects/:p/board", board.board);

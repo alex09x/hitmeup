@@ -59,6 +59,22 @@ export const PlanReviewResult = PlanReviewResultShape.superRefine((r, ctx) => {
   if (error) ctx.addIssue({ code: "custom", message: error });
 });
 
+/** A person's decision on a plan review question: pick an option, or return the draft with a note. */
+export const PlanDecision = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("pick"),
+    if_rev: z.number().int(),
+    option: z.number().int(),
+  }),
+  z.strictObject({
+    kind: z.literal("return"),
+    if_rev: z.number().int(),
+    note: z.string(),
+    option: z.number().int().optional(),
+  }),
+]);
+export type PlanDecision = z.infer<typeof PlanDecision>;
+
 /** Context supplied to the review runner. */
 export const PlanReviewRequest = z.strictObject({
   text: z.string(),

@@ -343,7 +343,7 @@ export async function end(c: Context, st: AppState): Promise<Response> {
   return c.json(JSON.parse(saved));
 }
 
-function person(ip: InProject, r: Request, rev: number): void {
+export function person(ip: InProject, r: Request, rev: number): void {
   if (ip.me.kind !== "human") throw ApiError.scopeForbidden();
   if (r.rev !== rev) throw new StoreError({ kind: "stale", rev: r.rev });
 }

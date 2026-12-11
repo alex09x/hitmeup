@@ -17,6 +17,10 @@ import { StoreError } from "@hitmeup/store";
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
 import type { Post, Request } from "@hitmeup/store/src/project/work.ts";
 import { workRequest } from "@hitmeup/store/src/project/work.ts";
+import {
+  workPlanReviewExpire,
+  workPlanReviewOverdue,
+} from "@hitmeup/store/src/project/work-plan-review.ts";
 import { workShapeOverdue } from "@hitmeup/store/src/project/work-shape-attempts.ts";
 import { workShapeExpire } from "@hitmeup/store/src/project/work-shape-outcome.ts";
 import type { Project } from "@hitmeup/store/src/server/projects.ts";
@@ -89,6 +93,15 @@ export function expire(project: Project, db: ProjectDb, limits: Limits, now: num
     const ip = asAgent(project, db, run.agent_id);
     const p = ip === null ? null : optionalPost(ip, r, limits, now);
     if (workShapeExpire(db, run.id, p, limits.bodyChars)) n += 1;
+  }
+  return n;
+}
+
+/** Expire the plan reviews whose lease was not renewed; their drafts wait for a review again, or for a person. How many. */
+export function expirePlanReviews(db: ProjectDb, now: number): number {
+  let n = 0;
+  for (const run of workPlanReviewOverdue(db, now)) {
+    if (workPlanReviewExpire(db, run.id)) n += 1;
   }
   return n;
 }
