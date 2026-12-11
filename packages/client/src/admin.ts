@@ -30,6 +30,10 @@ const agent = (p: string, a: string, rest = "") => `${project(p)}/agents/${segme
 export const createProject = (c: Client, name: string, key?: string) =>
   json(c, "POST", "/v1/projects", { name }, key);
 
+/** Pause (`true`) or resume the project's scheduling; the reply is `{pause}`. */
+export const pauseProject = (c: Client, p: string, paused: boolean) =>
+  postJson(c, `${project(p)}${paused ? "/pause" : "/resume"}`);
+
 /** The caller's projects. */
 export const projects = (c: Client) => getJson(c, "/v1/projects");
 

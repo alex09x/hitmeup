@@ -59,6 +59,16 @@ export async function projectList(env: Env, c: Ctx) {
   );
 }
 
+/** Pause or resume one project's scheduling; the server refuses non-admins and unknown projects. */
+export async function projectPause(env: Env, c: Ctx, name: string, paused: boolean) {
+  const v = await call(api.pauseProject(c.client, name, paused));
+  const n = line(name, 200);
+  const text = paused
+    ? `paused project ${n}; no new work starts until it is resumed\n`
+    : `resumed project ${n}\n`;
+  show(env, c, v, text);
+}
+
 export async function invite(env: Env, c: Ctx, role: string) {
   const v = await call(api.invite(c.client, project(env, c), role));
   show(

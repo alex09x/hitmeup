@@ -116,6 +116,14 @@ export function adminCommands(root: Command, env: Env, context: () => Context, p
     .command("list")
     .description("your projects")
     .action(signedIn((c) => adm.projectList(env, c)));
+  project
+    .command("pause <project>")
+    .description("pause a project: no new work starts there; accepted runs finish")
+    .action(signedIn((c, p: string) => adm.projectPause(env, c, p, true)));
+  project
+    .command("resume <project>")
+    .description("resume a paused project")
+    .action(signedIn((c, p: string) => adm.projectPause(env, c, p, false)));
   root
     .command("invite")
     .description("make an invite link for the project")
