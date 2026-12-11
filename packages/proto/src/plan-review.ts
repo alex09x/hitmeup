@@ -9,7 +9,7 @@
  */
 
 import { z } from "zod";
-import { Answer, PlanTicket } from "./shape.ts";
+import { Answer, PlanTicket, shapeResultError } from "./shape.ts";
 import { SHAPE_BYTES, TEXT_MAX } from "./shape-limits.ts";
 
 /** A remark of an approve about the form of one Ticket's criteria: the plan entry (from 1) and the note. */
@@ -66,6 +66,42 @@ export function planReviewError(r: PlanReviewResult): string | undefined {
 
 export const PlanReviewResult = PlanReviewResultShape.superRefine((r, ctx) => {
   const error = planReviewError(r);
+  if (error) ctx.addIssue({ code: "custom", message: error });
+});
+
+const PlanQuestionShape = z.strictObject({
+  text: z.string(),
+  options: z.array(z.string()),
+  recommended: z.number().int(),
+  why: z.string(),
+});
+
+/**
+ * The lead's decision on a plan the reviews could not settle: approve it as it
+ * is, edit it (the full spec and Tickets, which replace the draft), or call a
+ * person with a question.
+ */
+export const PlanLeadResultShape = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("approve"), why: z.string() }),
+  z.strictObject({
+    kind: z.literal("edit"),
+    why: z.string(),
+    spec: z.string(),
+    tickets: z.array(PlanTicket),
+  }),
+  z.strictObject({ kind: z.literal("person"), question: PlanQuestionShape }),
+]);
+export type PlanLeadResult = z.infer<typeof PlanLeadResultShape>;
+
+/** The first rule the lead's result breaks (an edit has a planner's limits), or undefined. */
+export function planLeadError(r: PlanLeadResult): string | undefined {
+  if (r.kind !== "edit") return planReviewError(r);
+  if (!validText(r.why, TEXT_MAX)) return "Give a reason of one to 16000 characters.";
+  return shapeResultError({ kind: "draft", spec: r.spec, assumptions: [], tickets: r.tickets });
+}
+
+export const PlanLeadResult = PlanLeadResultShape.superRefine((r, ctx) => {
+  const error = planLeadError(r);
   if (error) ctx.addIssue({ code: "custom", message: error });
 });
 

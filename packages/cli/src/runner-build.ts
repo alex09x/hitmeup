@@ -58,6 +58,7 @@ import type { Job } from "./runner-job.ts";
 import { leadRun } from "./runner-lead.ts";
 import { runLimitMs } from "./runner-limit.ts";
 import { indexPath, runDir } from "./runner-place.ts";
+import { planLeadRun } from "./runner-plan-lead.ts";
 import { planReviewRun } from "./runner-plan-review.ts";
 import { conflictPrompt, handoffPrompt } from "./runner-prompt.ts";
 import { reviewRun, shapeRun } from "./runner-purpose.ts";
@@ -118,9 +119,9 @@ export async function build(job: Job): Promise<[Record<string, unknown>, string 
       return [said(failed(reason(e))), undefined];
     }
   }
-  if (purpose === "lead") {
+  if (purpose === "plan_lead") {
     try {
-      return [said(await leadRun(job)), undefined];
+      return [said(await planLeadRun(job)), undefined];
     } catch (e) {
       return [said(failed(reason(e))), undefined];
     }

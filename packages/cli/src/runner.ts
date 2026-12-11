@@ -41,7 +41,7 @@ import { coordinatePass } from "./runner-coordinate.ts";
 import { doRun } from "./runner-drive.ts";
 import { leadPass } from "./runner-lead-claim.ts";
 import { leadRouter } from "./runner-lead-route.ts";
-import { planReviewPass } from "./runner-plan-claim.ts";
+import { planLeadPass, planReviewPass } from "./runner-plan-claim.ts";
 import { forget, renew, runGone, settle } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
@@ -74,6 +74,8 @@ export class Runner {
   planWhy: string | undefined;
   /** What the last refused lead claim said (said once). */
   leadWhy: string | undefined;
+  /** What the last refused plan lead claim said (said once). */
+  planLeadWhy: string | undefined;
 
   say(text: string): void {
     this.env.out(`${text}\n`);
@@ -162,8 +164,14 @@ export class Runner {
       this.shape &&
       leadRouter(this.env) !== undefined &&
       (await Bun.file(`${this.state}/${kept.LEAD_ASKING}`).exists());
+    // A Coordinator also leads the plans whose reviews reached the limit.
+    const planLeadReplay =
+      this.shape && (await Bun.file(`${this.state}/${kept.PLAN_LEAD_ASKING}`).exists());
     const replay =
-      planReplay || leadReplay || (await Bun.file(`${this.state}/${claimFile}`).exists());
+      planReplay ||
+      leadReplay ||
+      planLeadReplay ||
+      (await Bun.file(`${this.state}/${claimFile}`).exists());
     if (recoveryOnly && !replay && !this.stop.isDraining) return "idle";
     if (this.stop.isSet) return "quit";
     // A drain takes no new claim; the replay of a claim already made is recovery and goes on.
@@ -190,6 +198,8 @@ export class Runner {
     if (this.shape) {
       const taken = await leadPass(this, recoveryOnly || this.stop.isDraining, leadReplay);
       if (taken !== undefined) return taken;
+      const plan = await planLeadPass(this, recoveryOnly || this.stop.isDraining, planLeadReplay);
+      if (plan !== undefined) return plan;
     }
     // A reviewer agent also takes the plan of a Request that waits for a review.
     if (this.reviews) {

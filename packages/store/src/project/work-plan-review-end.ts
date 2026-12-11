@@ -208,7 +208,8 @@ export function callPerson(
   const body = `${r.code}: The plan review needs a person's decision: ${cut(q.text, 240)}`;
   const line =
     reply.post === null ? null : lineTx(db, tx, lineOf(reply.post, r.thread_id), body, reply.max);
-  record(tx, r, "shaping", by, "plan_person_call", note, line);
+  const op = role === "lead" ? "plan_lead_person_call" : "plan_person_call";
+  record(tx, r, "shaping", by, op, note, line);
   return { state: "shaping", waits: "person" };
 }
 

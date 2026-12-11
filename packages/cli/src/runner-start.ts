@@ -81,6 +81,8 @@ export function handoffDenied(cfg: RunnerConfig, h: unknown): string | undefined
   }
   // A plan review reads no repository: it has only the Request and its draft.
   if (at(at(h, "run"), "purpose") === "plan_review") return undefined;
+  // So does the lead round of a plan.
+  if (at(at(h, "run"), "purpose") === "plan_lead") return undefined;
   // A lead Run reads the repository at its base commit: only the binding is checked.
   if (at(at(h, "run"), "purpose") === "lead") return leadDenied(cfg, h);
   if (at(at(h, "run"), "purpose") === "shape") {

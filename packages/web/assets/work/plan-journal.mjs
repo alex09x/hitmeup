@@ -21,6 +21,8 @@ export const PLAN_OPS = {
   plan_review_person: "Plan sent to a person",
   plan_review_lead: "Plan sent to the lead",
   plan_lead_edited: "Lead edited and accepted the plan",
+  plan_lead_approved: "Plan approved by the lead",
+  plan_lead_person_call: "Lead asks a person to decide",
 };
 
 /** The words of a plan journal entry `e` ({op, by, note}), or null for any other entry. */

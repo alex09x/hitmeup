@@ -71,7 +71,7 @@ const DECISIONS = new Set(["shape_return", "plan_decided", "plan_decision_return
 const DECISIONS_MAX = 20;
 
 /** The earlier decisions of a person on the Request, oldest first: who, what they said, and when. */
-function decisions(ip: InProject, id: string) {
+export function decisions(ip: InProject, id: string) {
   return workLog(ip.db, id)
     .filter((e) => DECISIONS.has(e.op))
     .slice(-DECISIONS_MAX)

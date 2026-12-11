@@ -32,8 +32,9 @@ import type { Watch } from "./runner-watch.ts";
 function poster(r: Runner, k: kept.Kept, route: unknown) {
   const path = `${r.project}/${kept.runKind(k)}/${kept.keptId(k)}/activity`;
   const fence = at(k.handoff.run, "fence");
-  // A lead Run has no activity list on the server: nothing is sent for it.
-  const silent = kept.isLead(k);
+  // A lead Run and a plan lead round have no activity list on the server:
+  // nothing is sent for them.
+  const silent = kept.isLead(k) || kept.isPlanLead(k);
   const queue: Record<string, unknown>[] = route === undefined || silent ? [] : [{ fence, route }];
   let refused: string | undefined;
   let wake = () => {};

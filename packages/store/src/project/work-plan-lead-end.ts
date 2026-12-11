@@ -117,7 +117,7 @@ function accept(
       now,
       "building",
       by,
-      edit === null ? "plan_approved" : "plan_lead_edited",
+      edit === null ? "plan_lead_approved" : "plan_lead_edited",
       `The lead ${name} took the plan and ${how}: ${why}`,
       line,
     );

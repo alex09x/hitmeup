@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {drawDetail} from "../assets/work/detail.mjs";
 import {activityBody} from "../assets/work/activity-view.mjs";
-import {planLine} from "../assets/work/plan-journal.mjs";
+import {PLAN_OPS,planLine} from "../assets/work/plan-journal.mjs";
 
 // The plan approval entries of the journal: who decided and why.
 class Element {
@@ -62,4 +62,13 @@ test("the activity view shows a plan approval line with the actor",t=>{
     plan_entries:[entry("plan_approved","reviewer-a","Approved by reviewer-a (codex): Covered.")]},false);
   assert.ok(body.textContent.includes("Plan approved by the reviewer, by reviewer-a: Approved by reviewer-a (codex): Covered."));
   assert.equal(planLine({op:"comment",by:"x"}),null);
+});
+
+test("the lead's journal entries of a plan have labels",()=>{
+  for(const op of ["plan_review_lead","plan_lead_approved","plan_lead_edited","plan_lead_person_call"])
+    assert.equal(typeof PLAN_OPS[op],"string",op);
+  assert.equal(planLine({op:"plan_lead_approved",by:"lead-a",note:"Covered."}),"Plan approved by the lead, by lead-a: Covered.");
+  assert.equal(planLine({op:"plan_lead_edited",by:"lead-a",note:""}),"Lead edited and accepted the plan, by lead-a");
+  assert.equal(planLine({op:"plan_lead_person_call",by:"lead-a",note:"Which store?"}),"Lead asks a person to decide, by lead-a: Which store?");
+  assert.equal(planLine({op:"plan_review_lead",by:"reviewer-a"}),"Plan sent to the lead, by reviewer-a");
 });

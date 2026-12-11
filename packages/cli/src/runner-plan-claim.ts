@@ -70,3 +70,46 @@ export async function planReviewPass(
   }
   return r.take(h, asked, () => kept.nextPlanClaim(r.state));
 }
+
+/**
+ * Try to take the lead round of a plan whose reviews reached the limit, as a
+ * Coordinator: the Run's pass when one was taken, undefined when none waits or
+ * the server refused it as not for this agent (no coordinator role). The same
+ * key discipline as a plan review (`plan-lead-claim.json`).
+ */
+export async function planLeadPass(
+  r: Runner,
+  replayOnly: boolean,
+  replay: boolean,
+): Promise<Pass | undefined> {
+  if (replayOnly && !replay) return undefined;
+  const body = kept.planLeadAsking(r.state, (key) => {
+    const b: Record<string, unknown> = { key, machine: r.env.hostname };
+    if (r.cfg.provider !== undefined) b.provider = r.cfg.provider;
+    return b;
+  });
+  const path = `${r.project}/plan-leads/claim${replayOnly ? "?replay_only=true" : ""}`;
+  const asked = performance.now();
+  let h: Record<string, unknown>;
+  try {
+    h = (await r.own.client.call("POST", path, { body })) as Record<string, unknown>;
+  } catch (e) {
+    // A server that predates the plan lead rounds has none to give.
+    const old = e instanceof ClientError && e.server?.code === "not_found";
+    const refused = notForMe(e);
+    if (refused !== undefined || runGone(e) || old) {
+      kept.nextPlanLeadClaim(r.state);
+      if (refused !== undefined && refused !== r.planLeadWhy)
+        r.say(`no plan lead round taken: ${line(refused, 200)}`);
+      r.planLeadWhy = refused;
+      return undefined;
+    }
+    throw agentApi(e);
+  }
+  r.planLeadWhy = undefined;
+  if ((h.run ?? null) === null) {
+    kept.nextPlanLeadClaim(r.state);
+    return undefined;
+  }
+  return r.take(h, asked, () => kept.nextPlanLeadClaim(r.state));
+}

@@ -18,6 +18,8 @@
 
 import type { Database } from "bun:sqlite";
 import { ulid } from "@hitmeup/proto";
+import { read } from "../conn.ts";
+import type { ProjectDb } from "./index.ts";
 import { effectivePlanReviewRoundsTx } from "./settings.ts";
 import { type By, type Request, requestTx } from "./work.ts";
 import { holdForPerson } from "./work-plan-review-limits.ts";
@@ -72,6 +74,28 @@ export function ensureLeadRound(c: Database, r: Request, by: By): void {
     "plan_review_lead",
     `The plan review limit was reached (${effectivePlanReviewRoundsTx(c)} returns). The lead takes the plan and decides on it.`,
     null,
+  );
+}
+
+/** A remark a reviewer returned the plan with: its review round, the reviewer, the text, when. */
+export interface PlanRemark {
+  round: number;
+  agent_id: string | null;
+  remarks: string;
+  at: number;
+}
+
+/** Every remark the reviews returned the plan of Request `id` with, the oldest first. */
+export function workPlanRemarks(db: ProjectDb, id: string): PlanRemark[] {
+  return read(db, (c) =>
+    c
+      .query<PlanRemark, [string]>(
+        `SELECT round, agent_id, reason AS remarks, COALESCE(ended_at, created_at) AS at
+           FROM work_plan_reviews
+           WHERE request_id=?1 AND state='done' AND verdict='return' AND reason IS NOT NULL
+           ORDER BY round, created_at, id`,
+      )
+      .all(id),
   );
 }
 

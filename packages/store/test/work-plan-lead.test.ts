@@ -130,7 +130,7 @@ test("the lead's approve accepts the plan and the Request is building", () => {
   expect(out).toMatchObject({ request_state: "building", verdict: "approve", waits: null });
   expect(workRequest(w.db, "RA")?.state).toBe("building");
   expect(workTickets(w.db, "RA")).toHaveLength(2);
-  const [entry] = journal(w, "RA", "plan_approved");
+  const [entry] = journal(w, "RA", "plan_lead_approved");
   expect(entry?.actor_id).toBe("LEAD");
   expect(entry?.note).toContain("took the plan");
   expect(workPlanReview(w.db, leadId(w))).toMatchObject({ state: "done", verdict: "approve" });
@@ -186,7 +186,7 @@ test("a lead's edit that is not a plan is refused and the round stays open", () 
   expect(workTickets(w.db, "RA")).toEqual([]);
 });
 
-test("the lead's person decision stores the question and its options and waits through plan_person_call", () => {
+test("the lead's person decision stores the question and its options and waits through the plan call path", () => {
   const { w } = atLimit();
   const boss = w.who("LEAD", "coordinator", "codex", 7);
   const out = JSON.parse(lead(w, leadId(w), boss, "L1", { kind: "person", question: QUESTION }));
@@ -195,7 +195,7 @@ test("the lead's person decision stores the question and its options and waits t
   expect(stored.text).toBe(QUESTION.text);
   expect(stored.options).toEqual(QUESTION.options);
   expect(workPlanCall(w.db, "RA")).toMatchObject({ agent_id: "LEAD", question: QUESTION });
-  expect(journal(w, "RA", "plan_person_call")[0]?.note).toContain("The lead");
+  expect(journal(w, "RA", "plan_lead_person_call")[0]?.note).toContain("The lead");
   // A person answers it as any plan question.
   const r = workPlanDecide(
     w.db,

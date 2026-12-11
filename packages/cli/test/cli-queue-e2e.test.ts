@@ -230,15 +230,20 @@ fi`,
     const head = String(run(repaired).head_sha);
     expect((await passAs(h, "shop/reviewer"))[0]).toBe(EXIT_OK);
     expect((await info(h, "site#2")).state).toBe("queue");
+    // Every fix round's result was pushed as a Run branch before the landing.
+    const before = results(origin);
+    expect(before.some(([, sha]) => sha === earlier)).toBe(true);
+    expect(before.some(([, sha]) => sha === bad)).toBe(true);
     expect(await queue(h, false)).toBe(EXIT_OK);
     expect((await info(h, "site#2")).state).toBe("done");
     expect(g(h, origin, "rev-parse", "main")).toBe(head);
     expect(g(h, origin, "rev-parse", `${bad}^1`)).toBe(firstSha);
     expect(g(h, origin, "show", "-s", "--format=%P", head)).toBe(firstSha);
     expect(g(h, origin, "rev-list", "--count", `${firstSha}..${head}`)).toBe("1");
+    // The landing closed the Request: the same Queue pass cleaned its Run branches.
     const refs = results(origin);
-    expect(refs.some(([, sha]) => sha === earlier)).toBe(true);
-    expect(refs.some(([, sha]) => sha === bad)).toBe(true);
+    expect(refs.some(([, sha]) => sha === earlier)).toBe(false);
+    expect(refs.some(([, sha]) => sha === bad)).toBe(false);
     expect(g(h, origin, "show", "main:NOTES.md")).toBe(
       "The page is ready.\nhitmeup\nThe hitmeup page has no scripts.",
     );
