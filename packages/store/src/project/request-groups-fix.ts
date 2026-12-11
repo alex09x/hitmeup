@@ -20,6 +20,8 @@
 
 import type { Database } from "bun:sqlite";
 import type { groups } from "@hitmeup/proto";
+import { read } from "../conn.ts";
+import type { ProjectDb } from "./index.ts";
 import { changedTx, logTx, requestTx } from "./work.ts";
 import { askStateTx } from "./work-ask-answer.ts";
 import { openTx, retireTx } from "./work-dispatch.ts";
@@ -59,6 +61,28 @@ export function attribute(landed: groups.LandedTicket[], file: string | undefine
     if (t?.files.some((f) => f === want)) return t.ticket;
   }
   return null;
+}
+
+/**
+ * Whether the Ticket `ticketId` is a fix that group review sent back from Done
+ * with the result of Run `sourceId`: the newest journal entry that put the
+ * Ticket into Ready is a send-back (`group_fix`) and the Run was made before
+ * it. The fix source changes with every later candidate (a review verdict, an
+ * escalation, a resubmission), so while it is still `sourceId` the send-back
+ * stands, also after a failed fix put the Ticket back to Ready with a newer
+ * journal entry.
+ */
+export function returnedFromDone(db: ProjectDb, ticketId: string, sourceId: string): boolean {
+  return read(db, (c) => {
+    const row = c
+      .query<{ n: number }, [string, string]>(
+        `SELECT count(*) AS n FROM work_log l JOIN work_runs r ON r.id=?2 AND r.ticket_id=?1
+          WHERE l.item_kind='ticket' AND l.item_id=?1 AND l.op='group_fix'
+            AND l.to_state='ready' AND r.ticket_rev < l.rev`,
+      )
+      .get(ticketId, sourceId);
+    return (row?.n ?? 0) > 0;
+  });
 }
 
 /** The last Ticket of the group that is done: where a problem of no known owner goes. */

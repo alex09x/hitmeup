@@ -31,6 +31,7 @@ export * from "./error-code.ts";
 export * from "./git-author.ts";
 export * from "./group-conflict.ts";
 export * as groups from "./groups.ts";
+export * from "./handoff-previous.ts";
 export * from "./id.ts";
 export * from "./intake.ts";
 export * from "./issue.ts";

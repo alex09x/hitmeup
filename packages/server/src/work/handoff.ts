@@ -13,6 +13,7 @@
 
 import { review } from "@hitmeup/proto";
 import { links } from "@hitmeup/store/src/project/links.ts";
+import { returnedFromDone } from "@hitmeup/store/src/project/request-groups-fix.ts";
 import { madeGroupBranch } from "@hitmeup/store/src/project/request-groups-order.ts";
 import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
 import type { Request, Ticket } from "@hitmeup/store/src/project/work.ts";
@@ -199,7 +200,16 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
     previous:
       prev === null
         ? null
-        : { ref: prev.ref_name, head_sha: prev.head_sha, run: prev.id, conflicts: evidence(prev) },
+        : {
+            ref: prev.ref_name,
+            head_sha: prev.head_sha,
+            run: prev.id,
+            conflicts: evidence(prev),
+            // Group review sent the Ticket back from Done: that result already lies in the group branch.
+            ...(t.fix_source_id === prev.id && returnedFromDone(ip.db, t.id, prev.id)
+              ? { landed: true }
+              : {}),
+          },
     candidate,
     feedback,
     ...(r.purpose === "fix" && t.escalated ? { escalation: escalation(ip, t) } : {}),
