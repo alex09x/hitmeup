@@ -15,17 +15,20 @@
 // amounts, times and plain reasons. An agent without the `api_key` setting is
 // never closed by it.
 
+import { join } from "node:path";
 import { files } from "@hitmeup/client";
 import type { Agent, ApiKey } from "@hitmeup/proto";
 import { z } from "zod";
+import { lockSync } from "./lock.ts";
 import { loadPace } from "./route-config.ts";
 import type { Cached } from "./worker-catalog.ts";
-import { persist, stateDir } from "./worker-state.ts";
+import { persist, prepare, stateDir } from "./worker-state.ts";
 
 /** An agent with less than this left takes no work. */
 export const FLOOR_USD = 5;
 
 const FILE = "budget.json";
+const LOCK = "budget.lock";
 const HOUR_MS = 3_600_000;
 /** Samples older than the longest pace window are dropped. */
 const KEEP_MS = 168 * HOUR_MS;
@@ -73,6 +76,21 @@ function load(config: string): Ledger {
 
 const save = (config: string, l: Ledger) => persist(config, FILE, JSON.stringify(l));
 
+/**
+ * Read, change and save the ledger as one step that no other process can
+ * interleave with: the worker, the CLI and the Runner of one machine share the
+ * file, and two that load the same ledger would overwrite each other's update.
+ * The lock (flock on `budget.lock`) is held for the read-modify-write only, and
+ * the file is written only when `change` altered the ledger.
+ */
+function update(config: string, change: (l: Ledger) => void): void {
+  using _ = lockSync(join(prepare(config), LOCK));
+  const l = load(config);
+  const before = JSON.stringify(l);
+  change(l);
+  if (JSON.stringify(l) !== before) save(config, l);
+}
+
 function entry(l: Ledger, agent: string): Entry {
   const e = l.agents[agent] ?? Entry.parse({});
   l.agents[agent] = e;
@@ -92,12 +110,12 @@ export function spend(
   if (!Number.isFinite(usd) || usd < 0) {
     throw new Error(`the spend of a Run is a number of dollars, 0 or more, not ${usd}`);
   }
-  const l = load(config);
-  const e = entry(l, agent);
-  e.spent = cents(e.spent + usd);
-  if (estimated) e.estimated = cents(e.estimated + usd);
-  e.samples = [...e.samples, [at, usd] as [number, number]].filter(([t]) => t >= at - KEEP_MS);
-  save(config, l);
+  update(config, (l) => {
+    const e = entry(l, agent);
+    e.spent = cents(e.spent + usd);
+    if (estimated) e.estimated = cents(e.estimated + usd);
+    e.samples = [...e.samples, [at, usd] as [number, number]].filter(([t]) => t >= at - KEEP_MS);
+  });
 }
 
 /** The budget of `agent` under `setting` at `now` (unix ms). */
@@ -119,20 +137,18 @@ export function state(config: string, agent: string, setting: ApiKey, now: numbe
 
 /** Switch `agent` off with a plain reason; an older record is kept (its reason stands). */
 export function switchOff(config: string, agent: string, reason: string, at: number): void {
-  const l = load(config);
-  const e = entry(l, agent);
-  if (e.off !== undefined) return;
-  e.off = { reason, at, told: false, seen: false };
-  save(config, l);
+  update(config, (l) => {
+    const e = entry(l, agent);
+    if (e.off === undefined) e.off = { reason, at, told: false, seen: false };
+  });
 }
 
 /** The server was told that `agent` is off. */
 export function markTold(config: string, agent: string): void {
-  const l = load(config);
-  const o = l.agents[agent]?.off;
-  if (o === undefined || o.told) return;
-  o.told = true;
-  save(config, l);
+  update(config, (l) => {
+    const o = l.agents[agent]?.off;
+    if (o !== undefined) o.told = true;
+  });
 }
 
 /** The off records the server was not told of yet: [agent name, reason]. */
@@ -174,7 +190,7 @@ export function noted(l: Ledger, cached: Cached): Ledger {
 
 /** Apply `noted` to the stored ledger with a freshly pulled catalog; writes only a change. */
 export function noteCatalog(config: string, cached: Cached): void {
-  const l = load(config);
-  const n = noted(l, cached);
-  if (JSON.stringify(n) !== JSON.stringify(l)) save(config, n);
+  update(config, (l) => {
+    l.agents = noted(l, cached).agents;
+  });
 }

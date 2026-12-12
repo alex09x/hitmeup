@@ -20,6 +20,7 @@ import { activity, delegation, hasRegisteredSecrets, type usage } from "@hitmeup
 import { creditFailure } from "./agent-credit.ts";
 import { at } from "./json.ts";
 import { CLAUDE_LIMIT, type LimitKey, limitOfProgram } from "./limit-key.ts";
+import { OutputBuffer } from "./output-buffer.ts";
 import { claudeLine, claudeStream, type Seen, save as saveWeek } from "./route-quota.ts";
 import { Feed } from "./run-activity.ts";
 import { report, Spent } from "./run-usage.ts";
@@ -333,23 +334,15 @@ export class Job {
     // applies to subscription agents, which cannot be handed over on a drain.
     this.#inPipes = hasRegisteredSecrets();
     if (this.#inPipes) {
-      const chunks: Buffer[] = [];
-      let snapshot = Buffer.alloc(0);
-      let snapshotCount = 0;
+      const output = new OutputBuffer();
       const done = await this.#observe(
         kind,
         argv,
         cwd,
-        () => {
-          if (snapshotCount !== chunks.length) {
-            snapshot = Buffer.concat(chunks);
-            snapshotCount = chunks.length;
-          }
-          return snapshot;
-        },
+        () => output.view(),
         () =>
           local(
-            { ...x, onStdout: (bytes) => chunks.push(bytes), gentle: () => this.preserving },
+            { ...x, onStdout: (bytes) => output.push(bytes), gentle: () => this.preserving },
             this.j.cancel,
           ),
       );

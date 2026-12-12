@@ -70,3 +70,18 @@ export async function lock(path: string, pollMs = 25): Promise<FileLock> {
     await Bun.sleep(pollMs);
   }
 }
+
+/**
+ * The lock of `path`, waited for with no await (a short critical section in
+ * synchronous code): polls every `pollMs` and gives up with an error after `timeoutMs`.
+ */
+export function lockSync(path: string, timeoutMs = 10_000, pollMs = 5): FileLock {
+  const until = Date.now() + timeoutMs;
+  const nap = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) {
+    const held = tryLock(path);
+    if (held) return held;
+    if (Date.now() >= until) throw new Error(`cannot take the lock ${path} within ${timeoutMs} ms`);
+    Atomics.wait(nap, 0, 0, pollMs);
+  }
+}
