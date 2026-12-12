@@ -16,11 +16,12 @@
 
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { activity, delegation, hasRegisteredSecrets, type usage } from "@hitmeup/proto";
+import { activity, delegation, type usage } from "@hitmeup/proto";
 import { type Billing, recordRun } from "./agent-cost.ts";
 import type { RunUsage } from "./agent-cost-calc.ts";
 import { streamUsage } from "./agent-cost-stream.ts";
 import { creditFailure } from "./agent-credit.ts";
+import type { KeyAgent, KeyLaunch } from "./agent-key.ts";
 import { at } from "./json.ts";
 import { CLAUDE_LIMIT, type LimitKey, limitOfProgram } from "./limit-key.ts";
 import { OutputBuffer } from "./output-buffer.ts";
@@ -44,7 +45,7 @@ import type { RunnerConfig } from "./runner-config.ts";
 import { launch, watch } from "./runner-detach.ts";
 import { driverOf } from "./runner-driver.ts";
 import type { EndCommandOptions } from "./runner-end-command.ts";
-import { type Done, local } from "./runner-exec.ts";
+import { Done, local } from "./runner-exec.ts";
 import type { Git } from "./runner-git.ts";
 import { changedPaths } from "./runner-git-merge.ts";
 import { agentDir, type Handover } from "./runner-handover.ts";
@@ -55,6 +56,8 @@ import { Tail } from "./runner-tail.ts";
 
 /** How often new entries are sent while a program runs (ms). */
 export const EVERY_MS = 2000;
+/** How often the key of an agent on an API key is masked in the files the agent writes (ms). */
+export const MASK_EVERY_MS = 250;
 
 function readOutput(path: string): Buffer | undefined {
   try {
@@ -99,6 +102,8 @@ export interface JobInit {
   billing?: Billing;
   /** The machine's config folder holding that ledger, when `limits` is not given. */
   ledger?: string;
+  /** That agent runs on an API key: only its own process gets the key (agent-key.ts). */
+  key?: KeyAgent;
   /** What ends the Run from outside (a lost claim, a stop). */
   cancel: Promise<string>;
   /** Whether that end is a preserve: the agent is stopped cleanly and the Run's work kept. */
@@ -268,6 +273,8 @@ export class Job {
   }
 
   #keepWeek(kind: activity.Source, seen: ReturnType<typeof claudeLine>, argv: string[]): void {
+    // An agent on an API key has no subscription week: it never writes the shared one.
+    if (this.j.key !== undefined) return;
     if (kind !== "claude_stream" || this.j.limits === undefined || seen === undefined) return;
     const lim = this.#limit(argv);
     saveWeek(this.j.limits, (lim?.parser === "claude" ? lim : CLAUDE_LIMIT).key, seen);
@@ -321,7 +328,8 @@ export class Job {
 
   /** The `after` hook for `argv`, unless the agent was let go or the Run is preserved. */
   async #after(argv: string[]): Promise<void> {
-    if (this.#let || this.preserving) return;
+    // No weekly-limit reading after an agent on an API key: it would use the owner's sign-in.
+    if (this.#let || this.preserving || this.j.key !== undefined) return;
     if (this.j.managed && this.j.after !== undefined) await this.j.after(argv);
   }
 
@@ -336,8 +344,43 @@ export class Job {
     // Looked at and noted with no wait before the start: a release comes either before it
     // (no agent starts, the Run is preserved) or after it (the agent runs on).
     if (this.preserving) throw new Preserved();
+    // The one place the agent's own environment is made, for ACP and a detached start alike:
+    // the key's entries go to the agent's process, never to the checks, Git or hooks.
+    let key: KeyLaunch | undefined;
+    if (this.j.key !== undefined) {
+      this.j.still?.(argv);
+      const k = await this.j.key.launch(argv);
+      if ("refused" in k) return new Done(undefined, "", "", k.refused, 0);
+      key = k;
+      // The key was read with a wait: looked at again, with none before the start.
+      if (this.preserving) throw new Preserved();
+    }
     this.#launched = true;
     this.j.still?.(argv);
+    const folders = [dirname(cwd), agentDir(cwd)];
+    // While the agent runs, the key it writes into its report is masked at once and again
+    // every beat, so the raw text is on disk for a moment only, not until the agent ends.
+    const beat = key ? setInterval(() => key.mask(folders), MASK_EVERY_MS) : undefined;
+    try {
+      const env = [...more, ...(key?.set ?? [])];
+      return await this.#start(argv, cwd, stdin, timeoutMs, env, key !== undefined, follow);
+    } finally {
+      clearInterval(beat);
+      // The backstop, also after a failed or stopped agent; and the key masked in the Run's
+      // own files (the agent's report and output), so that none of them keeps it.
+      key?.after(folders);
+    }
+  }
+
+  async #start(
+    argv: string[],
+    cwd: string,
+    stdin: string | undefined,
+    timeoutMs: number,
+    more: [string, string][],
+    protect: boolean,
+    follow?: Follow,
+  ): Promise<Done> {
     const kind = driverOf(this.cfg.protocol, argv);
     this.send(kind, []);
     // The invocation's own key in the ledger: when it began (a detached agent: its record's start).
@@ -356,9 +399,9 @@ export class Job {
     };
     // A detached wrapper sends raw bytes straight to files. Keep protected output
     // in the worker's pipes and preserve the Run on a drain, as with ACP.
-    // Registration is process-wide: after any secret is registered this also
-    // applies to subscription agents, which cannot be handed over on a drain.
-    this.#inPipes = hasRegisteredSecrets();
+    // Only the agent that holds a key stays in pipes: a subscription agent of another
+    // Run keeps its detached start and its handover, whatever is registered meanwhile.
+    this.#inPipes = protect;
     if (this.#inPipes) {
       const output = new OutputBuffer();
       const done = await this.#observe(
@@ -527,7 +570,7 @@ export class Job {
     const claude: { seen?: Seen } = {};
     // The week the agent reported is kept as it comes, so a stopped Run keeps it too.
     const keep = () => {
-      if (this.j.limits === undefined) return;
+      if (this.j.limits === undefined || this.j.key !== undefined) return;
       const lim = this.#limit(program);
       if (claude.seen !== undefined)
         saveWeek(this.j.limits, (lim?.parser === "claude" ? lim : CLAUDE_LIMIT).key, claude.seen);

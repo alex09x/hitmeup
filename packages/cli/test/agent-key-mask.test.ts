@@ -1,0 +1,125 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+import { afterEach, expect, test } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { maskFiles } from "../src/agent-key-scan.ts";
+import { holding, stand } from "./agent-key-support.ts";
+
+const cleanup: (() => void)[] = [];
+afterEach(() => {
+  for (const c of cleanup.splice(0)) c();
+});
+
+function folder() {
+  const dir = mkdtempSync(join(tmpdir(), "hmu-mask-"));
+  cleanup.push(() => {
+    chmodSync(dir, 0o700);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return dir;
+}
+
+test("c8: the key the agent writes into its report is masked on disk while the agent still runs", async () => {
+  const t = stand();
+  cleanup.push(() => rmSync(t.base, { recursive: true, force: true }));
+  const k = t.keyAgent();
+  cleanup.push(() => k.forget());
+  const hold = join(t.dump, "proceed");
+  const report = join(dirname(t.s.cwd), "report.md");
+  const running = t
+    .job(k)
+    .agent([t.programs.claude, "-p"], t.s.cwd, "x", 20_000, [["FAKE_HOLD", hold]]);
+  // The fake wrote the key and now waits: the report is masked before the agent ends.
+  let seen = "";
+  for (let i = 0; i < 80; i++) {
+    seen = existsSync(report) ? readFileSync(report, "utf8") : "";
+    if (seen === "report ***\n") break;
+    await Bun.sleep(50);
+  }
+  expect(existsSync(join(t.dump, "key-agent.txt"))).toBe(false);
+  expect(seen).toBe("report ***\n");
+  writeFileSync(hold, "go");
+  const done = await running;
+  expect(done.exit).toBe(0);
+  expect(holding(t.state, t.key)).toEqual([]);
+  expect(holding(dirname(t.s.cwd), t.key)).toEqual([]);
+  expect(t.offs).toEqual([]);
+});
+
+test("a short key masks the text of a verdict, never its field names or fixed words", () => {
+  const dir = folder();
+  const verdict = {
+    criteria: [{ id: "c1", outcome: "met", reason: "the key is i here" }],
+    findings: [{ path: "a/b.ts", line: 3, text: "see i", kind: "defect", blocking: true }],
+  };
+  writeFileSync(join(dir, "verdict.json"), JSON.stringify(verdict));
+  writeFileSync(join(dir, "report.md"), "a key i in the report\n");
+  expect(maskFiles([dir], "i")).toEqual([]);
+  const got = JSON.parse(readFileSync(join(dir, "verdict.json"), "utf8"));
+  expect(got.criteria[0].id).toBe("c1");
+  expect(Object.keys(got)).toEqual(["criteria", "findings"]);
+  expect(got.criteria[0].outcome).toBe("met");
+  expect(got.criteria[0].reason).not.toContain("i");
+  expect(got.findings[0]).toMatchObject({
+    path: "a/b.ts",
+    line: 3,
+    kind: "defect",
+    blocking: true,
+  });
+  expect(got.findings[0].text).not.toContain("i");
+  expect(readFileSync(join(dir, "report.md"), "utf8")).not.toContain("i");
+});
+
+test("a verdict that does not hold the key is not touched", () => {
+  const dir = folder();
+  const text = '{"criteria": [{"id":"c1","outcome":"met","reason":"fine"}],\n"findings":[]}\n';
+  writeFileSync(join(dir, "verdict.json"), text);
+  const before = Bun.file(join(dir, "verdict.json")).lastModified;
+  expect(maskFiles([dir], "sk-not-there")).toEqual([]);
+  expect(readFileSync(join(dir, "verdict.json"), "utf8")).toBe(text);
+  expect(Bun.file(join(dir, "verdict.json")).lastModified).toBe(before);
+});
+
+test("a file the agent has not finished is left while it runs and removed after it, never half-masked", () => {
+  const dir = folder();
+  const half = join(dir, "partial.json");
+  writeFileSync(half, '{"reason": "sk-secret-key-value and then');
+  expect(maskFiles([dir], "sk-secret-key-value", false)).toEqual([]);
+  expect(existsSync(half)).toBe(true);
+  expect(maskFiles([dir], "sk-secret-key-value", true)).toEqual([]);
+  expect(existsSync(half)).toBe(false);
+});
+
+test("a file that can be neither masked nor removed is reported, not ignored", () => {
+  const dir = folder();
+  const sub = join(dir, "run");
+  mkdirSync(sub);
+  writeFileSync(join(sub, "report.md"), "key sk-secret-key-value\n");
+  chmodSync(sub, 0o500);
+  try {
+    const left = maskFiles([sub], "sk-secret-key-value");
+    // A user that may write into a read-only folder (root) masks it; any other cannot, and is told.
+    if (process.getuid?.() === 0) expect(left).toEqual([]);
+    else expect(left).toEqual(["report.md"]);
+  } finally {
+    chmodSync(sub, 0o700);
+  }
+});

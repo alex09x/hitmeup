@@ -27,6 +27,7 @@ import {
   commandDigest,
   type Effort,
   MODELS_MAX,
+  maskRegistered,
   modelId,
   type Reason,
   textLine,
@@ -109,18 +110,30 @@ export async function chatRun(
     const feed = new Feed("acp", at);
     const week: { seen?: Seen } = {};
     const claude: { seen?: Seen } = {};
-    const done = await runAcp(
-      chosen.argv,
-      [["TMPDIR", join(work.dir, "tmp")]],
-      { cwd: at, prompt, want: chosen.want, options: {}, feed, week, claude },
-      cfg.timeout_s * 1000,
-      cancel,
-    );
+    // An agent on an API key gets its key in its own process only (agent-key.ts).
+    const key = await chosen.key?.launch(chosen.argv);
+    if (key !== undefined && "refused" in key) return { text: "", failed: key.refused };
+    let done: Awaited<ReturnType<typeof runAcp>>;
+    try {
+      done = await runAcp(
+        chosen.argv,
+        [["TMPDIR", join(work.dir, "tmp")], ...(key?.set ?? [])],
+        { cwd: at, prompt, want: chosen.want, options: {}, feed, week, claude },
+        cfg.timeout_s * 1000,
+        cancel,
+      );
+    } finally {
+      key?.after();
+    }
     // The week the agent reported is kept, and a Codex week read again, however it ended.
-    if (claude.seen !== undefined) saveWeek(config, "claude", claude.seen);
-    await after(config, chosen.argv, week.seen, v);
+    // An agent on an API key has no subscription week: it is neither kept nor read again, which
+    // for Codex would start a second Codex in the owner's own environment and sign-in.
+    if (key === undefined) {
+      if (claude.seen !== undefined) saveWeek(config, "claude", claude.seen);
+      await after(config, chosen.argv, week.seen, v);
+    }
     if (!done.ok()) return { text: "", failed: done.stopped ?? "The chat agent failed." };
-    const text = feed.lastMessage ?? "";
+    const text = maskRegistered(feed.lastMessage ?? "");
     if (Buffer.byteLength(text) > cfg.max_output_bytes)
       return { text: "", failed: `the chat agent wrote more than ${cfg.max_output_bytes} bytes` };
     return { text: text.trim() };

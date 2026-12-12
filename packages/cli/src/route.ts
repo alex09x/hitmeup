@@ -14,6 +14,7 @@
 // its own command, unrouted.
 
 import type { Route as ProtoRoute } from "@hitmeup/proto";
+import type { KeyAgent } from "./agent-key.ts";
 import type { LimitKey } from "./limit-key.ts";
 import type { Want } from "./runner-acp.ts";
 import { current } from "./worker-scope.ts";
@@ -54,6 +55,21 @@ export interface Chosen {
   still?: (argv: string[]) => void;
   /** After the agent ran, however it ended: the weeks it reported, a Codex week read again. */
   after?: (argv: string[]) => Promise<void>;
+  /** The agent runs on an API key: its key goes only into the agent's own process. */
+  key?: KeyAgent;
+}
+
+/** What a chosen catalog agent brings to its Run's Job. */
+export function chosenOptions(c: Chosen) {
+  return {
+    ...(c.want ? { want: c.want } : {}),
+    ...(c.limit ? { limit: c.limit } : {}),
+    ...(c.still ? { still: c.still } : {}),
+    ...(c.after ? { after: c.after } : {}),
+    ...(c.agent !== undefined ? { catalog: true } : {}),
+    ...(c.off ? { off: c.off } : {}),
+    ...(c.key ? { key: c.key } : {}),
+  };
 }
 
 /** Why a Run gets no command: the line for the console, and the one its record keeps. */

@@ -30,7 +30,7 @@ import {
   groupMergeRunRef,
 } from "@hitmeup/proto";
 import { billingOf } from "./agent-cost.ts";
-import type { Chosen } from "./route.ts";
+import { type Chosen, chosenOptions } from "./route.ts";
 import { conflictFolder, plainConflict } from "./runner-build-merge.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { type Conflict, resolve } from "./runner-conflict.ts";
@@ -156,11 +156,7 @@ export async function groupMergeRun(i: MergeRunInput): Promise<MergeOutcome> {
     handoff: h,
     argv: i.chosen.argv,
     managed: i.chosen.after !== undefined,
-    ...(i.chosen.want ? { want: i.chosen.want } : {}),
-    ...(i.chosen.limit ? { limit: i.chosen.limit } : {}),
-    ...(i.chosen.still ? { still: i.chosen.still } : {}),
-    ...(i.chosen.after ? { after: i.chosen.after } : {}),
-    ...(i.chosen.agent !== undefined ? { catalog: true } : {}),
+    ...chosenOptions(i.chosen),
     ...(i.ledger !== undefined ? { ledger: i.ledger } : {}),
     ...billingOf(i.chosen),
     cancel: i.cancel,

@@ -12,6 +12,7 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type activity, forgetSecret, registerSecret } from "@hitmeup/proto";
+import type { KeyAgent } from "../src/agent-key.ts";
 import type { Runner } from "../src/runner.ts";
 import { watch } from "../src/runner-detach.ts";
 import { FORMAT, readRecord, writeRecord } from "../src/runner-handover.ts";
@@ -170,10 +171,21 @@ exit 1
       { mode: 0o700 },
     );
     const entries: activity.Entry[] = [];
-    const job = new Job({ ...s.job.j, activity: (_, batch) => entries.push(...batch) });
-    const done = await job.agent([command, "stream-json"], s.cwd, undefined, 5000, [
-      ["FAKE_VALUE", SECRET],
-    ]);
+    // Only a Run whose agent holds a key stays in pipes (a subscription agent of another Run
+    // keeps its detached start): the key agent is a stand-in that hands out the secret.
+    const key: KeyAgent = {
+      agent: "api-stand-in",
+      service: "hitmeup-stand-in",
+      launch: async () => ({
+        set: [["FAKE_VALUE", SECRET]],
+        home: "",
+        mask: () => {},
+        after: () => undefined,
+      }),
+      forget: () => {},
+    };
+    const job = new Job({ ...s.job.j, key, activity: (_, batch) => entries.push(...batch) });
+    const done = await job.agent([command, "stream-json"], s.cwd, undefined, 5000, []);
     expect(done.exit).toBe(1);
     expect(done.tail(500)).toBe("stdout ***\nstderr ***");
     expect(entries.some(({ title }) => title === "stdout ***")).toBe(true);

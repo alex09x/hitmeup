@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { ClientError } from "@hitmeup/client";
 import { billingOf } from "./agent-cost.ts";
 import { at } from "./json.ts";
-import { choose, RefusedError } from "./route.ts";
+import { choose, chosenOptions, RefusedError } from "./route.ts";
 import { streams } from "./run-activity.ts";
 import type { Runner } from "./runner.ts";
 import { coordinatePrompt, jobEnd, readReply } from "./runner-coordinate.ts";
@@ -182,11 +182,7 @@ export async function answerJob(
       salvage: salvageRoot(r.env.configDir),
       ...(how.resumed === true ? { resumed: true } : {}),
       ...(how.adopted !== undefined ? { adopted: how.adopted } : {}),
-      ...(chosen.want ? { want: chosen.want } : {}),
-      ...(chosen.limit ? { limit: chosen.limit } : {}),
-      ...(chosen.still ? { still: chosen.still } : {}),
-      ...(chosen.after ? { after: chosen.after } : {}),
-      ...(chosen.agent !== undefined ? { catalog: true } : {}),
+      ...chosenOptions(chosen),
       ledger: r.env.configDir,
       ...(how.adopted?.billing ? { billing: how.adopted.billing } : billingOf(chosen)),
       end: endOptions(r),

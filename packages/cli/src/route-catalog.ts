@@ -17,6 +17,7 @@
 // another family than the build.
 
 import { type Agent, type Effort, label, routeError } from "@hitmeup/proto";
+import { withKey } from "./agent-key-route.ts";
 import { at } from "./json.ts";
 import { limitKey } from "./limit-key.ts";
 import { type Chosen, RefusedError, type Route } from "./route.ts";
@@ -412,7 +413,7 @@ async function pick(
     e !== undefined
       ? { model: modelNames(cand.agent, model), effort: e }
       : { model: modelNames(cand.agent, model) };
-  return {
+  return withKey(config, cand.agent, {
     argv: cand.argv,
     route,
     want,
@@ -420,5 +421,5 @@ async function pick(
     agent: cand.agent.name,
     limit: limitKey(cand.agent),
     release,
-  };
+  });
 }
