@@ -16,9 +16,11 @@ import { expect, test } from "bun:test";
 import { write } from "../src/conn.ts";
 import { finishTicket } from "../src/project/queue-finish.ts";
 import { followUpTx } from "../src/project/review-followup.ts";
-import { workRequest, workTicketById } from "../src/project/work.ts";
+import { ticketTx, workRequest, workTicketById } from "../src/project/work.ts";
 import { workDispatchSplit } from "../src/project/work-dispatch.ts";
 import { workClaim } from "../src/project/work-runs.ts";
+import { releaseDependents } from "../src/project/work-shape.ts";
+import { immediate } from "../src/tx.ts";
 import { lineIn, newBoard } from "./board-support.ts";
 import { BASE, GREEN, resubmitWorld, sha, type World } from "./resubmit-support.ts";
 
@@ -108,7 +110,14 @@ function claimBuild(w: World, id: string) {
 function land(w: World, id: string) {
   const t = workTicketById(w.db, id);
   if (t === null) throw new Error("no ticket");
-  write(w.db, (c) => finishTicket(c, t, "done", 5000));
+  write(w.db, (c) =>
+    immediate(c, (tx) => {
+      finishTicket(tx, t, "done", 5000);
+      const done = ticketTx(tx, id);
+      if (done === null) throw new Error("no ticket");
+      releaseDependents(w.db, tx, done, w.b.by(5000), null, 0, "done", null);
+    }),
+  );
 }
 
 /** Build the Ticket `id` green and pass its review. */
@@ -138,6 +147,9 @@ test("c1: a follow-up of an accepted Ticket is Ready with an open build intent t
   const w = resubmitWorld();
   acceptedWithObservation(w);
   expect(w.ticket().state).toBe("accepted");
+  // It waits for T1 to land; then it is Ready.
+  expect(followup(w).map((r) => r.state)).toEqual(["backlog"]);
+  land(w, "T1");
   const rows = followup(w);
   expect(rows.map((r) => [r.title, r.state])).toEqual([["Follow up on R-1#1", "ready"]]);
   const [f] = rows;

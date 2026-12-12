@@ -23,6 +23,34 @@ interface Origin {
   request: string | null;
   chat: string;
   profile?: string | null;
+  /** The Ticket the review was written about; the follow-up waits for it to land. */
+  ticket?: string | null;
+}
+
+/** Whether the source Ticket still has to land: it exists and is not done, cancelled or superseded. */
+function blocks(c: Database, source: string | null | undefined): source is string {
+  if (!source) return false;
+  const row = c
+    .query<{ state: string }, [string]>("SELECT state FROM work_tickets WHERE id=?1")
+    .get(source);
+  return row !== null && !["done", "cancelled", "superseded"].includes(row.state);
+}
+
+/** Add `source` to what `id` waits for, unless that is itself or would make a circle. */
+function addBlock(c: Database, id: string, source: string): boolean {
+  if (source === id) return false;
+  const circle = c
+    .query<{ x: number }, [string, string]>(
+      `WITH RECURSIVE up(t) AS (SELECT ?1 UNION SELECT blocked_by FROM work_blocks, up
+               WHERE ticket_id=up.t) SELECT EXISTS(SELECT 1 FROM up WHERE t=?2) AS x`,
+    )
+    .get(source, id);
+  if (circle?.x === 1) return false;
+  c.query("INSERT OR IGNORE INTO work_blocks(ticket_id, blocked_by) VALUES (?1,?2)").run(
+    id,
+    source,
+  );
+  return true;
 }
 
 /** Record one observation with its destination in the verdict's transaction. */
@@ -105,8 +133,15 @@ export function followUpTx(
       `${open.text}\n\n${text}`,
       at,
     );
-    // A Ready Ticket's intent names the revision it hands out.
-    if (open.state === "ready") {
+    const waits = blocks(c, origin.ticket) && addBlock(c, open.id, origin.ticket ?? "");
+    let state = open.state;
+    if (open.state === "ready" && waits) {
+      // A new unfinished block takes a Ready Ticket back to Backlog.
+      retireTx(c, open.id, at);
+      c.query("UPDATE work_tickets SET state='backlog' WHERE id=?1").run(open.id);
+      state = "backlog";
+    } else if (open.state === "ready") {
+      // A Ready Ticket's intent names the revision it hands out.
       retireTx(c, open.id, at);
       openTx(c, open.id, open.rev + 1, "build", at);
     }
@@ -118,12 +153,12 @@ export function followUpTx(
       open.rev + 1,
       "edited",
       actor,
-      [open.state, open.state],
+      [open.state, state],
       null,
       open.id,
       at,
     );
-    changedTx(c, "ticket", open.id, r.chat_id, open.state, open.rev + 1, at);
+    changedTx(c, "ticket", open.id, r.chat_id, state, open.rev + 1, at);
     logTx(c, "request", r.id, r.rev + 1, "ticket", actor, [r.state, r.state], title, null, at);
     changedTx(c, "request", r.id, r.chat_id, r.state, r.rev + 1, at);
     return;
@@ -131,7 +166,9 @@ export function followUpTx(
 
   // Tickets start only in Building: a follow-up written in Shaping waits in
   // Backlog and is readied when the Request goes to Building.
-  const state = r.state === "building" ? "ready" : "backlog";
+  // It also waits in Backlog for a source Ticket that has not landed.
+  const waits = blocks(c, origin.ticket);
+  const state = r.state === "building" && !waits ? "ready" : "backlog";
   const seq = writeTx(db, c, post.msg, [], post.recipients, post.limits);
   c.query(
     `INSERT INTO work_tickets(id, request_id, n, title, text, criteria, profile, state,
@@ -157,6 +194,7 @@ export function followUpTx(
     observation,
     id,
   );
+  if (waits) addBlock(c, id, origin.ticket ?? "");
   if (state === "ready") openTx(c, id, 1, "build", at);
   c.query(
     "UPDATE work_requests SET next_ticket=next_ticket+1, rev=rev+1, updated_at=?2 WHERE id=?1",

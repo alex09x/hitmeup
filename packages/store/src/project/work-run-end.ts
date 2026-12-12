@@ -379,6 +379,7 @@ export function workEndRun(
               request: t.request_id,
               chat: t.chat_id,
               profile: t.profile,
+              ticket: t.id,
             },
             remark,
             as.actor,
