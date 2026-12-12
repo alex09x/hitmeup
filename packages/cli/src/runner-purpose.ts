@@ -20,6 +20,7 @@ import { attach, promptAt } from "./runner-comments.ts";
 import { transport } from "./runner-git-author.ts";
 import type { Job } from "./runner-job.ts";
 import { runLimitMs } from "./runner-limit.ts";
+import { withoutQuestions } from "./runner-no-ask.ts";
 import { indexPath } from "./runner-place.ts";
 import { type PlanLayout, planLayout } from "./runner-plan-layout.ts";
 import { planWork } from "./runner-plan-work.ts";
@@ -124,7 +125,9 @@ export async function shapeRun(job: Job): Promise<Record<string, unknown>> {
       if (names.length === 0) throw new Error("No approved profile.");
       const [data, result] = [join(scope, "coordinator.json"), join(scope, layout.output)];
       const words = shapeWords(h, data, result, names[0], scope, extra);
-      const [argv, stdin] = await withPrompt(job, words);
+      const [built, stdin] = await withPrompt(job, words);
+      // The prompt is the last argument unless it went to standard input.
+      const argv = withoutQuestions(h, built, stdin === undefined && job.cfg.prompt === "arg");
       return job.agent(argv, join(scope, "tree"), stdin, runLimitMs(job.cfg, h), [
         ["HMU_SHAPE_RESULT", result],
       ]);
