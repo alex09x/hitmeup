@@ -32,6 +32,7 @@ import { StoreError } from "../error.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
 import { groupRepoTx } from "./request-groups-branch.ts";
+import { branchesToDelete, closeCancelledTx } from "./request-groups-cancelled.ts";
 import { attribute, type Problem, sendBackTx } from "./request-groups-fix.ts";
 import { finishTx } from "./request-groups-release.ts";
 import { reviewRequests as requestsOf } from "./request-groups-review.ts";
@@ -39,7 +40,7 @@ import { sweepWaits } from "./request-groups-wait.ts";
 import { projectSettings } from "./settings.ts";
 
 /** What the Queue is asked to do next for a group. */
-export type EndAction = "diff" | "pr" | "ci" | "merge" | "close_issues";
+export type EndAction = "diff" | "pr" | "ci" | "merge" | "close_issues" | "delete_branch";
 
 export interface EndJob {
   code: string;
@@ -153,6 +154,7 @@ export function sweepEnds(db: ProjectDb): number {
         ).run(id, at);
         n++;
       }
+      n += closeCancelledTx(tx, at);
       for (const g of tx
         .query<{ id: string }, []>(
           "SELECT id FROM request_groups WHERE state='merging' AND merged_at IS NOT NULL",
@@ -218,6 +220,20 @@ export function endJobs(db: ProjectDb, repo: string): EndJob[] {
         landed: action === "diff" ? landedOf(c, branch) : [],
         requests: requestsOf(c, g.id),
         issues,
+        landing: landing ?? DEFAULT_LANDING,
+      });
+    }
+    for (const g of branchesToDelete(c)) {
+      if (!sameRepo(groupRepoTx(c, g.id), repo)) continue;
+      out.push({
+        code: g.code,
+        branch: g.branch,
+        action: "delete_branch",
+        head: null,
+        pr_number: null,
+        landed: [],
+        requests: requestsOf(c, g.id),
+        issues: [],
         landing: landing ?? DEFAULT_LANDING,
       });
     }
@@ -342,11 +358,15 @@ export function endReport(
           if (outstanding(tx, g.id).length === 0) doneTx(tx, g.id, at);
           return stateNow();
         }
+        case "branch_deleted": {
+          // Only a done all-cancelled group without a PR has a branch to delete.
+          if (!branchesToDelete(tx).some((x) => x.id === g.id)) return no();
+          return bump("branch_deleted_at=?1");
+        }
         // Contract only until the store Tickets of this Request handle them.
         case "merge_refused":
         case "synced":
         case "sync_conflict":
-        case "branch_deleted":
           return no();
       }
     }),
