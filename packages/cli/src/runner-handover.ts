@@ -21,6 +21,7 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { maskRegistered } from "@hitmeup/proto";
 import { z } from "zod";
 
 /** The format this code writes. */
@@ -78,7 +79,9 @@ export function writeRecord(dir: string, record: Handover): string {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const path = join(dir, RECORD_FILE);
   const tmp = `${path}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
+  // argv is diagnostic text on adoption. The other fields identify the live process and its files.
+  const safe = { ...record, argv: record.argv.map(maskRegistered) };
+  writeFileSync(tmp, `${JSON.stringify(safe, null, 2)}\n`, { mode: 0o600 });
   chmodSync(tmp, 0o600);
   renameSync(tmp, path);
   return path;

@@ -15,7 +15,8 @@
 // group is killed, nothing of it is left behind.
 
 import { spawn } from "node:child_process";
-import { childEnv, killGroup } from "./host-run.ts";
+import { maskRegistered } from "@hitmeup/proto";
+import { childEnv, killGroup, stopGroup } from "./host-run.ts";
 
 /** What to run. */
 export interface Exec {
@@ -30,6 +31,10 @@ export interface Exec {
   stdin?: string;
   /** A file descriptor its standard output goes to (a trusted consumer's own file). */
   stdoutFd?: number;
+  /** Observe captured stdout in memory, for a protocol stream that cannot be spooled. */
+  onStdout?: (bytes: Buffer) => void;
+  /** Whether a cancellation should let the group flush its work before it is killed. */
+  gentle?: () => boolean;
   timeoutMs: number;
   /** The most bytes kept of each of its outputs; more stops it. */
   maxOutput: number;
@@ -59,6 +64,18 @@ export class Done {
     return new Done(this.exit, out, this.err, stopped, this.secs, this.lead);
   }
 
+  /** The output and failure text that can leave the agent's invocation. */
+  masked(): Done {
+    return new Done(
+      this.exit,
+      maskRegistered(this.out),
+      maskRegistered(this.err),
+      this.stopped === undefined ? undefined : maskRegistered(this.stopped),
+      this.secs,
+      this.lead === undefined ? undefined : maskRegistered(this.lead),
+    );
+  }
+
   /** Whether it ended by itself with status 0. */
   ok(): boolean {
     return this.exit === 0 && this.stopped === undefined;
@@ -66,23 +83,25 @@ export class Done {
 
   /** The last `max` characters of what it said (errors last). */
   tail(max: number): string {
-    const all = [...`${this.out.trim()}\n${this.err.trim()}`.trim()];
+    const out = maskRegistered(this.out).trim();
+    const err = maskRegistered(this.err).trim();
+    const all = [...maskRegistered(`${out}\n${err}`).trim()];
     return all.slice(Math.max(all.length - max, 0)).join("");
   }
 
   /** One line on how it failed. */
   why(program: string): string {
-    if (this.stopped !== undefined) return this.stopped;
+    if (this.stopped !== undefined) return maskRegistered(this.stopped);
     if (this.lead !== undefined && this.exit !== undefined) {
-      const chars = [...this.lead];
-      const lead =
-        chars.length > LEAD_MAX ? `${chars.slice(0, LEAD_MAX).join("")} [cut]` : this.lead;
+      const safe = maskRegistered(this.lead);
+      const chars = [...safe];
+      const lead = chars.length > LEAD_MAX ? `${chars.slice(0, LEAD_MAX).join("")} [cut]` : safe;
       const tail = this.tail(LEAD_TAIL);
       return tail === "" ? lead : `${lead}\n${tail}`;
     }
     if (this.exit !== undefined)
-      return `${program} ended with status ${this.exit}: ${this.tail(300)}`;
-    return `${program} was ended by a signal`;
+      return `${maskRegistered(program)} ended with status ${this.exit}: ${this.tail(300)}`;
+    return `${maskRegistered(program)} was ended by a signal`;
   }
 }
 
@@ -108,10 +127,11 @@ function execute(x: Exec, cancel: Promise<string>, inherit: boolean): Promise<Do
   for (const [k, v] of x.set ?? []) env[k] = v;
   return new Promise((resolve) => {
     let settled = false;
-    const finish = (d: Done) => {
+    const finish = (d: Done, gentle = false) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (gentle) return void stopGroup(child.pid).then(() => resolve(d));
       killGroup(child.pid);
       resolve(d);
     };
@@ -123,12 +143,16 @@ function execute(x: Exec, cancel: Promise<string>, inherit: boolean): Promise<Do
     });
     const tooMuch = () =>
       finish(stopped(`${program} wrote more than ${x.maxOutput} bytes and was stopped`));
-    const capture = (s: NodeJS.ReadableStream | null) => {
+    const capture = (s: NodeJS.ReadableStream | null, observe?: (bytes: Buffer) => void) => {
       const chunks: Buffer[] = [];
       let size = 0;
       s?.on("data", (b: Buffer) => {
         const room = Math.min(Math.max(x.maxOutput - size, 0), b.length);
-        if (room > 0) chunks.push(b.subarray(0, room));
+        if (room > 0) {
+          const kept = b.subarray(0, room);
+          chunks.push(kept);
+          observe?.(kept);
+        }
         size += b.length;
         if (room < b.length) tooMuch();
       });
@@ -136,7 +160,7 @@ function execute(x: Exec, cancel: Promise<string>, inherit: boolean): Promise<Do
       const done = new Promise<void>((r) => (s === null ? r() : s.on("close", () => r())));
       return { text: () => Buffer.concat(chunks).toString("utf8"), done };
     };
-    const out = capture(child.stdout);
+    const out = capture(child.stdout, x.onStdout);
     const err = capture(child.stderr);
     const timer = setTimeout(
       () =>
@@ -150,8 +174,9 @@ function execute(x: Exec, cancel: Promise<string>, inherit: boolean): Promise<Do
       child.stdin.on("error", () => {});
       child.stdin.end(x.stdin);
     }
-    cancel.then((why) => finish(stopped(why)));
+    cancel.then((why) => finish(stopped(why), x.gentle?.()));
     child.on("exit", (code) => {
+      if (settled) return;
       // Whatever it left in its group ends now: the pipes close, the readers finish.
       killGroup(child.pid);
       const drained = Promise.all([out.done, err.done]).then(() => "drained" as const);

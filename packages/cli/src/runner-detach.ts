@@ -96,7 +96,7 @@ function startable(program: string, cwd: string, env: Record<string, string>): b
  */
 export function launch(x: Exec, d: Detach): Handover | Done {
   const started = Date.now();
-  const stopped = (why: string) => new Done(undefined, "", "", why, 0);
+  const stopped = (why: string) => new Done(undefined, "", "", why, 0).masked();
   const [program] = x.argv;
   if (program === undefined) return stopped("no program to run");
   const env: Record<string, string> = childEnv();
@@ -246,12 +246,13 @@ export function watch(rec: Handover, ending: Ending): Promise<Done> {
       if (settled) return;
       settled = true;
       clearInterval(timer);
+      const safe = d.masked();
       if (kill && ours(rec)) {
         // A preserve: TERM, then KILL, and the Done only once the group is gone.
-        if (gentle) return void stopGroup(rec.pgid).then(() => resolveDone(d));
+        if (gentle) return void stopGroup(rec.pgid).then(() => resolveDone(safe));
         killGroup(rec.pgid);
       }
-      resolveDone(d);
+      resolveDone(safe);
     };
     const ended = (code: number | undefined, gentle = false) => {
       const out = rec.kind === "none" ? readText(rec.files.stdout, max) : "";

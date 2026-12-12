@@ -188,9 +188,9 @@ export async function answerJob(
       ...(chosen.agent !== undefined ? { catalog: true } : {}),
       end: endOptions(r),
     });
-    // A handover lets a detached Coordinator run on for the next worker; an ACP one is preserved.
+    // A handover lets a detached Coordinator run on; one in the worker's pipes is preserved.
     void r.stop.handingOver().then(() => {
-      if (!job.continues(chosen.argv)) return job.release();
+      if (job.canHandOver(chosen.argv)) return job.release();
       preserving = true;
       stop(PRESERVED);
     });

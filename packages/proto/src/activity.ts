@@ -17,7 +17,7 @@
 // namespace.
 
 import { z } from "zod";
-import { mask } from "./mask.ts";
+import { mask, maskRegistered } from "./mask.ts";
 
 /** The most entries a Run keeps. */
 export const MAX_ENTRIES = 2000;
@@ -70,7 +70,7 @@ export const outputLine = (l: string): string => noControls(mask(l.replace(/\r+$
  * server refuses output this would change.
  */
 export function output(s: string): string {
-  const lines = s.replace(/\n+$/, "").split("\n").map(outputLine);
+  const lines = maskRegistered(s).replace(/\n+$/, "").split("\n").map(outputLine);
   const all = lines.reduce((sum, l) => sum + length(l) + 1, 0);
   if (all <= OUTPUT_MAX) return lines.join("\n");
   // Room for the lines after the first line that says what went.

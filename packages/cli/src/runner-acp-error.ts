@@ -11,6 +11,8 @@
 // The text of a failed ACP session: what the peer rejected with, as the
 // leading reason of the Run (the error first, the adapter's stderr after).
 
+import { maskRegistered } from "@hitmeup/proto";
+
 /** The most characters of the JSON-RPC data kept in the text. */
 const DATA_MAX = 1000;
 
@@ -30,10 +32,13 @@ export function acpFailure(e: unknown): string {
   if (obj.data !== undefined) {
     let data: string;
     try {
-      data = JSON.stringify(obj.data) ?? String(obj.data);
+      data =
+        JSON.stringify(obj.data, (_, v) => (typeof v === "string" ? maskRegistered(v) : v)) ??
+        String(obj.data);
     } catch {
       data = String(obj.data);
     }
+    data = maskRegistered(data);
     const chars = [...data];
     if (chars.length > DATA_MAX) data = `${chars.slice(0, DATA_MAX).join("")} [cut]`;
     text += ` data: ${data}`;

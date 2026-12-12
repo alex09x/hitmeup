@@ -15,6 +15,51 @@
 
 export const MASK = "***";
 
+const registered = new Map<string, number>();
+let exact: RegExp | undefined;
+
+/** Keep a secret in memory until every caller that registered it has forgotten it. */
+export function registerSecret(value: string): boolean {
+  if (value === "") return false;
+  const count = registered.get(value) ?? 0;
+  registered.set(value, count + 1);
+  if (count === 0) exact = undefined;
+  return true;
+}
+
+export function forgetSecret(value: string): void {
+  const count = registered.get(value);
+  if (count === undefined) return;
+  if (count > 1) registered.set(value, count - 1);
+  else {
+    registered.delete(value);
+    exact = undefined;
+  }
+}
+
+export const hasRegisteredSecrets = (): boolean => registered.size > 0;
+
+/** Mask literal values without changing the surrounding text or its line breaks. */
+export function maskRegistered(text: string): string {
+  if (!hasRegisteredSecrets()) return text;
+  if (exact === undefined) {
+    const literals = [...registered.keys()]
+      .sort((a, b) => b.length - a.length)
+      .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join("|");
+    // Look ahead so a match can overlap another value without exposing its remainder.
+    exact = new RegExp(`(?=(${literals}))`, "g");
+  }
+  let out = "";
+  let end = 0;
+  for (const match of text.matchAll(exact)) {
+    const at = match.index;
+    if (at >= end) out += text.slice(end, at) + MASK;
+    end = Math.max(end, at + (match[1]?.length ?? 0));
+  }
+  return out + text.slice(end);
+}
+
 /** The shortest run of base64 or hex characters taken for a key. */
 const LONG = 40;
 
@@ -133,7 +178,7 @@ const longRuns = (word: string) =>
 
 /** `s` with each secret-looking part replaced by MASK. */
 export function mask(s: string): string {
-  const words = s.split(/\s+/u).filter(Boolean);
+  const words = maskRegistered(s).split(/\s+/u).filter(Boolean);
   const out: string[] = [];
   let hideNext = 0;
   for (const [i, w] of words.entries()) {

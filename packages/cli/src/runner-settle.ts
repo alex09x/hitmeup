@@ -30,6 +30,7 @@ import type { EndCommandOptions } from "./runner-end-command.ts";
 import { forCandidate, transport } from "./runner-git-author.ts";
 import { clean } from "./runner-place.ts";
 import { carryLost } from "./runner-recover.ts";
+import { maskEndText } from "./runner-report.ts";
 import * as kept from "./runner-state.ts";
 import { useStore } from "./runner-store.ts";
 import { Watch } from "./runner-watch.ts";
@@ -205,6 +206,7 @@ export async function settle(r: Runner, k: kept.Kept, given?: string): Promise<v
     if (JSON.stringify(published) !== JSON.stringify(end)) said = undefined;
     end = published;
   }
+  end = maskEndText(end);
   r.endsAfter("pushed");
   if (JSON.stringify(k.end) !== JSON.stringify(end)) {
     k.end = end;

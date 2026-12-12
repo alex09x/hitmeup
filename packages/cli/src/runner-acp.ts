@@ -293,7 +293,7 @@ export function runAcp(
       // The adapter stays up after a turn: the session is over, so is it.
       killGroup(child.pid);
       s.feed.flush(now());
-      resolve(d);
+      resolve(d.masked());
     };
     const child = spawn(program, args, {
       cwd: s.cwd,

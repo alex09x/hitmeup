@@ -22,7 +22,7 @@
 // 5. send the end.
 
 import { segment } from "@hitmeup/client";
-import { delegation as delegationProto } from "@hitmeup/proto";
+import { delegation as delegationProto, maskRegistered } from "@hitmeup/proto";
 import { agentApi, type OwnSession } from "./agent.ts";
 import type { Env } from "./env.ts";
 import { type Failure, fail } from "./failure.ts";
@@ -87,7 +87,7 @@ export class Runner {
   planLeadWhy: string | undefined;
 
   say(text: string): void {
-    this.env.out(`${text}\n`);
+    this.env.out(`${maskRegistered(text)}\n`);
   }
 
   get project(): string {

@@ -135,8 +135,10 @@ for (let next = await input.next(); !next.done; next = await input.next()) {
     // JSON-RPC error (a field left out is left out of the error).
     const failure = process.env.FIXTURE_ACP_PROMPT_ERROR;
     if (failure !== undefined) {
-      for (let i = 0; i < 1200; i++)
-        process.stderr.write(`[session/create] sessionId=s${i} phase=register\n`);
+      let stderr = "";
+      for (let i = 0; i < 1200; i++) stderr += `[session/create] sessionId=s${i} phase=register\n`;
+      // The Runner may kill the adapter as soon as it receives the error.
+      await new Promise<void>((done) => process.stderr.write(stderr, () => done()));
       send({ jsonrpc: "2.0", id, error: JSON.parse(failure) as Json });
       if (process.env.FIXTURE_ACP_KEEP_OPEN === undefined) process.exit(0);
       continue;

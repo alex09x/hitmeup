@@ -15,6 +15,7 @@
 
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
+import { maskRegistered } from "@hitmeup/proto";
 
 const REPORT_BYTES = 64 * 1024;
 
@@ -51,7 +52,17 @@ function base(p: Pinned): string {
 }
 
 /** The agent's `report.md`. */
-export const readReport = (p: Pinned) => readNamed(p, "report.md", REPORT_BYTES);
+export const readReport = (p: Pinned) => maskRegistered(readNamed(p, "report.md", REPORT_BYTES));
+
+/** Free text in the Run end. Keep the fields used to identify and settle the Run intact. */
+export function maskEndText<T extends Record<string, unknown>>(end: T): T {
+  const { report, failed } = end;
+  return {
+    ...end,
+    ...(typeof report === "string" ? { report: maskRegistered(report) } : {}),
+    ...(typeof failed === "string" ? { failed: maskRegistered(failed) } : {}),
+  };
+}
 
 /** File `name` of the pinned folder: a regular file with one name, at most `max` bytes, UTF-8. */
 export function readNamed(p: Pinned, name: string, max: number): string {

@@ -17,7 +17,7 @@
 
 import { realpathSync } from "node:fs";
 import { basename } from "node:path";
-import { activity } from "@hitmeup/proto";
+import { activity, maskRegistered } from "@hitmeup/proto";
 import {
   ACP_KINDS,
   acpSaid,
@@ -152,12 +152,13 @@ export class Feed {
    * whole text goes to the output, masked and bounded by `activity.output`.
    */
   #say(id: string | undefined, text: string, at: number): void {
-    const first = firstLine(text);
+    const safe = maskRegistered(text);
+    const first = firstLine(safe);
     if (first === undefined) return;
     const n = this.next();
     this.#add(id, "message", first, undefined, at);
     const known = id === undefined ? undefined : this.#ids.get(id);
-    this.#put(known ?? n, activity.output(text.trim()));
+    this.#put(known ?? n, activity.output(safe.trim()));
   }
 
   /** `text`, masked and bounded, as entry `n`'s output when it says something new. */
@@ -371,11 +372,11 @@ export class Feed {
 
   /** The message written so far becomes an entry; at the end of a turn too. */
   flush(at: number): void {
-    const text = this.#message.trim();
+    const text = this.#message;
     this.#message = "";
     if (firstLine(text) !== undefined) {
       this.#say(undefined, text, at);
-      this.lastMessage = text;
+      this.lastMessage = text.trim();
     }
   }
 

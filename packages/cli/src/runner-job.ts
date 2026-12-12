@@ -14,9 +14,9 @@
 // profile's checks each in a clean copy of the result, and where a Run's
 // files are.
 
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { activity, delegation, type usage } from "@hitmeup/proto";
+import { activity, delegation, hasRegisteredSecrets, type usage } from "@hitmeup/proto";
 import { at } from "./json.ts";
 import { CLAUDE_LIMIT, type LimitKey, limitOfProgram } from "./limit-key.ts";
 import { claudeLine, claudeStream, type Seen, save as saveWeek } from "./route-quota.ts";
@@ -50,6 +50,14 @@ import { Tail } from "./runner-tail.ts";
 
 /** How often new entries are sent while a program runs (ms). */
 export const EVERY_MS = 2000;
+
+function readOutput(path: string): Buffer | undefined {
+  try {
+    return readFileSync(path);
+  } catch {
+    return undefined;
+  }
+}
 
 export interface JobInit {
   cfg: RunnerConfig;
@@ -122,6 +130,7 @@ export class Job {
   #early = false;
   /** Released at all: the `after` hook waits for the worker that goes on with the Run. */
   #let = false;
+  #inPipes = false;
   constructor(readonly j: JobInit) {
     if (j.adopted !== undefined) this.#launched = true;
   }
@@ -228,6 +237,10 @@ export class Job {
     return driverOf(this.cfg.protocol, argv) === "acp";
   }
 
+  canHandOver(argv: string[]): boolean {
+    return !this.#inPipes && !this.continues(argv);
+  }
+
   /** The limit key of the agent that runs `argv`: the catalog's, else its program's. */
   #limit(argv: string[]): LimitKey | undefined {
     return this.j.limit ?? limitOfProgram(argv);
@@ -288,10 +301,34 @@ export class Job {
       maxOutput: this.cfg.max_output_bytes,
       ...(stdin !== undefined ? { stdin } : {}),
     };
-    return this.#observe(kind, argv, cwd, stdout, () => {
-      const started = launch(x, { run: this.id, kind, dir, stdout });
-      return "format" in started ? this.#wait(started) : Promise.resolve(started);
-    });
+    // A detached wrapper sends raw bytes straight to files. Keep protected output
+    // in the worker's pipes and preserve the Run on a drain, as with ACP.
+    this.#inPipes = hasRegisteredSecrets();
+    if (this.#inPipes) {
+      const chunks: Buffer[] = [];
+      const done = await this.#observe(
+        kind,
+        argv,
+        cwd,
+        () => Buffer.concat(chunks),
+        () =>
+          local(
+            { ...x, onStdout: (bytes) => chunks.push(bytes), gentle: () => this.preserving },
+            this.j.cancel,
+          ),
+      );
+      return done.masked();
+    }
+    return this.#observe(
+      kind,
+      argv,
+      cwd,
+      () => readOutput(stdout),
+      () => {
+        const started = launch(x, { run: this.id, kind, dir, stdout });
+        return "format" in started ? this.#wait(started) : Promise.resolve(started);
+      },
+    );
   }
 
   /**
@@ -303,8 +340,12 @@ export class Job {
   async adopt(rec: Handover): Promise<Done> {
     try {
       this.send(rec.kind, []);
-      return await this.#observe(rec.kind, rec.argv, rec.cwd, rec.files.stdout, () =>
-        this.#wait(rec),
+      return await this.#observe(
+        rec.kind,
+        rec.argv,
+        rec.cwd,
+        () => readOutput(rec.files.stdout),
+        () => this.#wait(rec),
       );
     } finally {
       await this.#after(rec.argv);
@@ -325,24 +366,20 @@ export class Job {
     return this.#early || this.j.preserving?.() === true;
   }
 
-  /** Run `wait` while the agent's output file at `path` feeds the activity list and the weekly limit. */
+  /** Run `wait` while the agent's output feeds the activity list and the weekly limit. */
   async #observe(
     kind: Exclude<activity.Source, "acp">,
     argv: string[],
     cwd: string,
-    path: string,
+    read: () => Buffer | undefined,
     wait: () => Promise<Done>,
   ): Promise<Done> {
     if (kind === "none") return wait();
     const feed = new Feed(kind, cwd).startingAt(this.nextEntry);
     let offset = 0;
     const readNew = (last: boolean) => {
-      let bytes: Buffer;
-      try {
-        bytes = readFileSync(path);
-      } catch {
-        return;
-      }
+      const bytes = read();
+      if (bytes === undefined) return;
       offset = Math.min(offset, bytes.length);
       const nl = bytes.lastIndexOf(10);
       // Whole lines only, except the rest at the end of the output.
@@ -375,12 +412,11 @@ export class Job {
     this.send(undefined, feed.take());
     let out = feed.lastMessage ?? "";
     if (kind === "claude_stream") {
-      // A program that could not start left no output file.
-      const all = existsSync(path) ? readFileSync(path, "utf8") : "";
+      const all = read()?.toString("utf8") ?? "";
       const [text] = claudeStream(all, Date.now());
       out = text ?? feed.lastMessage ?? "";
     }
-    return done.withOutput(out);
+    return done.withOutput(out).masked();
   }
 
   /** An ACP agent: the prompt goes as the session's prompt; its updates fill the activity list. */
@@ -449,7 +485,7 @@ export class Job {
     this.sendUsage(feed);
     if (feed.usage.cost !== undefined) this.spent.add(feed.usage.cost);
     keep();
-    return done.withOutput(feed.lastMessage ?? "");
+    return done.withOutput(feed.lastMessage ?? "").masked();
   }
 
   /**

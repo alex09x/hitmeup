@@ -279,8 +279,8 @@ export async function doRun(
       else if (renewed === "late") out = { kind: "unconfirmed" };
     }
     if (out.kind === "handover") {
-      // An agent in the worker's pipes (an ACP session) cannot be adopted: it is preserved.
-      if (job.continues(chosen.argv)) out = { kind: "preserve" };
+      // An agent in the worker's pipes is preserved.
+      if (!job.canHandOver(chosen.argv)) out = { kind: "preserve" };
       else {
         job.release();
         // Released before its agent started: the Git command that holds the preparation ends,

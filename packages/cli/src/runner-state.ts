@@ -23,7 +23,9 @@ import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { files } from "@hitmeup/client";
+import { maskRegistered } from "@hitmeup/proto";
 import { type FileLock, tryLock } from "./lock.ts";
+import { maskEndText } from "./runner-report.ts";
 
 /** One Run of this Runner, as kept. */
 export interface Kept {
@@ -154,7 +156,12 @@ export const queueAsking = (state: string, make: Make) => claimBody(state, ASKIN
 export function keep(state: string, k: Kept): void {
   files.createDir(state);
   files.createDir(runs(state));
-  files.save(runs(state), `${keptId(k)}.json`, JSON.stringify(k, null, 2));
+  const safe: Kept = {
+    ...k,
+    end: k.end === null ? null : maskEndText(k.end),
+    last_push_refusal: k.last_push_refusal === null ? null : maskRegistered(k.last_push_refusal),
+  };
+  files.save(runs(state), `${keptId(k)}.json`, JSON.stringify(safe, null, 2));
 }
 
 /** Mark kept Run `k` to begin again in the next worker (see Kept.restart). */
