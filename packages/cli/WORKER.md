@@ -263,6 +263,179 @@ A project can carry a deploy rule in its settings (`deploy_rule`, off by default
 
 **The journal.** Every deploy is a row of the project's journal (`GET /v1/projects/{p}/deploys`): the commit, start and finish times, the outcome (`deployed`, `refused`, `failed`, `rolled_back`), the reason and a bounded log of every step. A `failed` or `rolled_back` deploy opens one urgent Request "Fix the deploy" on the project board with the log, and nobody is paged; while that Request is open a new failure opens no second one.
 
+## Lead agent and plan review
+
+A person should decide only real choices. Two kinds of agent take the rest: a reviewer for plans and planner questions, and a lead for Tickets that reviews could not settle. Both are Runs of the machine's agent catalog, chosen as in [How a Run gets its agent](#how-a-run-gets-its-agent). The lead runs under the `shape` role, so a machine that serves the project needs that role granted.
+
+### Plan review
+
+When the planner writes a draft plan for a Request, a reviewer agent reads it before any Ticket is built. The reviewer is of another model family than the planner, has no repository, and checks four things: the plan covers the Request, holds nothing extra, orders the Tickets in a workable way and does not break the project's rules. It writes one of three results:
+
+- `approve`: the Request goes to Building. The reviewer may attach `notes` (remarks on the form of a criterion, written into that Ticket), `unblock` (superfluous `blocked_by` links to drop) and `merge` (chain entries to join into one Ticket). The plan is accepted with these changes applied.
+- `return`: the draft goes back to the planner with the remarks. This is for a plan that does not solve the Request, contradicts it, leaves out a required part or breaks a contract.
+- `person`: a short question with two to five options, a recommended option and the reason for it. This is only for a real choice that the Request text, the project's rules and earlier decisions do not settle.
+
+Later rounds check only the remarks of the round before. The journal of the Request shows who approved the plan and why, and a plan sent to a person appears on the board as a Decision card.
+
+Two settings of the project control this:
+
+- `plan_approval` is `auto` (a reviewer agent, the default) or `person` (the older flow: a person approves every plan).
+- `plan_review_rounds` (1 to 10, default 3) is how many times the reviewer may return a plan. After that the lead decides the plan (see below). A person gets it only when no lead can take it.
+
+The planner may also ask questions before it plans: one round, up to six questions. Under `auto` the reviewer reads the round first. It answers each question that the Request, the rules and earlier answers settle, and hands the rest to a person, with a line of why for each. If the review fails, or the project has no reviewer of another family, the whole round goes to a person. A Request never stalls. `hmu request answer CODE --recommended` takes the recommended option for every question of a round a person must answer.
+
+### Lead rounds on a Ticket
+
+A Ticket whose builds keep failing review is not left to wait for a person. The path is:
+
+1. After `review_failures_before_escalation` failed reviews in a row (default 3, 1 to 10), the next build is a fix by a stronger agent. It gets every earlier review comment. `hmu fix-rounds [n]` shows or sets the same limit as fix rounds: one less than the failures.
+2. If that build fails review too, or no stronger agent is available, or a review says that some criteria cannot be checked, the Ticket waits for the lead. A review Run that cannot succeed again (its candidate is missing, for example) sends the Ticket there after that one failure.
+3. The lead is a Run that reads the whole history of the Ticket: the Request and its spec, every build, fix and review Run with notes and verdicts, what people wrote, the other Tickets of the Request and the earlier lead rounds. It works in a read-only copy of the repository at the current main and writes exactly one decision with a reason:
+   - `rewrite`: the text or criteria were unclear or not checkable. The Ticket starts again from scratch.
+   - `split`: two or more new Tickets replace it.
+   - `replan`: the plan of the Request is wrong. The Request goes back to the planner with the reason.
+   - `close`: the work is not needed (`cancelled`), or another Ticket in main already did all of it (`superseded`, naming that Ticket).
+   - `accept`: the candidate meets the open criteria on real evidence: a check result, a CI result or tests the lead ran itself. It names the candidate.
+   - `ask`: a real choice for a person, with two to five options and a recommendation.
+4. A person answers an `ask` on the Ticket in the web UI. The answer is kept in the journal and the next lead round reads it as a decision.
+5. `lead_rounds_max` (1 to 10, default 2) is the number of lead rounds per Ticket. When they are used, the Ticket waits for a person, with a summary of the rounds.
+
+A lead Run that fails or expires counts as a round. `lead_model` names the model of the lead; empty means the strongest one. The same lead also takes a plan that used up its review rounds. It then says `approve`, `edit` (it writes the whole spec and Tickets, within the planner's limits) or `person`. A Request group waits while one of its Tickets waits for a person, but not while it waits for the lead.
+
+When a review could not check a criterion because no tests ran, the reviewer or the lead can ask the Runner for a repeat: N isolated runs of the profile's test command. The Runner does it and returns the result in the same session.
+
+### Return only for real errors
+
+The reviewers follow one rule. Every finding of a Ticket review says whether it blocks. A finding blocks when a criterion is not met, a check or test fails, or the normal path has a defect: a crash, lost data or work, corrupted state, a security hole or a break of the repository's rules. A blocking finding returns the Ticket for a fix.
+
+Rare edge cases, races and improvements do not block. When every criterion is met and nothing blocks, the Ticket is accepted. Its nonblocking findings go into one follow-up Ticket for the Request. While that Ticket is open, new observations are added to it, so a Request gets at most one open follow-up Ticket. The plan reviewer follows the same rule: a remark on the form of a criterion is a note, never a reason to return the plan. A reviewer may also write a `landing_note`, which the Queue adds to the commit body.
+
+## Plans, Ticket size and Request groups
+
+### Plans for parallel builds
+
+The planner is told to plan for parallel builds. It divides the work so that many Tickets can be built at the same time, in different files and modules. If Tickets share an interface or a type, that goes into its own small first Ticket, and the consumers follow it. A Ticket gets `blocked_by` only when it really uses code that another Ticket adds. A merely logical order is not a reason.
+
+Each planned Ticket must land on its own in main with the project's tests passing. A regression test goes into the same Ticket as its fix. The plan has at most twelve Tickets. The reviewer sees the width of the plan (how many Tickets start at once, and the longest chain) when it judges `blocked_by`, and the draft view of the Request shows a hint for a long chain.
+
+### A Ticket is a complete change in one pass
+
+One Ticket is one complete change that one agent makes in one pass. The planner does not split work by criteria, by layer (store, server, CLI) or by step when the parts run one after another. Two parts where the second waits for the first and nothing runs beside them are one Ticket. A plan is split only when parts can be built at the same time, or when one part is too big for one pass (about 800 to 1000 changed lines without tests).
+
+The plan reviewer enforces this. A chain of entries with no parallel neighbours is listed in `merge`, and the plan is accepted with the chain combined, if the entries share one profile and fit one pass. This is wording in the prompts, not a measurement by code.
+
+### Request groups
+
+A Request group is a set of Requests that are built one after another on one branch and end with one pull request. It is not a chat group (`hmu group`).
+
+- **Forming.** When a poll brings in several GitHub issues, a grouper agent reads their titles and texts with the project's rules and puts each issue in a group or alone, with a reason for each decision. The server checks that every Request is in exactly one group and that no group is too big. If the agent fails, every Request gets a group of its own. `grouping` (default on) and `group_max_issues` (1 to 50, default 5) set this. A person who owns or administers the project can move a Request to another group or take it out, on the board, until the group starts.
+- **Approval.** With `groups_need_approval` on, a proposed group waits for a person.
+- **The group branch.** When a group starts, the Queue makes its branch, `hmu/group/g<N>`, from the base. Until it exists nothing of the group is shaped or built. The Requests then go one after another. A Ticket of the group is built and reviewed on the group branch, and the Queue lands it there. Before it lands a Ticket, the Queue merges the base into the group branch. If that conflicts, the Ticket leaves the Queue and waits for the lead, and one Request to fix the group branch is opened for it.
+- **The queue inside a group.** A Request is held while an earlier Request of its group has not landed. A Request is done when its last Ticket lands.
+- **Group review.** When every Request is done, the Queue reads the whole group branch against the base. The review agent judges that diff. Only a review that passed lets the Queue open the one pull request of the group.
+- **Full test.** The project's CI runs on the head of that pull request. With `group_full_test` off, or when every Ticket uses a profile with no checks, this step is skipped.
+- **Merge.** The Queue merges the pull request once and closes the group's issues. A problem found by the review or the CI goes back as a fix to the Ticket that last touched the file. A problem with no file goes to the last Ticket that landed. The group then works again.
+- **Release.** With `release_after_group_merge` on, one release Run follows. It works under the knowledge-base entries named in `release_rules_keys`, which the worker fetches with `rules_command` (see [What stays in the machine's routing file](#what-stays-in-the-machines-routing-file)). It does the steps, such as version, CHANGELOG, tag and rollout, and reports each. A retry skips the steps already done. With the setting off, the group ends as merged.
+
+## Projects: pause and chains
+
+### Pause
+
+```sh
+hmu project pause shop
+hmu project resume shop
+```
+
+An owner or administrator pauses a project. From then on nothing new starts there: no build, review, plan, plan review, lead or group start, and the Queue claims and admits nothing. Runs that are already accepted finish. A worker that serves only paused projects sees no ready work. The board shows the pause and has a control to resume. Pausing twice or resuming a project that is not paused changes nothing. Pause is for the whole project, so `hmu worker drain` is the tool for stopping one machine.
+
+### Chains
+
+A chain rule makes a Request in a linked project when something happens in this one. The setting `chain_rules` holds up to 20 rules. Each rule has an `id`, an `event`, the `link` (the linked project's name, as `hmu link` shows it) and a `text`:
+
+- `group_release_published`: a group's release was published.
+- `request_done`: a Request moved to Done.
+
+```json
+[
+  {
+    "id": "update-site",
+    "event": "group_release_published",
+    "link": "site",
+    "text": "The shop {tag} is out. Update the download page with: {changelog}"
+  }
+]
+```
+
+The text may use `{tag}`, `{commit}`, `{release_url}`, `{changelog}`, `{repo}`, `{request}` and `{result}`. A fact the event does not have becomes an empty string. An unknown placeholder is refused when the setting is saved. The rule edits are on the project settings screen, and each card shows its chain state: where the request went, why it was not sent, and how it ended.
+
+The event and its asks are written in one transaction, and the ask's id comes from the event and the rule. A repeated or restarted event finds its asks made and sends nothing twice. The linked project gets an ordinary ask, and answers it as any ask (see `hmu ticket ask`). A Request made by a rule is one step deeper in the chain than the Request that fired it. `chain_depth_max` (1 to 20, default 5) is the limit. Above it nothing is sent and the source card says why.
+
+## The Queue
+
+The Queue is a role with its own device per repository. It lands accepted candidates one at a time per branch. `hmu --as PROJECT/AGENT queue --once` runs one pass; the worker runs the Queue role by itself. How a candidate lands depends on the landing mode of the repository's GitHub link: `direct` (push), `pr_green` (a pull request, landed when the required checks are green), `pr_person` (a pull request that a person merges) or `branch` (the branch only, no pull request).
+
+### Landing
+
+A pass claims the first entry, builds the landing commit on the base as it is now, and runs the checks again unless the very commit the Runner checked fast-forwards. The commit is staged under a recovery ref, then the base is moved only from the expected old commit, and the result is read back from the remote. A pass that stops in between leaves its claim and refs, and the next pass lands the same commit once. With the profile's checks set, the Queue uses its own approved copy of them.
+
+A rebase that leaves the candidate's patch unchanged (the same git patch-id) keeps the earlier acceptance, so it is not reviewed again. A red check in `pr_green` mode gets one rerun of only the failed jobs. If the rerun passes, the failing tests are reported as flaky, one Request per test, and the landing goes on. `hmu queue withdraw TICKET` takes a Ticket out before a landing intent is recorded.
+
+### Migration renumbering
+
+Tickets built at the same time may add a store migration with the same number. If the only conflict at landing is the new migration files and the generated list (`schema/index.ts`), the Queue moves the candidate's migrations to the next free numbers and rewrites the list as text. No script of the repository runs, and the Ticket is not returned red. A builder should number a migration with the next free number it sees and not spend rounds on renumbering, because the Queue gives the final number.
+
+### Pause on a red base
+
+When the base branch is red, the Queue does not land ordinary entries. They keep waiting, untouched, and the board says why: the red commit, and the failed run when there is one. They are taken again when the base is green. Entries of the urgent Request "fix main" are the exception. They land, because they are what turns the base green. An entry that already has a landing intent is finished, not dropped. The state of the base comes from the CI watcher or the main check below.
+
+### Main checks by the test stand
+
+A project without CI can have its main branch checked by the worker's machine, called the stand. The setting `main_check` holds:
+
+- `argv`: the full-check command, a program and its arguments, run without a shell.
+- `profile`: the name of the check profile with the full test set. It must be trusted on the worker: `hmu worker trust template NAME --file FILE`.
+- `min_interval_minutes` (1 to 10080, default 15): the least time between two runs. A head that changes meanwhile is checked after the interval.
+- `timeout_s` (10 to 86400, default 1800).
+- `also_with_github` (default false): run the check for a repository that has GitHub CI too. The last report wins.
+- `repo`: the repository, when the project binds several.
+
+For each such repository the worker finds the head of the base branch. If it is not the head checked last and the interval has passed, the worker runs `argv` in a fresh checkout of that commit and reports green or red. A timeout or a failure to start is red, with the reason. The server keeps the state, with the log of a red run, and a red report opens one urgent Request "fix main". A green head ends the red period and cancels that Request if nobody took it into work. A repository whose profile is not trusted on this machine is named in the log and not reported red.
+
+Without a GitHub link only the stand can report. For a repository with a GitHub link the worker reads the workflow runs of the base branch and of tags at `ci_watch_interval_s` (60 to 86400 seconds, default 300).
+
+### Self-rollout
+
+A project can roll itself out by rule after landings. The rule is `deploy_rule`, and its commands run on the worker's machine under the approval of its owner. The full description is in [Let the worker deploy a project](#let-the-worker-deploy-a-project). In short:
+
+- `trigger` is `landing`, `group_release` or `schedule` (with `schedule_minutes`).
+- The deploy waits for a quiet window: at most `quiet_threshold` active Runs, or until `quiet_limit_s` seconds have passed. In the last `quiet_hold_last_s` seconds the worker takes no new Runs.
+- The steps are the optional `migrations_check`, the `deploy` command and the optional `healthcheck`. If a step fails, the `rollback` command runs, and the outcome is `rolled_back` or `failed`.
+- A `failed` or `rolled_back` deploy opens one urgent Request "Fix the deploy" on the board, with the log.
+
+### Cleaning up
+
+After a pass the Queue deletes the `hmu/<ticket>/<run>` branches of closed Requests, except those held by a landing Ticket or an open pull request. `hmu queue prune` and `hmu worker prune` do the same once.
+
+## Tickets without a check profile
+
+A check profile names the commands that check a result (`hmu profile list`, `hmu profile show NAME`, `hmu profile set NAME --check "bun test"`). Every Ticket needs one that exists. A Ticket in Ready with no profile, or with a name that is not a profile of the project, is taken by no Runner. It shows on the board, in `hmu waiting` and in `hmu ticket list` as waiting for a check profile, with the profiles that exist and the command that fixes it:
+
+```sh
+hmu ticket edit site#2 --profile docs
+```
+
+Nothing is stored for the wait. It is worked out each time a view is made, so setting the profile releases the Ticket at once.
+
+`hmu ticket new CODE TITLE` without `--profile` takes a profile by this order:
+
+1. The one profile that the other Tickets of the same Request use, when it exists. Superseded Tickets and Tickets with no profile do not count.
+2. Otherwise the project's only profile.
+3. Otherwise the command is refused, and the error lists the profiles that exist. Pass `--profile NAME`.
+
+If the other Tickets use two different profiles, the Request gives no default. A name given with `--profile` is used as it is.
+
+A profile can also have no checks: `hmu profile set docs --no-checks`. Then the builder and the reviewer run the tests themselves, and no Runner check follows. A group whose Tickets all use such profiles skips its full test.
+
 ## Run the worker as a service
 
 ```sh
