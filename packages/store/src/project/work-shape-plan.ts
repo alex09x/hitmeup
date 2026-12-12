@@ -18,6 +18,7 @@ import { ulid } from "@hitmeup/proto";
 import { StoreError } from "../error.ts";
 import type { ProjectDb } from "./index.ts";
 import { writeTx } from "./messages.ts";
+import { sourceBlocks } from "./review-followup-source.ts";
 import {
   type By,
   changedTx,
@@ -27,7 +28,13 @@ import {
   type Ticket,
   ticketTx,
 } from "./work.ts";
-import { blockerNotice, setBlocksTx } from "./work-blocks.ts";
+import {
+  blockerNotice,
+  handOffEndedTx,
+  notDone,
+  setBlocksTx,
+  ticketByName,
+} from "./work-blocks.ts";
 import { blocked, pending } from "./work-comments.ts";
 import { freeze, order as partsOrder, peerOne, peerProfile } from "./work-delegate.ts";
 import { openTx } from "./work-dispatch.ts";
@@ -35,6 +42,7 @@ import { lineTx } from "./work-run-end.ts";
 import { rule } from "./work-sender.ts";
 import { getShape, human, lineOf } from "./work-shape.ts";
 import { bound, findShapeRun } from "./work-shape-attempts.ts";
+import { foreignWait } from "./work-shape-plan-check.ts";
 
 /** End the Request's running Shape Run, and put its shaping back in a person's hands. */
 export function retireShape(c: Database, id: string): void {
@@ -51,22 +59,46 @@ interface Item {
   criteria: string;
   profile: string;
   blocks: number[];
+  /** Names (`code#n`) of Tickets of other Requests it waits for. */
+  waits: string[];
 }
 
 /** The planned Tickets of `plan` (JSON), in order, with criteria ids `c1`, `c2`, …. */
 function items(c: Database, plan: string): Item[] {
   const rows = c
     .query<
-      { title: string; text: string; criteria: string; profile: string; blocks: string },
+      {
+        title: string;
+        text: string;
+        criteria: string;
+        profile: string;
+        blocks: string;
+        waits: string;
+      },
       [string]
     >(
       `SELECT t.value->>'title' AS title, t.value->>'text' AS text,
         (SELECT json_group_array(json_object('id','c'||(key+1),'text',value)) FROM json_each(t.value,'$.criteria')) AS criteria,
-        t.value->>'profile' AS profile, t.value->'blocked_by' AS blocks FROM json_each(?1) t ORDER BY t.key`,
+        t.value->>'profile' AS profile, t.value->'blocked_by' AS blocks,
+        coalesce(t.value->'waits_for','[]') AS waits FROM json_each(?1) t ORDER BY t.key`,
     )
     .all(plan);
   const values = c.query<{ value: number }, [string]>("SELECT value FROM json_each(?1)");
-  return rows.map((r) => ({ ...r, blocks: values.all(r.blocks).map((v) => v.value) }));
+  const names = c.query<{ value: string }, [string]>("SELECT value FROM json_each(?1)");
+  return rows.map((r) => ({
+    ...r,
+    blocks: values.all(r.blocks).map((v) => v.value),
+    waits: names.all(r.waits).map((v) => String(v.value)),
+  }));
+}
+
+/** The Tickets the names of `item` (entry `n`) resolve to; a name of no Ticket is refused. */
+function external(c: Database, item: Item, n: number): string[] {
+  return item.waits.map((name) => {
+    const id = ticketByName(c, name);
+    if (id === null) throw rule(foreignWait(n, name));
+    return id;
+  });
 }
 
 /** Accept the Request's current draft: its Tickets are made (the first ones Ready), and the draft is accepted. */
@@ -114,11 +146,16 @@ export function acceptPlan(
   );
   if (order === null) peerOne(tx, r.id, entries.length);
   const ids = entries.map(() => ulid());
+  // Tickets of other Requests: the names of the plan, and a follow-up Request's
+  // source until it is Done. An entry starts only when every one of them is Done.
+  const source = sourceBlocks(tx, r.id);
+  const outside = entries.map((item, i) => [...new Set([...external(tx, item, i + 1), ...source])]);
   entries.forEach((item, i) => {
     const id = ids[i] ?? "";
     peerProfile(tx, r.id, item.profile);
     const n = r.next_ticket + i;
-    const ready = order === null ? item.blocks.length === 0 : order[0] === i;
+    const free = notDone(tx, outside[i] ?? []).length === 0;
+    const ready = free && (order === null ? item.blocks.length === 0 : order[0] === i);
     const state = ready ? "ready" : "backlog";
     const line = lineOf(template, r.thread_id);
     const post: Post = {
@@ -160,7 +197,8 @@ export function acceptPlan(
       if (id === undefined) throw rule("The draft has an invalid dependency.");
       return id;
     });
-    setBlocksTx(tx, ids[i] ?? "", r.chat_id, blocks);
+    setBlocksTx(tx, ids[i] ?? "", [...blocks, ...(outside[i] ?? [])]);
+    handOffEndedTx(tx, ids[i] ?? "");
   });
   if (order !== null)
     freeze(
@@ -210,7 +248,7 @@ export function releaseDependents(
     const state = ready ? "ready" : "backlog";
     const why = ready
       ? "Its last blocker landed."
-      : blockerNotice(tx, t.chat_id, `${blocker.code}#${blocker.n}`, ended);
+      : blockerNotice(tx, t.chat_id, blocker.chat_id, `${blocker.code}#${blocker.n}`, ended);
     tx.query("UPDATE work_tickets SET state=?2,waits=?3,rev=rev+1,updated_at=?4 WHERE id=?1").run(
       t.id,
       state,
@@ -218,7 +256,13 @@ export function releaseDependents(
       by.now,
     );
     if (ready) openTx(tx, t.id, t.rev + 1, t.purpose, by.now);
-    const post = template === null ? null : lineOf(template, t.thread_id);
+    // The line goes to the template's group: a dependent of another group (a
+    // Ticket of another Request) gets the journal entry only, so the blocker's
+    // readers do not see it and no reply points into a different chat.
+    const post =
+      template === null || template.msg.chat_id !== t.chat_id
+        ? null
+        : lineOf(template, t.thread_id);
     const line = post === null ? null : lineTx(db, tx, post, `${t.code}#${t.n}: ${why}`, max);
     logTx(
       tx,

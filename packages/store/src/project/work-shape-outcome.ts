@@ -34,6 +34,7 @@ import { rule } from "./work-sender.ts";
 import { getShape, human, lineOf, MAX_FAILURES, MAX_RETURNS, record } from "./work-shape.ts";
 import { mayAsk, mayEndCovered, ONE_ROUND } from "./work-shape-ask.ts";
 import { findShapeRun, liveShape, sameDevice } from "./work-shape-attempts.ts";
+import { draftError } from "./work-shape-plan-check.ts";
 import { routeRound } from "./work-shape-qreview.ts";
 import { journal } from "./work-sources.ts";
 
@@ -77,19 +78,6 @@ function endAgain(c: Database, id: string, reply: ShapeReply): string | null {
   if (saved.end_key !== reply.key) throw gone();
   if (sameBytes(saved.end_digest, reply.digest)) return saved.outcome;
   throw new StoreError({ kind: "idempotency_key_reused" });
-}
-
-/** Why plan `plan` names a profile outside `profiles`, when it does. */
-export function profileError(c: Database, plan: string, profiles: string): string | null {
-  const row = c
-    .query<{ n: number; profile: string }, [string, string]>(
-      `SELECT t.key+1 AS n, t.value->>'profile' AS profile FROM json_each(?1) t WHERE NOT EXISTS(
-        SELECT 1 FROM json_each(?2) p WHERE p.value->>'name'=t.value->>'profile' COLLATE BINARY) ORDER BY t.key LIMIT 1`,
-    )
-    .get(plan, profiles);
-  return row === null
-    ? null
-    : `Plan Ticket ${row.n} profile '${row.profile}' is outside the approved profile list.`;
 }
 
 /** Why a planner cannot answer a Request without work. */
@@ -225,7 +213,7 @@ export function workShapeEnd(
           if (end.thread === undefined)
             invalid = "The questions of an ask Request go to its thread.";
         } else if (!mayAsk(tx, r.id, shape)) invalid = ONE_ROUND;
-      } else if (end.kind === "draft") invalid = profileError(tx, end.plan, run.profiles);
+      } else if (end.kind === "draft") invalid = draftError(tx, end.plan, run.profiles);
       else if (end.kind === "answer") {
         if (origin === null && !mayEndCovered(tx, r.id, shape)) invalid = NO_ORIGIN;
       } else invalid = end.why;

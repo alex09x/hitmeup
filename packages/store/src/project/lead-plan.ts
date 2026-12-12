@@ -33,7 +33,7 @@ import { setBlocksTx } from "./work-blocks.ts";
 import { openTx, retireTx } from "./work-dispatch.ts";
 import { lineTx } from "./work-run-end.ts";
 import { rule } from "./work-sender.ts";
-import { lineOf, record } from "./work-shape.ts";
+import { lineOf, record, releaseDependents } from "./work-shape.ts";
 
 /** Where the lead's decision writes its lines, and their longest body. */
 export interface LeadLines {
@@ -82,25 +82,33 @@ export function endTicketTx(
 }
 
 /**
- * The Tickets that waited for Ticket `old` (of group `chat`) wait for `fresh`
- * instead (each of them). A Ticket of another group in `fresh`, or a wait
- * that would close a circle, is refused.
+ * The Tickets of the Request of Ticket `old` (of group `chat`) that waited
+ * for it wait for `fresh` instead (each of them). The Tickets of other
+ * Requests (a follow-up Request's recorded source among them) keep waiting
+ * for `old`: a superseded blocker hands them to a person (handOffTx), they
+ * never go Ready through a replacement. A Ticket of another group in
+ * `fresh`, or a wait that would close a circle, is refused.
  */
 export function repointTx(c: Database, old: string, chat: string, fresh: readonly string[]): void {
-  // Of the same group only, as setBlocksTx keeps it.
+  // A split's Tickets are of the same group (the Ticket's own Request).
   for (const n of fresh) {
     if (ticketTx(c, n)?.chat_id !== chat) {
       throw rule("A Ticket waits only for other Tickets of its own group.");
     }
   }
   const deps = c
-    .query<{ id: string }, [string]>("SELECT ticket_id AS id FROM work_blocks WHERE blocked_by=?1")
+    .query<{ id: string }, [string]>(
+      `SELECT b.ticket_id AS id FROM work_blocks b JOIN work_tickets d ON d.id=b.ticket_id
+        WHERE b.blocked_by=?1
+          AND d.request_id=(SELECT request_id FROM work_tickets WHERE id=?1)`,
+    )
     .all(old);
   const circle = c.query<{ x: number }, [string, string]>(
     `WITH RECURSIVE up(t) AS (SELECT ?1 UNION SELECT blocked_by FROM work_blocks, up
        WHERE ticket_id=up.t) SELECT EXISTS(SELECT 1 FROM up WHERE t=?2) AS x`,
   );
   const add = c.query("INSERT OR IGNORE INTO work_blocks(ticket_id, blocked_by) VALUES (?1,?2)");
+  const drop = c.query("DELETE FROM work_blocks WHERE ticket_id=?1 AND blocked_by=?2");
   for (const { id } of deps) {
     for (const n of fresh) {
       if (n === id || circle.get(n, id)?.x === 1) {
@@ -108,8 +116,26 @@ export function repointTx(c: Database, old: string, chat: string, fresh: readonl
       }
       add.run(id, n);
     }
+    drop.run(id, old);
   }
-  c.query("DELETE FROM work_blocks WHERE blocked_by=?1").run(old);
+}
+
+/**
+ * Ticket `t` was superseded by the lead: the Tickets still waiting for it
+ * (those of other Requests, a follow-up Request's among them, which
+ * repointTx left on it) are handed to a person, as for any superseded blocker.
+ * `own`: the Request whose Tickets are left as they are.
+ */
+export function handOffTx(
+  db: ProjectDb,
+  c: Database,
+  t: Ticket,
+  by: By,
+  lines: LeadLines,
+  own: string | null,
+): void {
+  const ended = ticketTx(c, t.id) ?? t;
+  releaseDependents(db, c, ended, by, lines.post, lines.body_chars, "superseded", own);
 }
 
 /**
@@ -169,12 +195,13 @@ export function splitTx(
   });
   d.tickets.forEach((item, i) => {
     const blocks = item.blocked_by.map((n) => ids[n - 1] ?? "");
-    setBlocksTx(c, ids[i] ?? "", r.chat_id, blocks);
+    setBlocksTx(c, ids[i] ?? "", blocks);
   });
   c.query("UPDATE work_requests SET next_ticket=next_ticket+?2 WHERE id=?1").run(r.id, ids.length);
   repointTx(c, t.id, t.chat_id, ids);
   const note = `Split by the lead into ${names.join(", ")}: ${d.reason}`;
   endTicketTx(db, c, t, "superseded", note, "lead_split", d.reason, by, line);
+  handOffTx(db, c, t, by, lines, null);
   return ids.flatMap((id) => ticketTx(c, id) ?? []);
 }
 
@@ -202,6 +229,9 @@ export function replanTx(
   }
   const note = `Superseded: the lead sent ${r.code} back to Shaping: ${d.reason}`;
   endTicketTx(db, c, t, "superseded", note, "lead_replan", d.reason, by, line);
+  // The Request's own Tickets are shaped again; those of other Requests that
+  // waited for `t` wait for a person.
+  handOffTx(db, c, t, by, lines, r.id);
   c.query(
     `INSERT INTO work_shapes(request_id,status,feedback) VALUES (?1,'ready',?2)
        ON CONFLICT(request_id) DO UPDATE SET status='ready', feedback=excluded.feedback,

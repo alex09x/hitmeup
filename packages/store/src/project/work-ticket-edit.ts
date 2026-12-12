@@ -72,7 +72,7 @@ export function workEditTicket(
         if (t.state !== "backlog")
           throw rule("What a Ticket waits for changes only while it is in Backlog.");
         hadEndedBlocker = t.waits === "person" && hasEndedBlocker(tx, t.id);
-        setBlocksTx(tx, t.id, t.chat_id, e.blocked_by);
+        setBlocksTx(tx, t.id, e.blocked_by);
       }
       const newCriteria = e.criteria !== undefined && e.criteria !== t.criteria ? e.criteria : null;
       const profile = e.profile === undefined ? t.profile : e.profile;

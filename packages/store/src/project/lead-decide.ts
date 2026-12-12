@@ -34,6 +34,7 @@ import {
   buildingOf,
   criteriaJson,
   endTicketTx,
+  handOffTx,
   type LeadLines,
   replanTx,
   repointTx,
@@ -146,6 +147,8 @@ function closeTx(
   const note = `Superseded by ${name} (the lead): ${d.reason}`;
   endTicketTx(db, c, t, "superseded", note, "lead_close", d.reason, by, line);
   repointTx(c, t.id, t.chat_id, [by_.id]);
+  // The Tickets of other Requests kept the block: they wait for a person.
+  handOffTx(db, c, t, by, lines, null);
   // A replacement already in the base branch releases what waited.
   if (by_.state === "done") {
     releaseDependents(db, c, by_, by, lines.post, lines.body_chars, "done", null);

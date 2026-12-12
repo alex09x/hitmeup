@@ -82,12 +82,22 @@ function profile(name: string): string {
   return n;
 }
 
-/** The ids of the Tickets `names` (`site#1`) name, each one the caller may see. */
+/**
+ * The ids of the Tickets `names` (`site#1`) name: Tickets of any Request of
+ * this project, each one the caller may see.
+ */
 function ids(ip: InProject, names: readonly string[]): string[] {
   return names.map((name) => {
     const parsed = proto.parseTicketName(name.trim());
     if (parsed === undefined) throw invalid(`\`${name}\` is no Ticket name (like site#1).`);
-    return work.ticket(ip, parsed.code, parsed.n)[0].id;
+    try {
+      return work.ticket(ip, parsed.code, parsed.n)[0].id;
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.code !== "address.not_found") throw e;
+      throw ApiError.addressNotFound(`ticket ${name.trim()} in this project`).withHint(
+        "A Ticket waits only for Tickets of this project's Requests that you may read; name one like site#1.",
+      );
+    }
   });
 }
 

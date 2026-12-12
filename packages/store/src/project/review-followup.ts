@@ -12,6 +12,7 @@ import type { Database } from "bun:sqlite";
 import { ulid } from "@hitmeup/proto";
 import type { ProjectDb } from "./index.ts";
 import { writeTx } from "./messages.ts";
+import { recordSourceTx } from "./review-followup-source.ts";
 import { changedTx, logTx, type Post, requestTx } from "./work.ts";
 import { inbound } from "./work-delegate.ts";
 import { openTx, retireTx } from "./work-dispatch.ts";
@@ -109,6 +110,8 @@ export function followUpTx(
     let code = `rev${id.slice(-9).toLowerCase()}`;
     while (requestTx(c, code) !== null) code = `rev${ulid().slice(-9).toLowerCase()}`;
     insertRequestTx(db, c, { id, code, title, text, chat_id: post.msg.chat_id }, by, post);
+    // Its Tickets wait for a source that has not reached Done (cancelled or superseded too).
+    if (origin.ticket) recordSourceTx(c, id, origin.ticket);
     return;
   }
 

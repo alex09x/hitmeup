@@ -33,6 +33,7 @@ import type { ProjectDb } from "./index.ts";
 import { writeTx } from "./messages.ts";
 import { queueHumanMove } from "./queue-control.ts";
 import { supersededLine } from "./queue-request-line.ts";
+import { sourceBlocks } from "./review-followup-source.ts";
 import {
   atRev,
   type By,
@@ -46,7 +47,7 @@ import {
 } from "./work.ts";
 import { holdRefusal } from "./work-ask.ts";
 import { withdrawOfTicket } from "./work-ask-end.ts";
-import { setBlocksTx } from "./work-blocks.ts";
+import { handOffEndedTx, notDone, setBlocksTx } from "./work-blocks.ts";
 import { blocked, pending } from "./work-comments.ts";
 import {
   cancelPeer,
@@ -143,15 +144,10 @@ export function workNewTicket(
           `Tickets are written while the Request is in Shaping or Building; it is in ${r.state}.`,
         );
       }
+      // A follow-up Request's Tickets also wait for its source until it is Done.
+      const blocks = [...new Set([...t.blocked_by, ...sourceBlocks(tx, r.id)])];
       // In Building, a Ticket with no open blocker starts at once.
-      const open =
-        tx
-          .query<{ n: number }, [string]>(
-            `SELECT COUNT(*) AS n FROM work_tickets
-              WHERE state<>'done' AND id IN (SELECT value FROM json_each(?1))`,
-          )
-          .get(JSON.stringify(t.blocked_by))?.n ?? 0;
-      const ready = r.state === "building" && open === 0;
+      const ready = r.state === "building" && notDone(tx, blocks).length === 0;
       const state = ready ? "ready" : "backlog";
       const seq = writeTx(db, tx, post.msg, [], post.recipients, post.limits);
       writeTx(db, tx, parent.msg, [], parent.recipients, parent.limits);
@@ -173,7 +169,8 @@ export function workNewTicket(
         seq,
         state,
       );
-      setBlocksTx(tx, t.id, r.chat_id, t.blocked_by);
+      setBlocksTx(tx, t.id, blocks);
+      handOffEndedTx(tx, t.id);
       if (ready) openTx(tx, t.id, 1, "build", by.now);
       tx.query(
         "UPDATE work_requests SET next_ticket=next_ticket+1, rev=rev+1, updated_at=?2 WHERE id=?1",

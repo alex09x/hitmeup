@@ -155,20 +155,25 @@ test("a ticket goes by hand to accepted and back for a fix", () => {
   expect(message(b.db, parent?.message_id ?? "")?.thread_id).toBe(r.thread_id);
 });
 
-test("a ticket waits only inside its group, and a seat that ended stops a change", () => {
+test("a ticket waits for Tickets of its project, of any group, and a seat that ended stops a change", () => {
   const b = newBoard();
   b.group("G1");
   const here = b.build(b.requestIn("G1", "R1", "site"));
   b.building("R2", "other");
   const outside = b.ticket("T9", "other");
-  // A Ticket of another group is no blocker: its name would be shown to who reads this one.
+  // An id of no Ticket of the project is no blocker; a Ticket of another group is one.
   expect(
     rule(
-      thrown(() => b.tryTicket("T1", here, [outside.id])),
-      "own group",
+      thrown(() => b.tryTicket("T1", here, ["NOPE"])),
+      "Tickets of its project",
     ),
   ).toBe(true);
-  const t1 = b.tryTicket("T1", here);
+  const waiting = b.tryTicket("T0", here, [outside.id]);
+  expect([waiting.state, workBlockers(b.db, waiting.id).map((x) => x.name)]).toEqual([
+    "backlog",
+    ["other#1"],
+  ]);
+  const t1 = b.tryTicket("T1", workRequest(b.db, "R1") ?? here);
   // A right that rests on a role is gone with the role (alex has none).
   const [now, line] = b.tick();
   const lead = { ...b.by(now), role: "coordinator" };
@@ -189,7 +194,7 @@ test("a ticket waits only inside its group, and a seat that ended stops a change
   expect(thrown(() => b.go(t1, "cancelled")).detail.kind).toBe("forbidden");
   expect(thrown(() => b.requestIn("G1", "R3", "late")).detail.kind).toBe("forbidden");
   expect(eventsAfter(b.db, seq, 10)).toEqual([]);
-  expect(workTicket(b.db, "R1", 1)?.state).toBe("ready"); // PROD_CODE_MANUAL_RENAME=1
+  expect(workTicket(b.db, "R1", 2)?.state).toBe("ready"); // PROD_CODE_MANUAL_RENAME=1
 });
 
 test("a seat that began again does not reach back in a from_join group", () => {

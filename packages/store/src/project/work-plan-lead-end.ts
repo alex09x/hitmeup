@@ -41,8 +41,8 @@ import { lineTx } from "./work-run-end.ts";
 import { deviceTx } from "./work-runs.ts";
 import { rule } from "./work-sender.ts";
 import { lineOf, record } from "./work-shape.ts";
-import { profileError } from "./work-shape-outcome.ts";
 import { acceptPlan } from "./work-shape-plan.ts";
+import { profileError, waitsForError } from "./work-shape-plan-check.ts";
 
 /** What the lead says: approve, edit (the new spec and the plan, JSON), a question, or that it failed. */
 export type PlanLeadEnd =
@@ -77,7 +77,8 @@ function checkedPlan(tx: Database, r: Request, end: { spec: string; plan: string
       "SELECT profiles FROM work_shape_runs WHERE request_id=?1 AND state='done' ORDER BY request_rev DESC LIMIT 1",
     )
     .get(r.id)?.profiles;
-  const bad = profiles === undefined ? null : profileError(tx, plan, profiles);
+  const bad =
+    (profiles === undefined ? null : profileError(tx, plan, profiles)) ?? waitsForError(tx, plan);
   if (bad !== null) throw invalid(bad);
   return plan;
 }
