@@ -22,12 +22,20 @@
 //   the ACP quotas RFD shape.
 
 import { spawn } from "node:child_process";
-import { closeSync, fsyncSync, openSync } from "node:fs";
-import { join } from "node:path";
 import { files } from "@hitmeup/client";
 import { VERSION } from "./io.ts";
+import {
+  HISTORY_FILE,
+  HISTORY_MS,
+  mergeSamples,
+  persist,
+  loadHistory as rebuilt,
+  type Sample,
+  workerDir,
+} from "./route-history.ts";
 
 export { toolOf as tool } from "./run-activity.ts";
+export { HISTORY_FILE, HISTORY_MS, mergeSamples, persist, type Sample, workerDir };
 
 const FILE = "limits.json";
 const WEEK_MINS = 7 * 24 * 60;
@@ -42,22 +50,6 @@ export interface Seen {
 export interface Quota {
   weekly_left: number;
   resets_at: number | null;
-}
-
-/** The worker's own folder of the config. */
-export const workerDir = (config: string) => join(config, "worker");
-
-/** Save `name` in the worker's folder, its directory entry synced too. */
-export function persist(config: string, name: string, body: string): void {
-  const d = workerDir(config);
-  files.createDir(d);
-  files.save(d, name, body);
-  const fd = openSync(d, "r");
-  try {
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
 }
 
 function load(config: string): Record<string, Seen> {
@@ -76,27 +68,8 @@ export function onSaved(f: () => void): () => void {
   return () => listeners.delete(f);
 }
 
-const HISTORY = "limits-history.json";
-/** How long a sample is kept (ms). */
-export const HISTORY_MS = 8 * 24 * 3600 * 1000;
-
-/** One reading of a provider's week, kept for the pace. */
-export interface Sample {
-  tool: string;
-  weekly_left: number;
-  resets_at: number | null;
-  /** Unix ms when it was read. */
-  at: number;
-}
-
-function loadHistory(config: string): Sample[] {
-  try {
-    const v = files.loadJson(workerDir(config), HISTORY);
-    return Array.isArray(v) ? (v as Sample[]) : [];
-  } catch {
-    return [];
-  }
-}
+/** The history; lost, it is rebuilt from the stored last readings (route-history.ts). */
+const loadHistory = (config: string): Sample[] => rebuilt(config, () => load(config));
 
 /** The samples of `tool`, oldest first. */
 export const history = (config: string, tool: string): Sample[] =>
@@ -111,9 +84,15 @@ export function save(config: string, tool: string, seen: Seen): void {
   if (old !== undefined && old.at > seen.at) return;
   const changed = JSON.stringify(old) !== JSON.stringify(seen);
   all[tool] = seen;
-  const kept = loadHistory(config).filter((s) => s.at >= seen.at - HISTORY_MS);
-  kept.push({ tool, weekly_left: seen.weekly_left, resets_at: seen.resets_at, at: seen.at });
-  persist(config, HISTORY, JSON.stringify(kept));
+  // A lost history is rebuilt from the stored readings before this one replaces its provider's.
+  const kept = mergeSamples(
+    [
+      loadHistory(config),
+      [{ tool, weekly_left: seen.weekly_left, resets_at: seen.resets_at, at: seen.at }],
+    ],
+    seen.at,
+  );
+  persist(config, HISTORY_FILE, JSON.stringify(kept));
   persist(config, FILE, JSON.stringify(all));
   if (changed) for (const f of listeners) f();
 }

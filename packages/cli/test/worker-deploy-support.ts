@@ -49,6 +49,8 @@ export type RuleOptions = Partial<{
   migrations: boolean;
   liveness: boolean;
   rollback: boolean;
+  /** The deploy command (argv) instead of the harmless script. */
+  deploy: string[];
 }>;
 
 export interface Stand {
@@ -121,7 +123,7 @@ export async function stand(): Promise<Stand> {
     },
     rule: async (o = {}) => {
       const rule: Json = {
-        deploy: cmd("deploy"),
+        deploy: o.deploy ?? cmd("deploy"),
         trigger: "landing",
         quiet_threshold: o.quiet_threshold ?? 0,
         quiet_limit_s: o.quiet_limit_s ?? 600,

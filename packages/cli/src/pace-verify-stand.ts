@@ -17,6 +17,7 @@ import { spawnSync } from "node:child_process";
 import type { Env } from "./env.ts";
 import { Failure } from "./failure.ts";
 import type { LimitReading } from "./pace-verify-cmd.ts";
+import { guardHistory } from "./route-history-guard.ts";
 import { addLimits } from "./route-limits.ts";
 import { login, machine } from "./worker-auth.ts";
 import { refresh } from "./worker-catalog.ts";
@@ -38,7 +39,12 @@ export async function standDeploy(env: Env, project: string): Promise<() => Prom
     const head = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" });
     const commit = head.status === 0 ? head.stdout.trim() : "";
     const vars = { commit, repo: rule.repo ?? "", project };
-    const r = await runDeployStep(rule.deploy, vars, { cwd: process.cwd() });
+    // The command runs without this machine's HMU_CONFIG_DIR: the limit history survives it.
+    const r = await guardHistory(
+      env.configDir,
+      (l) => env.err(`${l}\n`),
+      () => runDeployStep(rule.deploy, vars, { cwd: process.cwd() }),
+    );
     if (r.outcome !== "ok")
       throw fail(`The stand deploy step ${r.outcome}:\n${r.log}`, "pace_deploy_failed");
   };

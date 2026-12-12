@@ -212,6 +212,15 @@ When the reads happen:
 
 The machine's report carries, for each provider, the share left, the reset, the time of the reading, the threshold, and whether the machine takes no new Runs on it. A changed figure goes to the server at the next pass. `hmu worker report` publishes the stored figures once. `hmu ticket show` shows the weekly share next to the agent of a Run.
 
+### The limit history and rollouts
+
+Every reading is also appended to `<config>/worker/limits-history.json`, which the pace of the model choice is computed from. Samples are kept for 8 days.
+
+- `HMU_CONFIG_DIR` must be the same absolute path for the service and for every command that touches the worker (the deploy commands of a project included). It must not lie inside a deployed checkout, which a rollout replaces.
+- Deploy commands do not inherit any `HMU_*` variable, so they never see the worker's `HMU_CONFIG_DIR`. A deploy command must not run `hmu worker service install` without setting `HMU_CONFIG_DIR` itself; otherwise it uses the default directory and replaces the service job with one for another directory.
+- A missing, empty or unreadable `limits-history.json` is rebuilt from `limits.json` (one sample per provider: its stored last reading) and saved. A non-empty history is never overwritten. A file that cannot be parsed is first kept as `limits-history.json.bad`. Only the stored last readings come back; the earlier samples of a lost file do not.
+- The deploy lane of the worker and the deploy step of `hmu pace-verify` keep the history through a rollout: they take a snapshot of `limits-history.json` before the deploy steps run and, after them (whatever their outcome), put back every sample the file lost. When samples had to be restored, the deploy log says so (`limit history: N samples lost during the deploy restored`). The result of the deploy is not changed by this.
+
 ## Run several agents at once
 
 The worker runs plan, build and review Runs side by side, in one project and across projects. The catalog's limits in **Settings → Agents** say how many: in all, and per agent. Each Run takes one place, in all and on the agent it was given. Both limits are from 1 to 64. The routing file's old `{"parallel": {"max": 10, "tools": {"…": 10}}}` is read only by the migration, which brings it into the catalog.

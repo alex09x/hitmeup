@@ -25,6 +25,7 @@ import { type Client, deploys } from "@hitmeup/client";
 import type { deploy } from "@hitmeup/proto";
 import type { Stop } from "./host-stop.ts";
 import { configsOf } from "./repo-places.ts";
+import { guardHistory } from "./route-history-guard.ts";
 import { Git } from "./runner-git.ts";
 import { localPath, storeOf } from "./runner-store.ts";
 import { login } from "./worker-auth.ts";
@@ -265,10 +266,9 @@ async function one(
             `deploy of ${job.project}: the wait reached its limit; deploying with Runs still going`,
           );
         const place: StepPlace = { ...placeOf(config, job), ...opts.place };
-        ended = await runSteps(
-          rule,
-          { commit: job.commit_sha, repo: job.repo, project: job.project },
-          place,
+        // The commands run without the worker's HMU_CONFIG_DIR: the limit history survives them.
+        ended = await guardHistory(config, log, () =>
+          runSteps(rule, { commit: job.commit_sha, repo: job.repo, project: job.project }, place),
         );
       }
     }
