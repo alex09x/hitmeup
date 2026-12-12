@@ -27,6 +27,7 @@ import {
   REASONS,
 } from "@hitmeup/proto";
 import { z } from "zod";
+import { markTold, noteCatalog, untold } from "./agent-budget.ts";
 import {
   approved,
   forgetAgent,
@@ -180,8 +181,43 @@ export async function pull(c: Client, config: string): Promise<Cached> {
     kept = undefined;
   }
   if (JSON.stringify(kept) !== JSON.stringify(read)) saveCatalog(config, read);
+  noteCatalog(config, read);
   await reconcile(config, read);
   return read;
+}
+
+/**
+ * Tell the server each agent the ledger switched off that it was not told of
+ * (`POST .../off`), marking it told. A server that does not answer leaves the
+ * record untold for the next pass; the local record keeps the agent closed
+ * meanwhile. The catalog after the last answer, kept.
+ */
+export async function tellOff(c: Client, config: string, read: Cached): Promise<Cached> {
+  let now = read;
+  for (const [name, reason] of untold(config)) {
+    if (agentOf(now, name) === undefined) continue;
+    try {
+      const after = parseCatalog(
+        await c.call("POST", `/v1/worker/agents/${segment(name)}/off`, {
+          body: { reason: reason.split(/\r?\n/)[0]?.slice(0, 500) || "switched off" },
+        }),
+      );
+      markTold(config, name);
+      noteCatalog(config, after);
+      hold(config, after);
+      now = after;
+    } catch {
+      // The next pass tells it again.
+    }
+  }
+  if (now !== read) {
+    try {
+      saveCatalog(config, now);
+    } catch {
+      // The next read keeps it.
+    }
+  }
+  return now;
 }
 
 /** Tell the server of `name`'s allowed command `digest`; the catalog as it is after, when it took it. */
@@ -245,7 +281,7 @@ export async function refresh(
   config: string,
 ): Promise<[Cached | undefined, string | undefined]> {
   try {
-    return [await tell(c, config, await pull(c, config)), undefined];
+    return [await tellOff(c, config, await tell(c, config, await pull(c, config))), undefined];
   } catch (e) {
     let kept: Cached | undefined;
     try {

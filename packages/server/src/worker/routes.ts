@@ -80,6 +80,7 @@ export function workerRoutes(on: (method: Method, path: string, h: Handler) => v
   on("PUT", "/worker/agents/limits", machine.putLimits);
   on("POST", "/worker/agents/import", machine.importCatalog);
   on("POST", "/worker/agents/:name/approve", machine.approve);
+  on("POST", "/worker/agents/:name/off", machine.off);
   on("POST", "/worker/agents/:name/found", checks.found);
   on("POST", "/worker/agent-checks/take", checks.take);
   on("PUT", "/worker/agent-checks/:id", checks.finish);

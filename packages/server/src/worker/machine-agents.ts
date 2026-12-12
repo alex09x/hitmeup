@@ -11,7 +11,8 @@
 // A machine's catalog from its own side, and who else sees it
 // (hitmeup-server worker_machine/agents/machine.rs, viewers.rs).
 // The machine: `GET /v1/worker/agents`, `POST /v1/worker/agents/import`,
-// `POST /v1/worker/agents/{name}/approve` `{digest, command_rev?}`.
+// `POST /v1/worker/agents/{name}/approve` `{digest, command_rev?}`,
+// `POST /v1/worker/agents/{name}/off` `{reason}`.
 // The account: `GET /v1/me/agent-machines` (its own machines, which it
 // edits, then those of others that serve its projects, read only by a key
 // of their own) and `GET /v1/me/agent-machines/{key}/agents`.
@@ -21,6 +22,7 @@ import { isKind } from "@hitmeup/store";
 import { workerTeams } from "@hitmeup/store/src/project/worker-team.ts";
 import {
   approveWorkerAgent,
+  disableWorkerAgent,
   workerCatalog,
   workerCatalogRevs,
 } from "@hitmeup/store/src/server/agent-catalog.ts";
@@ -89,6 +91,34 @@ export async function approve(c: Context, st: AppState): Promise<Response> {
   } catch (e) {
     if (isKind(e, "not_found")) throw ApiError.addressNotFound("agent");
     throw e;
+  }
+  if (s.rev !== before) notify(st.hub, signal(who.account_id));
+  return c.json(view(st.db, s));
+}
+
+/** One plain line: what the machine says of why an agent is off. */
+const OffReason = z
+  .string()
+  .trim()
+  .min(1)
+  .max(500)
+  .regex(/^[^\r\n]*$/, "the reason is one line");
+
+/**
+ * `POST /v1/worker/agents/{name}/off` `{reason}`: the machine switched an
+ * agent by API key off; the catalog shows it disabled, as after an owner edit.
+ */
+export async function off(c: Context, st: AppState): Promise<Response> {
+  const who = workerCaller(c.req.raw.headers, st);
+  await jsonBody(c, z.strictObject({ reason: OffReason }), BODY_MAX);
+  live(st, who);
+  const before = workerCatalog(st.db, who.worker_id).rev;
+  let s: ReturnType<typeof disableWorkerAgent>;
+  try {
+    s = disableWorkerAgent(st.db, who.worker_id, c.req.param("name") ?? "", stNow(st));
+  } catch (e) {
+    if (isKind(e, "not_found")) throw ApiError.addressNotFound("agent");
+    refused(e);
   }
   if (s.rev !== before) notify(st.hub, signal(who.account_id));
   return c.json(view(st.db, s));

@@ -327,3 +327,35 @@ export function approveWorkerAgent(
     }),
   );
 }
+
+/**
+ * The machine switched its agent `name` off (its API budget or key is gone):
+ * the agent is set to disabled, as an owner edit would, in a new revision. An
+ * agent without the `api_key` setting is `invalid`, an unknown one `not_found`;
+ * one that is off already keeps the revision.
+ */
+export function disableWorkerAgent(
+  db: ServerDb,
+  worker: string,
+  name: string,
+  now: number,
+): StoredCatalog {
+  return write(db, (c) =>
+    transaction(c, "DEFERRED", (tx) => {
+      if (!liveWorker(tx, worker, null)) throw new StoreError({ kind: "forbidden" });
+      const s = load(tx, worker);
+      const agent = agentOf(s, name);
+      if (agent === undefined) throw new StoreError({ kind: "not_found" });
+      if (agent.api_key === undefined) {
+        throw new StoreError({
+          kind: "invalid",
+          message: `the agent ${name} has no api_key setting; a machine switches off only an agent by API key`,
+        });
+      }
+      if (!agent.enabled) return s;
+      agent.enabled = false;
+      save(tx, s, now);
+      return s;
+    }),
+  );
+}

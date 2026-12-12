@@ -135,6 +135,15 @@ export function markTold(config: string, agent: string): void {
   save(config, l);
 }
 
+/** The off records the server was not told of yet: [agent name, reason]. */
+export function untold(config: string): [string, string][] {
+  const out: [string, string][] = [];
+  for (const [name, e] of Object.entries(load(config).agents)) {
+    if (e.off !== undefined && !e.off.told) out.push([name, e.off.reason]);
+  }
+  return out;
+}
+
 /** Why `agent` takes no work by the ledger (off, or left under the floor); undefined: it may. */
 export function closed(config: string, agent: Agent, now: number): string | undefined {
   if (agent.api_key === undefined) return undefined;
