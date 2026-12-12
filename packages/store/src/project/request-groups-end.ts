@@ -342,6 +342,12 @@ export function endReport(
           if (outstanding(tx, g.id).length === 0) doneTx(tx, g.id, at);
           return stateNow();
         }
+        // Contract only until the store Tickets of this Request handle them.
+        case "merge_refused":
+        case "synced":
+        case "sync_conflict":
+        case "branch_deleted":
+          return no();
       }
     }),
   );

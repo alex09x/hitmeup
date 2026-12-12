@@ -32,6 +32,23 @@ export const LandedTicket = z.strictObject({
 });
 export type LandedTicket = z.infer<typeof LandedTicket>;
 
+/** How many refusals of the same reason send a group to the lead. */
+export const GROUP_MERGE_REFUSALS_MAX = 3;
+/** The most characters of the detail of a refused merge. */
+export const MERGE_REFUSAL_DETAIL_MAX = 2_000;
+
+/** Why GitHub refused to merge: behind its base, a conflict, or anything else. */
+export const MergeRefusalReason = z.enum(["behind", "conflict", "other"]);
+export type MergeRefusalReason = z.infer<typeof MergeRefusalReason>;
+
+/** The job actions the server gives the Queue for a group's end. */
+export const GroupJobAction = z.enum(["sync", "delete_branch"]);
+export type GroupJobAction = z.infer<typeof GroupJobAction>;
+
+/** The job field of a sync step: the head and base the group had when it was found behind; null when none. */
+export const GroupJobSync = z.strictObject({ old_head: sha, base_sha: sha }).nullable();
+export type GroupJobSync = z.infer<typeof GroupJobSync>;
+
 /** What the Queue reports of a group at a step of its end. */
 export const EndReport = z.discriminatedUnion("kind", [
   /** The group branch's head, the whole diff against the base, and the files of each landed Ticket. */
@@ -61,6 +78,23 @@ export const EndReport = z.discriminatedUnion("kind", [
   /** The group cannot go on without a person (its PR no longer targets the base); nothing is merged or closed. */
   z.strictObject({ kind: z.literal("stopped"), why: z.string().min(1).max(500) }),
   z.strictObject({ kind: z.literal("issue_closed"), number: z.number().int().positive() }),
+  /** The merge was refused; `head` and `base_sha` are those the merge was tried on. */
+  z.strictObject({
+    kind: z.literal("merge_refused"),
+    head: sha,
+    base_sha: sha,
+    reason: MergeRefusalReason,
+    detail: z.string().max(MERGE_REFUSAL_DETAIL_MAX),
+  }),
+  /** The branch was brought up to date: `head` is the new head of the PR and of the group branch. */
+  z.strictObject({ kind: z.literal("synced"), head: sha }),
+  /** Bringing the branch up to date hit a conflict in these paths. */
+  z.strictObject({
+    kind: z.literal("sync_conflict"),
+    paths: z.array(path).max(200),
+  }),
+  /** The group branch of a group without a PR was deleted from the remote. */
+  z.strictObject({ kind: z.literal("branch_deleted") }),
 ]);
 export type EndReport = z.infer<typeof EndReport>;
 

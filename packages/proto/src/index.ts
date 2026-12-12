@@ -32,6 +32,7 @@ export * from "./git-author.ts";
 export * from "./group-conflict.ts";
 export * from "./group-merge.ts";
 export * as groups from "./groups.ts";
+export { GROUP_MERGE_REFUSALS_MAX } from "./groups-end.ts";
 export * from "./handoff-landed.ts";
 export * from "./handoff-previous.ts";
 export * from "./id.ts";
