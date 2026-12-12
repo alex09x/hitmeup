@@ -182,7 +182,7 @@ async function mergeOne(
   try {
     if (o.stopped()) return false;
     const claim = await claimMerge(c, job);
-    if (claim === undefined) return false;
+    if (claim === undefined || o.stopped()) return false;
     if (chosen.route !== undefined) say(`${name}: ${startedWith(chosen.route)}`);
     const cap = localCap(o.configDir, job.project);
     const outcome = await (o.run ?? groupMergeRun)({

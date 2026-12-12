@@ -187,13 +187,14 @@ export async function resolve(
   c: Conflict,
   [base, candidate]: [string, string],
   message: string,
+  checkChanged = false,
 ) {
   await git.at(mirror, ws, ["read-tree", "--end-of-options", c.tree]);
   await git.at(mirror, ws, ["add", "--all"]);
   const tree = await git.at(mirror, ws, ["write-tree"]);
   const markers = "^(<<<<<<< |>>>>>>> )";
   const left = "Resolve the remaining conflict markers before finishing.";
-  if (c.paths !== undefined) {
+  if (c.paths !== undefined && !checkChanged) {
     const args = [
       "grep",
       "-I",
@@ -235,7 +236,31 @@ export async function resolve(
             throw new Error("Git did not name a marked path.");
           marked.add(b.subarray(prefix.length).toString("latin1"));
         }
-        if (rawPaths(c).some((p) => marked.has(p.toString("latin1")))) throw new Error(left);
+        const paths = rawPaths(c);
+        if (checkChanged) {
+          const diff = `${out}.diff`;
+          const diffFd = openSync(diff, "w");
+          try {
+            const changed = await git.run(
+              ws.dir,
+              [mirror, ws],
+              ["diff-tree", "-r", "--no-renames", "--name-only", "-z", c.tree, tree],
+              diffFd,
+            );
+            if (changed.stopped !== undefined || changed.exit !== 0)
+              throw new Error(changed.why("git diff-tree"));
+          } finally {
+            closeSync(diffFd);
+          }
+          try {
+            for (const path of readFileSync(diff).toString("latin1").split("\0")) {
+              if (path !== "") paths.push(Buffer.from(path, "latin1"));
+            }
+          } finally {
+            rmSync(diff, { force: true });
+          }
+        }
+        if (paths.some((p) => marked.has(p.toString("latin1")))) throw new Error(left);
       }
     } finally {
       rmSync(out, { force: true });

@@ -227,7 +227,7 @@ async function mergeOf(
   if (!ran.ok()) return failed(`The agent failed: ${ran.why("the agent's program")}`);
   try {
     // No marker may be left; the tree may equal the group head's: it is still a merge.
-    return await resolve(git, m, ws, c, [head, base], message);
+    return await resolve(git, m, ws, c, [head, base], message, true);
   } catch (e) {
     return failed(`The resolution is not taken: ${(e as Error).message}`);
   }
