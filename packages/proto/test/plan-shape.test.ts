@@ -9,6 +9,7 @@
  */
 
 import { expect, test } from "bun:test";
+import { planShape } from "../src/index.ts";
 
 test("summarizes a dense DAG with shared dependency paths", () => {
   const tickets = Array.from({ length: 12 }, (_, index) => ({
@@ -26,8 +27,6 @@ test("counts cyclic paths independently of earlier traversals", () => {
   ];
   expect(planShape(tickets)).toEqual({ startsAtOnce: 0, total: 4, longestChain: 4 });
 });
-
-import { planShape } from "../src/index.ts";
 
 test("summarizes chains and parallel tickets", () => {
   expect(planShape([{ blocked_by: [] }, { blocked_by: [1] }, { blocked_by: [2] }])).toEqual({
