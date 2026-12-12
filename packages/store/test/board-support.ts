@@ -179,7 +179,12 @@ export function newBoard() {
       return b.tryTicket(id, r, blockedBy);
     },
     /** `ticket` for Request `r` as the caller read it. */
-    tryTicket(id: string, r: Request, blockedBy: readonly string[] = []): Ticket {
+    tryTicket(
+      id: string,
+      r: Request,
+      blockedBy: readonly string[] = [],
+      profile: string | null = null,
+    ): Ticket {
       const [now, line] = b.tick();
       const t = {
         id,
@@ -188,7 +193,7 @@ export function newBoard() {
         title: "Write the page",
         text: "",
         criteria: '[{"id":"c1","text":"index.html opens"}]',
-        profile: null,
+        profile,
         blocked_by: blockedBy,
       };
       const first = lineIn(r.chat_id, line, line, now);

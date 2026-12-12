@@ -34,6 +34,7 @@ import { replayed } from "@hitmeup/store/src/project/membership.ts";
 import { personMayAct, workLog, workTicketById } from "@hitmeup/store/src/project/work.ts";
 import { workOpenAsk } from "@hitmeup/store/src/project/work-ask.ts";
 import { workAskAllowed } from "@hitmeup/store/src/project/work-ask-send.ts";
+import { profileForNew } from "@hitmeup/store/src/project/work-default-profile.ts";
 import { workPeerPart } from "@hitmeup/store/src/project/work-delegate-parts.ts";
 import { workDelegationCheck } from "@hitmeup/store/src/project/work-delegate-runner.ts";
 import { workAcceptsCandidate } from "@hitmeup/store/src/project/work-review.ts";
@@ -215,6 +216,8 @@ export async function create(c: Context, st: AppState): Promise<Response> {
     const name = proto.ticketName(r.code, r.next_ticket);
     const post = work.line(ip, chat, null, `Ticket ${name}: ${t}`, st.msgLimits, now);
     const id = ulid();
+    // Chosen inside the loop: a stale retry sees the Tickets written meanwhile.
+    const chosen = profileForNew(ip.db, r.id, prof);
     // Its Request changes with it: a line in that thread too, with the name only.
     const parent = work.also(post, r.thread_id, `${r.code}: Ticket ${name} written.`, st.msgLimits);
     const fresh = {
@@ -224,7 +227,7 @@ export async function create(c: Context, st: AppState): Promise<Response> {
       title: t,
       text,
       criteria: crit,
-      profile: prof,
+      profile: chosen,
       blocked_by: blocked,
     };
     let res: ReturnType<typeof workNewTicket>;
