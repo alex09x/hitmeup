@@ -18,25 +18,29 @@
 // and reports nothing: the lease ends and the server lists the job again.
 
 import { type Client, ClientError, segment } from "@hitmeup/client";
-import { GroupMergeClaim, GroupMergeJob, GroupMergeResult } from "@hitmeup/proto";
+import {
+  GROUP_MERGE_REASON_MAX,
+  GroupMergeClaim,
+  GroupMergeJob,
+  GroupMergeRefused,
+  GroupMergeResult,
+} from "@hitmeup/proto";
 import { z } from "zod";
 import type { Stop } from "./host-stop.ts";
-import { configsOf } from "./repo-places.ts";
 import { type Chosen, RefusedError, startedWith } from "./route.ts";
 import { chooseRun } from "./route-catalog.ts";
-import { runnerStateDir } from "./runner-config.ts";
 import { Git, type GitIdentity } from "./runner-git.ts";
 import { machineIdentity } from "./runner-git-author.ts";
 import {
   groupMergeRun,
   type MergeOutcome,
   type MergeRunInput,
-  mergeDenied,
   mergeHandoff,
 } from "./runner-group-merge.ts";
 import { storeOf } from "./runner-store.ts";
 import { activeCatalog } from "./worker-catalog.ts";
 import { groupLane } from "./worker-group-lane.ts";
+import { mergePlace } from "./worker-group-place.ts";
 import { localCap } from "./worker-grouper-run.ts";
 
 /** How often the worker looks for groups whose branch waits for a merge Run (ms). */
@@ -113,6 +117,20 @@ export async function reportMerge(
   await c.call("POST", `${routeOf(claim.job)}/result`, { body });
 }
 
+/**
+ * Tell the server why `job` is not taken here (a heartbeat the server expires). A server without
+ * the route is ignored quietly.
+ */
+export async function reportNotTaken(c: Client, job: GroupMergeJob, why: string): Promise<void> {
+  const reason = why.trim().slice(0, GROUP_MERGE_REASON_MAX) || "not taken here";
+  const body = GroupMergeRefused.parse({ attempt: job.attempt, reason });
+  try {
+    await c.call("POST", `${routeOf(job)}/refused`, { body });
+  } catch (e) {
+    if (!unknownRoute(e)) throw e;
+  }
+}
+
 /** What the lane needs besides the server: how it chooses, runs and stops. */
 export interface MergeLane {
   /** The worker's configuration folder: the projects' role files and their policy. */
@@ -155,29 +173,33 @@ async function mergeOne(
   say: (line: string) => void,
 ): Promise<boolean> {
   const name = `group merge ${job.project} ${job.group}`;
-  const places = configsOf(o.configDir, job.project);
-  const cfg = places.find((p) => mergeDenied(p, job) === undefined);
-  if (cfg === undefined) {
-    const first = places[0];
-    const why = first === undefined ? "no role file of the project" : mergeDenied(first, job);
-    say(`${name}: not taken here: ${why}`);
+  // Not taken: said, and reported to the server on each check for as long as it stands.
+  const refuse = async (said: string, why: string) => {
+    say(said);
+    try {
+      await reportNotTaken(c, job, why);
+    } catch (e) {
+      say(`${name}: the reason was not reported: ${(e as Error).message}`);
+    }
     return false;
-  }
+  };
+  const place = mergePlace(o.configDir, job);
+  if ("why" in place) return refuse(`${name}: not taken here: ${place.why}`, place.why);
+  const { cfg } = place;
   // The identity is read before the claim: a machine without one takes no merge.
   let identity: GitIdentity;
   try {
     identity = await (o.identity ?? machineIdentity)(storeOf(cfg, job.repo));
   } catch (e) {
-    say(`${name}: not taken here: ${(e as Error).message}`);
-    return false;
+    const why = (e as Error).message;
+    return refuse(`${name}: not taken here: ${why}`, why);
   }
   let chosen: Chosen;
   try {
     chosen = await o.choose(mergeHandoff(job, "choose", cfg));
   } catch (e) {
     if (!(e instanceof RefusedError)) throw e;
-    say(`${name}: ${e.refused.said}`);
-    return false;
+    return refuse(`${name}: ${e.refused.said}`, e.refused.said);
   }
   try {
     if (o.stopped()) return false;
@@ -188,8 +210,8 @@ async function mergeOne(
     const outcome = await (o.run ?? groupMergeRun)({
       claim,
       cfg,
-      state: cfg.state_dir ?? runnerStateDir(o.configDir, job.project, cfg.agent_id),
-      addr: `${job.project}/builder`,
+      state: place.state,
+      addr: place.addr,
       git: new Git(cfg.git_env, identity),
       chosen,
       ...(cap !== undefined ? { cap } : {}),
