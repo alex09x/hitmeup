@@ -79,7 +79,7 @@ describe("c1: the report from a config dir", () => {
       budget_usd: 100,
       spent_usd: 20,
       left_usd: 80,
-      rate_usd_per_hour: b.rate,
+      rate_usd_per_hour: 20 / 6,
       bonus_until: RESET,
       state: "working",
     });
@@ -94,6 +94,7 @@ describe("c1: the report from a config dir", () => {
     entry = buildLimitsReport(other.config, other.c, NOW).agents.api;
     expect(entry?.key_budget?.off_reason).toBe("bad_key");
     expect(entry?.key_budget?.state).toBe("off");
+    expect(entry?.held?.reason).toBe("budget");
   });
   test("weekly_left, resets_at, pace, forecast and floor in percent; Runs by role and project", async () => {
     const { config, c } = machine([claude, codex]);
