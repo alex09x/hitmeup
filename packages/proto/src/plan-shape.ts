@@ -14,8 +14,16 @@ export function planShape(tickets: readonly { blocked_by: readonly number[] }[])
   total: number;
   longestChain: number;
 } {
+  const depths = new Map<number, number>();
+  let cycles = 0;
   function depth(index: number, visiting: Set<number>): number {
-    if (visiting.has(index)) return 0;
+    if (visiting.has(index)) {
+      cycles++;
+      return 0;
+    }
+    const cached = depths.get(index);
+    if (cached !== undefined) return cached;
+    const cyclesBefore = cycles;
     visiting.add(index);
     let longest = 0;
     for (const dependency of tickets[index]?.blocked_by ?? []) {
@@ -24,7 +32,9 @@ export function planShape(tickets: readonly { blocked_by: readonly number[] }[])
       }
     }
     visiting.delete(index);
-    return longest + 1;
+    const result = longest + 1;
+    if (cycles === cyclesBefore) depths.set(index, result);
+    return result;
   }
 
   return {
