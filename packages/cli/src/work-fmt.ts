@@ -64,6 +64,7 @@ function marks(t: Json): string {
   else if (waits === "lead") out.push("waits for the lead");
   else if (waits === "no_runner") out.push("no Runner may take it");
   else if (waits !== undefined) out.push(`waits: ${line(waits, 40)}`);
+  if (at(t, "no_profile") === true) out.push("waits: no check profile");
   const holder = maybeStr(t, "holder");
   if (holder !== undefined) out.push(`held by @${line(holder, 64)}`);
   const q = maybeStr(t, "queue");
@@ -77,8 +78,11 @@ function marks(t: Json): string {
   return out.length === 0 ? "" : `  (${out.join("; ")})`;
 }
 
-const ticketLine = (t: Json) =>
-  `  ${pad(s(t, "name"), 10)} ${pad(cap(s(t, "state")), 9)} ${s(t, "title")}${marks(t)}\n`;
+const ticketLine = (t: Json) => {
+  const fix = at(t, "no_profile") === true ? maybeStr(t, "no_profile_do") : undefined;
+  const cmd = fix === undefined ? "" : `    ${line(fix, 200)}\n`;
+  return `  ${pad(s(t, "name"), 10)} ${pad(cap(s(t, "state")), 9)} ${s(t, "title")}${marks(t)}\n${cmd}`;
+};
 
 /** The journal entries of plan approval, said in words; the note says who and why. */
 const PLAN_OPS: Record<string, string | undefined> = {

@@ -59,6 +59,10 @@ import {
   waits,
 } from "./work-board-parts.ts";
 import { stopOfRequest, stopOfTicket } from "./work-board-stop.ts";
+import { markNoProfile, noProfileWait, profileNames } from "./work-no-profile.ts";
+
+/** The command prefix that names the project: its name has no character a shell reads. */
+const hmuOf = (ip: InProject) => `hmu -p ${ip.project.name}`;
 
 const mayPost = (ip: InProject, chat: Chat) => {
   try {
@@ -91,6 +95,7 @@ export function board(c: Context, st: AppState): Response {
     .map(([r]): [string, string, number] => [r.id, r.chat_id, r.created_seq]);
   const planners = existingPlanners(ip.db, shaping);
   const limit = limitWaits(st.db, ip, now);
+  const profiles = profileNames(ip);
   const requests = all.map(([r, chat, tickets]) => {
     const v = requestView(ip.db, r, chat, work.person(ip));
     v.route = routeView(workRequestRoute(ip.db, r.id));
@@ -98,7 +103,11 @@ export function board(c: Context, st: AppState): Response {
       v.coordinator = planners.has(r.id);
     if (r.state === "shaping") v.shape_running = workBoardShapeRunning(ip.db, r.id, now);
     const floor = readFloor(ip, chat);
-    v.tickets = tickets.map((t) => ticketCard(ip, t, floor, now, landings.get(t.id), limit));
+    v.tickets = tickets.map((t) => {
+      const card = ticketCard(ip, t, floor, now, landings.get(t.id), limit);
+      markNoProfile(card, hmuOf(ip), t, profiles);
+      return card;
+    });
     return v;
   });
   const b = boardView(ip, now, requests);
@@ -241,9 +250,13 @@ function requestWaits(
       out.push(w);
     }
   }
+  const profiles = profileNames(ip);
   for (const t of tickets) {
     const w = ticketWait(ip, r, chat, hmu, t);
     if (w !== null) out.push(w);
+    // After the other reason, so the diagnosis is never hidden; the stored `waits` stays as it is.
+    const np = noProfileWait(hmu, t, profiles);
+    if (np !== null) out.push(np);
   }
   return out;
 }
@@ -254,7 +267,7 @@ export function waiting(c: Context, st: AppState): Response {
   const all: Waits[] = [];
   if (ip.me.kind === "human") {
     // The project by name in each command: a project's name has no character a shell reads.
-    const hmu = `hmu -p ${ip.project.name}`;
+    const hmu = hmuOf(ip);
     for (const [r, chat, tickets] of visible(ip))
       all.push(...requestWaits(ip, r, chat, tickets, hmu));
   }
