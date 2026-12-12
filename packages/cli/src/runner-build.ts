@@ -34,6 +34,7 @@ import {
 } from "./carry-over.ts";
 import { at } from "./json.ts";
 import { alreadyDoneEnd, checkAlreadyDone, readEvidence } from "./runner-already-done.ts";
+import { resolveInRun } from "./runner-build-merge.ts";
 import { testScope } from "./runner-check-scope.ts";
 import {
   attach,
@@ -390,8 +391,19 @@ async function work(
       } catch (e) {
         throw new Error(`the merge with the base branch failed: ${(e as Error).message}`);
       }
-      if (merged === undefined)
-        throw new Error("its result does not merge with the base branch as it is now");
+      // A conflict with the base that moved on is resolved by the agent in this same Run.
+      merged ??= await resolveInRun({
+        job,
+        git,
+        mirror: m,
+        ws,
+        agentDir,
+        now,
+        taken,
+        message,
+        said,
+        report,
+      });
       const head = await singleCandidate(git, m, now, merged, message);
       await verifyAuthors(git, m, now, head);
       await git.keep(m, id, head);
