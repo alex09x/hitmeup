@@ -77,6 +77,7 @@ function jobOf(ip: InProject, m: WantedMerge): GroupMergeJob | null {
     repo: r.name,
     repo_url: r.url,
     base: m.base,
+    ...(m.consolidation === true ? { consolidation: true, repo_base: r.base } : {}),
     paths: m.paths,
     attempt: m.attempt,
     profile: profileOf(ip, m.profile),

@@ -22,6 +22,7 @@ import { read, write } from "../conn.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
 import { groupConflictClearedTx } from "./queue-group-conflict.ts";
+import { consolidationOf, freeToChange } from "./request-groups-consolidation.ts";
 import { mergeResetTx } from "./request-groups-merge.ts";
 import { workingOr } from "./request-groups-wait.ts";
 
@@ -65,7 +66,7 @@ export function madeBranches(db: ProjectDb, repo: string): PendingBranch[] {
       .query<{ id: string; code: string; branch: string }, []>(
         `SELECT id, code, branch FROM request_groups
           WHERE ${workingOr("request_groups")} AND branch IS NOT NULL AND branch_made_at IS NOT NULL
-          ORDER BY seq`,
+            AND ${freeToChange("id")} ORDER BY seq`,
       )
       .all()
       .filter((g) => sameRepo(groupRepoTx(c, g.id), repo))
@@ -75,11 +76,13 @@ export function madeBranches(db: ProjectDb, repo: string): PendingBranch[] {
 
 function pendingTx(c: Database, repo: string): (PendingBranch & { id: string })[] {
   return c
-    .query<{ id: string; code: string; branch: string }, []>(
+    .query<{ id: string; code: string; branch: string | null }, []>(
       `SELECT id, code, branch FROM request_groups
-        WHERE state='working' AND branch IS NOT NULL AND branch_made_at IS NULL ORDER BY seq`,
+        WHERE branch_made_at IS NULL AND ((state='working' AND branch IS NOT NULL)
+          OR id IN (SELECT target_id FROM request_group_consolidations)) ORDER BY seq`,
     )
     .all()
+    .map((g) => ({ ...g, branch: g.branch ?? groups.branchOf(g.code) }))
     .filter((g) => sameRepo(groupRepoTx(c, g.id), repo));
 }
 
@@ -111,15 +114,26 @@ export function behindBranchIn(c: Database, repo: string, chat: string): string 
       .get(repo)?.head_sha ?? null;
   return (
     c
-      .query<{ id: string; code: string; behind: number | null; behind_commit: string | null }, []>(
-        `SELECT id, code, behind, behind_commit FROM request_groups
-          WHERE ${workingOr("request_groups")} AND branch IS NOT NULL AND branch_made_at IS NOT NULL
+      .query<
+        {
+          id: string;
+          code: string;
+          behind: number | null;
+          behind_commit: string | null;
+          merge_state: string;
+        },
+        []
+      >(
+        `SELECT id, code, behind, behind_commit, merge_state FROM request_groups
+          WHERE branch_made_at IS NOT NULL AND ((${workingOr("request_groups")} AND ${freeToChange("id")})
+            OR (merge_state='ready' AND id IN (SELECT target_id FROM request_group_consolidations)))
           ORDER BY seq`,
       )
       .all()
       .find(
         (g) =>
-          (g.behind === null ||
+          (g.merge_state === "ready" ||
+            g.behind === null ||
             g.behind > 0 ||
             g.behind_commit === null ||
             g.behind_commit !== head) &&
@@ -172,6 +186,7 @@ export function branchBehind(
         )
         .get(code);
       if (g === null || !sameRepo(groupRepoTx(tx, g.id), repo)) return null;
+      if (consolidationOf(tx, g.id) !== null) return false;
       tx.query(
         "UPDATE request_groups SET behind=?2, behind_at=?3, behind_base=?4, behind_commit=?5 WHERE id=?1",
       ).run(g.id, behind, now(db), base, measured);
@@ -199,20 +214,22 @@ export function branchMade(db: ProjectDb, repo: string, code: string, branch?: s
   return write(db, (c) =>
     immediate(c, (tx) => {
       const g = tx
-        .query<{ id: string; code: string; branch: string }, [string]>(
+        .query<{ id: string; code: string; branch: string | null }, [string]>(
           `SELECT id, code, branch FROM request_groups
-            WHERE code=?1 COLLATE NOCASE AND state='working' AND branch IS NOT NULL
-              AND branch_made_at IS NULL`,
+            WHERE code=?1 COLLATE NOCASE AND branch_made_at IS NULL
+              AND ((state='working' AND branch IS NOT NULL)
+                OR id IN (SELECT target_id FROM request_group_consolidations))`,
         )
         .get(code);
       if (g === null || !sameRepo(groupRepoTx(tx, g.id), repo)) return false;
       // The remote held a branch of that name made by someone else: the Queue made the group's
       // branch under a name that carries the project, and the group lands there from now on.
-      const own = branch !== undefined && branch !== g.branch && groups.ownBranch(g.code, branch);
+      const expected = g.branch ?? groups.branchOf(g.code);
+      const made = branch !== undefined && groups.ownBranch(g.code, branch) ? branch : expected;
       const at = now(db);
       tx.query(
         "UPDATE request_groups SET branch=?3, branch_made_at=?2, rev=rev+1, updated_at=?2 WHERE id=?1",
-      ).run(g.id, at, own ? (branch as string) : g.branch);
+      ).run(g.id, at, made);
       return true;
     }),
   );

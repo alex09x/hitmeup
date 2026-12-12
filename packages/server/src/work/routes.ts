@@ -55,6 +55,7 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("PUT", `${r}/:r/spec`, requests.spec);
   on("POST", `${r}/:r/move`, requests.moveTo);
   on("POST", `${r}/:r/group/move`, groups.move);
+  on("POST", "/projects/:p/request-groups/:g/merge", groups.merge);
   on("POST", `${r}/:r/group/take-out`, groups.takeOut);
   on("POST", `${r}/:r/approve`, issues.approve);
   on("POST", `${r}/:r/reject`, issues.reject);

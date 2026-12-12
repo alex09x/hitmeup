@@ -19,6 +19,8 @@ import { write } from "../src/conn.ts";
 import { createProject, type ProjectDb } from "../src/project/index.ts";
 import { insertPrincipal } from "../src/project/principals.ts";
 import { groupOfRequest, requestGroup, requestGroups } from "../src/project/request-groups.ts";
+import { mergeGroups } from "../src/project/request-groups-combine.ts";
+import { groupJournal } from "../src/project/request-groups-journal.ts";
 import { moveToGroup, takeOutOfGroup } from "../src/project/request-groups-move.ts";
 import { approveGroup, createGroups } from "../src/project/request-groups-write.ts";
 import { setProjectSetting } from "../src/project/settings.ts";
@@ -63,6 +65,74 @@ const message = (f: () => unknown) => {
   const d = thrown(f).detail;
   return d.kind === "work_rule" ? d.message : "";
 };
+
+function mergeStand() {
+  const db = stand();
+  setProjectSetting(db, "groups_need_approval", true, "A");
+  createGroups(
+    db,
+    null,
+    [
+      { requests: ["r2", "r1"], reason: "Target reason." },
+      { requests: ["r4", "r3"], reason: "Source reason." },
+    ],
+    "A",
+  );
+  return db;
+}
+
+test("merging proposed groups appends Requests with their reasons and journals both groups", () => {
+  const db = mergeStand();
+  const { source, target, status } = mergeGroups(db, "g2", "g1", "D");
+  expect(status).toBe("merged");
+  expect(source).toMatchObject({ state: "done", requests: [], end_note: "Merged into g1." });
+  expect(target.state).toBe("proposed");
+  expect(target.requests.map((r) => [r.code, r.position, r.reason])).toEqual([
+    ["r2", 1, "Target reason."],
+    ["r1", 2, "Target reason."],
+    ["r4", 3, "Source reason."],
+    ["r3", 4, "Source reason."],
+  ]);
+  for (const g of [source, target]) {
+    const entries = groupJournal(db, g.id);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.kind).toBe("group_merged");
+    expect(JSON.parse(entries[0]?.body ?? "{}")).toMatchObject({
+      source: "g2",
+      target: "g1",
+      by: "D",
+    });
+  }
+});
+
+test.each(["g1", "g2"])("merge refuses group_review or later on %s without changes", (code) => {
+  const db = mergeStand();
+  for (const state of [
+    "group_review",
+    "full_test",
+    "merging",
+    "releasing",
+    "done",
+    "waiting_for_person",
+  ]) {
+    write(db, (c) => c.query("UPDATE request_groups SET state=?1 WHERE code=?2").run(state, code));
+    const before = requestGroups(db);
+    expect(message(() => mergeGroups(db, "g2", "g1", "A"))).toContain(state);
+    expect(requestGroups(db)).toEqual(before);
+  }
+});
+
+test("merge refuses the same group and an oversized total without changes", () => {
+  const db = mergeStand();
+  setProjectSetting(db, "group_max_issues", 3, "A");
+  const before = requestGroups(db);
+  expect(message(() => mergeGroups(db, "g1", "G1", "A"))).toContain("itself");
+  expect(message(() => mergeGroups(db, "g2", "g1", "A"))).toContain(
+    "Group g1 would hold 4 Requests: the project allows at most 3 per group (group_max_issues).",
+  );
+  expect(requestGroups(db)).toEqual(before);
+  for (const g of before) expect(groupJournal(db, g.id)).toEqual([]);
+});
 
 test("a decision makes groups with their Requests in order, the reasons and the state", () => {
   const db = stand();

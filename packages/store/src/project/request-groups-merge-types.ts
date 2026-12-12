@@ -30,6 +30,7 @@ export interface MergeResult {
 
 /** A wanted merge a lane may claim. */
 export interface WantedMerge extends MergeConflict {
+  consolidation?: true;
   code: string;
   /** The repository binding of the group. */
   repo: string;
@@ -41,6 +42,7 @@ export interface WantedMerge extends MergeConflict {
 
 /** A finished merge the Queue lands. */
 export interface ReadyMerge extends MergeResult {
+  consolidation?: true;
   code: string;
   branch: string;
   base: string;

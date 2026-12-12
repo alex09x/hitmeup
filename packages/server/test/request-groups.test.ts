@@ -17,6 +17,7 @@ import { expect, test } from "bun:test";
 import { write } from "@hitmeup/store/src/conn.ts";
 import { getProjectDb } from "../src/projects.ts";
 import { send } from "./board.ts";
+import { coordinator } from "./shape.ts";
 import { expectError } from "./support.ts";
 import { call, type Json, ok, type Team, team } from "./team.ts";
 
@@ -50,6 +51,30 @@ const move = (t: Team, who: string, request: string, body: unknown) =>
 const takeOut = (t: Team, who: string, request: string, body: unknown = {}) =>
   send(t, "POST", who, `/requests/${request}/group/take-out`, body);
 const requestsOf = (g?: Json) => ((g?.requests ?? []) as Json[]).map((r) => r.code);
+
+test("a project member cannot merge Request groups, and the lead agent can", async () => {
+  const {
+    t,
+    codes: [a, b],
+  } = await stand();
+  await ok(
+    decide(t, t.alex, [
+      { requests: [a], reason: "First." },
+      { requests: [b], reason: "Second." },
+    ]),
+  );
+  const path = `${GROUPS}/g2/merge`;
+  const before = await list(t);
+  await expectError(await call(t.srv, "POST", path, t.bob, { to: "g1" }), 403, "scope.forbidden");
+  expect(await list(t)).toEqual(before);
+  const lead = await coordinator(t, "lead", 27);
+  const result = await ok(call(t.srv, "POST", path, lead, { to: "g1" }));
+  expect(result).toMatchObject({
+    status: "merged",
+    source: { code: "g2", state: "done", requests: [] },
+  });
+  expect(requestsOf(result.target as Json)).toEqual([a, b]);
+});
 
 test("a decision makes groups, and the API returns them with Requests, reasons and state", async () => {
   const { t, codes } = await stand();
@@ -156,29 +181,34 @@ test("a Request moves to another group or out into a new one while the groups ar
   expect((await list(t)).map((g) => g.code)).toEqual(["g2", "g3"]);
 });
 
-test("a group in work refuses a Request in or out, with a clear error", async () => {
+test("a working group accepts incoming Requests and review closes intake", async () => {
   const { t, codes } = await stand();
-  const [a, b, c, d] = codes as [string, string, string, string];
+  const [a, b, c, d, e] = codes as [string, string, string, string, string];
   await ok(
     decide(t, t.alex, [
       { requests: [a, b], reason: "pair" },
       { requests: [c], reason: "one" },
     ]),
   );
-  // The group is taken into work (the later Tickets of this Request do it; here the state is set directly).
-  write(getProjectDb(t.srv.state.projects, t.pid), (db) =>
-    db.run("UPDATE request_groups SET state='working' WHERE code='g1'"),
-  );
-  for (const r of [
-    await move(t, t.alex, c, { to: "g1" }),
-    await move(t, t.alex, a, { to: "g2" }),
-    await move(t, t.alex, d, { to: "g1" }),
-    await takeOut(t, t.alex, a),
-  ]) {
+  const db = getProjectDb(t.srv.state.projects, t.pid);
+  write(db, (c) => c.run("UPDATE request_groups SET state='working' WHERE code='g1'"));
+  for (const r of [await move(t, t.alex, a, { to: "g2" }), await takeOut(t, t.alex, a)]) {
     const refused = await expectError(r, 422, "work.move_refused");
     expect(refused.error.message as string).toContain("Group g1 is in work (working)");
   }
-  expect((await list(t)).map(requestsOf)).toEqual([[a, b], [c]]);
+  const joined = await ok(move(t, t.alex, d, { to: "g1", reason: "Fits the pair." }));
+  expect(requestsOf(joined)).toEqual([a, b, d]);
+  expect((joined.requests as Json[])[2]?.reason).toBe("Fits the pair.");
+
+  write(db, (c) => c.run("UPDATE request_groups SET state='group_review' WHERE code='g1'"));
+  for (const r of [
+    await move(t, t.alex, c, { to: "g1" }),
+    await move(t, t.alex, e, { to: "g1" }),
+  ]) {
+    const refused = await expectError(r, 422, "work.move_refused");
+    expect(refused.error.message as string).toMatch(/Group g1 .*group_review/);
+  }
+  expect((await list(t)).map(requestsOf)).toEqual([[a, b, d], [c]]);
 });
 
 test("with approval required a proposed group waits for a person; otherwise it is approved on creation", async () => {

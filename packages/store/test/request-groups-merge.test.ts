@@ -8,17 +8,13 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The group merge Run's state (no Rust counterpart): a conflict found by the
-// sync makes a merge wanted, a lane claims it, the Run reports, the Queue
-// lands it. Repeats and reports of older claims change nothing; two failed
-// attempts end in the manual wait; a moved branch is never an attempt; a
-// branch 0 behind its base resets everything.
-
 import { expect, test } from "bun:test";
 import { read, write } from "../src/conn.ts";
 import { CONFLICT_NOTE } from "../src/project/queue-group-conflict.ts";
 import { requestGroup } from "../src/project/request-groups.ts";
-import { branchBehind, branchMade } from "../src/project/request-groups-branch.ts";
+import { branchBehind, branchMade, pendingBranches } from "../src/project/request-groups-branch.ts";
+import { mergeGroups } from "../src/project/request-groups-combine.ts";
+import { groupJournal } from "../src/project/request-groups-journal.ts";
 import {
   claimMerge,
   MANUAL_MAX,
@@ -126,6 +122,72 @@ test("c2: a sync conflict with no Ticket makes a merge wanted; repeats while wan
   // Another repository or an unknown group is not this one.
   expect(syncConflict(s.b.db, "other", "g1", CONFLICT)).toBeNull();
   expect(syncConflict(s.b.db, "web", "g9", CONFLICT)).toBeNull();
+});
+
+function withSource(s: ReturnType<typeof stand>) {
+  const { db } = s.b;
+  s.b.building("R2", "r2");
+  write(db, (c) => {
+    c.run("UPDATE principals SET role='owner' WHERE id='A'");
+    createGroupsTx(c, null, [{ requests: ["r2"], reason: "Source work." }], "A", 51);
+  });
+  startApprovedGroups(db);
+  expect(branchMade(db, "web", "g2")).toBe(true);
+  return db;
+}
+
+test("a branch merge transfers Requests only after landing, and refusal and staleness permit retries", () => {
+  const s = stand();
+  const db = withSource(s);
+  const snapshot = () =>
+    ["g1", "g2"].map((code) => {
+      const g = requestGroup(db, code);
+      return { state: g?.state, requests: g?.requests, rev: g?.rev, end: g?.end_note };
+    });
+  const before = snapshot();
+  expect(mergeGroups(db, "g2", "g1", "A").status).toBe("pending");
+  expect(wantedMerges(db).jobs).toMatchObject([
+    { code: "g1", branch: "hmu/group/g1", base: "hmu/group/g2", consolidation: true },
+  ]);
+  expect(s.ok(s.held())?.state).toBe("ready");
+  expect(readyMerges(db, "web")[0]).toMatchObject({ consolidation: true, base: "hmu/group/g2" });
+  expect(snapshot()).toEqual(before);
+  expect(mergeLanding(db, "web", "g1", REFUSED)?.state).toBe("wanted");
+  expect(snapshot()).toEqual(before);
+  s.ok(s.held());
+  expect(mergeLanding(db, "web", "g1", { status: "stale", head_sha: HEAD })?.state).toBe("wanted");
+  expect(snapshot()).toEqual(before);
+  s.ok(s.held());
+  expect(mergeLanding(db, "web", "g1", REFUSED)?.state).toBe("failed");
+  expect(snapshot()).toEqual(before);
+  expect(mergeGroups(db, "g2", "g1", "A").target.merge_state).toBe("wanted");
+  s.ok(s.held());
+  expect(mergeLanding(db, "web", "g1", { status: "landed", head_sha: HEAD })?.state).toBe("idle");
+  const target = requestGroup(db, "g1");
+  const source = requestGroup(db, "g2");
+  expect(target?.requests.map((r) => r.code)).toEqual(["r1", "r2"]);
+  expect(target?.requests[1]?.reason).toBe("Source work.");
+  expect(source).toMatchObject({ state: "done", requests: [] });
+  for (const g of [target, source]) expect(groupJournal(db, g?.id ?? "")).toHaveLength(1);
+  expect(mergeLanding(db, "web", "g1", { status: "landed", head_sha: HEAD })?.applied).toBe(false);
+});
+
+test("a proposed target can receive a working group's branch without starting work", () => {
+  const s = stand();
+  const db = withSource(s);
+  write(db, (c) =>
+    c.run(
+      "UPDATE request_groups SET state='proposed', branch=NULL, branch_made_at=NULL WHERE code='g1'",
+    ),
+  );
+  expect(mergeGroups(db, "g2", "g1", "A").status).toBe("pending");
+  expect(wantedMerges(db).jobs).toEqual([]);
+  expect(pendingBranches(db, "web")).toEqual([{ code: "g1", branch: "hmu/group/g1" }]);
+  expect(branchMade(db, "web", "g1")).toBe(true);
+  expect(s.ok(s.held())?.state).toBe("ready");
+  expect(mergeLanding(db, "web", "g1", { status: "landed", head_sha: HEAD })?.state).toBe("idle");
+  expect(requestGroup(db, "g1")?.state).toBe("proposed");
+  expect(requestGroup(db, "g2")?.state).toBe("done");
 });
 
 test("c3: claim, the Run's ok and the landing move the state; an older claim's report and repeats change nothing", () => {

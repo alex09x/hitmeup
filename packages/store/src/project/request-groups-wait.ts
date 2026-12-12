@@ -32,6 +32,7 @@
 
 import type { Database } from "bun:sqlite";
 import { GROUP_MERGE_REFUSAL_EXPIRY_MS } from "@hitmeup/proto";
+import { freeToChange } from "./request-groups-consolidation.ts";
 
 interface Waiting {
   name: string;
@@ -150,7 +151,9 @@ function alignTx(c: Database, g: WaitRow, at: number): boolean {
 /** Align group `groupId` when it is working, merging, or waits with a reason; whether its state changed. */
 export function alignWaitTx(c: Database, groupId: string, at: number): boolean {
   const g = c
-    .query<WaitRow, [string]>(`SELECT ${WAIT_COLS} FROM request_groups WHERE id=?1 AND ${ALIGNED}`)
+    .query<WaitRow, [string]>(
+      `SELECT ${WAIT_COLS} FROM request_groups WHERE id=?1 AND ${ALIGNED} AND ${freeToChange("id")}`,
+    )
     .get(groupId);
   return g !== null && alignTx(c, g, at);
 }
@@ -195,7 +198,9 @@ export function withdrawRefusalsTx(c: Database, at: number): string[] {
 export function sweepWaits(c: Database, at: number): number {
   let n = withdrawRefusalsTx(c, at).length;
   const groups = c
-    .query<WaitRow, []>(`SELECT ${WAIT_COLS} FROM request_groups WHERE ${ALIGNED} ORDER BY seq`)
+    .query<WaitRow, []>(
+      `SELECT ${WAIT_COLS} FROM request_groups WHERE ${ALIGNED} AND ${freeToChange("id")} ORDER BY seq`,
+    )
     .all();
   for (const g of groups) if (alignTx(c, g, at)) n++;
   return n;

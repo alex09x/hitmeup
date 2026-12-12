@@ -8,22 +8,13 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The group merge Run, store side (no Rust counterpart). When the base does
-// not merge into the branch of a group (reported by a Ticket's landing or by
-// the Queue's sync between landings) a merge Run is wanted; no Request is
-// opened. A worker lane claims it (attempt 1 or 2, with a lease), the Run
-// reports a merge commit or a failure, and the Queue lands the commit on the
-// group branch by fast-forward only and reports landed, stale or refused.
+// The worker merges a conflicting base or a source group into the target
+// branch. The Queue lands the result by fast-forward only.
 //   idle ─conflict→ wanted ─claim→ running ─ok→ ready ─landed→ idle
 //                     ↑  stale (no attempt counted, no cap) ─────┘
 // A failed Run, a lease that ran out (plus a grace) and a refused landing
-// each count one failed attempt; after GROUP_MERGE_ATTEMPTS the merge is
-// `failed` and the group waits for the lead with a note that says what to do
-// by hand. The same conflict reported again changes nothing. A report of the
-// branch 0 behind its base resets the state (request-groups-branch.ts). A merging
-// group with its sync wanted is served too; its landing sends it to full_test. A
-// group that waits only because the lane does not take its merge is served as
-// well (request-groups-merge-refused.ts); a claim, a result and a reset clear that reason.
+// each count one attempt. A failed consolidation can be retried by repeating
+// the merge request. A successful one moves the Requests at landing.
 import type { Database } from "bun:sqlite";
 import {
   GROUP_MERGE_ATTEMPTS,
@@ -35,6 +26,11 @@ import { read, write } from "../conn.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
 import { groupRepoTx } from "./request-groups-branch.ts";
+import {
+  consolidatedTx,
+  consolidationBranches,
+  consolidationOf,
+} from "./request-groups-consolidation.ts";
 import { CONFLICT_NOTE, manualText } from "./request-groups-merge-manual.ts";
 import type {
   MergeApplied,
@@ -130,6 +126,8 @@ export function syncConflict(
       const g = rowTx(tx, `code=?1 COLLATE NOCASE AND ${OPEN} AND ${MADE}`, code);
       const bound = g === null ? null : groupRepoTx(tx, g.id);
       if (g === null || bound === null || bound.toLowerCase() !== repo.toLowerCase()) return null;
+      if (consolidationOf(tx, g.id) !== null)
+        return { applied: false, state: g.merge_state, failed: [] };
       const state = mergeWantedTx(tx, g.id, conflict, now(db));
       return { applied: g.merge_state !== state, state, failed: [] };
     }),
@@ -140,7 +138,10 @@ export function syncConflict(
 function failTx(c: Database, g: Row, why: string, at: number): MergeState {
   const attempts = g.merge_attempts + 1;
   const failed = attempts >= GROUP_MERGE_ATTEMPTS;
-  const manual = manualText(g.merge_branch ?? "", g.merge_base ?? "", pathsOf(g));
+  const consolidation = consolidationOf(c, g.id) !== null;
+  const manual = consolidation
+    ? `${why.slice(0, 1900)} Repeat the group merge request to retry.`
+    : manualText(g.merge_branch ?? "", g.merge_base ?? "", pathsOf(g));
   c.query(
     `UPDATE request_groups SET merge_state=?2, merge_attempts=?3, merge_claim=NULL,
             merge_lease_until=NULL, merge_result=NULL, merge_why=?4, merge_note=?5, merge_at=?6,
@@ -156,7 +157,7 @@ function failTx(c: Database, g: Row, why: string, at: number): MergeState {
     // The turn to failed is told to the lead once, by the next caller (request-groups-merge-tell.ts).
     failed ? 1 : 0,
   );
-  if (failed) {
+  if (failed && !consolidation) {
     // The Tickets that wait on the conflict now wait for the lead with the manual steps.
     c.query(
       `UPDATE work_tickets SET note=?3, rev=rev+1, updated_at=?2
@@ -207,10 +208,13 @@ function profileTx(c: Database, groupId: string, repo: string): string | null {
 function wantedOf(c: Database, g: Row): WantedMerge | null {
   const repo = groupRepoTx(c, g.id);
   if (repo === null) return null;
+  const branches = consolidationBranches(c, g.id);
+  if (branches === null && consolidationOf(c, g.id) !== null) return null;
   return {
     code: g.code,
-    branch: g.merge_branch ?? "",
-    base: g.merge_base ?? "",
+    branch: branches?.branch ?? g.merge_branch ?? "",
+    base: branches?.base ?? g.merge_base ?? "",
+    ...(branches === null ? {} : { consolidation: true }),
     paths: pathsOf(g),
     repo,
     attempt: g.merge_attempts + 1,
@@ -237,7 +241,8 @@ export function wantedMerges(db: ProjectDb): {
     c
       .query<Row, []>(
         `SELECT ${COLS} FROM request_groups
-          WHERE merge_state='wanted' AND ${OPEN} AND ${MADE} ORDER BY seq`,
+          WHERE merge_state='wanted' AND ((${OPEN} AND ${MADE})
+            OR id IN (SELECT target_id FROM request_group_consolidations)) ORDER BY seq`,
       )
       .all()
       .flatMap((g) => wantedOf(c, g) ?? []),
@@ -260,8 +265,8 @@ export function claimMerge(db: ProjectDb, code: string, leaseMs: number): MergeC
       const until = at + leaseMs;
       tx.query(
         `UPDATE request_groups SET merge_state='running', merge_claim=?2, merge_fence=?3,
-                merge_lease_until=?4, merge_at=?5 WHERE id=?1`,
-      ).run(g.id, claim, fence, until, at);
+                merge_lease_until=?4, merge_at=?5, merge_branch=?6, merge_base=?7 WHERE id=?1`,
+      ).run(g.id, claim, fence, until, at, job.branch, job.base);
       // The lane took it: the reason it gave for not taking it is gone, and the group works on.
       clearRefusalTx(tx, g.id, at);
       return {
@@ -325,6 +330,7 @@ export function readyMerges(db: ProjectDb, repo: string): ReadyMerge[] {
         code: g.code,
         branch: g.merge_branch ?? "",
         base: g.merge_base ?? "",
+        ...(consolidationBranches(c, g.id) === null ? {} : { consolidation: true }),
         ...(JSON.parse(g.merge_result as string) as MergeResult),
       })),
   );
@@ -352,6 +358,11 @@ export function mergeLanding(
       const unchanged = { applied: false, state: g.merge_state, failed: [] };
       if (g.merge_state !== "ready" || kept === null || landing.head_sha !== kept.head_sha)
         return unchanged;
+      if (landing.status === "landed" && consolidationBranches(tx, g.id) !== null) {
+        consolidatedTx(tx, g.id, at);
+        mergeResetTx(tx, g.id, at);
+        return { applied: true, state: "idle", failed: [] };
+      }
       if (landing.status === "refused") {
         const state = failTx(tx, g, landing.reason, at);
         return { applied: true, state, failed: state === "failed" ? [g.code] : [] };

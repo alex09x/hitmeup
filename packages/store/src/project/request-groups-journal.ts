@@ -21,7 +21,6 @@ import type { ProjectDb } from "./index.ts";
 /** One entry of a group's journal. */
 export interface JournalEntry {
   seq: number;
-  /** `merge_refused`. */
   kind: string;
   /** The reason the entry names (`behind`, `conflict`, `other`), or null. */
   reason: string | null;
@@ -34,7 +33,7 @@ export interface JournalEntry {
 export function journalTx(
   c: Database,
   groupId: string,
-  kind: "merge_refused",
+  kind: "merge_refused" | "group_merged",
   reason: string | null,
   body: unknown,
   at: number,

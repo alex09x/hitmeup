@@ -8,18 +8,8 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The end of a group (no Rust counterpart). When every Request of a working
-// group is done (and every fix sent back to it has landed again) the group
-// goes through, in this order:
-//   group_review: the Queue reads the whole group branch against the base and
-//     reports the diff; the review agent judges it; only a review that passed
-//     lets the Queue open the group's one PR;
-//   full_test: the PR is open and the project's CI runs on its head (with the
-//     setting `group_full_test` off, or with every Ticket of the group on a
-//     profile with no checks, this step is skipped: there is nothing to run);
-//   merging: the Queue merges the PR once; then closes the group's issues;
-//   done: merged, and every issue closed; with release rules the group is
-//     `releasing` first (request-groups-release.ts).
+// Once its Requests and fixes land, a group goes through review, CI, merge
+// and issue closure, followed by release when the project's rules require it.
 // A problem of the review or the CI sends the group back to `working` with a
 // fix on the Ticket it concerns (request-groups-fix.ts). Every step is
 // recorded before the next is asked for, and every report names the head it
@@ -33,6 +23,7 @@ import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
 import { groupRepoTx } from "./request-groups-branch.ts";
 import { branchesToDelete, closeCancelledTx } from "./request-groups-cancelled.ts";
+import { freeToChange } from "./request-groups-consolidation.ts";
 import { attribute, type Problem, sendBackTx } from "./request-groups-fix.ts";
 import {
   baseHead,
@@ -138,7 +129,8 @@ export function sweepEnds(db: ProjectDb): number {
       let n = sweepWaits(tx, at);
       const working = tx
         .query<{ id: string }, []>(
-          `SELECT id FROM request_groups WHERE ${workingOr("request_groups")} AND branch_made_at IS NOT NULL ORDER BY seq`,
+          `SELECT id FROM request_groups WHERE ${workingOr("request_groups")} AND branch_made_at IS NOT NULL
+              AND ${freeToChange("id")} ORDER BY seq`,
         )
         .all();
       for (const { id } of working) {
@@ -177,15 +169,16 @@ export function sweepEnds(db: ProjectDb): number {
   );
 }
 
-const landedOf = (c: Database, branch: string): EndJob["landed"] =>
+const landedOf = (c: Database, groupId: string): EndJob["landed"] =>
   c
     .query<EndJob["landed"][number], [string]>(
       `SELECT r.code || '#' || t.n AS ticket, q.old_sha AS old, q.head_sha AS head
          FROM work_queue q JOIN work_tickets t ON t.id=q.ticket_id JOIN work_requests r ON r.id=t.request_id
-        WHERE q.group_branch=?1 AND q.phase='done' AND q.old_sha IS NOT NULL AND q.head_sha IS NOT NULL
+         JOIN request_group_items i ON i.request_id=r.id
+        WHERE i.group_id=?1 AND q.group_branch IS NOT NULL AND q.phase='done' AND q.old_sha IS NOT NULL AND q.head_sha IS NOT NULL
         ORDER BY q.id`,
     )
-    .all(branch);
+    .all(groupId);
 
 /** What each started group of repository `repo` needs from its Queue now (the Queue acts; the agent's turn is not listed). */
 export function endJobs(db: ProjectDb, repo: string): EndJob[] {
@@ -237,7 +230,7 @@ export function endJobs(db: ProjectDb, repo: string): EndJob[] {
         action,
         head: g.review_head,
         pr_number: g.pr_number,
-        landed: action === "diff" ? landedOf(c, branch) : [],
+        landed: action === "diff" ? landedOf(c, g.id) : [],
         requests: requestsOf(c, g.id),
         issues,
         landing: landing ?? DEFAULT_LANDING,

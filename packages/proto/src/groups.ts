@@ -104,6 +104,9 @@ export const MoveBody = z.strictObject({
 });
 export type MoveBody = z.infer<typeof MoveBody>;
 
+/** Merge the group named in the route into this surviving group. */
+export const MergeBody = z.strictObject({ to: key });
+
 /** The body of a take-out of a Request into a group of its own. */
 export const TakeOutBody = z.strictObject({
   reason: reason.optional(),

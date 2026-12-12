@@ -21,6 +21,7 @@ import { write } from "../conn.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
 import { groupIdOfTx, groupTx, type RequestGroup } from "./request-groups.ts";
+import { requireFreeGroupTx } from "./request-groups-consolidation.ts";
 import {
   addItemTx,
   groupableTx,
@@ -74,6 +75,8 @@ export function moveToGroup(
       const fromId = groupIdOfTx(tx, r.id);
       if (fromId === target.id) throw rule(`Request ${r.code} is already in group ${target.code}.`);
       const from = fromId === null ? null : existing(tx, fromId);
+      if (from !== null) requireFreeGroupTx(tx, from);
+      requireFreeGroupTx(tx, target);
       if (from !== null) notInWork(from);
       takesNew(target);
       withinMaxTx(tx, target.code, target.requests.length + 1);
@@ -114,6 +117,7 @@ export function takeOutOfGroup(
       const fromId = groupIdOfTx(tx, r.id);
       if (fromId === null) throw rule(`Request ${r.code} is in no group.`);
       const from = existing(tx, fromId);
+      requireFreeGroupTx(tx, from);
       if (ifRev !== null) atRev(from.rev, ifRev);
       notInWork(from);
       if (from.requests.length <= 1) {

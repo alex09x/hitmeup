@@ -38,8 +38,9 @@ export function landingPathsTx(
   if (files === undefined || files.length >= LANDED_PATHS_MAX) return null;
   const rows = c
     .query<{ head: string }, [string, string]>(
-      `SELECT q.head_sha AS head FROM work_queue q JOIN request_groups g ON g.branch=q.group_branch
-        WHERE g.id=?1 AND q.ticket_id=?2 AND q.phase='done'
+      `SELECT q.head_sha AS head FROM work_queue q JOIN work_tickets t ON t.id=q.ticket_id
+         JOIN request_group_items i ON i.request_id=t.request_id
+        WHERE i.group_id=?1 AND q.ticket_id=?2 AND q.group_branch IS NOT NULL AND q.phase='done'
           AND q.old_sha IS NOT NULL AND q.head_sha IS NOT NULL`,
     )
     .all(group, ticket);
@@ -98,9 +99,11 @@ export function landedCandidate(
     if (fix === null) return null;
     const q = c
       .query<{ old: string | null; head: string | null }, [string, string, string]>(
-        `SELECT old_sha AS old, head_sha AS head FROM work_queue
-          WHERE ticket_id=?1 AND candidate_id=?2 AND group_branch=?3 AND phase='done'
-          ORDER BY id DESC LIMIT 1`,
+        `SELECT q.old_sha AS old, q.head_sha AS head FROM work_queue q
+           JOIN work_tickets t ON t.id=q.ticket_id JOIN request_group_items i ON i.request_id=t.request_id
+           JOIN request_groups g ON g.id=i.group_id
+          WHERE q.ticket_id=?1 AND q.candidate_id=?2 AND g.branch=?3 AND q.group_branch IS NOT NULL AND q.phase='done'
+          ORDER BY q.id DESC LIMIT 1`,
       )
       .get(ticket, candidate, branch);
     const exact = q !== null && q.old !== null && q.head !== null;

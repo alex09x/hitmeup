@@ -11,15 +11,19 @@
 // The grammar of `hmu agent`, `session`, `project`, `invite`, `join` and
 // `group` (crates/hmu/src/cli_actions.rs and commands.rs).
 
+import { admin, segment } from "@hitmeup/client";
 import { type Command, InvalidArgumentError } from "commander";
 import * as adm from "./admin.ts";
 import { open } from "./agent.ts";
 import { enroll } from "./enroll.ts";
 import type { Env } from "./env.ts";
-import { fail } from "./failure.ts";
+import { call, fail } from "./failure.ts";
 import { printJson, session } from "./io.ts";
+import { maybeStr } from "./json.ts";
 import { type LinkAction, link } from "./links.ts";
+import { project as workProject } from "./messages.ts";
 import type { Context } from "./program.ts";
+import type { Scoped } from "./program-messages.ts";
 
 const commaList = (v: string, all: string[] = []) => [...all, ...v.split(",").filter(Boolean)];
 
@@ -28,7 +32,13 @@ type Person = <A extends unknown[]>(
 ) => (...a: A) => Promise<void>;
 
 /** Add the people's commands; `person` refuses them while an agent is selected. */
-export function adminCommands(root: Command, env: Env, context: () => Context, person: Person) {
+export function adminCommands(
+  root: Command,
+  env: Env,
+  context: () => Context,
+  person: Person,
+  scoped: Scoped,
+) {
   const signedIn = <A extends unknown[]>(f: (c: adm.Ctx, ...a: A) => Promise<void>) =>
     person((c: Context, ...a: A) =>
       f({ client: session(env).client, project: c.project, json: c.json }, ...a),
@@ -134,6 +144,25 @@ export function adminCommands(root: Command, env: Env, context: () => Context, p
     .description("join a project with an invite link or token")
     .action(signedIn((c, invite: string) => adm.join(env, c, invite)));
   const group = root.command("group").description("groups of the project");
+  group
+    .command("merge <source> <target>")
+    .description("merge a Request group into another open group")
+    .action(
+      scoped(async (s, source: string, target: string) => {
+        const p = workProject(s, env);
+        const result = await call(
+          admin.postJson(
+            s.client,
+            `/v1/projects/${segment(p)}/request-groups/${segment(source)}/merge`,
+            { to: target },
+          ),
+        );
+        if (s.json) printJson(env, result);
+        else if (maybeStr(result, "status") === "pending")
+          env.out(`Merge of ${source} into ${target} is pending.\n`);
+        else env.out(`Merged ${source} into ${target}.\n`);
+      }),
+    );
   group
     .command("new <name>")
     .description("create a group")

@@ -67,6 +67,9 @@ export const GroupMergeJob = z.strictObject({
   repo_url: text(2000),
   /** The name of the base branch. */
   base: text(255),
+  /** The configured repository base, when the Run merges a different branch. */
+  repo_base: text(255).optional(),
+  consolidation: z.literal(true).optional(),
   paths,
   /** 1 or 2: the failed attempts so far plus one. */
   attempt: z.number().int().min(1).max(GROUP_MERGE_ATTEMPTS),
@@ -133,6 +136,7 @@ export const GroupMergeReady = z.strictObject({
   group: text(80),
   branch: text(255),
   base: text(255),
+  consolidation: z.literal(true).optional(),
   ...mergeFields,
 });
 export type GroupMergeReady = z.infer<typeof GroupMergeReady>;

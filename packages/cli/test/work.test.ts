@@ -228,6 +228,11 @@ describe("board commands", () => {
         body: text ? JSON.parse(text) : undefined,
       });
       if (u.pathname.endsWith("/board")) return Response.json(BOARD);
+      if (u.pathname.endsWith("/request-groups/g2/merge"))
+        return Response.json(
+          { status: "pending", source: { code: "g2" }, target: { code: "g1" } },
+          { status: 202 },
+        );
       if (u.pathname.endsWith("/tickets/2") && req.method === "GET")
         return Response.json({ name: "site#2", state: "review", rev: 7 });
       if (u.pathname.endsWith("/move"))
@@ -261,6 +266,18 @@ describe("board commands", () => {
     prompt: () => undefined,
     now: () => 0,
   };
+
+  test("group merge calls the Request group route and prints the pending result", async () => {
+    const before = out.length;
+    expect(await run(["group", "merge", "g2", "g1"], env)).toBe(EXIT_OK);
+    expect(seen.at(-1)).toEqual({
+      method: "POST",
+      path: "/v1/projects/shop/request-groups/g2/merge",
+      body: { to: "g1" },
+    });
+    expect(out.slice(before)).toBe("Merge of g2 into g1 is pending.\n");
+    out = "";
+  });
 
   test("ticket new, accept needs a revision, return goes back for a fix", async () => {
     expect(

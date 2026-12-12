@@ -124,8 +124,8 @@ export function program(env: Env, ran: (c: Context) => void): Command {
     .command("logout")
     .description("revoke this device's token and forget it")
     .action(person((c) => account.logout(env, c.json)));
-  adminCommands(root, env, context, person);
   const run = scoped(env, context);
+  adminCommands(root, env, context, person, run);
   messageCommands(root, env, run);
   workCommands(root, env, run, context);
   workerCommands(root, env, context);

@@ -94,6 +94,10 @@ async function checked(git: Git, m: string, r: GroupMergeReady): Promise<string 
   } catch (e) {
     return `The merge commit ${r.head_sha} is not in the Queue's store under ${r.ref}: ${(e as Error).message}`;
   }
+  if (r.consolidation === true && r.head_sha === r.old_head) {
+    if (await git_(git.contains(m, r.base_sha, r.head_sha))) return undefined;
+    return "The target branch does not contain the source branch commit.";
+  }
   const parents = await git_(parentsOf(git, m, r.head_sha));
   if (parents.length === 2 && parents[0] === r.old_head && parents[1] === r.base_sha)
     return undefined;
@@ -108,6 +112,12 @@ async function decide(git: Git, m: string, url: string, r: GroupMergeReady): Pro
   const ref = `refs/heads/${r.branch}`;
   const at0 = await git_(git.remote(m, remote, ref));
   // An earlier pass pushed it and the report was lost: it is landed.
+  if (at0 === r.head_sha && r.old_head !== r.head_sha) return { status: "landed" };
+  if (
+    r.consolidation === true &&
+    (await git_(git.remote(m, remote, `refs/heads/${r.base}`))) !== r.base_sha
+  )
+    return { status: "stale" };
   if (at0 === r.head_sha) return { status: "landed" };
   // The branch moved after the Run started (or is gone): nothing is pushed; the Run is repeated.
   if (at0 !== r.old_head) return { status: "stale" };
@@ -191,7 +201,7 @@ export async function landMerges(
       const done = await landOne(o, git, m, url, r);
       if (done === undefined) continue;
       landed += 1;
-      await after(done, { git, m, url });
+      if (r.consolidation !== true) await after(done, { git, m, url });
     } catch (e) {
       if ((e as Failure).errorCode === "client.test") throw e;
       o.say(

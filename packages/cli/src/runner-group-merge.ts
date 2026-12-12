@@ -66,7 +66,12 @@ export function mergeHandoff(
   const paths = job.paths.length === 0 ? "not named" : job.paths.join(", ");
   return {
     run: { id, purpose: "group_merge" },
-    repo: { name: job.repo, url: job.repo_url, base: job.base, group_branch: job.branch },
+    repo: {
+      name: job.repo,
+      url: job.repo_url,
+      base: job.repo_base ?? job.base,
+      group_branch: job.branch,
+    },
     profile: {
       name: job.profile.name,
       // The job names no revision: the one the owner trusted is checked against the commands.
@@ -162,11 +167,12 @@ export async function groupMergeRun(i: MergeRunInput): Promise<MergeOutcome> {
     // Both into the store, never written to the remote.
     const oldHead = await git.base(m, job.repo_url, job.branch);
     const baseSha = await git.base(m, job.repo_url, job.base);
-    if (await git.contains(m, baseSha, oldHead))
+    const contained = await git.contains(m, baseSha, oldHead);
+    if (contained && job.consolidation !== true)
       return failed(`The group branch ${job.branch} already has ${job.base} (${baseSha}).`);
     scope = await run.fresh("merge");
     const ws: Tree = { dir: join(scope, "tree"), index: idx("tree") };
-    const merged = await mergeOf(i, run, m, ws, scope, [oldHead, baseSha], h);
+    const merged = contained ? oldHead : await mergeOf(i, run, m, ws, scope, [oldHead, baseSha], h);
     if (typeof merged !== "string") return merged;
     const checks = await run.checks(git, m, oldHead, merged);
     const bad = red(checks);

@@ -16,6 +16,7 @@
 
 import type { Database } from "bun:sqlite";
 import { event } from "./events.ts";
+import { freeToChange } from "./request-groups-consolidation.ts";
 import { REFUSAL_CLEARED, workingOr } from "./request-groups-wait.ts";
 
 /** The end note of a group whose Requests were all cancelled. */
@@ -26,6 +27,7 @@ export function closeCancelledTx(c: Database, at: number): number {
   const ids = c
     .query<{ id: string }, []>(
       `SELECT g.id FROM request_groups g WHERE ${workingOr("g")}
+          AND ${freeToChange("g.id")}
           AND EXISTS (SELECT 1 FROM request_group_items i WHERE i.group_id=g.id)
           AND NOT EXISTS (SELECT 1 FROM request_group_items i JOIN work_requests r ON r.id=i.request_id
                            WHERE i.group_id=g.id AND r.state<>'cancelled')

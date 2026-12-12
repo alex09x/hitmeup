@@ -25,6 +25,7 @@ import { read, write } from "../conn.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
 import { projectPauseTx } from "./pause.ts";
+import { consolidationOf, freeToChange } from "./request-groups-consolidation.ts";
 
 const { branchOf } = groups;
 
@@ -55,6 +56,8 @@ const placeOf = (c: Database, requestId: string): Place | null =>
 export function heldByGroupTx(c: Database, requestId: string): string | null {
   const mine = placeOf(c, requestId);
   if (mine === null) return null;
+  if (consolidationOf(c, mine.group_id) !== null)
+    return `Group ${mine.code} waits for its group merge to land.`;
   if (mine.state === "proposed") return `Group ${mine.code} waits for a person's approval.`;
   if ((mine.state === "approved" || mine.state === "working") && mine.branch_made_at === null)
     return `Group ${mine.code}: its branch is not made from the base yet, so this Request waits.`;
@@ -107,7 +110,7 @@ export function startApprovedGroups(db: ProjectDb): number {
       if (projectPauseTx(tx) !== null) return 0;
       const ids = tx
         .query<{ id: string }, []>(
-          "SELECT id FROM request_groups WHERE state='approved' ORDER BY seq",
+          `SELECT id FROM request_groups WHERE state='approved' AND ${freeToChange("id")} ORDER BY seq`,
         )
         .all();
       const at = now(db);

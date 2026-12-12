@@ -139,6 +139,35 @@ test("c6: a result whose parents are not [old head, base] is refused and not pus
   expect((q.landing()[0]?.body.landing as Json).status).toBe("refused");
 });
 
+test("a consolidation is stale when the source branch moves before landing", async () => {
+  const s = stand();
+  const head = s.o("rev-parse", BRANCH);
+  const source = "hmu/group/g2";
+  s.o("update-ref", `refs/heads/${source}`, s.o("rev-parse", "main"));
+  s.claim.job = { ...s.job, base: source, consolidation: true, repo_base: "main" };
+  const o = await run(s, BOTH);
+  const moved = commitOn(s, o.base_sha, [o.base_sha], "more source work");
+  s.s("push", s.origin, `${moved}:refs/heads/${source}`);
+  const q = queue(s, [{ ...ready(o), base: source, consolidation: true }]);
+  expect(await q.land()).toBe(0);
+  expect(s.o("rev-parse", BRANCH)).toBe(head);
+  expect(q.landing()[0]?.body.landing).toEqual({ status: "stale", head_sha: o.head_sha });
+});
+
+test("a consolidation with the source already contained lands without a new commit", async () => {
+  const s = stand();
+  const head = s.o("rev-parse", BRANCH);
+  const source = "hmu/group/g2";
+  s.o("update-ref", `refs/heads/${source}`, head);
+  s.claim.job = { ...s.job, base: source, consolidation: true, repo_base: "main" };
+  const o = await run(s, "exit 99");
+  expect(o.head_sha).toBe(head);
+  const q = queue(s, [{ ...ready(o), base: source, consolidation: true }]);
+  expect(await q.land()).toBe(1);
+  expect(q.landing()[0]?.body.landing).toEqual({ status: "landed", head_sha: head });
+  expect(q.landed).toEqual([]);
+});
+
 test("c6: the push is a fast-forward with a lease on the old head", async () => {
   const s = stand();
   const head = s.o("rev-parse", BRANCH);
