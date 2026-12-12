@@ -32,6 +32,7 @@ import { immediate } from "../tx.ts";
 import type { ProjectDb } from "./index.ts";
 import { writeTx } from "./messages.ts";
 import { queueHumanMove } from "./queue-control.ts";
+import { supersededLine } from "./queue-request-line.ts";
 import {
   atRev,
   type By,
@@ -374,6 +375,7 @@ export function moveTicketTx(
   if (m.to === "cancelled" || m.to === "superseded") {
     releaseDependents(db, tx, t, by, post, m.body_chars, m.to, null);
   }
+  if (m.to === "superseded") supersededLine(db, tx, t, by, post, m.body_chars);
   const out = ticketTx(tx, t.id);
   if (out === null) throw notFound();
   return out;

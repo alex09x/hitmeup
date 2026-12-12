@@ -40,6 +40,7 @@ import {
   splitTx,
 } from "./lead-plan.ts";
 import { heldLeadTx, liveLeadTx } from "./lead-runs.ts";
+import { supersededLine } from "./queue-request-line.ts";
 import { type By, changedTx, logTx, requestTx, type Ticket, ticketTx } from "./work.ts";
 import { blocked, pending } from "./work-comments.ts";
 import { openTx, retireTx } from "./work-dispatch.ts";
@@ -149,6 +150,8 @@ function closeTx(
   if (by_.state === "done") {
     releaseDependents(db, c, by_, by, lines.post, lines.body_chars, "done", null);
   }
+  const ended = ticketTx(c, t.id) ?? t;
+  supersededLine(db, c, ended, by, lines.post, lines.body_chars);
 }
 
 function acceptTx(

@@ -163,7 +163,7 @@ export function queueStep(
       }
       if (!quiet && (state === "done" || state === "cancelled")) {
         releaseDependents(db, tx, t, by, lines.ticket, lines.max, state, null);
-        requestLine(db, tx, t, by, lines, state === "done");
+        requestLine(db, tx, t, by, lines, state);
       }
       const reply = tx
         .query<{ j: string }, [number, string, string]>(

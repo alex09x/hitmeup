@@ -175,6 +175,13 @@ export function ofRequest(hmu: string, r: Request, ts: readonly Ticket[]): Waits
       "It has no Tickets: write them, or close it.",
       [`ticket new ${c} TITLE`, `request move ${c} done`],
     ];
+  } else if (
+    r.state === "building" &&
+    !ts.some(openTicket) &&
+    ts.every((t) => t.state === "superseded")
+  ) {
+    // Every Ticket was superseded and none landed: the lead decides, not a person.
+    return null;
   } else if (r.state === "building" && !ts.some(openTicket)) {
     // The store's own rule for Done: no Ticket of it is open.
     [why, run] = ["Every Ticket of it has ended: close it.", [`request move ${c} done`]];
