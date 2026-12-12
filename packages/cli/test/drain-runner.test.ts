@@ -115,7 +115,6 @@ test("a drain during a Run lets it finish and be recorded, and the next Ticket w
     "--profile",
     "web",
   ]);
-  await ok(h, ["-p", "shop", "ticket", "move", "site#2", "ready"]);
   const stop = new Stop(false);
   const [done, said] = serve(h, stop);
   await until(() => existsSync(join(h.dir, "started")));

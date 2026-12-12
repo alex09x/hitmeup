@@ -47,7 +47,6 @@ async function returnedTicket(facts: string): Promise<Harness> {
   await ok(h, [...S, "request", "spec", "site", "--file", spec]);
   await ok(h, [...S, "request", "move", "site", "building", "--if-rev", "3"]);
   await ok(h, [...S, "ticket", "new", "site", "Write", "the", "page", "-c", "index.html opens"]);
-  await ok(h, [...S, "ticket", "move", "site#1", "ready"]);
   const db = getProjectDb(h.srv.state.projects, projectId(h, "shop"));
   const c = new Database(db.path);
   try {

@@ -84,7 +84,6 @@ async function candidateMade(h: Harness): Promise<void> {
     ...S,
     ...["ticket", "new", "site", "Write the page", "-c", "index.html opens", "--profile", "web"],
   ]);
-  await ok(h, [...S, "ticket", "move", "site#1", "ready"]);
   expect((await pass(h))[0]).toBe(0);
   h.out.take();
 }

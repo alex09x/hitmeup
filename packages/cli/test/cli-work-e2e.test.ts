@@ -100,20 +100,19 @@ test("a request goes from a wish to an accepted ticket by hand", async () => {
     "-c",
     "one h1",
   ]);
-  expect(t).toBe("ticket site#1 is in Backlog\n");
+  expect(t).toBe("ticket site#1 is in Ready\n");
   await ok(h, [...S, "ticket", "new", "site", "Cards", "--blocked-by", "site#1"]);
   // A blocked Ticket does not start; the refusal says what it waits for.
   expect(await h.run([...S, "ticket", "move", "site#2", "ready"])).toBe(EXIT_ERROR);
   expect(h.err.take()).toContain("site#1");
-  await ok(h, [...S, "ticket", "move", "site#1", "ready"]);
   // bob takes it, works, and hands it to review.
   expect(await h.runAs(bob, [...S, "ticket", "take", "site#1"])).toBe(EXIT_OK);
   expect(h.out.take()).toBe("site#1 is in Running\n");
   expect(await h.runAs(bob, [...S, "ticket", "move", "site-1", "review"])).toBe(EXIT_OK);
   h.out.take();
   w = await ok(h, [...S, "waiting"]);
-  expect(w).toContain("    hmu -p shop ticket accept site#1 --if-rev 4");
-  expect(w).toContain("    hmu -p shop ticket return site#1 --if-rev 4");
+  expect(w).toContain("    hmu -p shop ticket accept site#1 --if-rev 3");
+  expect(w).toContain("    hmu -p shop ticket return site#1 --if-rev 3");
   expect(await h.run([...S, "ticket", "return", "site#1", "--note", "The h1 is missing."])).toBe(
     EXIT_ERROR,
   );
@@ -124,7 +123,7 @@ test("a request goes from a wish to an accepted ticket by hand", async () => {
     "return",
     "site#1",
     "--if-rev",
-    "4",
+    "3",
     "--note",
     "The h1 is missing.",
   ]);
@@ -136,9 +135,9 @@ test("a request goes from a wish to an accepted ticket by hand", async () => {
   // Accepted at the revision that was read; an older one is refused.
   expect(await h.run([...S, "ticket", "accept", "site#1"])).toBe(EXIT_ERROR);
   expect(h.err.take()).toContain("say which revision you accept");
-  expect(await h.run([...S, "ticket", "accept", "site#1", "--if-rev", "4"])).toBe(EXIT_ERROR);
+  expect(await h.run([...S, "ticket", "accept", "site#1", "--if-rev", "3"])).toBe(EXIT_ERROR);
   expect(h.err.take()).toContain("work.stale");
-  expect(await ok(h, [...S, "ticket", "accept", "site#1", "--if-rev", "7"])).toBe(
+  expect(await ok(h, [...S, "ticket", "accept", "site#1", "--if-rev", "6"])).toBe(
     "site#1 is in Accepted\n",
   );
   // What the board shows.

@@ -64,7 +64,6 @@ export async function askPair(): Promise<Pair> {
   await ok(a, [...S, "request", "spec", "site", "Goal: one page."]);
   await ok(a, [...S, "request", "move", "site", "building", "--if-rev", "3"]);
   await ok(a, [...S, "ticket", "new", "site", "Write", "the", "page", "-c", "it opens"]);
-  await ok(a, [...S, "ticket", "move", "site#1", "ready"]);
   const dbA = getProjectDb(a.srv.state.projects, projectId(a, "shop"));
   const dbB = getProjectDb(b.srv.state.projects, projectId(b, "shop"));
   const linkA = links(dbA)[0];

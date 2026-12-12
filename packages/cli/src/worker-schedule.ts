@@ -47,6 +47,7 @@ import { machineDeps } from "./worker-main-check-env.ts";
 import { migrate } from "./worker-migrate-send.ts";
 import { missingSettings, sayMissing } from "./worker-missing.ts";
 import { loadPolicy, type Policy, report as policyReport } from "./worker-policy.ts";
+import { type Candidate, rounds } from "./worker-rounds.ts";
 import { sayLost } from "./worker-slot-lost.ts";
 import { stateDir } from "./worker-state.ts";
 import { directory, drive, drivePrune, eligibleSlots, installSlots } from "./worker-supervisor.ts";
@@ -385,27 +386,51 @@ export async function pass(
   };
   // A drain takes nothing new; the lanes of unsettled work (recovery) still start.
   const draining = stop.isDraining;
+  const say = (l: string) => env.out(`${l}\n`);
   const room = () =>
     !draining && managed !== undefined && catalogRoom(config, managed, p, limits, lanes);
+  // Recovery first, for every role: unsettled work takes no new claim and is not limited by
+  // the rounds. Then the new lines of all the roles that may start one, round-robin.
+  const candidates: Candidate[] = [];
+  const queues: InstallSlot[] = [];
+  const pendings = new Map<InstallSlot, number[]>();
+  const idleOf = (s: InstallSlot) => (k: number) => !lanes.busy.has(`${address(s)}\0${k}`);
   for (const s of jobs) {
     lanes.roles.set(address(s), s.role.role);
-    const ready = hints.has(s.role.device_id);
     const pending = pendingLanes(config, s);
-    const idle = (k: number) => !lanes.busy.has(`${address(s)}\0${k}`);
+    pendings.set(s, pending);
+    const idle = idleOf(s);
     if (s.role.role === "queue") {
-      if (idle(0) && ((ready && !draining) || pending.length > 0))
-        start(s, 0, pending.length > 0, undefined);
-      else if (idle(0) && !draining) prune(s);
-      continue;
+      queues.push(s);
+      if (idle(0) && pending.length > 0) start(s, 0, true, "*");
+    } else if (s.role.role === "chat") {
+      if (idle(0) && pending.length > 0) start(s, 0, true, "*");
+    } else {
+      for (const k of pending.filter(idle)) start(s, k, true, "*");
     }
+  }
+  // The same gates for every role that starts a new line, queue and chat included.
+  const open = (s: InstallSlot) =>
+    !draining && blocked === undefined && !lanes.holdNew && !waits.has(s.role.role);
+  for (const s of jobs) {
+    const ready = hints.has(s.role.device_id);
+    const pending = pendings.get(s) ?? [];
+    const idle = idleOf(s);
+    const one = () => (idle(0) ? 0 : undefined);
     if (s.role.role === "chat") {
-      const recovering = pending.length > 0;
-      if (idle(0) && (recovering || (ready && room()))) start(s, 0, recovering, "*");
+      // Its claims do not check the pause; it answers when it is ready (its message wake).
+      if (ready && open(s)) candidates.push({ next: one, start: (k) => start(s, k, false, "*") });
       continue;
     }
-    // Unsettled work first: it takes no new claim.
-    for (const k of pending.filter(idle)) start(s, k, true, "*");
     if (!ready) clearDry(lanes, address(s));
+    const position = positionOf(s.role.device_id, stamps.get(s.role.device_id));
+    if (s.role.role === "queue") {
+      // A Queue with no work (or held back) still prunes, below.
+      // A queue line takes a place like any other (tool "*"), so room() counts it.
+      if (ready && open(s) && !heldBack(lanes, address(s), position, env.now(), say))
+        candidates.push({ next: one, start: (k) => start(s, k, false, "*", position) });
+      continue;
+    }
     if (!ready || blocked !== undefined || draining || lanes.holdNew) continue;
     if (waits.has(s.role.role)) continue;
     const wait = managed === undefined ? `${UNCATALOGUED}; no work is taken` : undefined;
@@ -416,16 +441,21 @@ export async function pass(
       else lanes.floors.delete(address(s));
     }
     if (wait !== undefined) continue;
-    // As many new lanes as there is room for: one that finds no work ends at once.
-    // Unless its last lane found no work and the ready position has not changed since.
-    const position = positionOf(s.role.device_id, stamps.get(s.role.device_id));
-    if (heldBack(lanes, address(s), position, env.now(), (l) => env.out(`${l}\n`))) continue;
-    while (room()) {
+    // A role whose last new lane found no work (a paused project's refusal too) takes none
+    // while its ready position holds and under 60 s have passed.
+    if (heldBack(lanes, address(s), position, env.now(), say)) continue;
+    const next = () => {
       let k = 0;
       while (!idle(k) || pending.includes(k)) k++;
-      start(s, k, false, "*", position);
-    }
+      return k;
+    };
+    candidates.push({ next, start: (k) => start(s, k, false, "*", position) });
   }
+  // One line per role per round, in job order, while the worker has room: a lane that
+  // finds no work ends at once, and no role takes all the places while another has none.
+  rounds(candidates, room);
+  // A Queue role that started no lane still cleans the Run branches of closed Requests.
+  if (!draining) for (const s of queues) if (idleOf(s)(0)) prune(s);
   if (started > 0) {
     await c
       .call("PUT", "/v1/worker/report", {

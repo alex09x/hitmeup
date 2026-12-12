@@ -41,7 +41,7 @@ import type { RunnerConfig } from "./runner-config.ts";
 import { runGone } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
-import { noteWork } from "./worker-lanes.ts";
+import { noteEmpty, noteWork } from "./worker-lanes.ts";
 import { current, policyPath } from "./worker-scope.ts";
 
 type Obj = Record<string, unknown>;
@@ -298,7 +298,9 @@ class QueueWorker {
     noteWork(typeof q?.ticket_id === "string" ? q.ticket_id : undefined);
     if (q === null || q === undefined) {
       kept.nextClaim(this.state);
-      if (typeof reply.why === "string") this.say(`The Queue took nothing. ${reply.why}`);
+      const why = typeof reply.why === "string" ? reply.why : undefined;
+      // A worker lane hands the reason to the scheduler, which says it once for the whole role.
+      if (!noteEmpty(why) && why !== undefined) this.say(`The Queue took nothing. ${why}`);
       return false;
     }
     checkBinding(this.cfg, q);

@@ -47,7 +47,6 @@ async function board(): Promise<[Harness, string]> {
   await ok(h, [...S, "request", "move", "site", "building", "--if-rev", "3"]);
   await ok(h, [...S, "ticket", "new", "site", "Page", "-c", "one h1"]);
   await ok(h, [...S, "ticket", "new", "site", "Cards"]);
-  await ok(h, [...S, "ticket", "move", "site#1", "ready"]);
   expect(await h.runAs(bob, [...S, "ticket", "take", "site#1"])).toBe(EXIT_OK);
   expect(await h.runAs(bob, [...S, "ticket", "move", "site#1", "review"])).toBe(EXIT_OK);
   h.out.take();
@@ -162,7 +161,6 @@ test("what rights keep from an agent is refused with the server's code", async (
   expect(await refusedWith(h, "ticket_move", { name: "site#2", to: "ready" })).toBe(
     "work.move_refused",
   );
-  await ok(h, [...S, "ticket", "move", "site#2", "ready"]);
   expect(await refusedWith(h, "ticket_take", { name: "site#2" })).toBe("work.move_refused");
   // Nothing was changed by any of them.
   expect(await rev(h, "site#1")).toBe(r1);

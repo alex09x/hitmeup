@@ -179,7 +179,7 @@ export async function manualWork(h: Harness): Promise<void> {
     "--profile",
     "web",
   ]);
-  await ok(h, ["-p", "shop", "ticket", "move", "site#1", "ready"]);
+  // A Ticket made in a building Request is Ready already.
 }
 
 /** One pass of the Runner of `addr` with extra variables: its exit status and output. */

@@ -176,7 +176,6 @@ esac`,
       "--criterion",
       "The page has no scripts",
     ]);
-    await ok(h, ["-p", "shop", "ticket", "move", "site#2", "ready"]);
     expect((await pass(h))[0]).toBe(EXIT_OK);
     const two = await accept(h, "site#2");
     const earlier = String(run(two).head_sha);
@@ -266,7 +265,6 @@ printf '%s\\0' "$file" | cmp - "$HMU_CHECK_CHANGED_PATHS"`;
   const first = await accept(h, "site#1");
   const firstSha = String(run(first).head_sha);
   await ok(h, ["-p", "shop", "ticket", "new", "site", "Second change", "--profile", "web"]);
-  await ok(h, ["-p", "shop", "ticket", "move", "site#2", "ready"]);
   expect((await pass(h))[0]).toBe(EXIT_OK);
   const second = await accept(h, "site#2");
   const secondSha = String(run(second).head_sha);

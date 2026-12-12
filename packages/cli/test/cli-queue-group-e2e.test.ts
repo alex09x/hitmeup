@@ -50,7 +50,6 @@ async function second(h: Harness): Promise<void> {
   await ok(h, [...base, "request", "move", "more", "building", "--if-rev", "3"]);
   const title = ["Write", "the", "second", "page", "-c", "page2.html opens", "--profile", "web"];
   await ok(h, [...base, "ticket", "new", "more", ...title]);
-  await ok(h, [...base, "ticket", "move", "more#1", "ready"]);
 }
 
 /** Make group g1 of Requests `codes` (approved, in this order), as the stand's own decision does. */
