@@ -35,6 +35,11 @@ export interface Kept {
   end: Record<string, unknown> | null;
   push_refusals: number;
   last_push_refusal: string | null;
+  /**
+   * Set when the server answered that the Run is gone: its end is never sent
+   * again, and what is left is to keep its folder as a carry-over.
+   */
+  gone?: boolean;
 }
 
 const run = (k: Kept) => (k.handoff.run ?? {}) as Record<string, unknown>;

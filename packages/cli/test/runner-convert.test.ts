@@ -22,12 +22,13 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { EXIT_OK } from "../src/index.ts";
-import { CONVERTED, NO_ENVELOPE } from "../src/runner-convert.ts";
+import { CONVERTED, NO_ENVELOPE, probe } from "../src/runner-convert.ts";
 import { RECORD_FILE } from "../src/runner-handover.ts";
 import { START_FILE } from "../src/runner-recover.ts";
 import { FOLDER, listSalvaged, salvageRoot } from "../src/salvage.ts";
 import { filesUnder, RESUME_FILE } from "../src/saved-work.ts";
 import { Harness } from "./harness.ts";
+import { ok } from "./hosting.ts";
 import { finishing, handOver, killAll } from "./runner-adopt-support.ts";
 import { alive, keptRecord, until } from "./runner-preserve-support.ts";
 import {
@@ -247,6 +248,55 @@ test("an unreadable envelope signals nothing, deletes nothing, moves the folder 
   expect(end.key).toBe(p.kept.end_key);
   expect(end.fence).toBe(fenceOf(p.kept));
   expect(keptRecord(h)).toBeUndefined();
+});
+
+test("a process lookup that fails is never absent or different: on the resume path and on the run_gone path nothing is signalled, no second agent starts, the folder stays and the Run is kept, until a lookup answers", async () => {
+  const h = await Harness.start();
+  const p = await holdingHandOver(h);
+  const { run, pid, pgid, start } = p.rec;
+  const record = JSON.stringify({ format: 7, run, pid, pgid, start });
+  writeFileSync(recordFile(p.folder), record);
+  const before = filesUnder(p.folder);
+  const recover = { HMU_WORKER_RECOVER_ONLY: "1" };
+  const real = probe.inspect;
+  const unchanged = (out: string) => {
+    expect(out).toContain(`process ${pid} could not be inspected`);
+    // Nothing was signalled: the agent and its group run on, and no second agent started.
+    expect(alive(pid)).toBe(true);
+    expect(groupAlive(pgid)).toBe(true);
+    expect(existsSync(join(h.dir, "started"))).toBe(false);
+    // The folder is where it was, as it was; nothing was salvaged or sent; the Run is kept.
+    expect(filesUnder(p.folder)).toEqual(before);
+    expect(readFileSync(recordFile(p.folder), "utf8")).toBe(record);
+    expect(listSalvaged(salvageRoot(h.configDir()))).toEqual([]);
+    expect(keptRecord(h)).toBeDefined();
+  };
+  probe.inspect = () => ({ kind: "unknown" });
+  try {
+    // The resume path: the claim is renewed, the lookup fails.
+    const first = await resumePass(h, continuing(h), recover);
+    expect(first.code).toBe(EXIT_OK);
+    unchanged(first.said);
+    expect(endsOf(first.requests)).toEqual([]);
+    // The run_gone path: the Ticket is moved on, the renewal is answered gone, the lookup fails.
+    await ok(h, ["-p", "shop", "ticket", "move", "site#1", "ready"]);
+    const second = await resumePass(h, continuing(h), recover);
+    expect(second.code).toBe(EXIT_OK);
+    unchanged(second.said);
+    expect(endsOf(second.requests)).toEqual([]);
+  } finally {
+    probe.inspect = real;
+  }
+  // The next pass looks again: the lookup answers, the Run is gone, so the agent's group is
+  // stopped now and the folder is a carry-over; still no end for the old Run.
+  const third = await resumePass(h, continuing(h), recover);
+  expect(third.code).toBe(EXIT_OK);
+  expect(third.said).toContain(`its agent group ${pgid} is stopped`);
+  expect(groupAlive(pgid)).toBe(false);
+  expect(endsOf(third.requests)).toEqual([]);
+  expect(keptRecord(h)).toBeUndefined();
+  expect(existsSync(p.folder)).toBe(false);
+  expect(listSalvaged(salvageRoot(h.configDir())).length).toBe(1);
 });
 
 test("after an unreadable envelope the next build Run of the Ticket gets the saved files in its carried folder", async () => {

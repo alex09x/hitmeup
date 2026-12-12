@@ -40,22 +40,24 @@ const DATE_VARS = { GIT_AUTHOR_DATE: AGENT_DATE, GIT_COMMITTER_DATE: AGENT_DATE 
  * checkout (the commit and its tree noted in `agent-commit` and `agent-tree`)
  * and writes its report. Its commit is the one the rules of a Run's result
  * ask for: the project's author, the Ticket's message, and the date
- * `AGENT_DATE`.
+ * `AGENT_DATE`. With `gate` "committed" the agent makes its commit first and
+ * holds after it (a Run stopped then has its result commit and no report).
  */
-export const finishing = (h: Harness, gate = false) =>
-  [
+export const finishing = (h: Harness, gate: boolean | "committed" = false) => {
+  const hold = [`touch '${h.dir}/adopt-held'`, `while [ ! -f '${h.dir}/go' ]; do sleep 0.05; done`];
+  return [
     `echo start >> '${h.dir}/starts'`,
-    ...(gate
-      ? [`touch '${h.dir}/adopt-held'`, `while [ ! -f '${h.dir}/go' ]; do sleep 0.05; done`]
-      : []),
+    ...(gate === true ? hold : []),
     "echo 'written after' > after.txt",
     "git add -A",
     `export GIT_AUTHOR_DATE='${AGENT_DATE}' GIT_COMMITTER_DATE='${AGENT_DATE}' GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1`,
     "git -c 'user.name=Test Owner' -c user.email=owner@example.org commit -q -m 'Write the page' -m 'Ticket: site#1'",
     `git rev-parse HEAD > '${h.dir}/agent-commit'`,
     `git rev-parse 'HEAD^{tree}' > '${h.dir}/agent-tree'`,
+    ...(gate === "committed" ? hold : []),
     "printf 'all done\\n' > ../report.md",
   ].join("\n");
+};
 
 /** The commit the agent made in its checkout and that commit's tree, as it noted them. */
 export const agentCommit = (h: Harness) => ({

@@ -31,6 +31,7 @@ import { carryFailed } from "./runner-carry-failed.ts";
 import { doRun } from "./runner-drive.ts";
 import {
   type Envelope,
+  type Inspected,
   inspect,
   RECORD_FILE,
   readEnvelope,
@@ -43,6 +44,12 @@ import { forget, renew } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
 import { readResume, writeResume } from "./saved-work.ts";
+
+/**
+ * The process lookup of this module; a test replaces `inspect` to make a lookup
+ * fail the way a machine with no /proc and no working ps does.
+ */
+export const probe: { inspect: (pid: number) => Inspected } = { inspect };
 
 /** Why a converted Run's agent was stopped and its work kept. */
 export const CONVERTED =
@@ -87,16 +94,26 @@ export async function convertKept(r: Runner, k: kept.Kept): Promise<Pass | "kept
   const found = readEnvelope(file);
   // A record that names another Run is not trusted to name this Run's agent.
   const env = found !== undefined && found.run === id ? found : undefined;
+  const seen = env === undefined ? undefined : probe.inspect(env.pid);
+  // A lookup that failed says nothing about the agent: it may be alive and writing
+  // in the folder. Nothing is signalled, no second agent starts, the folder is not
+  // moved and the Run is not forgotten; the next pass looks again.
+  if (env !== undefined && seen?.kind === "unknown") {
+    r.say(
+      `run ${id} of ${name}: process ${env.pid} could not be inspected; the Run is kept and looked at again on the next pass`,
+    );
+    return "kept";
+  }
   if (!renewed) {
     r.say(`run ${id} of ${name}: gone; nothing is sent`);
-    if (env !== undefined) await stopAgent(r, env);
+    if (env !== undefined && seen !== undefined) await stopAgent(r, env, seen);
     keepAsCarry(r, k, GONE);
     await forget(r, k);
     return "ran";
   }
   // Nothing is signalled, nothing is deleted: the folder is kept untouched.
-  if (env === undefined) return carryFailed(r, k, NO_ENVELOPE);
-  await stopAgent(r, env);
+  if (env === undefined || seen === undefined) return carryFailed(r, k, NO_ENVELOPE);
+  await stopAgent(r, env, seen);
   const folder = folderOfKept(r, k);
   const start = startOf(join(folder, "agent"));
   if (start === undefined) return carryFailed(r, k, NO_START);
@@ -123,14 +140,13 @@ export async function convertKept(r: Runner, k: kept.Kept): Promise<Pass | "kept
  * start identity is the recorded one (a zombie of it included, its group may be
  * left). A gone pid is not: its group id may name an unrelated group now.
  */
-function same(env: Envelope): boolean {
-  const now = inspect(env.pid);
+function same(env: Envelope, now: Inspected): boolean {
   return now.kind === "found" && now.start === env.start;
 }
 
-/** Stop the agent group `env` names, only if its pid is still that process. */
-async function stopAgent(r: Runner, env: Envelope): Promise<void> {
-  if (!same(env)) {
+/** Stop the agent group `env` names, only if its pid is still that process (`now` is its lookup). */
+async function stopAgent(r: Runner, env: Envelope, now: Inspected): Promise<void> {
+  if (!same(env, now)) {
     r.say(`process ${env.pid} is not the agent the record names: nothing is signalled`);
     return;
   }

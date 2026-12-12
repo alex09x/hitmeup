@@ -20,12 +20,12 @@ import { choose, RefusedError, startedWith } from "./route.ts";
 import { streams } from "./run-activity.ts";
 import type { Pass, Runner } from "./runner.ts";
 import { build, handoffDenied } from "./runner-build.ts";
-import { releaseGone } from "./runner-carry.ts";
+import { GONE, releaseGone } from "./runner-carry.ts";
 import type { Handover } from "./runner-handover.ts";
 import { Job } from "./runner-job.ts";
 import { catalogRouter } from "./runner-lead-route.ts";
 import { endedWork, PRESERVED, preservedLine } from "./runner-preserve.ts";
-import { keepAsCarry, stopAdopted } from "./runner-recover.ts";
+import { carryLost, keepAsCarry, stopAdopted } from "./runner-recover.ts";
 import { missingNote } from "./runner-rules.ts";
 import { resolveRulesFor } from "./runner-rules-source.ts";
 import { endOptions, forget, renew, settle } from "./runner-settle.ts";
@@ -234,7 +234,10 @@ export async function doRun(
       else if (renewed === "preserve") out = { kind: "preserve" };
       else if (renewed === "late") out = { kind: "unconfirmed" };
     }
-    if (out.kind === "preserve") preserving = true;
+    // A Run that goes on in its own folder (handed over, or preserved) and whose claim is
+    // lost keeps its work like a preserve does: its agent is stopped cleanly, nothing is dropped.
+    const inPlace = adopted !== undefined || resumed;
+    if (out.kind === "preserve" || (out.kind === "gone" && inPlace)) preserving = true;
     if (out.kind !== "built") {
       // Whatever the Run runs ends now, with its process group.
       const why = {
@@ -263,6 +266,8 @@ export async function doRun(
     if (out.kind === "gone") {
       // A Run that never delivers leaves the carry-over it took used; the reason goes in its salvage note.
       releaseGone(r, k);
+      // Its delivery never comes: the work it saved is kept for the next Run of the Ticket.
+      if (inPlace) await carryLost(r, k, GONE);
       const item = kept.runKind(k) === "runs" ? "Ticket" : "Request";
       r.say(
         `run ${id} of ${name}: stopped (the ${item} was moved or taken, or this device may not run); nothing is sent`,

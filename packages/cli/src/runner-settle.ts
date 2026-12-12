@@ -29,6 +29,7 @@ import { checkCandidate } from "./runner-build.ts";
 import type { EndCommandOptions } from "./runner-end-command.ts";
 import { forCandidate, transport } from "./runner-git-author.ts";
 import { clean } from "./runner-place.ts";
+import { carryLost } from "./runner-recover.ts";
 import * as kept from "./runner-state.ts";
 import { useStore } from "./runner-store.ts";
 import { Watch } from "./runner-watch.ts";
@@ -183,8 +184,16 @@ export function whyLine(why: string, end: End, said: string | undefined): string
 /** Send the end of `k` (a Run with none had its Runner die under it), its result pushed first; then forget it. */
 export async function settle(r: Runner, k: kept.Kept, given?: string): Promise<void> {
   if (r.stop.isSet) return;
-  let said = given;
   const name = kept.keptName(k);
+  if (k.gone === true) {
+    // The server already said the Run is gone: no result push, no end; only the folder is left.
+    r.say(`run ${kept.keptId(k)} of ${name}: gone; keeping its folder`);
+    if (!(await keepGone(r, k))) return;
+    r.endsAfter("ended");
+    await forget(r, k);
+    return;
+  }
+  let said = given;
   const shape = kept.isRequestRun(k);
   let end: End = k.end ?? { failed: "the Runner stopped during the Run" };
   r.endsAfter("kept");
@@ -221,22 +230,45 @@ export async function settle(r: Runner, k: kept.Kept, given?: string): Promise<v
     if (shape && typeof why === "string") r.say(whyLine(why, end, said));
   } else if (runGone(answer.e)) {
     r.say(`run ${kept.keptId(k)} of ${name}: gone; its end was not taken`);
-    // Its delivery never comes: the carry-over it took stays used, with a note.
-    try {
-      releaseHeld(
-        salvageRoot(r.env.configDir),
-        k.handoff,
-        kept.keptId(k),
-        "the server said the Run is gone",
-      );
-    } catch (e) {
-      r.say(`run ${kept.keptId(k)}: its carry-over got no note (${(e as Error).message})`);
-    }
+    // The answer is saved before the folder is: when keeping the folder fails, the
+    // next pass keeps trying the folder only and never sends this end again.
+    k.gone = true;
+    kept.keep(r.state, k);
+    if (!(await keepGone(r, k))) return;
   } else {
     throw agentApi(answer.e);
   }
   r.endsAfter("ended");
   await forget(r, k);
+}
+
+/**
+ * Keep the folder of Run `k`, which the server said is gone, as a carry-over.
+ * False when the work could not be saved: the folder and the record stay.
+ */
+async function keepGone(r: Runner, k: kept.Kept): Promise<boolean> {
+  // Its delivery never comes: the carry-over it took stays used, with a note.
+  try {
+    releaseHeld(
+      salvageRoot(r.env.configDir),
+      k.handoff,
+      kept.keptId(k),
+      "the server said the Run is gone",
+    );
+  } catch (e) {
+    r.say(`run ${kept.keptId(k)}: its carry-over got no note (${(e as Error).message})`);
+  }
+  // The folder a Run that went on in its own folder still holds is its work: kept for the Ticket's next Run.
+  try {
+    await carryLost(r, k, "the server said the Run is gone");
+  } catch (e) {
+    // Nothing is deleted; the next pass tries again.
+    r.say(
+      `run ${kept.keptId(k)}: its folder was not kept (${(e as Error).message}); the folder and the record stay`,
+    );
+    return false;
+  }
+  return true;
 }
 
 /** The end-of-run options of Runner `r`: the setting from the worker file, the Run log as the sink. */

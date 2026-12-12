@@ -22,8 +22,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Pass, Runner } from "./runner.ts";
 import { doRun } from "./runner-drive.ts";
-import { str } from "./runner-place.ts";
-import { folderOfKept, keepAsCarry } from "./runner-recover.ts";
+import { folderOfKept, isBuild, keepAsCarry } from "./runner-recover.ts";
 import { forget, renew } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
@@ -32,12 +31,7 @@ import { readResume } from "./saved-work.ts";
 /** Why the folder of a Run the server says is gone is kept. */
 export const GONE = "the server said the Run is gone";
 
-/** Whether kept Run `k` is a build Run (a fix is one too) that may hold a resume record. */
-export function isBuild(k: kept.Kept): boolean {
-  if (kept.runKind(k) !== "runs") return false;
-  const purpose = str(k.handoff, "run", "purpose") || "build";
-  return purpose === "build" || purpose === "fix";
-}
+export { isBuild };
 
 /**
  * Resume kept Run `k` when it was preserved (no end, a resume record in its

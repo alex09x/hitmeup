@@ -413,7 +413,10 @@ async function work(
     // A preserved Run keeps its folder whole, with its resume record; any other Run's goes.
     // Decided here, once: a preserve that comes later finds the Run's end made and delivers it.
     if (keepsWork(job)) await keepPreserved(job, run, progress);
-    else await job.drop(agentDir);
+    // A Run that went on in its own folder (handed over, or preserved) keeps it until its end
+    // is settled: the server may say at the end that the Run is gone, and its work is then
+    // a carry-over. The settle removes the folder once the end is taken.
+    else if (!inPlace) await job.drop(agentDir);
     if (conflictListing !== undefined) rmSync(conflictListing, { force: true });
   }
 }

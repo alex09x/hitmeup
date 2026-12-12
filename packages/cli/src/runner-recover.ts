@@ -20,7 +20,7 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { agentDone, BUILD_TREE, previousRun, ticketOf } from "./carry-over.ts";
+import { agentDone, BUILD_REPORT, BUILD_TREE, previousRun, ticketOf } from "./carry-over.ts";
 import { stopGroup } from "./host-run.ts";
 import type { Runner } from "./runner.ts";
 import { conflict } from "./runner-conflict.ts";
@@ -32,7 +32,13 @@ import { runDir, str } from "./runner-place.ts";
 import { keepPreserved, keepsWork, Preserved } from "./runner-preserve.ts";
 import * as kept from "./runner-state.ts";
 import { type Salvaged, salvage, salvageRoot } from "./salvage.ts";
-import { checkManifest, type ResumeRead, type ResumeRecord, readResume } from "./saved-work.ts";
+import {
+  checkManifest,
+  type ResumeRead,
+  type ResumeRecord,
+  readResume,
+  writeResume,
+} from "./saved-work.ts";
 
 /** A preserved Run continued in its folder: its record, and whether its agent is past its work. */
 export interface Continue {
@@ -114,6 +120,45 @@ export function keepAsCarry(r: Runner, k: kept.Kept, why: string): string | unde
   );
   r.say(`run ${kept.keptId(k)} of ${kept.keptName(k)}: its folder is kept in ${entry.dir}`);
   return entry.dir;
+}
+
+/** Whether kept Run `k` is a build Run (a fix is one too) that may hold a resume record. */
+export function isBuild(k: kept.Kept): boolean {
+  if (kept.runKind(k) !== "runs") return false;
+  const purpose = str(k.handoff, "run", "purpose") || "build";
+  return purpose === "build" || purpose === "fix";
+}
+
+/**
+ * Keep the folder of build Run `k` as a carry-over because its claim is lost
+ * after its work was done (the server refused its end): when the folder holds
+ * no resume record yet, one is written first (the agent ended its work well
+ * when the Run's end is no failure), so the next Run of the Ticket can take
+ * the saved checkout. Undefined when the Run has no agent folder to keep.
+ */
+export async function carryLost(r: Runner, k: kept.Kept, why: string): Promise<string | undefined> {
+  if (!isBuild(k)) return undefined;
+  const folder = folderOfKept(r, k);
+  // A Run whose agent folder was taken away at its build's end saved no work.
+  if (!existsSync(join(folder, "agent"))) return undefined;
+  const start = startOf(join(folder, "agent"));
+  if (readResume(folder).kind === "missing" && start !== undefined) {
+    try {
+      await writeResume(folder, {
+        run_id: kept.keptId(k),
+        reason: why,
+        purpose: str(k.handoff, "run", "purpose") || "build",
+        subject: ticketOf(k.handoff),
+        start_commit: start,
+        tree: BUILD_TREE,
+        report: BUILD_REPORT,
+        agent_complete: k.end !== null && typeof k.end.failed !== "string",
+      });
+    } catch (e) {
+      r.say(`run ${kept.keptId(k)}: no resume record written (${(e as Error).message})`);
+    }
+  }
+  return keepAsCarry(r, k, why);
 }
 
 /** The file of a build Run's agent folder that names the commit its checkout started from. */
