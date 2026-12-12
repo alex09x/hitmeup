@@ -30,6 +30,7 @@ export * from "./error.ts";
 export * from "./error-code.ts";
 export * from "./git-author.ts";
 export * from "./group-conflict.ts";
+export * from "./group-merge.ts";
 export * as groups from "./groups.ts";
 export * from "./handoff-landed.ts";
 export * from "./handoff-previous.ts";
