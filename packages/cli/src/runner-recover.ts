@@ -15,12 +15,21 @@
 // salvage folder as a carry-over of the Ticket, and the Run ends failed with a
 // text naming that folder. The cases are a folder that no longer matches its
 // manifest, and a resume record that is unreadable or of an unknown format.
+// The agent folder also notes the commit its checkout started from, so a Run
+// whose agent another worker adopts knows it without a resume record.
 
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { agentDone, BUILD_TREE, previousRun, ticketOf } from "./carry-over.ts";
+import { stopGroup } from "./host-run.ts";
 import type { Runner } from "./runner.ts";
+import { conflict } from "./runner-conflict.ts";
+import type { Done } from "./runner-exec.ts";
+import type { Git } from "./runner-git.ts";
+import { type Envelope, type Handover, ours } from "./runner-handover.ts";
 import type { Job } from "./runner-job.ts";
 import { runDir, str } from "./runner-place.ts";
+import { keepPreserved, keepsWork, Preserved } from "./runner-preserve.ts";
 import * as kept from "./runner-state.ts";
 import { type Salvaged, salvage, salvageRoot } from "./salvage.ts";
 import { checkManifest, type ResumeRead, type ResumeRecord, readResume } from "./saved-work.ts";
@@ -105,4 +114,96 @@ export function keepAsCarry(r: Runner, k: kept.Kept, why: string): string | unde
   );
   r.say(`run ${kept.keptId(k)} of ${kept.keptName(k)}: its folder is kept in ${entry.dir}`);
   return entry.dir;
+}
+
+/** The file of a build Run's agent folder that names the commit its checkout started from. */
+export const START_FILE = "start-commit";
+
+/** Note in agent folder `dir` that its checkout started from `commit`. */
+export function noteStart(dir: string, commit: string): void {
+  writeFileSync(join(dir, START_FILE), `${commit}\n`);
+}
+
+/**
+ * The commit the checkout of agent folder `dir` started from, as noted there;
+ * undefined when it is not noted (a folder of an older worker). It is never
+ * guessed from the checkout's history: its first commit may be older than the
+ * start, and the work taken on it would bring back what main deleted since.
+ */
+export function startOf(dir: string): string | undefined {
+  try {
+    const noted = readFileSync(join(dir, START_FILE), "utf8").trim();
+    return /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(noted) ? noted : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The commit the files of a Run that went on in its own folder are taken on: `from`,
+ * the commit its checkout started from, when store `m` has it, else `start`. The base
+ * may have moved while the agent worked: taken on the new base, the files the agent
+ * never saw would count as its deletions and reverts. The merge with the base as it is
+ * now brings the new base in.
+ */
+export async function takenOn(
+  git: Git,
+  m: string,
+  from: string | undefined,
+  start: string,
+): Promise<string> {
+  if (from === undefined || from === start) return start;
+  try {
+    return (await git.isCommit(m, from)) ? from : start;
+  } catch {
+    return start;
+  }
+}
+
+/**
+ * Why the saved folder of a fix cannot be its folder: its candidate `start` no
+ * longer merges with `base` (in store `m`), so its folder is git's conflicted
+ * merge; undefined when it merges. `probe` is a scratch file.
+ */
+export async function fixConflicts(
+  git: Git,
+  m: string,
+  base: string,
+  start: string,
+  probe: string,
+): Promise<string | undefined> {
+  mkdirSync(dirname(probe), { recursive: true });
+  try {
+    const found = await conflict(git, m, base, start, probe);
+    return found === undefined
+      ? undefined
+      : "the fix conflicts with the base as it is now: its folder is the conflicted merge";
+  } finally {
+    rmSync(probe, { force: true });
+  }
+}
+
+/** Stop the agent handover record `rec` names, with its group, only if its pid is still that process. */
+export async function stopAdopted(rec: Envelope): Promise<void> {
+  if (ours(rec)) await stopGroup(rec.pgid);
+}
+
+/**
+ * Wait first for the agent `rec` names of handed-over build Run `job` (folder
+ * `run`), with the folder as it is: no Git step that can fail the Run, and
+ * nothing written into its folder, comes before the agent ends. A preserve
+ * during the wait keeps the folder with its resume record, and nothing more is
+ * done.
+ */
+export async function adoptFirst(job: Job, rec: Handover, run: string): Promise<Done> {
+  const ran = await job.adopt(rec);
+  if (job.preserving && keepsWork(job)) {
+    const start = startOf(join(run, "agent"));
+    await keepPreserved(job, run, {
+      complete: ran.ok(),
+      ...(start !== undefined ? { start } : {}),
+    });
+    throw new Preserved();
+  }
+  return ran;
 }

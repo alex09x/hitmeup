@@ -82,6 +82,11 @@ export interface JobInit {
   salvage?: string;
   /** The Run was preserved earlier and goes on in its own folder (its resume record, not a fresh start). */
   resumed?: boolean;
+  /**
+   * The Run was handed over with its agent running (or ended) in its own
+   * folder: the agent this record names is adopted (waited for), not started.
+   */
+  adopted?: Handover;
 }
 
 /**

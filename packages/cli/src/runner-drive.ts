@@ -21,10 +21,11 @@ import { streams } from "./run-activity.ts";
 import type { Pass, Runner } from "./runner.ts";
 import { build, handoffDenied } from "./runner-build.ts";
 import { releaseGone } from "./runner-carry.ts";
+import type { Handover } from "./runner-handover.ts";
 import { Job } from "./runner-job.ts";
 import { catalogRouter } from "./runner-lead-route.ts";
 import { endedWork, PRESERVED, preservedLine } from "./runner-preserve.ts";
-import { keepAsCarry } from "./runner-recover.ts";
+import { keepAsCarry, stopAdopted } from "./runner-recover.ts";
 import { missingNote } from "./runner-rules.ts";
 import { resolveRulesFor } from "./runner-rules-source.ts";
 import { endOptions, forget, renew, settle } from "./runner-settle.ts";
@@ -88,8 +89,20 @@ function poster(r: Runner, k: kept.Kept, route: unknown) {
   };
 }
 
-/** Do kept Run `k`; `resumed`: it was preserved, and goes on in its own folder. */
-export async function doRun(r: Runner, k: kept.Kept, watch: Watch, resumed = false): Promise<Pass> {
+/**
+ * Do kept Run `k`; `resumed`: it was preserved, and goes on in its own folder;
+ * `adopted`: it was handed over, and the agent this record names is waited for
+ * in its own folder. An adopted agent is never stopped for a renewal the
+ * server gave no answer to: the renewal is tried again at the next tick, and
+ * there is no local deadline.
+ */
+export async function doRun(
+  r: Runner,
+  k: kept.Kept,
+  watch: Watch,
+  resumed = false,
+  adopted?: Handover,
+): Promise<Pass> {
   const name = kept.keptName(k);
   const id = kept.keptId(k);
   // A preserve asked before the Run began: its record stays, with no end, and nothing starts.
@@ -100,8 +113,10 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch, resumed = fal
   const denied = handoffDenied(r.cfg, k.handoff);
   if (denied !== undefined) {
     r.say(`run ${id} of ${name}: ${denied}`);
-    // The work a preserved Run saved is not discarded with its end.
-    if (resumed) keepAsCarry(r, k, denied);
+    // An agent that may not run here is not left running in a folder that is moved.
+    if (adopted !== undefined) await stopAdopted(adopted);
+    // The work a preserved or handed-over Run saved is not discarded with its end.
+    if (resumed || adopted !== undefined) keepAsCarry(r, k, denied);
     k.end = { failed: denied };
     kept.keep(r.state, k);
     await settle(r, k);
@@ -111,7 +126,11 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch, resumed = fal
   try {
     // A lead Run outside a worker chooses its model among the machine's catalog too.
     const lead = kept.isLead(k) ? catalogRouter(r.env) : undefined;
-    chosen = await choose(r.cfg.command, k.handoff, r.env.now(), lead);
+    // An adopted agent was chosen and started already: it is the command, and nothing is chosen anew.
+    chosen =
+      adopted !== undefined
+        ? { argv: [...adopted.argv], acp: false }
+        : await choose(r.cfg.command, k.handoff, r.env.now(), lead);
   } catch (e) {
     if (!(e instanceof RefusedError)) throw e;
     r.say(`run ${id} of ${name}: ${e.refused.said}`);
@@ -164,20 +183,25 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch, resumed = fal
       end: endOptions(r),
       salvage: salvageRoot(r.env.configDir),
       ...(resumed ? { resumed: true } : {}),
+      ...(adopted !== undefined ? { adopted } : {}),
     });
     const built = build(job).then((r) => ({ kind: "built" as const, r }));
     type Out =
       | { kind: "built"; r: Awaited<ReturnType<typeof build>> }
       | { kind: "quit" | "gone" | "unconfirmed" | "preserve" };
+    // The local deadline: none for an adopted agent, which a server that gives no answer never stops.
+    const late = <T>(v: T): Promise<T> =>
+      adopted !== undefined
+        ? new Promise<T>(() => {})
+        : Bun.sleep(Math.max(watch.deadline - performance.now(), 0)).then(() => v);
+    let unanswered = false;
     let out: Out | undefined;
     while (out === undefined) {
       const step = await Promise.race([
         built,
         r.stop.stopped().then(() => ({ kind: "quit" as const })),
         r.stop.preserved().then(() => ({ kind: "preserve" as const })),
-        Bun.sleep(Math.max(watch.deadline - performance.now(), 0)).then(() => ({
-          kind: "unconfirmed" as const,
-        })),
+        late({ kind: "unconfirmed" as const }),
         r.env.sleep(watch.every).then(() => ({ kind: "tick" as const })),
       ]);
       if (step.kind !== "tick") {
@@ -192,8 +216,18 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch, resumed = fal
         ),
         r.stop.stopped().then(() => "quit" as const),
         r.stop.preserved().then(() => "preserve" as const),
-        Bun.sleep(Math.max(watch.deadline - performance.now(), 0)).then(() => "late" as const),
+        late("late" as const),
       ]);
+      // Said once each time the server stops taking an adopted Run's renewals.
+      const silent = renewed === "word";
+      if (adopted !== undefined && (silent || renewed === "yes") && silent !== unanswered) {
+        unanswered = silent;
+        r.say(
+          unanswered
+            ? `run ${id} of ${name}: the renewal did not go through; the agent runs on and the renewal is tried again`
+            : `run ${id} of ${name}: the renewal goes through again`,
+        );
+      }
       if (renewed === "yes") watch.confirmed(asked);
       else if (renewed === "no") out = { kind: "gone" };
       else if (renewed === "quit") out = { kind: "quit" };

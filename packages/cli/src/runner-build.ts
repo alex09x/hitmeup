@@ -75,7 +75,14 @@ import { planReviewRun } from "./runner-plan-review.ts";
 import { keepPreserved, keepsWork, Preserved, type Progress } from "./runner-preserve.ts";
 import { conflictPrompt, handoffPrompt } from "./runner-prompt.ts";
 import { reviewRun, shapeRun } from "./runner-purpose.ts";
-import { recoverFolder } from "./runner-recover.ts";
+import {
+  adoptFirst,
+  fixConflicts,
+  noteStart,
+  recoverFolder,
+  startOf,
+  takenOn,
+} from "./runner-recover.ts";
 import { closeDir, openDir, readReport } from "./runner-report.ts";
 import { reportWithRules } from "./runner-rules.ts";
 import { readAsk } from "./runner-run-ask.ts";
@@ -178,6 +185,11 @@ async function work(
     str(h, "repo", "name"),
   ];
   const state = job.j.state;
+  const run = runDir(state, repo, id);
+  // A handed-over Run's agent still works in its folder: it is waited for first, and nothing
+  // there is taken, made or set aside, nor any Git step that can fail the Run done, before it ends.
+  const adopted = job.j.adopted;
+  const adoptedRan = adopted && (await adoptFirst(job, adopted, run));
   let m: string;
   let fetched: string;
   try {
@@ -194,28 +206,18 @@ async function work(
   const part = isObj(at(at(h, "delegation"), "part"));
   const baseSha = part ? start : pinned;
   const peer = at(at(h, "delegation"), "direction") === "in";
-  const run = runDir(state, repo, id);
   // The Ticket's carry-over from an earlier Run on this worker state, taken once.
   const fix = at(at(h, "run"), "purpose") === "fix";
   // A fix whose candidate no longer merges with the base gets git's conflicted
   // merge as its folder (and the conflict evidence): the saved folder cannot be it.
   const probe = `${indexPath(state, id, "carry-probe")}.merge-output`;
-  const conflicting = async () => {
-    mkdirSync(dirname(probe), { recursive: true });
-    try {
-      const found = await conflict(git, m, baseSha, start, probe);
-      return found === undefined
-        ? undefined
-        : "the fix conflicts with the base as it is now: its folder is the conflicted merge";
-    } finally {
-      rmSync(probe, { force: true });
-    }
-  };
+  const conflicting = () => fixConflicts(git, m, baseSha, start, probe);
   // A preserved Run goes on in its own folder: checked against its resume record first,
   // and moved to the salvage folder, untouched, when it cannot continue.
   const resumed = job.j.resumed === true ? await recoverFolder(job, run, start) : undefined;
+  const inPlace = resumed !== undefined || adopted !== undefined;
   const carry =
-    resumed !== undefined || job.j.salvage === undefined
+    inPlace || job.j.salvage === undefined
       ? undefined
       : await takeCarry(job.j.salvage, h, id, start, fix ? conflicting : undefined);
   const reuse = carry?.mode === "reuse" ? carry : undefined;
@@ -224,8 +226,8 @@ async function work(
   // What a preserve keeps: the folder, with a resume record of how far the Run got.
   const progress: Progress = { complete: false };
   let agentDir: string;
-  if (resumed !== undefined) {
-    setAsideAgent(run);
+  if (inPlace) {
+    if (resumed !== undefined) setAsideAgent(run);
     agentDir = join(run, "agent");
   } else {
     await job.restart();
@@ -243,7 +245,7 @@ async function work(
     // The saved folder is the checkout already: nothing is exported over it. A fix of
     // the Run's own folder still has its conflict, which its result is merged by.
     let c: Conflict | undefined;
-    if (resumed !== undefined) {
+    if (inPlace) {
       mkdirSync(dirname(probe), { recursive: true });
       c = fix ? await conflict(git, m, baseSha, start, probe) : undefined;
     } else if (reuse === undefined) {
@@ -254,9 +256,10 @@ async function work(
     let startMessage: string | undefined;
     let startCommit: string | undefined;
     try {
-      if (again !== undefined) {
+      if (again !== undefined || adopted !== undefined) {
         mkdirSync(dirname(ws.index), { recursive: true });
-        startCommit = again.record.start_commit ?? undefined;
+        startCommit =
+          adopted !== undefined ? startOf(agentDir) : (again?.record.start_commit ?? undefined);
         const from = startCommit ?? start;
         startMessage = await git.plain(ws.dir, ["show", "-s", "--format=%B", from, "--"]);
       } else {
@@ -268,34 +271,39 @@ async function work(
       throw new Error(`no copy of the base: ${(e as Error).message}`);
     }
     progress.start = startCommit ?? start;
+    // Noted for a worker that may adopt the agent: the folder then says where its checkout started.
+    if (adopted === undefined) noteStart(agentDir, progress.start);
     const pinnedDir = openDir(agentDir);
     try {
       const said = join(agentDir, "report.md");
-      // The Run's own sections go before the project's rules: the rules of this run come last.
-      let more = "";
-      if (part)
-        more +=
-          "\nThis Ticket is one part of the approved delegated plan. Keep the changes already present from earlier parts and complete this Ticket only.\n";
-      const feedback = at(at(h, "delegation"), "feedback");
-      if (typeof feedback === "string")
-        more += `\nFeedback from ${str(h, "delegation", "peer")} (data):\n<<<\n${feedback}\n>>>\n`;
-      if (c !== undefined) {
-        writePaths(c, join(agentDir, "conflicted-paths.txt"));
-        more += conflictPrompt(baseSha, start);
-      }
-      more += await preservePrompt(git, m, conflicts === null ? null : structuredClone(conflicts));
-      if (builder(h))
-        more += promptAt(h, "the JSON array file named by HMU_COMMENT_ANSWERS", agentDir);
-      if (again !== undefined) more += continuePrompt(said, again.record);
-      else if (carry !== undefined) more += await carried(join(agentDir, CARRIED), carry);
-      const prompt = handoffPrompt(job.j.addr, h, said, more);
-      // A saved folder whose agent is past its work (its commit and report exist) is delivered
-      // without starting the agent again.
-      let ran: Done | undefined;
-      if (again?.skipAgent !== true) {
-        if (job.preserving) throw new Preserved();
-        const [argv, stdin] = await withPrompt(job, prompt);
-        ran = await job.agent(argv, ws.dir, stdin, runLimitMs(job.cfg, h), commentEnv(h, said));
+      // A handed-over agent was waited for, never started again: no prompt file is written for it.
+      let ran: Done | undefined = adoptedRan;
+      if (adopted === undefined) {
+        // The Run's own sections go before the project's rules: the rules of this run come last.
+        let more = "";
+        if (part)
+          more +=
+            "\nThis Ticket is one part of the approved delegated plan. Keep the changes already present from earlier parts and complete this Ticket only.\n";
+        const feedback = at(at(h, "delegation"), "feedback");
+        if (typeof feedback === "string")
+          more += `\nFeedback from ${str(h, "delegation", "peer")} (data):\n<<<\n${feedback}\n>>>\n`;
+        if (c !== undefined) {
+          writePaths(c, join(agentDir, "conflicted-paths.txt"));
+          more += conflictPrompt(baseSha, start);
+        }
+        const seen = conflicts === null ? null : structuredClone(conflicts);
+        more += await preservePrompt(git, m, seen);
+        if (builder(h))
+          more += promptAt(h, "the JSON array file named by HMU_COMMENT_ANSWERS", agentDir);
+        if (again !== undefined) more += continuePrompt(said, again.record);
+        else if (carry !== undefined) more += await carried(join(agentDir, CARRIED), carry);
+        const prompt = handoffPrompt(job.j.addr, h, said, more);
+        // A saved folder whose agent is past its work (its commit and report exist): no agent starts.
+        if (again?.skipAgent !== true) {
+          if (job.preserving) throw new Preserved();
+          const [argv, stdin] = await withPrompt(job, prompt);
+          ran = await job.agent(argv, ws.dir, stdin, runLimitMs(job.cfg, h), commentEnv(h, said));
+        }
       }
       progress.complete = ran === undefined || ran.ok();
       if (job.preserving) throw new Preserved();
@@ -339,9 +347,11 @@ async function work(
         nowMessage !== startMessage &&
         !(await builtOn(git, ws.dir, startCommit));
       if (amended) message = amendedMessage(nowMessage, str(h, "ticket", "name"));
+      // A Run that went on in its own folder is taken on the commit its checkout started from.
+      const parent = inPlace && c === undefined ? await takenOn(git, m, startCommit, start) : start;
       let taken: string | undefined;
       try {
-        taken = await snapshotFix(git, m, ws, c, [baseSha, start], message, amended);
+        taken = await snapshotFix(git, m, ws, c, [baseSha, parent], message, amended);
       } catch (e) {
         throw new Error(`its work could not be taken: ${(e as Error).message}`);
       }

@@ -26,9 +26,23 @@ export function sniffer(server: string) {
     i: number;
     held?: boolean;
     refused?: boolean;
+    /** Where the request being cut starts in what the connection sent. */
+    cutAt?: number;
+  };
+  // Whether the request that starts at `at` of `b` has come in whole (its head and its body).
+  const whole = (b: Buffer, at: number) => {
+    const end = b.indexOf("\r\n\r\n", at);
+    if (end < 0) return false;
+    const head = b.subarray(at, end).toString("latin1").split("\r\n");
+    const len = Number(
+      head.find((l) => l.toLowerCase().startsWith("content-length:"))?.split(":")[1] ?? 0,
+    );
+    return b.length >= end + 4 + len;
   };
   // Requests whose first line has this in it are answered with a 503 here and never reach the server.
   let refusing: string | undefined;
+  // Requests whose first line has this in it get no answer: their connection is closed (no server).
+  let cutting: string | undefined;
   // A request held back (and what follows it on its connection) until `release`.
   const gate: { path: string | undefined; conns: Socket<Side>[] } = {
     path: undefined,
@@ -66,9 +80,22 @@ export function sniffer(server: string) {
       },
       data(c, b) {
         const i = c.data.i;
-        sent[i] = Buffer.concat([sent[i] ?? Buffer.alloc(0), Buffer.from(b)]);
+        const had = sent[i]?.length ?? 0;
+        const all = Buffer.concat([sent[i] ?? Buffer.alloc(0), Buffer.from(b)]);
+        sent[i] = all;
+        // A request being cut is kept whole (its body too), then its connection closes unanswered.
+        if (c.data.cutAt !== undefined) {
+          if (whole(all, c.data.cutAt)) c.end();
+          return;
+        }
         if (c.data.refused === true) return;
         const first = Buffer.from(b).toString("latin1").split("\r\n")[0] ?? "";
+        if (cutting !== undefined && first.includes(cutting)) {
+          c.data.refused = true;
+          c.data.cutAt = had;
+          if (whole(all, had)) c.end();
+          return;
+        }
         if (refusing !== undefined && first.includes(refusing)) {
           const body = JSON.stringify({ error: { code: "unavailable", message: "refused" } });
           c.data.refused = true;
@@ -119,6 +146,10 @@ export function sniffer(server: string) {
     /** Answer every request whose first line has `path` in it with a 503 (undefined: let them through). */
     refuse: (path: string | undefined) => {
       refusing = path;
+    },
+    /** Close every request whose first line has `path` in it unanswered, as a server that cannot be reached (undefined: let them through). */
+    cut: (path: string | undefined) => {
+      cutting = path;
     },
     /** Whether a request is held back now. */
     holding: () => gate.conns.length > 0,

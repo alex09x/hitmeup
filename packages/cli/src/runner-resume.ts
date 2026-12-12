@@ -30,7 +30,7 @@ import { Watch } from "./runner-watch.ts";
 import { readResume } from "./saved-work.ts";
 
 /** Why the folder of a Run the server says is gone is kept. */
-const GONE = "the server said the Run is gone";
+export const GONE = "the server said the Run is gone";
 
 /** Whether kept Run `k` is a build Run (a fix is one too) that may hold a resume record. */
 export function isBuild(k: kept.Kept): boolean {

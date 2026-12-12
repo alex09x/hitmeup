@@ -162,8 +162,11 @@ test("a kept Run with neither a resume nor a handover record is still ended as f
   const h = await Harness.start();
   const p = await preserveRun(h);
   rmSync(join(p.folder, "resume.json"));
+  // The handover record of the agent the preserve stopped goes too: nothing is adopted.
+  rmSync(join(p.folder, "agent", "agent", "handover.json"));
   const { code, said: out, requests } = await resumePass(h, continuing(h));
   expect(code).toBe(EXIT_OK);
+  expect(out).not.toContain("its agent is adopted");
   // c17: the Run is not continued; its end is the old failure. (The pass then takes the
   // Ticket again as a new Run, whose agent is the one that started.)
   expect(out).not.toContain("continues in its folder");

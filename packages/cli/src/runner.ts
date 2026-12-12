@@ -12,7 +12,7 @@
 // runner/drive.rs): this machine takes Tickets for the agent and does them
 // as Runs. No mention starts a Run: the Runner claims what is Ready. A pass:
 // 1. settle what an earlier pass left (an end not sent is sent, with its key; a
-//    preserved Run goes on in its folder);
+//    preserved Run goes on in its folder; a handed-over Run adopts its agent);
 // 2. claim (the same key until a Run was kept for it);
 // 3. do the Run; while it runs the claim is renewed, and the Run stops at
 //    once when the server says it is gone, the Runner is stopped, or the
@@ -32,6 +32,7 @@ import { Stop } from "./host-stop.ts";
 import { at, list, str } from "./json.ts";
 import type { FileLock } from "./lock.ts";
 import { blocked, heldFamilies } from "./route.ts";
+import { adoptKept } from "./runner-adopt.ts";
 import { resumeHeld } from "./runner-carry.ts";
 import {
   loadRunnerConfig,
@@ -156,8 +157,9 @@ export class Runner {
     await signedIn(this.env, this.own);
     for (const k of kept.all(this.state)) {
       noteWork(kept.keptId(k) || undefined);
-      // A preserved Run goes on in its folder, with its own end key and fence.
-      const preserved = await resumeKept(this, k);
+      // A preserved Run goes on in its folder, and a handed-over Run adopts its agent there,
+      // each with its own end key and fence.
+      const preserved = (await resumeKept(this, k)) ?? (await adoptKept(this, k));
       if (preserved === "kept") continue;
       if (preserved !== undefined) return preserved;
       // A Run interrupted with a carry-over it took is done again, not settled as interrupted.
