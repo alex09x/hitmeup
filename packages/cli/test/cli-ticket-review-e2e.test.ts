@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { getProjectDb } from "@hitmeup/server/src/projects.ts";
 import { creds, EXIT_ERROR, EXIT_OK } from "../src/index.ts";
 import { Harness } from "./harness.ts";
-import { ok } from "./hosting.ts";
+import { ok, webProfile } from "./hosting.ts";
 import { projectId } from "./messaging-support.ts";
 
 setDefaultTimeout(60_000);
@@ -39,6 +39,7 @@ async function returnedTicket(facts: string): Promise<Harness> {
     },
     body: JSON.stringify({ name: "shop" }),
   });
+  await webProfile(h);
   await ok(h, [...S, "group", "new", "dev"]);
   await ok(h, [...S, "request", "new", "#dev", "Site:", "a", "page", "--text", "One page."]);
   await ok(h, [...S, "request", "move", "site", "shaping"]);

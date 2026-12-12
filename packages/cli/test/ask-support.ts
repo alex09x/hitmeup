@@ -25,6 +25,7 @@ import {
 } from "@hitmeup/store/src/project/work-ask-receive.ts";
 import { EXIT_OK } from "../src/index.ts";
 import type { Harness } from "./harness.ts";
+import { webProfile } from "./hosting.ts";
 import { linkedPair, ok } from "./linked-support.ts";
 import { projectId } from "./messaging-support.ts";
 
@@ -50,6 +51,7 @@ export async function askPair(): Promise<Pair> {
   for (const h of [a, b]) {
     expect(await h.login()).toBe(EXIT_OK);
     await ok(h, ["project", "new", "shop"]);
+    await webProfile(h);
   }
   await ok(a, [...S, "group", "new", "review"]);
   const out = await ok(a, [...S, "link", "invite", "--share", "#review"]);

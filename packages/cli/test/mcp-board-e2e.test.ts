@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { accountByUsername } from "@hitmeup/store/src/server/accounts.ts";
 import { EXIT_AUTH, EXIT_ERROR, EXIT_OK } from "../src/index.ts";
 import type { Harness } from "./harness.ts";
-import { keyOf, ok, shop } from "./hosting.ts";
+import { keyOf, ok, shop, webProfile } from "./hosting.ts";
 import { type Json, mcp, mcpBetween, okOf, refusedWith } from "./mcp-board-support.ts";
 
 setDefaultTimeout(60_000);
@@ -32,6 +32,7 @@ const S = ["-p", "shop"];
  */
 async function board(): Promise<[Harness, string]> {
   const h = await shop();
+  await webProfile(h);
   const bob = await h.tokenFor("bob");
   const acc = accountByUsername(h.srv.db, "bob");
   if (acc === null) throw new Error("no bob");

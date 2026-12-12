@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { accountByUsername } from "@hitmeup/store/src/server/accounts.ts";
 import { creds, EXIT_ERROR, EXIT_OK } from "../src/index.ts";
 import { Harness } from "./harness.ts";
-import { ok } from "./hosting.ts";
+import { ok, webProfile } from "./hosting.ts";
 
 // Process tests run real commands and servers.
 setDefaultTimeout(60_000);
@@ -46,6 +46,7 @@ async function shop(): Promise<[Harness, string]> {
   if (acc === null) throw new Error("no bob");
   h.srv.addProjectMember(String(p.id), acc, "member");
   await ok(h, ["-p", "shop", "group", "new", "dev", "--members", "bob"]);
+  await webProfile(h);
   return [h, bob];
 }
 

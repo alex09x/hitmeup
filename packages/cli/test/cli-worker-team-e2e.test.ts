@@ -75,6 +75,9 @@ async function deliver(h: Harness, project: string, origin: string): Promise<voi
   expect(git(h.dir, ["--git-dir", origin, "rev-parse", "main"])).toBe(initial);
   // An unaccepted plan started no build.
   expect(results(origin)).toEqual([]);
+  // The plan review ran meanwhile (the fixture's reviewer gives no decision, so a
+  // person decides) and moved the revision: accept the one that is there now.
+  draft = await show(h, project, "request", "site");
   await ok(h, [
     "-p",
     project,

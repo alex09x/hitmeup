@@ -37,6 +37,12 @@ export async function ok(h: Harness, args: string[]): Promise<string> {
   return h.out.take();
 }
 
+/** A check profile for project shop: a Ticket needs one to be made. */
+export async function webProfile(h: Harness): Promise<void> {
+  await ok(h, ["-p", "shop", "repo", "set", "web", "--url", "https://example.org/web.git"]);
+  await ok(h, ["-p", "shop", "profile", "set", "web", "--repo", "web", "--no-checks"]);
+}
+
 /** A signed-in alex with project shop and its enrolled agent builder. */
 export async function shop(): Promise<Harness> {
   const h = await Harness.start();
