@@ -54,3 +54,9 @@ test("terminates with cycles and ignores out-of-range dependencies", () => {
   });
   expect(planShape([])).toEqual({ startsAtOnce: 0, total: 0, longestChain: 0 });
 });
+
+test("does not cache cyclic depths reached from a non-cyclic path", () => {
+  expect(
+    planShape([{ blocked_by: [2] }, { blocked_by: [1] }, { blocked_by: [2] }, { blocked_by: [3] }]),
+  ).toEqual({ startsAtOnce: 0, total: 4, longestChain: 4 });
+});
