@@ -18,4 +18,6 @@ export const CRITERIA_MAX = 20;
 /** One criterion may say as much as a Ticket's text. */
 export const CRITERION_MAX = TEXT_MAX;
 export const PLAN_MAX = 12;
+/** Tickets of other Requests one plan Ticket may wait for. */
+export const WAITS_FOR_MAX = 12;
 export const SHAPE_BYTES = 1_600_000;

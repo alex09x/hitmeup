@@ -68,6 +68,7 @@ function joined(members: Entry[]): Entry {
     criteria: unique(members.flatMap((e) => e.criteria)),
     profile: first.profile,
     blocked_by: unique(members.flatMap((e) => e.blocked_by ?? [])),
+    waits_for: unique(members.flatMap((e) => e.waits_for ?? [])),
   };
 }
 

@@ -70,6 +70,7 @@ const TICKETS = [
     criteria: ["The page /team lists the members by name."],
     profile: "web",
     blocked_by: [],
+    waits_for: [],
   },
   {
     title: "Add the photos",
@@ -77,6 +78,7 @@ const TICKETS = [
     criteria: ["Each member on /team has a photo."],
     profile: "web",
     blocked_by: [1],
+    waits_for: [],
   },
 ];
 

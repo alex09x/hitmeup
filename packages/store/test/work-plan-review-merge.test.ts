@@ -12,9 +12,10 @@
 // and the merges it refuses.
 
 import { expect, test } from "bun:test";
-import { TITLE_MAX } from "@hitmeup/proto";
+import { type shape, TITLE_MAX } from "@hitmeup/proto";
 import { workRequest, workTickets } from "../src/project/work.ts";
 import { workPlanReview } from "../src/project/work-plan-review.ts";
+import { mergePlan } from "../src/project/work-plan-review-merge.ts";
 import { workShape } from "../src/project/work-shape.ts";
 import type { World } from "./resubmit-support.ts";
 import { draft, journal, review, type Who, world } from "./work-plan-review-support.ts";
@@ -79,6 +80,23 @@ test("an unblock applies before the merge, and a merge of a later chain renumber
   const plan = planOf(w);
   expect(plan.map((e) => e.title)).toEqual(["A; B", "C", "D", "E"]);
   expect(plan.map((e) => e.blocked_by)).toEqual([[], [1], [], [1, 3]]);
+});
+
+test("a merge gives the joined entry the union of the waits_for of its members and leaves the others", () => {
+  const entries = (JSON.parse(PLAN5) as Entry[]).map((e, i) => ({
+    ...e,
+    profile: "web",
+    waits_for: [["site#1"], ["site#1", "api#2"], ["api#3"], undefined, ["site#9"]][i],
+  })) as shape.PlanTicket[];
+  // Entry 4 is stored without the field, as a draft written before it existed.
+  delete (entries[3] as Partial<shape.PlanTicket>).waits_for;
+  const out = mergePlan(entries, [{ tickets: [2, 3, 4] }]);
+  if (typeof out === "string") throw new Error(out);
+  expect(out.map((e) => e.waits_for)).toEqual([
+    ["site#1"],
+    ["site#1", "api#2", "api#3"],
+    ["site#9"],
+  ]);
 });
 
 test("a merge outside the plan, of an entry twice, of mixed profiles or into a cycle is refused and the plan stays", () => {

@@ -21,6 +21,7 @@ import {
   SPEC_MAX,
   TEXT_MAX,
   TITLE_MAX,
+  WAITS_FOR_MAX,
 } from "./shape-limits.ts";
 
 const count = z.number().int().min(0);
@@ -38,6 +39,8 @@ export const PlanTicket = z.strictObject({
   profile: z.string(),
   /** Other entries in this plan, starting at 1. */
   blocked_by: z.array(count).default(() => []),
+  /** Names (`code#n`) of Tickets of other Requests; checked by planError. */
+  waits_for: z.array(z.string()).default(() => []),
 });
 export const ShapeResultShape = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("questions"), questions: z.array(Question) }),
@@ -94,12 +97,13 @@ function wire(r: ShapeResult): unknown {
     kind: r.kind,
     spec: r.spec,
     assumptions: r.assumptions,
-    tickets: r.tickets.map(({ title, text, criteria, profile, blocked_by }) => ({
+    tickets: r.tickets.map(({ title, text, criteria, profile, blocked_by, waits_for }) => ({
       title,
       text,
       criteria,
       profile,
       blocked_by,
+      ...((waits_for ?? []).length > 0 ? { waits_for } : {}),
     })),
   };
 }
@@ -184,6 +188,25 @@ function ticketError(t: PlanTicket, n: number, total: number): string | undefine
       return `Plan Ticket ${n} blocked_by[${j + 1}] repeats dependency ${b}; dependencies must be unique.`;
     }
     blockers.add(b);
+  }
+  return waitsForError(t.waits_for ?? [], n);
+}
+
+const TICKET_NAME = /^[a-z][a-z0-9]{1,11}#[1-9][0-9]*$/;
+
+function waitsForError(names: readonly string[], n: number): string | undefined {
+  if (names.length > WAITS_FOR_MAX) {
+    return `Plan Ticket ${n} waits_for must contain at most ${WAITS_FOR_MAX} entries.`;
+  }
+  const seen = new Set<string>();
+  for (const [j, name] of names.entries()) {
+    if (!TICKET_NAME.test(name)) {
+      return `Plan Ticket ${n} waits_for[${j + 1}] must be a Ticket name like code#2.`;
+    }
+    if (seen.has(name)) {
+      return `Plan Ticket ${n} waits_for[${j + 1}] repeats ${name}; names must be unique.`;
+    }
+    seen.add(name);
   }
   return undefined;
 }

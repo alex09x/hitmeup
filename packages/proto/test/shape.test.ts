@@ -12,7 +12,7 @@
 // (shape.rs), with the plan rules.
 
 import { describe, expect, test } from "bun:test";
-import { shape } from "../src/index.ts";
+import { planReview, shape } from "../src/index.ts";
 import * as shapeLimits from "../src/shape-limits.ts";
 
 const { Answer, ShapeResult, planError, resolveAnswer, specText } = shape;
@@ -88,6 +88,7 @@ describe("plan errors", () => {
     criteria: ["Feature works"],
     profile: "rust-dev1",
     blocked_by: [],
+    waits_for: [],
   });
   const draft = (tickets: shape.PlanTicket[]) =>
     shape.shapeResultError({ kind: "draft", spec: "A valid spec", assumptions: [], tickets });
@@ -161,6 +162,79 @@ describe("plan errors", () => {
     expect(draft(t)).toBe(
       "Plan blocked_by dependency cycle: Ticket 2 -> Ticket 3 -> Ticket 2; remove a dependency in this cycle.",
     );
+  });
+
+  test("waits_for names must be canonical, unique and at most twelve", () => {
+    const waits = (waits_for: string[]) => ({ ...base(), waits_for });
+    const bad = "Plan Ticket 2 waits_for[1] must be a Ticket name like code#2.";
+    for (const name of [
+      "bad",
+      "a#1",
+      "site-2",
+      "Site#2",
+      "site#0",
+      "site#02",
+      "site#+2",
+      "site#",
+    ]) {
+      expect(draft([base(), waits([name])])).toBe(bad);
+    }
+    expect(draft([base(), waits(["site#2", "api#10", "site#2"])])).toBe(
+      "Plan Ticket 2 waits_for[3] repeats site#2; names must be unique.",
+    );
+    const many = Array.from({ length: 13 }, (_, i) => `site#${i + 1}`);
+    expect(draft([base(), waits(many)])).toBe(
+      "Plan Ticket 2 waits_for must contain at most 12 entries.",
+    );
+    expect(draft([base(), waits(many.slice(0, 12))])).toBeUndefined();
+    expect(draft([base(), waits(["site#2", "api#10"])])).toBeUndefined();
+  });
+
+  test("waits_for defaults to empty, is loose in the schema and is no cycle edge", () => {
+    const parsed = shape.PlanTicket.parse({ title: "T", criteria: ["c"], profile: "hm" });
+    expect(parsed.waits_for).toEqual([]);
+    const loose = { title: "T", criteria: ["c"], profile: "hm", waits_for: ["bad"] };
+    expect(shape.PlanTicket.safeParse(loose).success).toBe(true);
+    const draftOf = (tickets: unknown[]) => ({ kind: "draft", spec: "Do it.", tickets });
+    expect(
+      ShapeResult.safeParse(draftOf([ticket(), { ...ticket(), waits_for: ["bad"] }])),
+    ).toMatchObject({
+      success: false,
+      error: {
+        issues: [{ message: "Plan Ticket 2 waits_for[1] must be a Ticket name like code#2." }],
+      },
+    });
+    const edit = {
+      kind: "edit",
+      why: "Fix.",
+      spec: "Do it.",
+      tickets: [ticket(), { ...ticket(), waits_for: ["bad"] }],
+    };
+    expect(planReview.PlanLeadResult.safeParse(edit)).toMatchObject({
+      success: false,
+      error: {
+        issues: [{ message: "Plan Ticket 2 waits_for[1] must be a Ticket name like code#2." }],
+      },
+    });
+    // Raw stored JSON without the property, and names that link nothing in the plan.
+    const raw = [
+      { ...ticket(), text: "" },
+      { ...ticket(), text: "" },
+    ] as unknown as shape.PlanTicket[];
+    expect(planError(raw)).toBeUndefined();
+    const linked = [
+      { ...base(), waits_for: ["site#2"] },
+      { ...base(), waits_for: ["site#1"] },
+    ];
+    expect(planError(linked)).toBeUndefined();
+  });
+
+  test("a plan without waits_for has the wire bytes it had before", () => {
+    const tickets = [base()];
+    const size = (t: shape.PlanTicket[]) =>
+      shape.shapeResultError({ kind: "draft", spec: "s", assumptions: [], tickets: t });
+    expect(size(tickets)).toBeUndefined();
+    expect(size([{ ...base(), waits_for: [] }])).toBeUndefined();
   });
 
   test("the bounds themselves and forward dependencies stay valid", () => {
