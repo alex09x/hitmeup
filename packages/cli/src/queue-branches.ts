@@ -18,11 +18,13 @@
 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ClientError } from "@hitmeup/client";
+import type { Failure } from "./failure.ts";
 import { at } from "./json.ts";
+import { line } from "./msgfmt.ts";
 import { checkBinding } from "./queue-cleanup.ts";
 import { behindCount, ensureBranch, groupBranch, syncBranch } from "./queue-group.ts";
 import { config, field, git_ } from "./queue-job.ts";
+import { landMerges, reportSyncConflict, unknownRoute } from "./queue-merges.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { Git } from "./runner-git.ts";
 import { machineIdentity, transport } from "./runner-git-author.ts";
@@ -40,24 +42,38 @@ export interface Branching {
   say: (text: string) => void;
 }
 
-/** A server that predates the route has no group to make a branch for. */
-const unknownRoute = (e: unknown) =>
-  e instanceof ClientError && e.server !== undefined && e.server.code === "not_found";
+/**
+ * Land the finished group merges first, so a branch the merge Run brought up to date is not found
+ * in conflict again by the sync below. A merge that cannot be landed now is said and tried again
+ * in the next pass; it holds nothing else back. How many were landed.
+ */
+async function landFinished(o: Branching): Promise<number> {
+  try {
+    return await landMerges(o, (d, p) =>
+      reportBehind(o, p.git, p.m, p.url, d.base, d.branch, d.code),
+    );
+  } catch (e) {
+    if ((e as Failure).errorCode === "client.test") throw e;
+    o.say(`Group merges are not landed now: ${line((e as Error).message, 600)}`);
+    return 0;
+  }
+}
 
 /** Make the branch of every started group of the repository that has none; how many were made or reported. */
 export async function makeBranches(o: Branching): Promise<number> {
+  const landed = await landFinished(o);
   let reply: Obj;
   try {
     reply = await o.call(`${o.root}/branches`, { repo: o.repo });
   } catch (e) {
-    if (unknownRoute(e)) return 0;
+    if (unknownRoute(e)) return landed;
     throw e;
   }
   const pending = at(reply, "groups");
   const list = Array.isArray(pending) ? pending : [];
   const kept = at(reply, "made");
   const follow = Array.isArray(kept) ? kept : [];
-  if (list.length === 0 && follow.length === 0) return 0;
+  if (list.length === 0 && follow.length === 0) return landed;
   const bound = at(reply, "repo");
   checkBinding(o.cfg, { repo: bound });
   const [name, url, base] = [field(bound, "name"), field(bound, "url"), field(bound, "base")];
@@ -79,7 +95,7 @@ export async function makeBranches(o: Branching): Promise<number> {
     o.say(`${code}: branch ${made} is made from ${base}`);
   }
   await followBase(o, m, url, base, follow, git);
-  return list.length + follow.length;
+  return landed + list.length + follow.length;
 }
 
 /**
@@ -111,9 +127,11 @@ async function followBase(
     if (git !== undefined) {
       const scratch = join(tmpdir(), `hmu-sync-${process.pid}-${code}`);
       const r = await syncBranch(git, m, url, base, branch, scratch);
-      if ("conflicts" in r)
+      if ("conflicts" in r) {
         o.say(`${code}: the base does not merge into ${branch}; it is left as it was`);
-      else if (r.moved) o.say(`${code}: branch ${branch} is brought up to date with ${base}`);
+        // A merge Run is wanted, with no Ticket waiting; the branch itself stays as it was.
+        await reportSyncConflict(o, code, base, branch, r.conflicts);
+      } else if (r.moved) o.say(`${code}: branch ${branch} is brought up to date with ${base}`);
     }
     await reportBehind(o, git ?? reader, m, url, base, branch, code);
   }
