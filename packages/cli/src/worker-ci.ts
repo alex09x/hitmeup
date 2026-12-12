@@ -15,17 +15,19 @@
 // for the head commit, and reports to the server (`ci/base`), which keeps the
 // state and opens or closes the urgent Request "fix main". A red report carries
 // the first red and the last green commit, the failed run and the end of the
-// failed jobs' logs. A GitHub error is said and the repository is read again at
-// the next tick (the attempt does not count toward the interval); a repository
-// that fails does not stop the others.
+// failed jobs' logs. A red head first has its failed jobs rerun once, and the
+// Queue of that base is held while the rerun runs (worker-ci-base.ts). A GitHub
+// error is said and the repository is read again at the next tick (the attempt
+// does not count toward the interval); a repository that fails does not stop
+// the others.
 
-import { type Client, files, segment } from "@hitmeup/client";
-import { CI_EXCERPT_MAX, parseGitHubRepo } from "@hitmeup/proto";
+import { type Client, files } from "@hitmeup/client";
+import { parseGitHubRepo } from "@hitmeup/proto";
 import { z } from "zod";
 import { github } from "./github.ts";
-import { actionsGithub, type GithubActions } from "./github-actions.ts";
+import { actionsGithub } from "./github-actions.ts";
+import { lookAtBase, RERUN_LOOK_MS } from "./worker-ci-base.ts";
 import { watchTags } from "./worker-ci-tags.ts";
-import { verdictOf } from "./worker-ci-verdict.ts";
 import { persist, stateDir } from "./worker-state.ts";
 
 /** How often the worker looks at whether a repository is due (ms): the least interval is 60 s. */
@@ -84,17 +86,6 @@ export async function ciRepos(c: Client): Promise<CiRepo[]> {
 export const ciDue = (g: CiRepo, lastAt: number | undefined, now: number): boolean =>
   lastAt === undefined || now - lastAt >= g.ci_watch_interval_s * 1000;
 
-/** The ends of the failed jobs' logs of a run as one text, within the report's limit. */
-async function excerptOf(a: GithubActions, run: { id: number; name: string; url: string }) {
-  // A GitHub error here is not hidden: the report fails and is retried at the next tick.
-  const failed = await a.failedJobLogs(run.id, Math.floor(CI_EXCERPT_MAX / 3));
-  let text = failed
-    .map((j) => `== ${j.name} (${j.conclusion ?? j.status}) ==\n${j.excerpt || "(empty log)"}`)
-    .join("\n\n");
-  if (text.trim() === "") text = `Run "${run.name}" failed: ${run.url}`;
-  return text.slice(-CI_EXCERPT_MAX);
-}
-
 /**
  * Read the base branch of every listed repository that is due and report its
  * state; how many reports were sent. `say` tells a failure of one repository.
@@ -149,30 +140,33 @@ export async function watchCi(
       } catch (e) {
         say(`Release tags of ${g.project}/${g.repo} not read: ${(e as Error).message}`);
       }
-      const verdict = verdictOf(await a.branchRuns(g.branch), await a.branchCommits(g.branch));
+      const io = {
+        c,
+        a,
+        dir: stateDir(config),
+        project: g.project,
+        projectId: g.project_id,
+        repo: g.repo,
+        branch: g.branch,
+        say,
+      };
+      const look = await lookAtBase(
+        io,
+        await a.branchRuns(g.branch),
+        await a.branchCommits(g.branch),
+      );
       // No run yet, or the head is still running: nothing to say; looked at again at the next tick.
-      if (verdict === undefined) {
+      if (look === undefined) {
         if (kept !== undefined) next[key] = kept;
         continue;
       }
-      const body =
-        verdict.state === "green"
-          ? { branch: g.branch, state: "green", head_sha: verdict.head }
-          : {
-              branch: g.branch,
-              state: "red",
-              head_sha: verdict.head,
-              first_red_sha: verdict.firstRed,
-              last_green_sha: verdict.lastGreen,
-              run_url: verdict.failed.url,
-              excerpt: await excerptOf(a, verdict.failed),
-            };
-      await c.call(
-        "POST",
-        `/v1/worker/projects/${segment(g.project_id)}/repos/${segment(g.repo)}/ci/base`,
-        { body },
-      );
-      sent += 1;
+      sent += look.sent;
+      if (look.soon) {
+        // A rerun runs: looked at again soon, which is not counted as a full interval.
+        if (kept !== undefined) next[key] = kept;
+        soonest(now + Math.min(RERUN_LOOK_MS, CI_CHECK_MS));
+        continue;
+      }
       next[key] = { github: slug, at: now };
       soonest(now + g.ci_watch_interval_s * 1000);
     } catch (e) {

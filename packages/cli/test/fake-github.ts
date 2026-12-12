@@ -301,7 +301,7 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
       const url = new URL(req.url);
       const request = `${req.method} ${url.pathname}${url.search}`;
       log.push(request);
-      const res = await answer(req);
+      const res = await answer(req).catch((e: Error) => json({ message: e.message }, 500));
       // The answer is built: whatever the hook does is seen from the next request on.
       hooks.answered?.(request);
       return res;

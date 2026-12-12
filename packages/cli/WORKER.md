@@ -388,6 +388,16 @@ Tickets built at the same time may add a store migration with the same number. I
 
 When the base branch is red, the Queue does not land ordinary entries. They keep waiting, untouched, and the board says why: the red commit, and the failed run when there is one. They are taken again when the base is green. Entries of the urgent Request "fix main" are the exception. They land, because they are what turns the base green. An entry that already has a landing intent is finished, not dropped. The state of the base comes from the CI watcher or the main check below.
 
+### One rerun before a red base (CI watcher)
+
+When the CI watcher finds the push run of the base head red, it does not report red at once. First it reruns only the failed jobs of that commit's workflow runs, once per commit. Only the base branch's own runs are looked at, each workflow told apart by its id as the verdict does; pull_request runs are not rerun. The watcher writes the rerun down in the worker's state folder (`green-rerun-<head>.json`), and the Queue uses the same file when it reruns a red PR of that commit. A restart, or a lost file, never asks for a second rerun: GitHub's run attempt shows the rerun was asked. If no failed workflow run can be rerun, red is reported at once, as before.
+
+While the rerun runs, the watcher reports `rerun` for that head and looks again about a minute later, not after the full interval. Each look refreshes the report. The server holds the Queue of that base while the hold stands, even when the base was green before: no Ticket of the repository is admitted, claimed or landed, the fix main Ticket included. The board says `paused, the failed jobs of the base head are being rerun`. The next green or red report clears the hold. A hold that is not refreshed lapses by itself after 30 minutes, so a dead watcher cannot stop the Queue for good.
+
+When the rerun passes, the watcher reports green, which ends the hold and any red period. Then it reports the tests that failed first as flaky (`ci/flaky`, up to 20 tests per report), one Request per test. If a flaky report fails, the next look sends only the tests not sent yet, without a second green report, even when a Ticket has landed meanwhile and the base head is a newer commit. When the rerun ends, the base runs are read again before the outcome is reported, so a rerun that passed while the watcher looked is not reported red. When the rerun fails again, the watcher reports red with the rerun mark. The Queue pauses, and the fix main Request says the failed jobs were rerun once and failed again.
+
+The watcher also checks whether the same commit has a completed, successful `pull_request` or `pull_request_target` run. If it has, the fix main Request (red) and the flaky Requests (green) say "The same commit passed in its pull_request run.", and so does the worker's log line for either outcome.
+
 ### Main checks by the test stand
 
 A project without CI can have its main branch checked by the worker's machine, called the stand. The setting `main_check` holds:

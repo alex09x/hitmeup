@@ -39,6 +39,26 @@ export interface RerunRecord {
   tests: FailedTest[];
   /** How many of `tests` were reported to the server as flaky. */
   sent: number;
+  /**
+   * What the base CI watcher said of this commit as the head of a base branch:
+   * "rerun" while the rerun runs (the Queue holds), then "green" or "red" once
+   * it settled. The Queue's PR rerun leaves it out.
+   */
+  base?: "rerun" | "green" | "red";
+  /** The repository (`<project id>/<repo>`) whose base head this is, set with `base`. */
+  repo?: string;
+}
+
+/**
+ * Which runs of a commit a rerun looks at: the runs of the `skip` events are
+ * left out, and with `branch` only that branch's runs count (the base watcher
+ * passes both). `mark` is written into a new record before the rerun is asked,
+ * so a stop right after GitHub took it leaves the mark behind.
+ */
+export interface RerunScope {
+  skip?: ReadonlySet<string>;
+  branch?: string;
+  mark?: Pick<RerunRecord, "base" | "repo">;
 }
 
 /** The server takes this many tests in one report. */
@@ -109,12 +129,18 @@ async function failedOf(
   }
 }
 
-/** The newest run of each workflow of a commit. */
-async function newestRuns(actions: GithubActions, head: string) {
-  const newest = new Set<string>();
+/**
+ * The newest run of each workflow of a commit, in the scope (see `RerunScope`).
+ * Workflows are told apart by id, as the base verdict does: two may share a name.
+ */
+async function newestRuns(actions: GithubActions, head: string, scope: RerunScope = {}) {
+  const newest = new Set<number | string>();
   return (await actions.runsOfCommit(head)).filter((r) => {
-    if (newest.has(r.name)) return false;
-    newest.add(r.name);
+    if (scope.skip?.has(r.event) === true) return false;
+    if (scope.branch !== undefined && r.ref !== scope.branch) return false;
+    const key = r.workflowId > 0 ? r.workflowId : `name:${r.name}`;
+    if (newest.has(key)) return false;
+    newest.add(key);
     return true;
   });
 }
@@ -124,16 +150,18 @@ async function newestRuns(actions: GithubActions, head: string) {
  * attempt 2 or more, the record a rerun writes: the rerun was already requested
  * (the mark was lost). The failed tests and jobs of attempt 1 are read from
  * GitHub, the rerun is never requested again, and that attempt's result decides.
- * Undefined when there is no record and every run is at attempt 1.
+ * Undefined when there is no record and every run is at attempt 1. Only the
+ * runs in `scope` are looked at (the base watcher skips pull_request runs).
  */
 export async function recoverRerun(
   actions: GithubActions,
   state: string,
   head: string,
+  scope: RerunScope = {},
 ): Promise<RerunRecord | undefined> {
   return (
     readRerun(state, head) ??
-    (await recovered(actions, state, head, await newestRuns(actions, head)))
+    (await recovered(actions, state, head, await newestRuns(actions, head, scope), scope.mark))
   );
 }
 
@@ -142,6 +170,7 @@ async function recovered(
   state: string,
   head: string,
   latest: { id: number; attempt: number }[],
+  mark?: RerunScope["mark"],
 ): Promise<RerunRecord | undefined> {
   const again = latest.filter((r) => r.attempt >= 2);
   if (again.length === 0) return undefined;
@@ -154,6 +183,7 @@ async function recovered(
     askedAt: Date.now(),
     tests: testsOf(jobs),
     sent: 0,
+    ...mark,
   };
   keepRerun(state, rec);
   return rec;
@@ -163,16 +193,18 @@ async function recovered(
  * Start the one rerun of `head`: the finished, failed workflow runs of the
  * commit (the newest run of each workflow) are written down with their attempt,
  * then their failed jobs are rerun. Undefined when no run failed (a failing
- * check that is not a workflow run cannot be rerun).
+ * check that is not a workflow run cannot be rerun). Runs outside `scope` are
+ * neither looked at nor rerun; its `mark` is kept before the rerun is asked.
  */
 export async function startRerun(
   actions: GithubActions,
   state: string,
   head: string,
+  scope: RerunScope = {},
 ): Promise<RerunRecord | undefined> {
-  const latest = await newestRuns(actions, head);
+  const latest = await newestRuns(actions, head, scope);
   // Attempt 2 or more is shown: the rerun was already requested, never request it again.
-  const again = await recovered(actions, state, head, latest);
+  const again = await recovered(actions, state, head, latest, scope.mark);
   if (again !== undefined) return again;
   const failed = latest.filter((r) => r.status === "completed" && isBadConclusion(r.conclusion));
   if (failed.length === 0) return undefined;
@@ -184,6 +216,7 @@ export async function startRerun(
     askedAt: 0,
     tests: testsOf(jobs),
     sent: 0,
+    ...scope.mark,
   };
   keepRerun(state, rec);
   await askRerun(actions, state, rec);

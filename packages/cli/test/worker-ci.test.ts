@@ -113,10 +113,12 @@ test("a failed run on the base head is red with first red, last green and a log 
     jobs: [{ id: 501, name: "unit", status: "completed", conclusion: "failure", log: "old red" }],
   });
   a.addRun({ sha: "feat01", ref: "feature", conclusion: "failure" });
+  // Attempt 2: the one rerun of the failed jobs ran already (worker-ci-rerun.test.ts tells the rest).
   const head = a.addRun({
     sha: "bad002",
     ref: "main",
     conclusion: "failure",
+    attempt: 2,
     jobs: [
       { id: 601, name: "lint", status: "completed", conclusion: "success", log: "fine" },
       {
@@ -148,19 +150,22 @@ test("a failed run on the base head is red with first red, last green and a log 
 
 test("two workflows with the same name: a failed one is not hidden by a green one", async () => {
   const a = fake.actions;
-  a.addRun({ sha: "bad002", ref: "main", workflowId: 7001, conclusion: "failure" });
+  a.reruns.length = 0;
+  const failed = a.addRun({ sha: "bad002", ref: "main", workflowId: 7001, conclusion: "failure" });
   // Newer, same name, another workflow, green.
   a.addRun({ sha: "bad002", ref: "main", workflowId: 7002, conclusion: "success" });
   const s = server();
   await watchCi(s.client, config, [repo("twin")], env, quiet, () => 1);
-  expect(s.sent[0]?.body).toMatchObject({ state: "red", head_sha: "bad002" });
+  // The head is red: the failed workflow's run is the one rerun, and the base is held meanwhile.
+  expect(s.sent[0]?.body).toMatchObject({ state: "rerun", head_sha: "bad002" });
+  expect(a.reruns).toEqual([failed.id]);
 });
 
 test("the head is the branch's head commit, not the commit of the newest run", async () => {
   const a = fake.actions;
   a.addRun({ sha: "g00d01", ref: "main" });
   a.addRun({ sha: "bad001", ref: "main", conclusion: "failure" });
-  a.addRun({ sha: "bad002", ref: "main", conclusion: "failure" });
+  a.addRun({ sha: "bad002", ref: "main", conclusion: "failure", attempt: 2 });
   // A late rerun of an older, green commit is the newest run, but not the head.
   a.addRun({ sha: "g00d01", ref: "main" });
   a.branchCommits.set("main", ["bad002", "bad001", "g00d01"]);
@@ -263,6 +268,7 @@ test("a log GitHub refuses to give is said and the red is reported again at the 
     sha: "bad001",
     ref: "main",
     conclusion: "failure",
+    attempt: 2,
     jobs: [{ id: 701, name: "unit", status: "completed", conclusion: "failure", log: "x" }],
   });
   fake.actions.logFailures.set(701, 403);
