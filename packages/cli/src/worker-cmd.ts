@@ -38,7 +38,7 @@ import {
   shown,
 } from "./worker-catalog.ts";
 import { checkByName } from "./worker-chat.ts";
-import { drainView, startWorker } from "./worker-drain.ts";
+import { drainedLine, drainView, startWorker } from "./worker-drain.ts";
 import { eligible } from "./worker-install.ts";
 import {
   approve,
@@ -103,7 +103,11 @@ export async function workerStatus(env: Env, text = false): Promise<void> {
     const lines = [
       m === undefined ? "machine: not enrolled" : `machine: ${m.name} (${m.worker_id})`,
     ];
-    if (drain !== undefined) lines.push(`draining: ${drain.runs_left} Runs left`);
+    if (drain !== undefined) {
+      lines.push(`draining: ${drain.runs_left} Runs left`);
+      for (const r of [...drain.handed_over, ...drain.preserved, ...drain.stopped])
+        lines.push(drainedLine(r));
+    }
     lines.push(...(await wrap(() => salvageLines(env.configDir))));
     env.out(`${lines.join("\n")}\n`);
     return;

@@ -8,116 +8,111 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The worker under a drain, with real Runs: a build is in progress, the drain
-// request arrives, a Ticket that becomes ready afterwards is not taken, the
-// build reaches its end and its result is written to the server, and
-// runWorker returns after its two log lines.
+// The worker under a drain, with real Runs and an ACP agent, which lives in
+// the worker's pipes and cannot be adopted: the build in flight is preserved
+// (its agent stopped, a resume record in its folder, no end sent), the worker
+// exits within seconds without waiting for it, and a second worker resumes the
+// Run in the same folder and delivers its result.
 
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { Stop } from "../src/host-stop.ts";
-import type { Env } from "../src/index.ts";
-import { REQUEST_FILE } from "../src/worker-drain.ts";
-import { runWorker } from "../src/worker-schedule.ts";
-import { persist } from "../src/worker-state.ts";
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { RESUME_FILE } from "../src/saved-work.ts";
 import { Harness } from "./harness.ts";
-import { ok } from "./hosting.ts";
+import { alive } from "./runner-preserve-support.ts";
 import { agent } from "./runner-support.ts";
-import { setup, show, step, team } from "./worker-team-support.ts";
+import {
+  accept,
+  drafted,
+  drainedId,
+  filesNamed,
+  keptRuns,
+  linesOf,
+  requestDrain,
+  runsOf,
+  until,
+  worker,
+} from "./worker-drain-support.ts";
+import { setup, show, team } from "./worker-team-support.ts";
 
 setDefaultTimeout(240_000);
 
-type Json = Record<string, unknown>;
-const runsOf = (t: Json) => (t.runs as Json[] | undefined) ?? [];
-
-/** A Request planned by the worker; its draft's rev. */
-async function drafted(h: Harness, code: string): Promise<string> {
-  await ok(h, ["-p", "shop", "request", "new", "#dev", "Deliver one file", "--code", code]);
-  let draft: Json = {};
-  for (let i = 0; i < 30; i++) {
-    await step(h);
-    draft = await show(h, "shop", "request", code);
-    if ((draft.shape as Json | undefined)?.status === "draft") break;
-  }
-  expect((draft.shape as Json).status).toBe("draft");
-  return String(draft.rev);
-}
-
-const accept = (h: Harness, code: string, rev: string) =>
-  ok(h, ["-p", "shop", "request", "move", code, "building", "--if-rev", rev]);
-
-async function until(what: string, f: () => boolean, ms = 60_000): Promise<void> {
-  const end = Date.now() + ms;
-  while (!f()) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(50);
-  }
-}
-
-test("drain with real Runs: the build ends and is recorded, the new ready Ticket is left", async () => {
+test("drain with an ACP build in flight: preserved, the worker exits at once, and a second worker resumes it in its folder and delivers", async () => {
   const h = await Harness.start();
   const origin = await setup(h);
+  await team(h, "shop", origin, true);
+  const first = await drafted(h, "one");
   const log = join(h.dir, "builds.log");
   const go = join(h.dir, "go");
+  // The build notes each start and its folder, then works for up to 60 seconds, until `go`.
   agent(
     h.dir,
     "build",
-    `echo start >> '${log}'\nwhile ! test -e '${go}'; do sleep 0.1; done\nprintf 'worker acceptance\\n' > delivered.txt`,
+    [
+      `echo start >> '${log}'`,
+      `pwd >> '${h.dir}/folders.log'`,
+      `echo $$ > '${h.dir}/build.pid'`,
+      "i=0",
+      `while [ ! -f '${go}' ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done`,
+      "printf 'worker acceptance\\n' > delivered.txt",
+    ].join("\n"),
   );
-  await team(h, "shop", origin, true);
-  const first = await drafted(h, "one");
-  const second = await drafted(h, "two");
   await accept(h, "one", first);
-
-  const said: string[] = [];
-  const env: Env = {
-    ...h.env(h.vars),
-    out: (s) => said.push(s),
-    err: (s) => said.push(s),
-    sleep: (ms) => Bun.sleep(Math.min(ms, 200)),
-  };
-  const stop = new Stop(false);
-  const done = runWorker(env, false, false, stop);
-  const started = () =>
-    existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
+  const w1 = worker(h);
   try {
-    await until("the build to start", () => started().length === 1);
-    const request = JSON.stringify({ pid: process.pid, requested: new Date().toISOString() });
-    persist(h.configDir(), REQUEST_FILE, request);
-    await until("the drain to be noticed", () => said.join("").includes("draining:"));
-    expect(stop.isDraining).toBe(true);
-    // A Ticket becomes ready during the drain, and a second request changes nothing.
-    await accept(h, "two", second);
-    persist(h.configDir(), REQUEST_FILE, request);
-    await Bun.sleep(2500);
-    expect(started()).toEqual(["start"]);
-    expect(runsOf(await show(h, "shop", "ticket", "two#1"))).toEqual([]);
-    // The build is still in progress: the worker has not returned.
-    let returned = false;
-    void done.then(() => {
-      returned = true;
-    });
-    await Bun.sleep(100);
-    expect(returned).toBe(false);
+    await until("the build to start", () => linesOf(log).length === 1);
+    await until("its pid", () => linesOf(join(h.dir, "build.pid")).length === 1);
+    const pid = Number(linesOf(join(h.dir, "build.pid"))[0]);
+    const asked = requestDrain(h);
+    await Promise.race([w1.done, Bun.sleep(10_000)]);
+    // c7: the worker exits within 10 seconds of the request; the agent is not waited for.
+    expect(w1.ended()).toBe(true);
+    expect(Date.now() - asked).toBeLessThan(10_000);
+    const id = drainedId(w1.said(), "preserved", "build");
+    expect(w1.said()).toContain(`preserved: ${id} (build shop/builder)\n`);
+    // c6: the ACP Run is preserved: its agent was stopped, a resume record is in its folder,
+    // its kept record stays with no end, and the Ticket has no result yet.
+    await until("the agent's end", () => !alive(pid), 10_000);
+    const records = filesNamed(h, RESUME_FILE);
+    expect(records).toHaveLength(1);
+    const folder = dirname(records[0] as string);
+    expect(
+      (JSON.parse(readFileSync(records[0] as string, "utf8")) as { run_id: string }).run_id,
+    ).toBe(id);
+    expect(keptRuns(h).get(id)?.end).toBeNull();
+    const before = runsOf(await show(h, "shop", "ticket", "one#1")).find((r) => r.id === id);
+    expect(before?.head_sha ?? null).toBeNull();
+    expect(linesOf(log)).toEqual(["start"]);
+
+    // c8: a second worker resumes the Run in the same folder and delivers its result.
     writeFileSync(go, "");
-    await done;
+    const w2 = worker(h);
+    try {
+      await until("the resume", () =>
+        w2.said().includes("preserved earlier; it continues in its folder"),
+      );
+      let build: Record<string, unknown> | undefined;
+      await until(
+        "the delivery",
+        // Each poll is awaited: no request is in flight when the harness goes.
+        async () => {
+          build = runsOf(await show(h, "shop", "ticket", "one#1")).find((r) => r.id === id);
+          return typeof build?.head_sha === "string";
+        },
+        120_000,
+      );
+      // The agent started again in the Run's own folder, the one the preserve kept.
+      expect(linesOf(log)).toEqual(["start", "start"]);
+      const [was = "", again = ""] = linesOf(join(h.dir, "folders.log"));
+      expect(again).toBe(was);
+      expect(again.startsWith(folder)).toBe(true);
+    } finally {
+      w2.stop.trigger();
+      await w2.done.catch(() => {});
+    }
   } finally {
     writeFileSync(go, "");
-    stop.trigger();
-    await done.catch(() => {});
+    w1.stop.trigger();
+    await w1.done.catch(() => {});
   }
-  const text = said.join("");
-  expect(text.split("\n").filter((l) => l.startsWith("draining:"))).toHaveLength(1);
-  expect(text.split("\n").filter((l) => l.startsWith("draining ended:"))).toHaveLength(1);
-  // The Run in progress ended normally and its result is on the server.
-  const build = runsOf(await show(h, "shop", "ticket", "one#1")).find(
-    (r) => r.purpose === "build",
-  ) as Json;
-  expect(build).toBeDefined();
-  expect(typeof build.head_sha).toBe("string");
-  // Nothing new was started: no review of it, no build of the other Ticket.
-  expect(runsOf(await show(h, "shop", "ticket", "one#1")).map((r) => r.purpose)).toEqual(["build"]);
-  expect(runsOf(await show(h, "shop", "ticket", "two#1"))).toEqual([]);
-  expect(started()).toEqual(["start"]);
 });

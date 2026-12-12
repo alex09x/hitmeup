@@ -43,7 +43,7 @@ import {
   InstallSlot as SlotShape,
   WAITING,
 } from "./worker-install.ts";
-import { inLane } from "./worker-lanes.ts";
+import { type Drained, inLane } from "./worker-lanes.ts";
 import type { Managed } from "./worker-lanes-util.ts";
 import { loadPolicy, type Policy } from "./worker-policy.ts";
 import { within } from "./worker-scope.ts";
@@ -128,7 +128,11 @@ export function eligibleSlots(
   return jobs;
 }
 
-/** Lock and install each role; one that cannot be is said once and left out. */
+/**
+ * Lock and install each role; one that cannot be is said once and left out.
+ * Once `halted` holds after a folder's binding (the worker drains and may have
+ * let its leases go), no role is leased, nothing is written and none is given.
+ */
 export async function installSlots(
   env: Env,
   m: Machine,
@@ -136,6 +140,7 @@ export async function installSlots(
   locks: Managed,
   jobs: InstallSlot[],
   signal?: AbortSignal,
+  halted: () => boolean = () => false,
 ): Promise<InstallSlot[]> {
   let installed = installedSlots(env.configDir);
   const ready: InstallSlot[] = [];
@@ -148,11 +153,13 @@ export async function installSlots(
       if (!folders.has(key)) folders.set(key, bindFolder(s.grant.repo, signal, env.configDir));
       try {
         await folders.get(key);
-        locks.refuse(s, undefined);
       } catch (e) {
+        if (halted()) return [];
         if (e instanceof BindingRefused) locks.refuse(s, oneLine(e.message));
         throw e;
       }
+      if (halted()) return [];
+      locks.refuse(s, undefined);
       locks.acquire(env.configDir, s);
       installRole(env.configDir, m, p, s);
     } catch (e) {
@@ -245,6 +252,7 @@ export async function drive(
   stop: Stop,
   named?: (id: string | undefined) => void,
   empty?: (why: string | undefined) => boolean,
+  drained?: (outcome: Drained, id: string) => void,
 ): Promise<void> {
   const addr = address(s);
   const { lenv, slot } = laneOf(env, s, recovery);
@@ -270,6 +278,7 @@ export async function drive(
         ...(root === undefined ? {} : { root }),
         ...(named === undefined ? {} : { named }),
         ...(empty === undefined ? {} : { empty }),
+        ...(drained === undefined ? {} : { drained }),
       },
       run,
     ),

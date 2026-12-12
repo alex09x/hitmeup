@@ -31,7 +31,7 @@ import { type Envelope, type Handover, ours } from "./runner-handover.ts";
 import type { Job } from "./runner-job.ts";
 import { runDir, str } from "./runner-place.ts";
 import { isPlanKept, planLayout, planSave, scopesOf } from "./runner-plan-layout.ts";
-import { keepPreserved, keepsWork, Preserved } from "./runner-preserve.ts";
+import { checkHandedOver, keepPreserved, keepsWork, Preserved } from "./runner-preserve.ts";
 import * as kept from "./runner-state.ts";
 import { type Salvaged, salvage, salvageRoot } from "./salvage.ts";
 import {
@@ -274,6 +274,8 @@ export async function stopAdopted(rec: Envelope): Promise<void> {
  */
 export async function adoptFirst(job: Job, rec: Handover, run: string): Promise<Done> {
   const ran = await job.adopt(rec);
+  // Handed over again: the agent runs on, and the next worker adopts it in turn.
+  checkHandedOver(job, ran);
   if (job.preserving && keepsWork(job)) {
     const start = startOf(join(run, "agent"));
     await keepPreserved(job, run, {

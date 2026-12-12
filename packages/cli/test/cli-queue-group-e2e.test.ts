@@ -49,6 +49,7 @@ async function second(h: Harness): Promise<void> {
   await ok(h, [...base, "request", "spec", "more", "--file", spec]);
   await ok(h, [...base, "request", "move", "more", "building", "--if-rev", "3"]);
   const title = ["Write", "the", "second", "page", "-c", "page2.html opens", "--profile", "web"];
+  // Ready at once: its Request is building and nothing blocks it.
   await ok(h, [...base, "ticket", "new", "more", ...title]);
 }
 

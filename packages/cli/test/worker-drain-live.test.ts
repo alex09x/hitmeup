@@ -9,7 +9,9 @@
  */
 
 // `hmu worker drain` against a running test worker: `runWorker` itself, under
-// the worker lock, with a lane that stays busy until the test lets it end.
+// the worker lock, with a lane that stays busy until the test lets it end (a
+// stand-in for a lane whose handover takes its time: the worker exits only once
+// every lane has handed over, preserved or stopped its work).
 
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
@@ -84,7 +86,7 @@ function gated(lanes: Lanes) {
   return { release, finished: () => finished };
 }
 
-test("drain waits for the running worker, shows its Run, and returns once the worker has ended", async () => {
+test("drain waits for the worker to hand over its lanes, shows the lane still running, and returns once the worker has ended", async () => {
   const server = serve();
   const t = setup(server.port as number);
   const lanes = new Lanes();
@@ -94,7 +96,7 @@ test("drain waits for the running worker, shows its Run, and returns once the wo
   const cmdEnv: Env = { ...t.env, out: (x) => cmdOut.push(x) };
   try {
     const drain = workerDrain(cmdEnv, { wait: true, timeout: "20" });
-    // The command is waiting: the worker is draining but its lane is still running.
+    // The command is waiting: the worker is draining but its lane has not ended yet.
     const end = Date.now() + 8000;
     while (!cmdOut.join("").includes("still running") && Date.now() < end) await Bun.sleep(10);
     expect(cmdOut.join("")).toContain("drain requested");

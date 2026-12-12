@@ -8,13 +8,27 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// `hmu worker drain`: ask the worker of this machine to finish what it runs
-// and exit. The request and the snapshot are files (worker-drain.ts); a
-// worker is running when it holds the lock. Nothing here signals or kills.
+// `hmu worker drain`: ask the worker of this machine to hand over its work
+// and exit. The worker claims nothing more of any kind, hands over each Run
+// whose agent runs detached (the agent runs on, for the next worker to adopt),
+// preserves each Run whose agent it cannot leave running, stops its Queue
+// passes (their claims stay) and chat answers, and exits at once: it waits for
+// no agent. The command prints one line per Run (`handed over: RUN ...`,
+// `preserved: RUN ...`, `stopped: ...`). The request and the snapshot are
+// files (worker-drain.ts); a worker is running when it holds the lock.
+// Nothing here signals or kills.
 
 import { type Env, EXIT_DRAIN_TIMEOUT, EXIT_NO_WORKER, EXIT_USAGE } from "./env.ts";
 import { Failure } from "./failure.ts";
-import { askedWorkerEnded, inspect, type LaneInfo, requestDrain } from "./worker-drain.ts";
+import {
+  askedWorkerEnded,
+  type DrainedRun,
+  drainedLine,
+  drainedRuns,
+  inspect,
+  type LaneInfo,
+  requestDrain,
+} from "./worker-drain.ts";
 
 export interface DrainOptions {
   /** False for `--no-wait`. */
@@ -55,6 +69,15 @@ const timedOut = (limit: number | undefined, left: string) =>
     "client.drain_timeout",
   );
 
+/** Print each Run of `runs` not printed yet (`said` holds the ids printed). */
+function say(env: Env, runs: readonly DrainedRun[] | undefined, said: Set<string>): void {
+  for (const r of runs ?? []) {
+    if (said.has(r.id)) continue;
+    said.add(r.id);
+    env.out(`${drainedLine(r)}\n`);
+  }
+}
+
 /**
  * `at` is the time of the request (tests give their own; otherwise it is read
  * inside the guard, where the lock holder is chosen). The request is for
@@ -72,9 +95,10 @@ export async function workerDrain(env: Env, o: DrainOptions, at?: Date): Promise
   env.out(
     r.already
       ? `${who} is already draining\n`
-      : `drain requested: ${who} takes no new work and exits when its work is done\n`,
+      : `drain requested: ${who} claims nothing more, hands over or preserves its Runs and exits\n`,
   );
   if (!o.wait) return;
+  const said = new Set<string>();
   let shown: string | undefined;
   for (;;) {
     const seen = inspect(env.configDir);
@@ -82,11 +106,14 @@ export async function workerDrain(env: Env, o: DrainOptions, at?: Date): Promise
     // A snapshot of another pid that started before the request is the
     // worker asked (it is starting, or an older snapshot is not yet replaced).
     if (askedWorkerEnded(seen, r.requested)) {
+      // The Runs it handed over before it went, as it kept them past its exit.
+      say(env, drainedRuns(env.configDir, r.requested), said);
       env.out("the worker has ended\n");
       return;
     }
-    const lanes = seen.running && seen.status !== undefined ? seen.status.lanes : [];
-    const left = running(lanes);
+    const status = seen.running ? seen.status : undefined;
+    say(env, status?.runs, said);
+    const left = running(status?.lanes ?? []);
     if (left !== shown) {
       env.out(`still running: ${left}\n`);
       shown = left;

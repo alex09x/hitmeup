@@ -48,6 +48,8 @@ export async function planReviewPass(
     return b;
   });
   const path = `${r.project}/plan-reviews/claim${replayOnly ? "?replay_only=true" : ""}`;
+  // A drain that came meanwhile sends no claim, not even a replay.
+  if (r.stop.claimsNothing) return "quit";
   const asked = performance.now();
   let h: Record<string, unknown>;
   try {
@@ -89,6 +91,8 @@ export async function planLeadPass(
     return b;
   });
   const path = `${r.project}/plan-leads/claim${replayOnly ? "?replay_only=true" : ""}`;
+  // A drain that came meanwhile sends no claim, not even a replay.
+  if (r.stop.claimsNothing) return "quit";
   const asked = performance.now();
   let h: Record<string, unknown>;
   try {

@@ -137,7 +137,7 @@ export function workerCommands(root: Command, env: Env, context: () => Context):
   worker
     .command("drain")
     .description(
-      "stop taking new work, let the running work finish, then the worker exits (exit 5: no worker running; 6: --timeout)",
+      "claim nothing more, hand over or preserve every Run in flight and stop the Queue's passes, then the worker exits at once; one line per Run (exit 5: no worker running; 6: --timeout)",
     )
     .option("--no-wait", "only leave the request and return")
     .option("--timeout <seconds>", "give up waiting after this long; the worker keeps draining")

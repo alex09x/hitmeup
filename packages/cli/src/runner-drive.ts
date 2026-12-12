@@ -25,7 +25,14 @@ import type { Handover } from "./runner-handover.ts";
 import { Job } from "./runner-job.ts";
 import { catalogRouter } from "./runner-lead-route.ts";
 import { isPlanKept } from "./runner-plan-layout.ts";
-import { endedWork, handedOverJob, PRESERVED, preservedLine } from "./runner-preserve.ts";
+import {
+  endedWork,
+  HANDOVER_BUDGET_MS,
+  handedOverJob,
+  PRESERVED,
+  preservedLine,
+  savedOf,
+} from "./runner-preserve.ts";
 import { carryLost, keepAsCarry, stopAdopted } from "./runner-recover.ts";
 import { goneAfterRelease, renewReleased } from "./runner-release-gone.ts";
 import { missingNote } from "./runner-rules.ts";
@@ -34,6 +41,7 @@ import { endOptions, forget, renew, settle } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import type { Watch } from "./runner-watch.ts";
 import { salvageRoot } from "./salvage.ts";
+import { noteDrained } from "./worker-lanes.ts";
 
 /** Report the agent's activity in order, apart from the Run; the first report is the route. */
 function poster(r: Runner, k: kept.Kept, route: unknown) {
@@ -107,9 +115,15 @@ export async function doRun(
 ): Promise<Pass> {
   const name = kept.keptName(k);
   const id = kept.keptId(k);
-  // A preserve asked before the Run began: its record stays, with no end, and nothing starts.
-  if (r.stop.isPreserving) {
+  // A preserve or a handover asked before the Run began: its record stays, with no end, and
+  // nothing starts (a drain starts no agent).
+  if (r.stop.isPreserving || r.stop.isHandingOver) {
+    // A fresh Run is marked to begin again: the next worker renews it and starts it anew,
+    // with the same end key and fence (runner-restart.ts). A preserved or handed-over Run
+    // keeps its own record.
+    if (!resumed && adopted === undefined) kept.markRestart(r.state, k);
     r.say(`run ${id} of ${name}: preserved before it began; the record is kept`);
+    noteDrained("preserved", id);
     return "quit";
   }
   const denied = handoffDenied(r.cfg, k.handoff);
@@ -192,11 +206,9 @@ export async function doRun(
       | { kind: "built"; r: Awaited<ReturnType<typeof build>> }
       | { kind: "quit" | "gone" | "unconfirmed" | "preserve" }
       | { kind: "handover" };
-    // A handover is for a planning or review Run (shape, lead, Ticket review, plan review,
-    // question review): its agent runs detached and is let go.
-    const handover = isPlanKept(k)
-      ? r.stop.handingOver().then(() => "handover" as const)
-      : new Promise<never>(() => {});
+    // A handover is for a Run of every purpose (build, shape, lead, Ticket review, plan
+    // review, question review): its agent runs detached and is let go.
+    const handover = r.stop.handingOver().then(() => "handover" as const);
     // The local deadline: none for an adopted agent, which a server that gives no answer never stops.
     const late = <T>(v: T): Promise<T> =>
       adopted !== undefined
@@ -252,24 +264,35 @@ export async function doRun(
         job.release();
         const done = await built.catch(() => undefined);
         if (handedOverJob(job)) {
-          await Promise.race([post.close(), Bun.sleep(10_000)]);
+          // Both bounded by the handover's budget: the records are kept whatever the server does.
+          const by = performance.now() + HANDOVER_BUDGET_MS;
+          await Promise.race([post.close(), Bun.sleep(HANDOVER_BUDGET_MS / 2)]);
           // Renewed just before this worker lets it go: the next one has a whole lease to adopt it.
-          const last = await renewReleased(r, k);
+          const last = await Promise.race([
+            renewReleased(r, k),
+            Bun.sleep(Math.max(by - performance.now(), 0)).then(() => "unanswered" as const),
+          ]);
           if (last === "gone") {
             // Nobody may deliver it now: its agent stops, and its work is kept for the next Run.
             r.say(
               `run ${id} of ${name}: gone as it was handed over; its agent is stopped and nothing is sent`,
             );
             await goneAfterRelease(r, k);
+            noteDrained("stopped", id);
             return "quit";
           }
+          noteDrained("handed over", id);
           r.say(
             `run ${id} of ${name}: handed over; its agent runs on in its folder and the record is kept for the next worker${last === "unanswered" ? " (the last renewal got no answer; the next worker renews it first)" : ""}`,
           );
           return "quit";
         }
-        // The Run ended its work before the handover: that end is delivered.
-        out = done ?? { kind: "quit" };
+        // Released before its agent started (during its checkout or its prompt): no agent
+        // starts, and the Run is preserved as far as it got, with its kept record and end key,
+        // even though its build caught the preserve and made a failed end of it. Otherwise
+        // the Run ended its work before the handover: that end is delivered.
+        if (job.preserving && !endedWork(job)) out = { kind: "preserve" };
+        else out = done ?? { kind: "quit" };
       }
     }
     // A Run that goes on in its own folder (handed over, or preserved) and whose claim is
@@ -292,16 +315,24 @@ export async function doRun(
       // The build ended its work before the preserve came (its folder went): that end is delivered.
       if (out.kind === "preserve" && done !== undefined && endedWork(job)) out = done;
     }
-    // What the agent did last goes before the end, unless the server is away.
+    // What the agent did last goes before the end, unless the server is away. A drain's
+    // preserve waits for it no longer than a handover does.
     const closing = post.close();
+    const wait = r.stop.isHandingOver ? HANDOVER_BUDGET_MS / 2 : 10_000;
     const refused =
       out.kind === "built" || out.kind === "quit" || out.kind === "preserve"
-        ? await Promise.race([closing, Bun.sleep(10_000).then(() => undefined)])
+        ? await Promise.race([closing, Bun.sleep(wait).then(() => undefined)])
         : undefined;
     if (refused !== undefined)
       r.say(`run ${id}: the activity list was not fully taken (${refused}); the Run goes on`);
     if (out.kind === "preserve") {
+      // No agent ever started and no resume record was written (the Run had no checkout yet):
+      // nothing is saved, and the next worker begins the Run again rather than failing it.
+      const saved = savedOf(job);
+      const fresh = !resumed && adopted === undefined && !job.launched;
+      if (fresh && (saved === undefined || !("record" in saved))) kept.markRestart(r.state, k);
       preservedLine(r, k, job);
+      noteDrained("preserved", id);
       return "quit";
     }
     if (out.kind === "gone") {

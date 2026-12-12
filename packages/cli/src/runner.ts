@@ -45,11 +45,13 @@ import { coordinatePass } from "./runner-coordinate.ts";
 import { answerJob } from "./runner-coordinate-answer.ts";
 import { coordinateKept } from "./runner-coordinate-keep.ts";
 import { doRun } from "./runner-drive.ts";
+import { firstRenewal } from "./runner-first-renew.ts";
 import { leadPass } from "./runner-lead-claim.ts";
 import { leadRouter } from "./runner-lead-route.ts";
 import { planLeadPass, planReviewPass } from "./runner-plan-claim.ts";
+import { restartKept } from "./runner-restart.ts";
 import { resumeKept } from "./runner-resume.ts";
-import { forget, renew, runGone, settle } from "./runner-settle.ts";
+import { forget, runGone, settle } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
 import { currentLane, laneDir, noteEmpty, noteWork } from "./worker-lanes.ts";
@@ -171,6 +173,10 @@ export class Runner {
       const resumed = await resumeHeld(this, k);
       if (resumed === "kept") continue;
       if (resumed !== undefined) return resumed;
+      // A Run a drain let go before its agent started begins again, not settled as interrupted.
+      const again = await restartKept(this, k);
+      if (again === "kept") continue;
+      if (again !== undefined) return again;
       await settle(this, k);
     }
     // A coordinator job an earlier worker handed over or preserved goes on the same way.
@@ -260,6 +266,8 @@ export class Runner {
     const next = () => (this.shape ? kept.nextShapeClaim(this.state) : kept.nextClaim(this.state));
     const replayOnly = recoveryOnly || this.stop.isDraining;
     const path = `${this.project}/${this.shape ? "shape-runs" : "runs"}/claim${replayOnly ? "?replay_only=true" : ""}`;
+    // A drain that came while this pass waited sends no claim, not even a replay.
+    if (this.stop.claimsNothing) return "quit";
     const claimAsked = performance.now();
     let h: Record<string, unknown>;
     try {
@@ -306,12 +314,10 @@ export class Runner {
     next();
     // A replay may carry only the tail of its original lease.
     const asked = performance.now();
-    const renewed = await Promise.race([
-      renew(this, k),
-      this.stop.stopped().then(() => "stop" as const),
-      Bun.sleep(Math.max(renewBy - performance.now(), 0)).then(() => "late" as const),
-    ]);
+    // A handover or a preserve is not held up by it: the Run begins again (runner-first-renew.ts).
+    const renewed = await firstRenewal(this, k, renewBy);
     if (renewed === "stop") return "quit";
+    if (renewed === "held") return doRun(this, k, new Watch(asked, lease));
     if (renewed === "late") {
       this.say(`run ${kept.keptId(k)}: the renewal did not answer; the record is kept`);
       return "ran";

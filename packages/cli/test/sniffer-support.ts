@@ -48,6 +48,8 @@ export function sniffer(server: string) {
     path: undefined,
     conns: [],
   };
+  // The first line of each request as it came in, with its time (the requests by connection lose the order).
+  const arrived: { at: number; line: string }[] = [];
   const flush = (c: Socket<Side>) => {
     if (c.data.up === undefined || c.data.held === true) return;
     for (const b of c.data.queued.splice(0)) c.data.up.write(b);
@@ -83,6 +85,8 @@ export function sniffer(server: string) {
         const had = sent[i]?.length ?? 0;
         const all = Buffer.concat([sent[i] ?? Buffer.alloc(0), Buffer.from(b)]);
         sent[i] = all;
+        const line = Buffer.from(b).toString("latin1").split("\r\n")[0] ?? "";
+        if (/^[A-Z]+ \S+ HTTP\/1\.[01]$/.test(line)) arrived.push({ at: Date.now(), line });
         // A request being cut is kept whole (its body too), then its connection closes unanswered.
         if (c.data.cutAt !== undefined) {
           if (whole(all, c.data.cutAt)) c.end();
@@ -139,6 +143,8 @@ export function sniffer(server: string) {
   return {
     url: `http://127.0.0.1:${listener.port}`,
     requests,
+    /** The first lines (`METHOD path HTTP/1.1`) of the requests that came in at or after `at` (ms since the epoch). */
+    since: (at: number) => arrived.filter((a) => a.at >= at).map((a) => a.line),
     /** Hold back the next request whose first line has `path` in it. */
     hold: (path: string) => {
       gate.path = path;

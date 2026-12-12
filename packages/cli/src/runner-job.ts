@@ -43,6 +43,7 @@ import type { Git } from "./runner-git.ts";
 import { changedPaths } from "./runner-git-merge.ts";
 import { agentDir, type Handover } from "./runner-handover.ts";
 import { type Activity, indexPath, isObj, parts, runDir, str } from "./runner-place.ts";
+import { Preserved } from "./runner-preserve.ts";
 import { endScope, freshScope, restartRun, type ScopeRun } from "./runner-scope.ts";
 import { Tail } from "./runner-tail.ts";
 
@@ -68,7 +69,10 @@ export interface JobInit {
   want?: Want;
   /** A check that the catalog agent the command starts is still the catalog's and allowed. */
   still?: (argv: string[]) => void;
-  /** A program read after the agent ran (the Codex week), when managed. */
+  /**
+   * A program read after the agent ran (the Codex week), when managed. Not run for an agent
+   * let go (handed over) or a Run preserved: the worker that goes on with the Run runs it.
+   */
   after?: (argv: string[]) => Promise<void>;
   /** The command starts an agent of the machine's catalog, which owns its session mode. */
   catalog?: boolean;
@@ -111,11 +115,30 @@ export class Job {
   readonly #released = new Promise<void>((r) => {
     this.#release = r;
   });
-  constructor(readonly j: JobInit) {}
+  /** An agent of this Run was started (or adopted): from then on a release lets it run on. */
+  #launched = false;
+  /** Released before any agent started: the Run is preserved as far as it got, and none starts. */
+  #early = false;
+  /** Released at all: the `after` hook waits for the worker that goes on with the Run. */
+  #let = false;
+  constructor(readonly j: JobInit) {
+    if (j.adopted !== undefined) this.#launched = true;
+  }
 
-  /** Stop waiting for the agent that runs (or is adopted): it is not killed and runs on. */
+  /**
+   * Stop waiting for the agent that runs (or is adopted): it is not killed and
+   * runs on. Before any agent started the Run is preserved instead: no agent
+   * starts, and its folder (and resume record) stay as far as it got.
+   */
   release(): void {
+    this.#let = true;
+    if (!this.#launched) this.#early = true;
     this.#release();
+  }
+
+  /** Whether an agent of this Run was started or adopted. */
+  get launched(): boolean {
+    return this.#launched;
   }
 
   get cfg() {
@@ -227,8 +250,14 @@ export class Job {
     try {
       return await this.#agentRun(argv, cwd, stdin, timeoutMs, more, follow);
     } finally {
-      if (this.j.managed && this.j.after !== undefined) await this.j.after(argv);
+      await this.#after(argv);
     }
+  }
+
+  /** The `after` hook for `argv`, unless the agent was let go or the Run is preserved. */
+  async #after(argv: string[]): Promise<void> {
+    if (this.#let || this.preserving) return;
+    if (this.j.managed && this.j.after !== undefined) await this.j.after(argv);
   }
 
   async #agentRun(
@@ -239,6 +268,10 @@ export class Job {
     more: [string, string][],
     follow?: Follow,
   ): Promise<Done> {
+    // Looked at and noted with no wait before the start: a release comes either before it
+    // (no agent starts, the Run is preserved) or after it (the agent runs on).
+    if (this.preserving) throw new Preserved();
+    this.#launched = true;
     this.j.still?.(argv);
     const kind = driverOf(this.cfg.protocol, argv);
     this.send(kind, []);
@@ -273,7 +306,7 @@ export class Job {
         this.#wait(rec),
       );
     } finally {
-      if (this.j.managed && this.j.after !== undefined) await this.j.after(rec.argv);
+      await this.#after(rec.argv);
     }
   }
 
@@ -288,7 +321,7 @@ export class Job {
 
   /** Whether the Run is being preserved (see JobInit.preserving). */
   get preserving(): boolean {
-    return this.j.preserving?.() === true;
+    return this.#early || this.j.preserving?.() === true;
   }
 
   /** Run `wait` while the agent's output file at `path` feeds the activity list and the weekly limit. */

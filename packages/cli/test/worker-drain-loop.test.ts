@@ -9,10 +9,11 @@
  */
 
 // The worker loop under a drain: a lane in progress, the drain request
-// arrives, nothing new is started (no connection check, no intake), the lane
-// ends and its result is recorded, runWorker returns after one line at the
-// start and one at the end. A second request changes nothing; a stop during
-// the drain still stops at once.
+// arrives, nothing new is started (no pass: no connection check, no intake),
+// the lane (a stand-in that takes its time to hand over) ends and its result
+// is recorded, runWorker returns after one line at the start and one at the
+// end. A second request changes nothing; a stop during the drain still stops
+// at once.
 
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync } from "node:fs";
@@ -123,7 +124,7 @@ test("drain: the lane in progress ends, nothing new starts, the worker returns",
     await Bun.sleep(100);
     const before = hits.checks;
     expect(lines(t.out, "draining:")).toHaveLength(1);
-    expect(lines(t.out, "draining:")[0]).toContain("1 Runs still running");
+    expect(lines(t.out, "draining:")[0]).toContain("1 Runs in flight are handed over");
     // c1: the lane is still running; no new check was taken after the drain.
     expect(lanes.empty).toBe(false);
     expect(result).toBeUndefined();
@@ -192,7 +193,7 @@ test("a drain set while the pass waits and no lane runs prints both lines in ord
     const all = t.out.join("").split("\n");
     const start = all.filter((l) => l.startsWith("draining:"));
     expect(start).toHaveLength(1);
-    expect(start[0]).toContain("0 Runs still running");
+    expect(start[0]).toContain("0 Runs in flight");
     expect(lines(t.out, "draining ended:")).toHaveLength(1);
     expect(all.findIndex((l) => l.startsWith("draining:"))).toBeLessThan(
       all.findIndex((l) => l.startsWith("draining ended:")),

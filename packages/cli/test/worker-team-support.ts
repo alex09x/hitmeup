@@ -132,19 +132,47 @@ export function adapter(h: Harness, name: string): string {
   return path;
 }
 
+/**
+ * A fake Claude stream-json agent instead of the ACP adapter: a program named
+ * `claude` that the worker runs detached through its wrapper (so a drain can
+ * hand it over), and that runs the role's script in its working folder, as
+ * the adapter does (`shape`, `review`, else `build`). Called with anything but
+ * `-p` first (a probe of the machine), it does nothing.
+ */
+export function streamer(h: Harness, name: string): string {
+  const dir = join(h.dir, `stream-${name}`);
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, "claude");
+  writeFileSync(
+    path,
+    `#!/bin/sh
+[ "$1" = "-p" ] || exit 0
+if [ -n "$HMU_SHAPE_RESULT" ]; then role=shape
+elif [ -n "$HMU_RUN_VERDICT" ]; then role=review
+else role=build; fi
+exec '${h.dir}'/"$role" </dev/null
+`,
+  );
+  chmodSync(path, 0o755);
+  return path;
+}
+
 /** The machine's catalog on the web. */
 export const catalogPath = (h: Harness) =>
   `/v1/me/workers/${readJson(h, "worker/machine.json").worker_id}/agents`;
 
-/** Both agents in the catalog, each allowed on the machine in the terminal. */
-export async function catalog(h: Harness): Promise<void> {
+/** Both agents in the catalog, each allowed on the machine in the terminal; `stream`: stream-json agents, not ACP. */
+export async function catalog(h: Harness, stream = false): Promise<void> {
   const path = catalogPath(h);
   for (const [name, family] of AGENTS) {
     const rev = (await web(h, "GET", path)).rev;
+    const command = stream
+      ? { program: streamer(h, name), args: ["-p", "--output-format", "stream-json"] }
+      : { program: adapter(h, name), args: [] };
     await web(h, "POST", path, {
       if_rev: rev,
       name,
-      command: { program: adapter(h, name), args: [] },
+      command,
       family,
       description: `A fake ${family} agent.`,
       enabled: true,
@@ -162,8 +190,8 @@ export async function total(h: Harness, n: number): Promise<void> {
   await web(h, "PATCH", path, { if_rev: rev, concurrency: { total: n } });
 }
 
-/** Everything of the module: the remote's address. */
-export async function setup(h: Harness): Promise<string> {
+/** Everything of the module: the remote's address. `stream`: the catalog's agents are stream-json ones (see streamer). */
+export async function setup(h: Harness, o: { stream?: boolean } = {}): Promise<string> {
   h.vars = { ...h.vars, ...ANY_OS };
   const build = agent(h.dir, "build", "printf 'worker acceptance\\n' > delivered.txt");
   const origin = await shopRepo(h, build, [["/usr/bin/true"]]);
@@ -239,7 +267,7 @@ printf '%s' '{"criteria":[{"id":"c1","outcome":"met"}]}' > "$HMU_RUN_VERDICT"`,
   await ok(h, ["worker", "trust", "template", "web", "--file", file]);
   // The agents that run: the catalog's, which run the role scripts above;
   // the recipes only name the roles' seats.
-  await catalog(h);
+  await catalog(h, o.stream === true);
   await ok(h, ["worker", "report"]);
   return origin;
 }

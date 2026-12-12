@@ -42,12 +42,20 @@ import { runLimitMs } from "./runner-limit.ts";
 import { discard, indexPath } from "./runner-place.ts";
 import { type PlanLayout, planLayout, questionOf, REPLY } from "./runner-plan-layout.ts";
 import { planWork } from "./runner-plan-work.ts";
-import { endedWork, HandedOver, PRESERVED, Preserved, savedOf } from "./runner-preserve.ts";
+import {
+  endedWork,
+  HANDOVER_BUDGET_MS,
+  HandedOver,
+  PRESERVED,
+  Preserved,
+  savedOf,
+} from "./runner-preserve.ts";
 import { missingNote } from "./runner-rules.ts";
 import { resolveRulesFor } from "./runner-rules-source.ts";
 import { endOptions } from "./runner-settle.ts";
 import { withPrompt } from "./runner-start.ts";
 import { salvageRoot } from "./salvage.ts";
+import { noteDrained } from "./worker-lanes.ts";
 
 /** How often a claim is renewed when the server did not say (ms). */
 const RENEW_MS = 3 * 60_000;
@@ -224,12 +232,20 @@ export async function answerJob(
       // Only the server's word that the job is gone stops the Coordinator; no answer keeps the handover.
       // Once let go, its Coordinator no longer stops with the wait: a gone answer of any
       // renewal (a periodic one too, before or during this one) stops it here.
-      const held = gone ? false : await renewJob(r, h).catch(() => undefined);
+      // Bounded by the handover's budget: a request with no answer keeps the handover record.
+      const held = gone
+        ? false
+        : await Promise.race([
+            renewJob(r, h).catch(() => undefined),
+            Bun.sleep(HANDOVER_BUDGET_MS).then(() => undefined),
+          ]);
       if (held === false || gone) {
         r.say(`coordinator job ${message}: gone as it was handed over; nothing is sent`);
         await goneReleased(r, h);
+        noteDrained("stopped", `coordinator job ${message}`);
         return true;
       }
+      noteDrained("handed over", `coordinator job ${message}`);
       r.say(
         `coordinator job ${message}: handed over; its Coordinator runs on in its folder and the claim is kept for the next worker${held === undefined ? " (the last renewal got no answer; the next worker renews it first)" : ""}`,
       );
@@ -242,6 +258,7 @@ export async function answerJob(
           ? "its folder and its resume record stay"
           : `its folder stays${s !== undefined && "failed" in s ? `, with no resume record (${s.failed})` : ""}`;
       r.say(`coordinator job ${message}: preserved; ${kept}; the claim is kept and no end is sent`);
+      noteDrained("preserved", `coordinator job ${message}`);
       return true;
     }
     if ("failed" in outcome) {

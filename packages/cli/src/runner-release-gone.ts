@@ -8,8 +8,9 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// A planning or review Run (shape, lead, Ticket review, plan review, question review) whose agent this worker has just let go for a
-// handover (no Rust counterpart): the claim is renewed once more so that the
+// A Run of any purpose (build, shape, lead, Ticket review, plan review, question
+// review) whose agent this worker has just let go for a handover (no Rust
+// counterpart): the claim is renewed once more so that the
 // next worker has a whole lease to adopt it. When the server answers that the
 // Run is gone, nobody may deliver it: the released agent is stopped (only if
 // its handover record still names that process), no end is sent, and the Run's
@@ -41,7 +42,9 @@ export const renewReleased = (r: Runner, k: kept.Kept): Promise<LastRenewal> =>
  */
 export async function goneAfterRelease(r: Runner, k: kept.Kept): Promise<void> {
   const layout = planLayout(k.handoff);
-  const scope = layout === undefined ? undefined : scopesOf(folderOfKept(r, k), layout).at(-1);
+  // A build Run's agent works in its `agent` folder, a planning Run's in its last scope.
+  const folder = folderOfKept(r, k);
+  const scope = layout === undefined ? join(folder, "agent") : scopesOf(folder, layout).at(-1);
   const rec = scope === undefined ? undefined : readRecord(join(scope, "agent", RECORD_FILE));
   if (rec !== undefined && rec.run === kept.keptId(k)) await stopAdopted(rec);
   releaseGone(r, k);

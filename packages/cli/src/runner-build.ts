@@ -72,7 +72,14 @@ import { runLimitMs } from "./runner-limit.ts";
 import { indexPath, runDir } from "./runner-place.ts";
 import { planLeadRun } from "./runner-plan-lead.ts";
 import { planReviewRun } from "./runner-plan-review.ts";
-import { keepPreserved, keepsWork, Preserved, type Progress } from "./runner-preserve.ts";
+import {
+  checkHandedOver,
+  handedOverJob,
+  keepPreserved,
+  keepsWork,
+  Preserved,
+  type Progress,
+} from "./runner-preserve.ts";
 import { conflictPrompt, handoffPrompt } from "./runner-prompt.ts";
 import { reviewRun, shapeRun } from "./runner-purpose.ts";
 import {
@@ -303,6 +310,8 @@ async function work(
           if (job.preserving) throw new Preserved();
           const [argv, stdin] = await withPrompt(job, prompt);
           ran = await job.agent(argv, ws.dir, stdin, runLimitMs(job.cfg, h), commentEnv(h, said));
+          // Handed over: the agent runs on in this folder, and the next worker adopts it.
+          checkHandedOver(job, ran, again === undefined ? undefined : run);
         }
       }
       progress.complete = ran === undefined || ran.ok();
@@ -412,11 +421,13 @@ async function work(
   } finally {
     // A preserved Run keeps its folder whole, with its resume record; any other Run's goes.
     // Decided here, once: a preserve that comes later finds the Run's end made and delivers it.
-    if (keepsWork(job)) await keepPreserved(job, run, progress);
+    // A handed-over Run's folder is its running agent's: nothing in it is touched.
+    const mine = !handedOverJob(job);
+    if (mine && keepsWork(job)) await keepPreserved(job, run, progress);
     // A Run that went on in its own folder (handed over, or preserved) keeps it until its end
     // is settled: the server may say at the end that the Run is gone, and its work is then
     // a carry-over. The settle removes the folder once the end is taken.
-    else if (!inPlace) await job.drop(agentDir);
+    else if (mine && !inPlace) await job.drop(agentDir);
     if (conflictListing !== undefined) rmSync(conflictListing, { force: true });
   }
 }

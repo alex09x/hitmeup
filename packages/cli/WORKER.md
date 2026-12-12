@@ -240,13 +240,13 @@ One worker service per user is supported: the label and the unit name are fixed,
 
 ## Update without losing work
 
-To move a running worker to a new version without cutting off its Runs:
+To move a running worker to a new version without losing its Runs:
 
 1. Install the new `hmu` the way you installed the old one.
-2. Run `hmu worker drain`. The worker takes no new work (no Runs, chat answers, Queue candidates, connection checks or project intakes), lets everything already running finish and report as usual, and then exits with code 0. Unsettled work (recovery) is still finished, because it takes no new claim.
-3. The service starts the worker again, and it comes back on the new version.
+2. Run `hmu worker drain`. The worker hands its work over and exits with code 0 within seconds (see below).
+3. The service starts the worker again, and it comes back on the new version. The new worker takes over every Run the old one handed over or preserved.
 
-The service definitions restart the worker after any exit: the launchd agent has `KeepAlive` and the systemd unit has `Restart=always` (see [Run the worker as a service](#run-the-worker-as-a-service)). A worker that ended by drain therefore comes back by itself, after the restart delay of about ten seconds (`ThrottleInterval`, `RestartSec`), on the version installed at that moment. Install first, drain second; a worker that restarts before the install finished starts the old version again.
+The service definitions restart the worker after any exit: the launchd agent has `KeepAlive` and the systemd unit has `Restart=always` (see [Run the worker as a service](#run-the-worker-as-a-service)). A worker that ended by drain therefore comes back by itself, after the restart delay of about ten seconds (`ThrottleInterval`, `RestartSec`), on the version installed at that moment. Install first, drain second; a worker that restarts before the install finished starts the old version again. The restart is far inside the claim lease of a Run (10 minutes), so the Runs it hands over keep their claims.
 
 ```sh
 hmu worker drain                  # wait until the worker is gone
@@ -254,9 +254,27 @@ hmu worker drain --timeout 600    # give up waiting after 600 seconds
 hmu worker drain --no-wait        # leave the request and return
 ```
 
+### What a drain does
+
+A drain is a handover of everything: nothing waits for an agent. From the drain request on, the worker claims nothing of any kind: no new Run, no replay of a claim it made earlier, no Queue pass, no review, no chat answer, no connection check or project intake. It starts no new lane and no new agent. What is in flight at that moment is handled at once:
+
+- **A Run whose agent runs detached** (the agents of the stream-json and plain drivers: `claude -p --output-format stream-json`, `codex --json`, any other program) is **handed over**: the worker stops waiting for its agent, which runs on in the Run's folder with its input, output, error and exit status in files there. The Run's kept record stays, with no end, and its handover record names the agent. The worker renews the Run's claim one last time and ends the lane without an end. This holds for every purpose: build, shape, lead, coordinator job, Ticket review, plan review and question review.
+- **A Run whose agent cannot be adopted** (an ACP session, which lives in the worker's pipes) is **preserved**: its agent's process group is stopped, its folder stays as the agent left it (the checkout, the report and every file it wrote), a resume record with the manifest of the saved work is written, and no end is sent.
+- **A Queue pass** is **stopped**: it leaves its recoverable claim and its recovery refs as they are and sends nothing. The next worker replays the claim and lands the candidate once, with the landing commit the stopped pass already made.
+- **A chat answer** is **stopped** as a stop stops it: nothing is posted, and the message is answered again later.
+- **A Run whose agent has not started yet** (the drain came while its checkout or its prompt was made, or right after its claim, while its first renewal was still on its way) starts no agent and does not wait for that renewal. It is **preserved** as far as it got: with a resume record when its checkout was made, so the next worker continues it in its folder; with no saved work otherwise, and then its kept record is marked so the next worker renews its claim and begins it again with the same end key, instead of ending it as interrupted.
+
+The check for the drain sits right before each claim request and each agent start, so a lane that was waiting (to sign in, for the server) when the drain came still sends no claim and starts no agent. After it lets an agent go, a lane takes at most about 5 seconds for the agent's last activity and the last renewal together (a coordinator job too); when the server gives no answer in that time, the kept and handover records stay and the next worker renews the claim first. The weekly-limit reading that follows a managed agent (the Codex quota probe) is not done for an agent let go or a Run preserved: the worker that goes on with the Run does it when the agent ends.
+
+The worker exits as soon as every lane has done so; a pass of its own that waits for the server when the drain comes is not waited for. The worker's own lanes that are not Runs (connection checks, intakes, issue polls, CI and main checks, the sweep, group runs and deploys) take nothing new and end the step they are in. The connection-check lane takes no further check and starts no further probe; a probe that runs is ended at once and not reported, and a check it took but did not answer is ended unanswered by the server. An intake lane stops as a stop stops it: its agent is ended and the intake it took is handed back, to be taken again after the restart.
+
+The new worker finds each kept Run in its state folder and renews its claim first. A handed-over Run's agent is adopted: the worker waits for it with its original time limit, keeps the claim renewed for as long as it runs, and does the rest of the Run as usual (checks, push, end) with the Run's own end key and fence. A preserved Run continues in the same folder: the folder is checked against the resume record's manifest and the agent starts again with a continue prompt that names the report file and the saved files (or is skipped when its work was complete). A Queue pass replays its claim.
+
+### Output
+
 `hmu worker drain` talks to the worker through files in the worker's state folder, not through signals. The worker notices the request within about a second. A worker is running exactly when it holds the lock in that folder; leftover files with no worker are ignored and cleared.
 
-- By default the command waits. It prints `still running: ...` (each lane with its role, agent address, and Run or Ticket) whenever that changes, then `the worker has ended` and exits 0. It also ends with 0 when a new worker (another pid) has already taken the old one's place.
+- By default the command waits. It prints one line per Run the worker handled, as it happens: `handed over: RUN (role agent)`, `preserved: RUN (role agent)` or `stopped: ... (role agent)` (a Queue pass names its Ticket, a chat answer `answer MESSAGE`, a coordinator job `coordinator job MESSAGE`). It prints `still running: ...` (each lane with its role, agent address, and Run or Ticket) whenever that changes, then `the worker has ended` and exits 0. The worker keeps what it did with each Run in `drained.json` of its state folder after it exits, so the command prints every Run even when the worker was gone before it looked. It also ends with 0 when a new worker (another pid) has already taken the old one's place.
 - `--timeout SECONDS` (a number above 0) stops the waiting after that time, prints what is still running and exits 6. The worker keeps draining; nothing is killed.
 - `--no-wait` only leaves the request and returns 0.
 - A second `hmu worker drain` while a drain is on changes nothing and says the worker is already draining.
@@ -270,15 +288,31 @@ Exit codes of `hmu worker drain`:
 | 5 | No worker is running on this machine; no request was written. |
 | 6 | `--timeout` ran out; the worker is still draining. |
 
-A drain is not a stop. SIGTERM and SIGINT keep their meaning: the worker stops at once, without waiting for its Runs. Stopping the service with launchd or systemd sends SIGTERM, and launchd kills the worker after `ExitTimeOut` (30 seconds), so it is not a way to update without losing work. Use `hmu worker drain`. No Run is ever killed by a drain, and a `--timeout` of the command does not change that.
+During a drain the worker log (`worker.log`, or the terminal of a worker you started yourself) gets one line when it starts, `draining: N Runs in flight are handed over, preserved or stopped; nothing more is claimed`, one line per Run (`handed over: RUN (build shop/builder)` and so on), and one when it ends, `draining ended: N Runs handed over, preserved or stopped; the worker exits`. `hmu worker status` adds `"draining": true` and a `drain` object while a drain is on: `runs_left` (the Run lanes not yet handed over), `lanes` (role, agent address, Run or Ticket of each lane still running), and `handed_over`, `preserved` and `stopped` (each Run with its id, role and agent address). `hmu worker status --text` prints the same Runs as lines.
 
-During a drain the worker log (`worker.log`, or the terminal of a worker you started yourself) gets one line when it starts, `draining: N Runs still running; no new work is taken`, and one when it ends, `draining ended: no Runs are running; the worker exits`. `hmu worker status` adds `"draining": true` and a `drain` object while a drain is on: `runs_left` (the Runs not yet settled) and `lanes` (role, agent address, Run or Ticket of each lane still running).
+A drain is not a stop. SIGTERM and SIGINT keep their meaning: the worker stops at once and stops the process groups of its agents, and the Runs it stopped end failed. Stopping the service with launchd or systemd sends SIGTERM, and launchd kills the worker after `ExitTimeOut` (30 seconds), so it is not a way to update without losing work. Use `hmu worker drain`.
+
+There is no waiting mode yet: `hmu worker drain --full`, which waits for the Runs up to a limit of the worker's settings, comes with that limit and its scheduling rules, never before.
 
 Restarting the service from `drain` (so that one command ends the old worker and starts the new one) belongs to the separate `service` request and is not done here. Today the service restarts the worker only because it restarts it after any exit.
+
+### The format rule
+
+A handover record has a frozen envelope: its format number, the Run id, the pid and process group of the agent's wrapper, and the process's start identity (which tells a pid that was reused from the process the record names). Every format keeps the envelope readable, so a format change never needs a drain:
+
+- A record of the current format is adopted as above.
+- A record of another format whose envelope is readable is not left alone and does not fail the Run: the worker checks the process identity, stops the agent's process group only if the pid is still that process, turns the Run into a preserved Run (a resume record is written from its folder) and resumes it in the same folder with the continue prompt.
+- A record whose envelope cannot be read, or a resume record that cannot be read or is of an unknown format, signals nothing and deletes nothing: the folder becomes a carry-over (below) and the Run ends failed with a text naming the salvage folder.
+
+### The lost claim
+
+When the server answers that a Run is gone (its lease ran out, for example during a server outage longer than the lease, and the Run was retired, its Ticket Ready again), no end is sent: a retired Run must not deliver. An adopted agent is stopped, a preserved Run stays stopped, and the Run's folder, with every file and the result commit, becomes a carry-over. A server that cannot be reached is never a lost claim: the renewal is tried again, with no deadline, while the agent runs on.
 
 ### Saved work, carry-overs and the salvage folder
 
 A Run whose work cannot go on in its own folder keeps that work. Its folder is moved, untouched, to the salvage folder of the worker state (`<config>/worker/salvage/`, one entry per folder): `folder/` is the Run's folder as it was, and `note.json` names the Run id, the purpose, the subject (the Ticket for a build Run), the start commit, the reason and the time. Nothing in the salvage folder is ever deleted by the worker.
+
+A Run's folder becomes such a carry-over in every case in which the Run cannot go on in it: the server says the Run is gone; the folder does not match the manifest of its resume record; the resume record or the handover record's envelope cannot be read, or is of an unknown format that cannot be converted. In the last two cases the folder is moved untouched, nothing is signalled, and the Run ends failed with a text naming the salvage folder. The key of a carry-over is the Run's purpose and its subject (see the end of this section).
 
 A saved Run folder has a resume record, `resume.json`: its format number, the reason, the time, the purpose and subject, the start commit, the HEAD commit of its checkout, and a manifest of the saved work, which lists the changed and untracked files with SHA-256 hashes plus the report file. For a purpose without a checkout, the manifest lists the files the Run wrote. Before saved work is used, the folder is checked against this manifest. A record of an unknown format or one that cannot be read is left as it is.
 
@@ -293,4 +327,4 @@ A copy of the saved folder is used, so the entry in the salvage folder stays who
 
 `hmu worker status` lists `carry_overs` (entries not yet taken) and `salvaged` (every entry, with its note) in its JSON. `hmu worker status --text` prints the same as lines of text.
 
-Build, shape, lead, coordinator, Ticket review, plan review and question review Runs take carry-overs. The subject is the Ticket for a build, lead or Ticket review Run, the Request for a shape, plan review or question review Run, and the question for a coordinator job. A plan review and a question review of the same Request keep separate carry-overs (purposes `plan_review` and `question_review`). A Ticket review starts from the commit it checks out. A plan or question review starts from a digest of the draft or question round it reviews. For these purposes the saved work is the files the Run wrote in its scope folder: the verdict, decision or answer file and the reviewer's notes. A checkout the review only reads is left out, because the start recreates it. The drain that writes carry-overs comes later.
+Build, shape, lead, coordinator, Ticket review, plan review and question review Runs take carry-overs. The subject is the Ticket for a build, lead or Ticket review Run, the Request for a shape, plan review or question review Run, and the question for a coordinator job. A plan review and a question review of the same Request keep separate carry-overs (purposes `plan_review` and `question_review`). A Ticket review starts from the commit it checks out. A plan or question review starts from a digest of the draft or question round it reviews. For these purposes the saved work is the files the Run wrote in its scope folder: the verdict, decision or answer file and the reviewer's notes. A checkout the review only reads is left out, because the start recreates it.

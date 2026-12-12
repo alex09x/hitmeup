@@ -40,6 +40,11 @@ export interface Kept {
    * again, and what is left is to keep its folder as a carry-over.
    */
   gone?: boolean;
+  /**
+   * Set when a drain let the Run go before any agent of it started and no work
+   * of it was saved: the next worker renews it and begins it again (runner-restart.ts).
+   */
+  restart?: boolean;
 }
 
 const run = (k: Kept) => (k.handoff.run ?? {}) as Record<string, unknown>;
@@ -146,6 +151,13 @@ export function keep(state: string, k: Kept): void {
   files.createDir(state);
   files.createDir(runs(state));
   files.save(runs(state), `${keptId(k)}.json`, JSON.stringify(k, null, 2));
+}
+
+/** Mark kept Run `k` to begin again in the next worker (see Kept.restart). */
+export function markRestart(state: string, k: Kept): void {
+  if (k.end !== null || k.restart === true) return;
+  k.restart = true;
+  keep(state, k);
 }
 
 /** The claim key did its work: the next claim gets a new key. */

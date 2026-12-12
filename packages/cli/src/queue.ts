@@ -281,6 +281,9 @@ class QueueWorker {
       sha256: p.sha256,
     }));
     const body = kept.queueAsking(this.state, (key) => ({ key, repo: this.repo, allowed }));
+    // A drain that came while this pass waited (to sign in, for the server) sends no claim,
+    // not even a replay: the claim file stays for the next worker's pass.
+    if (this.stop.claimsNothing) return false;
     let reply: Obj;
     try {
       reply = await this.#post(

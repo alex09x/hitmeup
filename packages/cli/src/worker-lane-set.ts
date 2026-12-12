@@ -13,7 +13,9 @@
 
 import type { Failure } from "./failure.ts";
 import type { Unsent } from "./worker-deploy-report.ts";
+import type { DrainedRun } from "./worker-drain.ts";
 import type { Dry } from "./worker-dry.ts";
+import type { Drained } from "./worker-lanes.ts";
 
 /** The lanes that run now. */
 export class Lanes {
@@ -23,8 +25,12 @@ export class Lanes {
   readonly named = new Map<string, string>();
   /** The role of each `<project>/<agent>` address that has lanes. */
   readonly roles = new Map<string, string>();
-  /** Whether the worker is draining: it takes nothing new. */
+  /** Whether the worker is draining: it claims nothing and hands over, preserves or stops what runs. */
   draining = false;
+  /** The time of the drain request the worker acts on (ISO), once it drains on one. */
+  request: string | undefined;
+  /** What the drain did with each Run in flight, in order (see `drained`). */
+  readonly runs: DrainedRun[] = [];
   /** Whether new Runs are held back (a deploy's quiet window). Unlike a drain, the worker goes on and unsettled work is recovered. */
   holdNew = false;
   /** The deploy rules (project, digest of the argv set) already said not to be approved on this machine. */
@@ -86,6 +92,20 @@ export class Lanes {
     if (id === undefined) this.named.delete(key);
     else this.named.set(key, id);
     this.changed();
+  }
+
+  /**
+   * Record what the drain did with Run `id` of lane `key` (handed over,
+   * preserved or stopped): once per Run; the record, or undefined when the Run
+   * was recorded already.
+   */
+  drained(key: string, outcome: Drained, id: string): DrainedRun | undefined {
+    if (this.runs.some((r) => r.id === id)) return undefined;
+    const address = key.split("\0")[0] ?? "";
+    const run = { outcome, id, role: this.roles.get(address) ?? "agent", address };
+    this.runs.push(run);
+    this.changed();
+    return run;
   }
 
   get empty(): boolean {

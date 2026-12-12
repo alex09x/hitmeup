@@ -111,6 +111,8 @@ export function readReply(dir: string): string {
  * job is over: a job handed over or preserved goes on in the next pass.
  */
 export async function coordinatePass(r: Runner): Promise<boolean> {
+  // A drain that came while the pass waited sends no claim.
+  if (r.stop.claimsNothing) return false;
   let h: Record<string, unknown>;
   try {
     h = (await r.own.client.call("POST", `${r.project}/ask-jobs/claim`, {

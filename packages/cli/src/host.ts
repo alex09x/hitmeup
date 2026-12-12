@@ -42,6 +42,7 @@ import { settle } from "./host-settle.ts";
 import { Stop } from "./host-stop.ts";
 import { str } from "./json.ts";
 import { replyChat, taskAnswer } from "./messages.ts";
+import { noteDrained } from "./worker-lanes.ts";
 import { current } from "./worker-scope.ts";
 
 const POLL_MS = 2_000;
@@ -261,6 +262,7 @@ export class Host {
     if (stopping) {
       this.rep.ran(secs, "stopped before publishing");
       this.say(`stopped ${item.id}: the host was stopped; nothing posted`);
+      noteDrained("stopped", `answer ${item.id}`);
       return "quit";
     }
     if (out.failed?.startsWith(LOST)) {

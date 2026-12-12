@@ -64,6 +64,8 @@ export async function leadPass(
     if (r.cfg.provider !== undefined) b.provider = r.cfg.provider;
     return b;
   });
+  // A drain that came meanwhile sends no claim, not even a replay.
+  if (r.stop.claimsNothing) return "quit";
   const asked = performance.now();
   let h: Record<string, unknown>;
   try {

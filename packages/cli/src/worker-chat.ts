@@ -34,6 +34,7 @@ import {
 import type { HostConfig } from "./host-config.ts";
 import type { RunOut } from "./host-reply.ts";
 import { childEnv, killGroup } from "./host-run.ts";
+import type { Stop } from "./host-stop.ts";
 import { RefusedError, startedWith } from "./route.ts";
 import { chooseChat } from "./route-catalog.ts";
 import { after } from "./route-limits.ts";
@@ -134,6 +135,9 @@ export async function chatRun(
 /** How long an agent has to answer a check (ms). */
 export const CHECK_LIMIT_MS = 60_000;
 
+/** How long a check's result waits for the server (ms). */
+const REPORT_MS = 10_000;
+
 const not = (reason: Reason): CheckResult => ({ answered: false, models: [], efforts: [], reason });
 
 /** Why a program could not start, from its spawn error code. */
@@ -178,8 +182,15 @@ export function readCheck(init: unknown, session: unknown): CheckResult {
   return r;
 }
 
-/** Start `argv` in an empty temporary folder, open one ACP session, read it, end its whole group. */
-export function probe(argv: string[], limitMs: number): Promise<CheckResult> {
+/**
+ * Start `argv` in an empty temporary folder, open one ACP session, read it, end its whole
+ * group; at once (not answered) when `cancel` resolves first.
+ */
+export function probe(
+  argv: string[],
+  limitMs: number,
+  cancel?: Promise<unknown>,
+): Promise<CheckResult> {
   const [program, ...args] = argv;
   if (program === undefined) return Promise.resolve(not("program_missing"));
   let work: ReturnType<typeof workFolder>;
@@ -208,6 +219,7 @@ export function probe(argv: string[], limitMs: number): Promise<CheckResult> {
       stdio: ["pipe", "pipe", "ignore"],
     });
     const timer = setTimeout(() => finish(not("timeout")), limitMs);
+    void cancel?.then(() => finish(not("other")));
     child.on("error", (e: NodeJS.ErrnoException) => finish(not(spawnFailure(e.code))));
     child.on("exit", () => {
       exited = true;
@@ -244,6 +256,7 @@ export async function check(
   agent: string,
   digest: string,
   limitMs = CHECK_LIMIT_MS,
+  cancel?: Promise<unknown>,
 ): Promise<CheckResult> {
   let c: ReturnType<typeof loadCatalog>;
   let trust: ReturnType<typeof loadPolicy>["trust"];
@@ -255,7 +268,7 @@ export async function check(
   }
   if (c === undefined || !/^[0-9a-fA-F]{64}$/.test(digest)) return not("other");
   const argv = forCheck(c, trust, agent, digest);
-  return typeof argv === "string" ? not(argv) : probe(argv, limitMs);
+  return typeof argv === "string" ? not(argv) : probe(argv, limitMs, cancel);
 }
 
 /** `hmu worker check NAME`: the catalog agent NAME as it is now; the result. */
@@ -272,19 +285,52 @@ export async function checkByName(
   return check(config, a.name, commandDigest(a.command, a.name));
 }
 
-/** Answer the checks the server holds for this machine, one at a time; how many. */
-export async function serveChecks(c: Client, config: string): Promise<number> {
+/**
+ * Answer the checks the server holds for this machine, one at a time; how
+ * many. Once `stop` takes no new work (the worker's drain), no check is taken
+ * and no probe starts, and a probe that runs is ended at once and not
+ * reported: a check taken but not answered is left to the server, which ends
+ * it unanswered.
+ */
+export async function serveChecks(c: Client, config: string, stop?: Stop): Promise<number> {
+  // A drain or a stop: the probe that runs ends at once.
+  let end: () => void = () => {};
+  const halt = new Promise<void>((r) => {
+    end = r;
+  });
+  const offs = stop === undefined ? [] : [stop.onDrain(end), stop.onStop(end)];
+  try {
+    return await answerChecks(c, config, halt, stop);
+  } finally {
+    for (const off of offs) off();
+  }
+}
+
+/** serveChecks with `halt`, which ends the probe that runs. */
+async function answerChecks(
+  c: Client,
+  config: string,
+  halt: Promise<void>,
+  stop?: Stop,
+): Promise<number> {
   let done = 0;
   for (;;) {
+    if (stop?.noNewWork) return done;
     const taken = o(await c.call("POST", "/v1/worker/agent-checks/take", { body: {} }));
     const ch = o(taken.check);
     if (typeof ch.id !== "string" || typeof ch.agent !== "string" || typeof ch.digest !== "string")
       return done;
     await refresh(c, config);
-    const result = await check(config, ch.agent, ch.digest);
-    // A check the server dropped meanwhile (the command changed) is gone.
+    if (stop?.noNewWork) return done;
+    const result = await check(config, ch.agent, ch.digest, CHECK_LIMIT_MS, halt);
+    if (stop?.noNewWork) return done;
+    // A check the server dropped meanwhile (the command changed) is gone. Its report waits
+    // for the server only a while.
     await c
-      .call("PUT", `/v1/worker/agent-checks/${segment(ch.id)}`, { body: result })
+      .call("PUT", `/v1/worker/agent-checks/${segment(ch.id)}`, {
+        body: result,
+        timeoutMs: REPORT_MS,
+      })
       .catch(() => {});
     done += 1;
   }

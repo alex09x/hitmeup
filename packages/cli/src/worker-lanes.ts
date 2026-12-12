@@ -24,7 +24,12 @@ interface Lane {
   named?: (id: string | undefined) => void;
   /** Called when this lane's claim found no work (run:null), with the server's why when it gave one. */
   empty?: (why: string | undefined) => boolean;
+  /** Called when a drain handed over, preserved or stopped the Run (or Queue entry, or answer) `id`. */
+  drained?: (outcome: Drained, id: string) => void;
 }
+
+/** What a drain did with a Run in flight: its agent runs on for the next worker, it is kept to resume, or it was stopped. */
+export type Drained = "handed over" | "preserved" | "stopped";
 
 const lanes = new AsyncLocalStorage<Lane>();
 
@@ -36,6 +41,10 @@ export const currentLane = () => lanes.getStore()?.lane ?? 0;
 
 /** Tell the worker which Run or Ticket this lane works on now (undefined: none); a no-op outside the worker. */
 export const noteWork = (id: string | undefined): void => lanes.getStore()?.named?.(id);
+
+/** Tell the worker what a drain did with Run `id` of this lane; a no-op outside the worker. */
+export const noteDrained = (outcome: Drained, id: string): void =>
+  lanes.getStore()?.drained?.(outcome, id);
 
 /**
  * Tell the worker this lane's claim found no work (the server's why, if any). True when the worker

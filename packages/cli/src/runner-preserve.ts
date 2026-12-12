@@ -16,14 +16,20 @@
 // hashes, the report file, and whether the agent had already ended its work.
 // No end is sent and the Run's kept record stays, with no end. A shape Run, a
 // lead Run and a coordinator job keep the files they wrote the same way, with
-// no checkout (runner-plan-work.ts).
+// no checkout (runner-plan-work.ts). A build Run handed over (Stop.handOver)
+// stops waiting for its detached agent, touches nothing in its folder and
+// sends no end: the next worker adopts the agent (runner-adopt.ts).
 
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { BUILD_REPORT, BUILD_TREE, ticketOf } from "./carry-over.ts";
 import { at } from "./json.ts";
 import type { Runner } from "./runner.ts";
+import { HANDED_OVER } from "./runner-detach.ts";
+import type { Done } from "./runner-exec.ts";
 import type { Job } from "./runner-job.ts";
 import * as kept from "./runner-state.ts";
-import { type ResumeRecord, type SaveInput, writeResume } from "./saved-work.ts";
+import { RESUME_FILE, type ResumeRecord, type SaveInput, writeResume } from "./saved-work.ts";
 
 /** Why a preserved Run's agent was stopped, and its build ended. */
 export const PRESERVED = "the Run was preserved: its agent was stopped and its work kept";
@@ -34,6 +40,13 @@ export class Preserved extends Error {
     super(PRESERVED);
   }
 }
+
+/**
+ * How long a lane that hands its Run over may take after it let the agent go
+ * (ms): for the agent's last activity and the last renewal together. The kept
+ * and handover records stay whatever the server does in that time.
+ */
+export const HANDOVER_BUDGET_MS = 5_000;
 
 /** Why a Run whose agent was handed over (Stop.handOver) sends no end. */
 export const HANDED_OVER_RUN =
@@ -56,6 +69,18 @@ export function noteHandedOver(job: Job): HandedOver {
 
 /** Whether the agent of `job` was handed over (see noteHandedOver). */
 export const handedOverJob = (job: Job): boolean => released.has(job);
+
+/**
+ * Throw HandedOver when the wait for the agent of `job` ended because it was
+ * let go (`ran`): the agent runs on detached. The resume record of an earlier
+ * preserve in the Run folder `run` goes: the handover record names the agent
+ * now, and the next worker adopts it instead of checking an old manifest.
+ */
+export function checkHandedOver(job: Job, ran: Done, run?: string): void {
+  if (ran.stopped !== HANDED_OVER) return;
+  if (run !== undefined) rmSync(join(run, RESUME_FILE), { force: true });
+  throw noteHandedOver(job);
+}
 
 /** What a build Run had done when it was preserved. */
 export interface Progress {

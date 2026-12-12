@@ -49,13 +49,34 @@ export const LaneInfo = z.object({
 });
 export type LaneInfo = z.infer<typeof LaneInfo>;
 
+/** What a drain did with one Run in flight (or Queue entry, or chat answer). */
+export const DrainedRun = z.object({
+  outcome: z.enum(["handed over", "preserved", "stopped"]),
+  /** The Run id (a coordinator job, a Queue entry's Ticket or a chat answer where it is no Run). */
+  id: z.string(),
+  role: z.string(),
+  address: z.string(),
+});
+export type DrainedRun = z.infer<typeof DrainedRun>;
+
 export const Status = z.object({
   pid: z.number().int(),
   draining: z.boolean(),
   started: z.string(),
   lanes: z.array(LaneInfo),
+  /** What the drain did with each Run so far (an older worker's snapshot has none). */
+  runs: z.array(DrainedRun).optional(),
 });
 export type Status = z.infer<typeof Status>;
+
+/**
+ * `drained.json`: what the drain of a worker did with each Run, kept after
+ * the worker exits (the snapshot goes with it), so `hmu worker drain` can say
+ * every Run of a worker that exited before it looked. `requested` is the time
+ * of the request the worker drained on; the next drain writes it anew.
+ */
+export const DRAINED_FILE = "drained.json";
+const DrainedFile = z.object({ requested: z.string(), runs: z.array(DrainedRun) });
 
 const exists = (p: string): boolean => {
   try {
@@ -197,7 +218,26 @@ export function inspect(config: string): Inspected {
  * Whatever pid it names; an older request is for an earlier worker.
  */
 export function drainRequested(config: string, since: Date): boolean {
-  return requestFor(config, since) !== undefined;
+  return drainRequestOf(config, since) !== undefined;
+}
+
+/** The request `drainRequested` finds, with the time it was made at; undefined when there is none. */
+export const drainRequestOf = (config: string, since: Date): DrainRequest | undefined =>
+  requestFor(config, since);
+
+/**
+ * The Runs the drain asked at `requested` handed over, preserved or stopped,
+ * as the worker kept them in `drained.json`; undefined when it kept none for
+ * that request (an older worker, or the file of another drain).
+ */
+export function drainedRuns(config: string, requested: Date): DrainedRun[] | undefined {
+  try {
+    const f = load(config, DRAINED_FILE, DrainedFile);
+    if (f === undefined || Date.parse(f.requested) !== requested.getTime()) return undefined;
+    return f.runs;
+  } catch {
+    return undefined;
+  }
 }
 
 export type Asked =
@@ -247,15 +287,41 @@ export function askedWorkerEnded(seen: Inspected, requested: Date): boolean {
 /** The roles whose lanes work on a Run; the others (queue, chat, checks, intakes, limits, sweep) are not Runs. */
 const RUN_ROLES: ReadonlySet<string> = new Set(["shape", "build", "review"]);
 
-/** What `hmu worker status` adds while a drain is on: the Runs left and the lanes (role, address, Run or Ticket). Undefined when no worker runs or it is not draining. */
-export function drainView(config: string): { runs_left: number; lanes: LaneInfo[] } | undefined {
+/** What `hmu worker status` adds while a drain is on. */
+export interface DrainView {
+  /** The Run lanes still handing over or preserving their Run. */
+  runs_left: number;
+  /** The lanes still running (role, address, Run or Ticket). */
+  lanes: LaneInfo[];
+  /** The Runs whose agent runs on for the next worker. */
+  handed_over: DrainedRun[];
+  /** The Runs kept to resume in their folder (their agent was stopped), or kept before they began. */
+  preserved: DrainedRun[];
+  /** The Queue passes stopped with their claim kept, and the chat answers stopped. */
+  stopped: DrainedRun[];
+}
+
+/** What `hmu worker status` adds while a drain is on (see DrainView). Undefined when no worker runs or it is not draining. */
+export function drainView(config: string): DrainView | undefined {
   const seen = inspect(config);
   if (!seen.running || seen.status === undefined || !seen.status.draining) return undefined;
-  const { lanes } = seen.status;
+  const { lanes, runs = [] } = seen.status;
   // A lane is a Run left only once it names its Run (`id`); one still claiming or starting has none.
-  const runs = lanes.filter((l) => RUN_ROLES.has(l.role) && l.id !== undefined);
-  return { runs_left: runs.length, lanes };
+  const done = new Set(runs.map((r) => r.id));
+  const left = lanes.filter((l) => RUN_ROLES.has(l.role) && l.id !== undefined && !done.has(l.id));
+  const of = (o: DrainedRun["outcome"]) => runs.filter((r) => r.outcome === o);
+  return {
+    runs_left: left.length,
+    lanes,
+    handed_over: of("handed over"),
+    preserved: of("preserved"),
+    stopped: of("stopped"),
+  };
 }
+
+/** One line of what a drain did with a Run: `handed over: RUN (build shop/builder)`. */
+export const drainedLine = (r: DrainedRun): string =>
+  `${r.outcome}: ${r.id} (${[r.role, r.address].filter((x) => x !== "").join(" ")})`;
 
 /** What the snapshot is made from:the worker's lanes (see `Lanes` in worker-schedule.ts). */
 export interface Snapshotted {
@@ -264,6 +330,10 @@ export interface Snapshotted {
   /** The role of each `<project>/<agent>` address that has lanes. */
   readonly roles: ReadonlyMap<string, string>;
   readonly draining: boolean;
+  /** The time of the drain request the worker acts on, once it drains. */
+  readonly request: string | undefined;
+  /** What the drain did with each Run so far. */
+  readonly runs: readonly DrainedRun[];
 }
 
 /**
@@ -285,7 +355,15 @@ export function snapshotter(
         draining: lanes.draining,
         started: started.toISOString(),
         lanes: laneList(lanes.busy.keys(), lanes.named, (a) => lanes.roles.get(a)),
+        runs: [...lanes.runs],
       });
+      // Kept past the worker's exit: the drain command says each Run of a worker gone already.
+      if (lanes.request !== undefined)
+        persist(
+          config,
+          DRAINED_FILE,
+          JSON.stringify({ requested: lanes.request, runs: lanes.runs }),
+        );
       failed = false;
     } catch (e) {
       if (!failed) say(`the worker status file was not written (${(e as Error).message})\n`);

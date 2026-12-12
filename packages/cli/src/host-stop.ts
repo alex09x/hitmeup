@@ -34,6 +34,16 @@
 // named by its handover record; its kept record stays with no end, for the next
 // worker to adopt. A Run whose agent cannot be adopted (an ACP session in the
 // worker's pipes) is preserved instead. It takes nothing new either.
+//
+// The worker's drain (`hmu worker drain`) is a handover of everything: each
+// lane has a Stop of its own that follows the worker's (laneStop): a stop of
+// the worker stops it, and the worker's drain drains it and then hands over
+// (a Runner lane: build, shape, lead, coordinator job, Ticket review, plan
+// review, question review), preserves (a Queue lane: its pass stops and leaves
+// its claim) or stops (a chat answer) what it runs.
+
+/** What a lane does with its work when the worker drains: see laneStop. */
+export type LaneDrain = "handover" | "preserve" | "stop";
 
 export class Stop implements Disposable {
   #set = false;
@@ -89,6 +99,16 @@ export class Stop implements Disposable {
   /** Whether no new work may be taken: a drain or a preserve was asked for, or a stop arrived. */
   get noNewWork(): boolean {
     return this.#draining || this.#set || this.#preserving || this.#handingOver;
+  }
+
+  /**
+   * Whether no claim of any kind may be sent, not even the replay of one already
+   * made: a stop arrived, or a preserve or a handover was asked for. Looked at
+   * just before each claim request, so a drain that came while the pass waited
+   * (to sign in, for the server) still sends none.
+   */
+  get claimsNothing(): boolean {
+    return this.#set || this.#preserving || this.#handingOver;
   }
 
   /** Hand over what runs now (see above). Set once; again changes nothing. */
@@ -189,4 +209,45 @@ export class Stop implements Disposable {
     process.off("SIGINT", this.#onSignal);
     process.off("SIGTERM", this.#onSignal);
   }
+}
+
+/** What untilDrain gives when the drain came first. */
+export const DRAINED = Symbol("drained");
+
+/** What `p` gives, or DRAINED as soon as `stop` drains (at once if it did), if that comes first. */
+export async function untilDrain<T>(p: Promise<T>, stop: Stop): Promise<T | typeof DRAINED> {
+  let off = () => {};
+  const drained = new Promise<typeof DRAINED>((r) => {
+    off = stop.onDrain(() => r(DRAINED));
+  });
+  try {
+    return await Promise.race([p, drained]);
+  } finally {
+    off();
+  }
+}
+
+/**
+ * The Stop of one lane of the worker, which follows the worker's `parent`: a
+ * stop of the worker (SIGINT, SIGTERM) stops the lane at once; the worker's
+ * drain drains the lane, so it takes nothing new, and then, by `how`, hands
+ * over its Run, preserves its pass or stops its work, so nothing is waited
+ * for. The second value unlinks it from `parent` once the lane ended.
+ */
+export function laneStop(parent: Stop, how: LaneDrain): [Stop, () => void] {
+  const lane = new Stop(false);
+  const offStop = parent.onStop(() => lane.trigger());
+  const offDrain = parent.onDrain(() => {
+    lane.drain();
+    if (how === "handover") lane.handOver();
+    else if (how === "preserve") lane.preserve();
+    else lane.trigger();
+  });
+  return [
+    lane,
+    () => {
+      offStop();
+      offDrain();
+    },
+  ];
 }

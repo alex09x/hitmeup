@@ -297,6 +297,9 @@ async function statusJson(c: string): Promise<Record<string, unknown>> {
   return JSON.parse(out.join("")) as Record<string, unknown>;
 }
 
+/** The drain object of a worker that has handed over, preserved or stopped no Run yet. */
+const noRuns = { handed_over: [], preserved: [], stopped: [] };
+
 describe("hmu worker status during a drain", () => {
   test("no worker running: the output has no drain fields", async () => {
     const c = config();
@@ -328,11 +331,12 @@ describe("hmu worker status during a drain", () => {
     ];
     writeStatus(c, status({ draining: true, lanes }));
     const seen = await statusJson(c);
-    expect(seen).toEqual({ ...plain, draining: true, drain: { runs_left: 2, lanes } });
+    expect(seen).toEqual({ ...plain, draining: true, drain: { runs_left: 2, lanes, ...noRuns } });
     writeStatus(c, status({ draining: true, lanes: [{ role: "checks", address: "" }] }));
     expect((await statusJson(c)).drain).toEqual({
       runs_left: 0,
       lanes: [{ role: "checks", address: "" }],
+      ...noRuns,
     });
   });
 });
@@ -352,7 +356,7 @@ describe("the worker keeps its snapshot current", () => {
       if (!seen.running || seen.status === undefined) throw new Error("no snapshot");
       return seen.status;
     };
-    expect(read()).toEqual(status());
+    expect(read()).toEqual({ ...status(), runs: [] });
     let release: () => void = () => {};
     const hold = new Promise<void>((r) => {
       release = r;
