@@ -46,6 +46,7 @@ import { limitWaits } from "../work/limit-wait.ts";
 import { unavailableRoles } from "../work/role-unavailable.ts";
 import { routeView } from "../work/runs-view.ts";
 import { dependencyWait, name, openCriteria, peer, requestView, shapeView } from "../work/view.ts";
+import { workersDraining } from "../work/worker-draining.ts";
 import { inProjectAs } from "./reading.ts";
 import { pendingIssueWait } from "./work-board-issue.ts";
 import {
@@ -125,7 +126,7 @@ export function board(c: Context, st: AppState): Response {
       : { ...pause, paused_by_name: name(ip.db, pause.paused_by), why: PROJECT_PAUSED_WHY };
   b.held = held(st.db, ip, now);
   // A role its machine cannot install: work stands, and the board says why.
-  b.blockers = unavailableRoles(st.db, ip);
+  b.blockers = [...unavailableRoles(st.db, ip), ...workersDraining(st.db, ip, now)];
   // The CI state of each base branch the watcher reported: green, or red since a commit with the run.
   b.base_ci = baseCiView(ip);
   // The groups of Requests: only the Requests the caller may see, and no group left empty by that.

@@ -201,6 +201,18 @@ export const Missing = z.strictObject({
   example: line(300),
 });
 
+/** What holds a draining worker: a lane still running, with the project and the item it works on. */
+export const DrainHold = z.strictObject({
+  lane: line(80),
+  project: line(80).optional(),
+  id: line(160).optional(),
+});
+
+/** A worker that hands over for a deploy: the holds it waits for. */
+export const Draining = z.strictObject({
+  holds: z.array(DrainHold).max(32),
+});
+
 /** Bounded metadata a machine publishes. */
 export const WorkerReport = z.strictObject({
   recipes: z.array(Recipe).max(64),
@@ -221,8 +233,12 @@ export const WorkerReport = z.strictObject({
   unavailable: z.array(Unavailable).max(256).optional(),
   /** The machine settings missing in its routing file; absent when none is. */
   missing: z.array(Missing).max(8).optional(),
+  /** Set while the worker drains for a deploy; absent otherwise. */
+  draining: Draining.optional(),
 });
 
+export type DrainHold = z.infer<typeof DrainHold>;
+export type Draining = z.infer<typeof Draining>;
 export type Missing = z.infer<typeof Missing>;
 export type Unavailable = z.infer<typeof Unavailable>;
 export type Price = z.infer<typeof Price>;
