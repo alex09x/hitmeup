@@ -19,6 +19,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Client } from "@hitmeup/client";
+import { Stop } from "../src/host-stop.ts";
 import {
   parseAnswer,
   releaseGroup,
@@ -26,6 +27,7 @@ import {
   serveGroupReleases,
 } from "../src/worker-group-release.ts";
 import { runGroupReleases } from "../src/worker-group-release-run.ts";
+import { fileRecords } from "../src/worker-release-record.ts";
 
 type Json = Record<string, unknown>;
 
@@ -84,6 +86,8 @@ test("c2: a successful answer is reported as success with its steps", async () =
   expect(s.reports().map((r) => r.body)).toEqual([
     { attempt: 1, ok: true, steps: [{ name: "tag", detail: "v1.2.0" }] },
   ]);
+  // c2: the claim names the listed attempt, the server's fence.
+  expect(s.sent.find((x) => x.path.endsWith("/release/start"))?.body).toEqual({ attempt: 1 });
 });
 
 test("c3: a failed release is reported with the reason and the steps done; it is asked once", async () => {
@@ -134,7 +138,7 @@ test("a group another Run holds is not started", async () => {
   expect([n, runs, s.reports().length]).toEqual([0, 0, 0]);
 });
 
-test("a retry's prompt lists the recorded steps as done, not to be repeated", () => {
+test("c10: a retry's prompt lists the recorded steps as done and asks to verify every step outside", () => {
   const p = releasePrompt({
     ...JOB,
     attempt: 2,
@@ -142,7 +146,20 @@ test("a retry's prompt lists the recorded steps as done, not to be repeated", ()
   });
   expect(p).toContain("do NOT repeat them");
   expect(p).toContain("- version bump: 1.4.0");
-  expect(releasePrompt(JOB)).not.toContain("do NOT repeat");
+  for (const w of [
+    "cut off",
+    "not recorded",
+    "git tag",
+    "GitHub Release",
+    "binaries",
+    "repeat none",
+  ])
+    expect(p).toContain(w);
+  // Attempt 1 is as it was: no retry section, no check section.
+  const first = releasePrompt(JOB);
+  expect(first).not.toContain("do NOT repeat");
+  expect(first).not.toContain("This is attempt");
+  expect(first).toEndWith("- ok is true only when every step the rules ask for is done.\n");
 });
 
 test("the answer must say why a release failed", () => {
@@ -186,7 +203,8 @@ test("managed group release uses the worker file and starts no process without a
   const config = mkdtempSync(join(tmpdir(), "hmu-release-source-"));
   try {
     const worker = join(config, "worker");
-    mkdirSync(worker);
+    // Owner-only, as the worker makes it: the release records are saved there too.
+    mkdirSync(worker, { mode: 0o700 });
     const routing = join(worker, "routing.json");
     const job = { ...JOB, rules: { ...JOB.rules, keys: ["release-runbook", "checks"] } };
     const s = server([job]);
@@ -322,6 +340,37 @@ test("c3: the Run uses the job of its claim, with the steps recorded up to it", 
   });
   expect(prompt).toContain("- version bump: 1.4.0");
   expect(prompt).toContain("attempt 2");
+});
+
+test("c1: on a drain no new group is claimed; an agent that ends inside its grace is reported as usual", async () => {
+  const config = mkdtempSync(join(tmpdir(), "hmu-release-grace-"));
+  try {
+    const s = server([JOB, { ...JOB, code: "g2" }]);
+    const stop = new Stop(false);
+    await runGroupReleases(
+      s.c,
+      config,
+      () => undefined,
+      stop,
+      () => {},
+      {
+        bounds: { graceMs: 5_000, cancelWaitMs: 100, reportMs: 100 },
+        resolve: async (j) => j,
+        agent: async () => {
+          stop.drain();
+          await Bun.sleep(30);
+          return { text: ANSWER };
+        },
+      },
+    );
+    expect(s.sent.filter((x) => x.path.endsWith("/release/start"))).toHaveLength(1);
+    expect(s.reports().map((r) => r.body)).toEqual([
+      { attempt: 1, ok: true, steps: [{ name: "tag", detail: "v1.2.0" }] },
+    ]);
+    expect(fileRecords(config).list()).toEqual([]);
+  } finally {
+    rmSync(config, { recursive: true, force: true });
+  }
 });
 
 test("releaseGroup says whether a report was sent", async () => {

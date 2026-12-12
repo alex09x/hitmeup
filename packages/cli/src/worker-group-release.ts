@@ -19,14 +19,25 @@
 // A release has effects outside, so a failed or unreadable run is not asked
 // again here: it is reported as a failure, and a person's retry starts the next
 // Run with the steps already done kept. The agent runs for the project's
-// effective time limit of the release role.
+// effective time limit of the release role. A Run a worker drain or stop cut
+// off is reported as interrupted, not failed (worker-release-drain.ts): the
+// group stays releasing, and the next Run (attempt above 1) is told to check
+// the outside state of every step before it does it.
 
-import { type Client, ClientError, segment } from "@hitmeup/client";
+import { type Client, ClientError } from "@hitmeup/client";
 import { z } from "zod";
 import type { RunOut } from "./host-reply.ts";
 import { at, list } from "./json.ts";
 import { runLimitMs } from "./runner-limit.ts";
 import { rulesSection } from "./runner-rules.ts";
+import { CUT, type ReleaseLane, releaseLane } from "./worker-release-drain.ts";
+import {
+  groupKey,
+  type ReleaseRecord,
+  releasePath,
+  resendRecords,
+  sendInterrupted,
+} from "./worker-release-record.ts";
 
 /** How the agent is run: `prompt`, for at most `timeoutS` seconds. */
 export type Run = (prompt: string, timeoutS: number) => Promise<RunOut>;
@@ -90,6 +101,14 @@ export function releasePrompt(job: ReleaseJob): string {
     p += `\n# Steps already recorded as done by an earlier Run (attempt ${job.attempt}): do NOT repeat them\n`;
     for (const s of job.steps) p += `- ${s.name}${s.detail === "" ? "" : `: ${s.detail}`}\n`;
   }
+  if (job.attempt > 1)
+    p +=
+      `\n# This is attempt ${job.attempt}: verify the outside state before every step\n` +
+      "An earlier Run of this release was cut off (a worker restart) or failed midway. It may have done " +
+      "steps that are not recorded above. Before you do any step, check its outside state: the git tag, " +
+      "the GitHub Release, the uploaded binaries, the bumped version, and whatever else the step changes. " +
+      "Do only what is missing and repeat none: never create a tag or a GitHub Release a second time. " +
+      "List a step you found already done as a step with its detail saying so.\n";
   p +=
     `\n# Answer\nWhen you stop, answer with exactly one JSON object and nothing else:\n` +
     `{"ok": true|false, "steps": [{"name": "<short step name>", "detail": "<what came of it, e.g. the version or tag>"}], "why": "<only when ok is false: what stopped the release>", "tag": "<the git tag the release pushed, when it pushed one>"}\n` +
@@ -174,9 +193,55 @@ function reportOf(attempt: number, a: Answer): Report {
   };
 }
 
+/** The agent's run, its failure as an answer. */
+async function ask(run: Run, prompt: string, seconds: number): Promise<RunOut> {
+  try {
+    return await run(prompt, seconds);
+  } catch (e) {
+    return { text: "", failed: (e as Error).message };
+  }
+}
+
+/** The report of what the agent said. */
+function reportOfRun(attempt: number, said: RunOut): Report {
+  const got =
+    said.failed === undefined ? parseAnswer(said.text) : `the agent failed: ${said.failed}`;
+  return typeof got === "string"
+    ? {
+        attempt,
+        ok: false,
+        steps: [],
+        why: clip(`The release run gave no usable answer: ${got}`, 2_000),
+      }
+    : reportOf(attempt, got);
+}
+
+/** The Run of `r` was cut off: say so and send its interrupted report once; its record goes when answered. */
+async function interrupt(
+  c: Client,
+  r: ReleaseRecord,
+  lane: ReleaseLane,
+  say: (line: string) => void,
+): Promise<boolean> {
+  const by = lane.cause() === "stop" ? "the worker's stop" : "the drain";
+  const name = `${r.project} ${r.code}`;
+  say(
+    `group release ${name}: the release of ${name} was interrupted by ${by} and will continue after the restart`,
+  );
+  const got = await sendInterrupted(c, r, lane.bounds.reportMs);
+  if (got === "answered") lane.records.drop(r);
+  else
+    say(
+      `group release ${name}: the interrupted report of attempt ${r.attempt} was not answered (${got}); its record stays and the next worker sends it`,
+    );
+  return true;
+}
+
 /**
  * Release one group: claim it, run the agent once, report. Whether a report was
- * sent (false: another Run holds the group).
+ * sent (false: another Run holds the group). A record of the attempt is
+ * written before the claim and deleted once the server answered (see
+ * worker-release-record.ts); a drain or stop of `lane` bounds every wait.
  */
 export async function releaseGroup(
   c: Client,
@@ -185,50 +250,76 @@ export async function releaseGroup(
   say: (line: string) => void = () => {},
   cap: (project: string) => number | undefined = () => undefined,
   resolve: (job: ReleaseJob) => Promise<ReleaseJob> = async (j) => j,
+  lane: ReleaseLane = releaseLane(undefined),
 ): Promise<boolean> {
-  const base = `/v1/worker/projects/${segment(job.project_id)}/groups/${segment(job.code)}/release`;
-  const claim = z
-    .object({ applied: z.boolean(), job: ClaimJob.optional() })
-    .safeParse(await c.call("POST", `${base}/start`, { body: {} }));
-  if (!claim.success || !claim.data.applied) return false;
-  // The claim's job is the one that is run: its attempt and the steps recorded
-  // up to the claim (the list may be older). The report names its attempt.
-  const held: ReleaseJob = { ...job, ...claim.data.job };
-  const attempt = held.attempt;
-  const seconds = runLimitMs({ timeout_s: cap(job.project) }, held) / 1000;
-  // The knowledge-base entries the rules name are fetched before anything is decided.
-  const ready = await resolve(held);
-  const verdict = releaseVerdict(ready);
-  let body: Report;
-  if (verdict.kind === "blocked")
-    body = { attempt, ok: false, steps: [], why: clip(verdict.why, 2_000) };
-  else {
-    let said: RunOut;
-    try {
-      said = await run(releasePrompt(ready), seconds);
-    } catch (e) {
-      said = { text: "", failed: (e as Error).message };
+  const base = releasePath(job.project_id, job.code);
+  let rec: ReleaseRecord = {
+    project_id: job.project_id,
+    project: job.project,
+    code: job.code,
+    attempt: job.attempt,
+    at: Date.now(),
+  };
+  lane.records.save(rec);
+  lane.name(`${job.project} ${job.code}`);
+  try {
+    // The claim names the listed attempt: the server applies it only while that is the next one.
+    const answer = await lane.untilCut(
+      c.call("POST", `${base}/start`, { body: { attempt: job.attempt } }),
+    );
+    if (answer === CUT) return await interrupt(c, rec, lane, say);
+    const claim = z.object({ applied: z.boolean(), job: ClaimJob.optional() }).safeParse(answer);
+    if (!claim.success) return false;
+    if (!claim.data.applied) {
+      lane.records.drop(rec);
+      return false;
     }
-    const got =
-      said.failed === undefined ? parseAnswer(said.text) : `the agent failed: ${said.failed}`;
-    body =
-      typeof got === "string"
-        ? {
-            attempt,
-            ok: false,
-            steps: [],
-            why: clip(`The release run gave no usable answer: ${got}`, 2_000),
-          }
-        : reportOf(attempt, got);
+    // The claim's job is the one that is run: its attempt and the steps recorded
+    // up to the claim (the list may be older). The report names its attempt.
+    const held: ReleaseJob = { ...job, ...claim.data.job };
+    if (held.attempt !== rec.attempt) {
+      // An unfenced server gave another attempt: the record names the one held.
+      rec = { ...rec, attempt: held.attempt };
+      lane.records.save(rec);
+    }
+    const attempt = held.attempt;
+    const seconds = runLimitMs({ timeout_s: cap(job.project) }, held) / 1000;
+    // The knowledge-base entries the rules name are fetched before anything is decided.
+    const ready = await lane.untilCut(resolve(held));
+    if (ready === CUT) return await interrupt(c, rec, lane, say);
+    const verdict = releaseVerdict(ready);
+    let body: Report;
+    if (verdict.kind === "blocked")
+      body = { attempt, ok: false, steps: [], why: clip(verdict.why, 2_000) };
+    else {
+      // No agent starts once the drain began.
+      if (lane.cause() !== undefined) return await interrupt(c, rec, lane, say);
+      const said = await lane.agent(ask(run, releasePrompt(ready), seconds));
+      // Ended by its cancel, or not even then: the Run is interrupted, not failed.
+      if (said === CUT || lane.cancelled()) return await interrupt(c, rec, lane, say);
+      body = reportOfRun(attempt, said);
+    }
+    let result = `failed: ${body.why}`;
+    if (body.ok) result = "released";
+    say(`group release ${job.project} ${job.code}: ${result}`);
+    if ((await lane.bounded(c.call("POST", base, { body }))) === CUT) {
+      say(
+        `group release ${job.project} ${job.code}: the report was not answered before the drain's bound; its record stays and the next worker sends it`,
+      );
+      return true;
+    }
+    lane.records.drop(rec);
+    return true;
+  } finally {
+    lane.name(undefined);
   }
-  let result = `failed: ${body.why}`;
-  if (body.ok) result = "released";
-  say(`group release ${job.project} ${job.code}: ${result}`);
-  await c.call("POST", base, { body });
-  return true;
 }
 
-/** Release every waiting group, one at a time; how many reports were sent. */
+/**
+ * Release every waiting group, one at a time; how many reports were sent.
+ * First every saved record is sent as an interrupted report; a group whose
+ * record is still kept is not claimed. No group starts once `lane` drains.
+ */
 export async function serveGroupReleases(
   c: Client,
   run: Run,
@@ -236,12 +327,19 @@ export async function serveGroupReleases(
   stopped: () => boolean = () => false,
   cap: (project: string) => number | undefined = () => undefined,
   resolve?: (job: ReleaseJob) => Promise<ReleaseJob>,
+  lane: ReleaseLane = releaseLane(undefined),
 ): Promise<number> {
+  const halted = () => stopped() || lane.noNew() || lane.cause() !== undefined;
+  const kept = await resendRecords(c, lane.records, lane.bounds.reportMs, say, halted);
+  if (halted()) return 0;
+  const listed = await lane.untilCut(releaseJobs(c));
+  if (listed === CUT) return 0;
   let done = 0;
-  for (const job of await releaseJobs(c)) {
-    if (stopped()) break;
+  for (const job of listed) {
+    if (halted()) break;
+    if (kept.has(groupKey(job.project_id, job.code))) continue;
     try {
-      if (await releaseGroup(c, job, run, say, cap, resolve)) done += 1;
+      if (await releaseGroup(c, job, run, say, cap, resolve, lane)) done += 1;
     } catch (e) {
       if (e instanceof ClientError && e.server?.code === "address.not_found") continue;
       throw e;

@@ -240,14 +240,14 @@ export async function pass(
       if (n > 0) env.out(`reviewed ${n} groups as a whole\n`);
     });
   }
-  // The merged groups whose project rules define a release: one release Run each.
-  if (
-    !stop.noNewWork &&
-    !lanes.busy.has("group-releases\0") &&
-    groupReleasesDue(config, Date.now())
-  ) {
-    lanes.spawn("group-releases\0", undefined, async () => {
-      const n = await runGroupReleases(c, config, env.var, stop, (l) => env.out(`${l}\n`));
+  // The merged groups whose project rules define a release: one release Run each. A drain
+  // gives the running agent a bounded grace; the lane is named by the group it holds.
+  const releases = "group-releases\0";
+  if (!stop.noNewWork && !lanes.busy.has(releases) && groupReleasesDue(config, Date.now())) {
+    lanes.spawn(releases, undefined, async () => {
+      const n = await runGroupReleases(c, config, env.var, stop, (l) => env.out(`${l}\n`), {
+        named: (id) => lanes.name(releases, id),
+      });
       if (n > 0) env.out(`released ${n} groups\n`);
     });
   }
