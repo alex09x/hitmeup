@@ -54,3 +54,32 @@ test("an approve result takes a notes list of non-empty notes on plan entries", 
   const zero = { ...ok, notes: [{ ticket: 0, note: "x" }] };
   expect(planReview.PlanReviewResult.safeParse(zero).success).toBe(false);
 });
+
+test("an approve result takes amendments that drop blocked_by entries", () => {
+  const ok = { kind: "approve", why: "Complete", unblock: [{ ticket: 3, blocked_by: [2] }] };
+  expect(planReview.PlanReviewResult.safeParse(ok).success).toBe(true);
+  const both = {
+    ...ok,
+    notes: [{ ticket: 1, note: "x" }],
+    unblock: [{ ticket: 2, blocked_by: [1] }],
+  };
+  expect(planReview.PlanReviewResult.safeParse(both).success).toBe(true);
+  const none = { kind: "approve", why: "Complete" };
+  expect(planReview.PlanReviewResult.safeParse(none).success).toBe(true);
+  const zero = { ...ok, unblock: [{ ticket: 0, blocked_by: [1] }] };
+  expect(planReview.PlanReviewResult.safeParse(zero).success).toBe(false);
+  const empty = { ...ok, unblock: [{ ticket: 2, blocked_by: [] }] };
+  expect(planReview.PlanReviewResult.safeParse(empty).success).toBe(false);
+  const low = { ...ok, unblock: [{ ticket: 2, blocked_by: [0] }] };
+  expect(planReview.PlanReviewResult.safeParse(low).success).toBe(false);
+  const many = {
+    ...ok,
+    unblock: Array.from({ length: 13 }, () => ({ ticket: 2, blocked_by: [1] })),
+  };
+  expect(planReview.PlanReviewResult.safeParse(many).success).toBe(false);
+  const long = {
+    ...ok,
+    unblock: [{ ticket: 2, blocked_by: Array.from({ length: 13 }, (_, i) => i + 1) }],
+  };
+  expect(planReview.PlanReviewResult.safeParse(long).success).toBe(false);
+});

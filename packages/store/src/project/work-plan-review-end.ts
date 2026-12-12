@@ -27,7 +27,12 @@ import { atRev, type By, type Post, type Request, requestTx } from "./work.ts";
 import { ensureLeadRound } from "./work-plan-lead.ts";
 import { findPlanReview, livePlanReview, type PlanReview } from "./work-plan-review.ts";
 import { holdForPerson, lostReviews, noteLost, reviewReturns } from "./work-plan-review-limits.ts";
-import { addNotes, badNote, notesText, planSize } from "./work-plan-review-notes.ts";
+import {
+  type Approve,
+  amendText,
+  applyAmendments,
+  badAmendments,
+} from "./work-plan-review-notes.ts";
 import { lineTx } from "./work-run-end.ts";
 import { deviceTx } from "./work-runs.ts";
 import { rule } from "./work-sender.ts";
@@ -109,14 +114,13 @@ function approve(
   run: PlanReview,
   by: By,
   reply: PlanReviewReply,
-  why: string,
-  notes: planReview.PlanNote[],
+  end: Approve,
 ): Settled {
   const name = nameOf(tx, by.actor);
   tx.run("SAVEPOINT work_plan_approve");
   try {
     if (reply.post === null || r.spec === null) throw rule("No line can be written for the plan.");
-    addNotes(tx, r.id, notes);
+    applyAmendments(tx, r.id, end);
     acceptPlan(db, tx, r, by, reply.post, true);
     tx.query("UPDATE work_requests SET accepted_spec_rev=?2 WHERE id=?1").run(r.id, r.spec_rev);
     const body = `${r.code}: The plan was approved by the reviewer ${name}. Building.`;
@@ -127,7 +131,7 @@ function approve(
       "building",
       by,
       "plan_approved",
-      `Approved by ${name} (${run.family}): ${why}${notesText(notes)}`,
+      `Approved by ${name} (${run.family}): ${end.why}${amendText(end)}`,
       line,
     );
     tx.run("RELEASE work_plan_approve");
@@ -246,8 +250,7 @@ export function workPlanReviewEnd(
       if (end.kind === "failed") invalid = end.why;
       else if (end.kind === "answers") invalid = "A plan review ends with a verdict.";
       else invalid = planReview.planReviewError(end) ?? null;
-      if (invalid === null && end.kind === "approve")
-        invalid = badNote(end.notes ?? [], planSize(tx, r.id));
+      if (invalid === null && end.kind === "approve") invalid = badAmendments(tx, r.id, end);
       let verdict: string | null = null;
       let reason: string | null = invalid;
       let question: string | null = null;
@@ -263,7 +266,7 @@ export function workPlanReviewEnd(
       } else if (end.kind === "approve") {
         verdict = "approve";
         reason = end.why;
-        settled = approve(db, tx, r, run, by, reply, end.why, end.notes ?? []);
+        settled = approve(db, tx, r, run, by, reply, end);
       } else if (end.kind === "return") {
         verdict = "return";
         reason = end.remarks;

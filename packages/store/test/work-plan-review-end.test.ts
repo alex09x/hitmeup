@@ -20,6 +20,7 @@ import {
   workPlanReviewEnd,
 } from "../src/project/work-plan-review-end.ts";
 import { workShape } from "../src/project/work-shape.ts";
+import type { World } from "./resubmit-support.ts";
 import {
   by,
   claim,
@@ -31,6 +32,7 @@ import {
   refusal,
   reply,
   review,
+  type Who,
   world,
 } from "./work-plan-review-support.ts";
 
@@ -239,4 +241,67 @@ test("a plan returned in round 1 and approved in round 2 with a note builds, and
   expect(two?.text).toContain("A sheet.");
   expect(two?.text).toContain("Split the criterion in two.");
   expect(journal(w, "RA", "plan_approved")[0]?.note).toContain("Split the criterion in two.");
+});
+
+const PLAN3 = JSON.stringify([
+  { title: "A", text: "One.", criteria: ["a"], profile: "web", blocked_by: [] },
+  { title: "B", text: "Two.", criteria: ["b"], profile: "web", blocked_by: [1] },
+  { title: "C", text: "Three.", criteria: ["c"], profile: "web", blocked_by: [1, 2] },
+]);
+
+function draft3(w: World, planner: Who) {
+  draft(w, "RA", planner);
+  w.sql((c) => c.query("UPDATE work_shapes SET plan=?1 WHERE request_id='RA'").run(PLAN3));
+}
+
+test("an approve with an amendment builds the plan without the named blocked_by", () => {
+  const { w, planner, reviewer } = world();
+  draft3(w, planner);
+  const out = JSON.parse(
+    review(w, "RA", "P1", reviewer, {
+      kind: "approve",
+      why: "Fine.",
+      unblock: [{ ticket: 3, blocked_by: [2] }],
+    }),
+  );
+  expect(out).toMatchObject({ request_state: "building", verdict: "approve" });
+  expect(workRequest(w.db, "RA")?.state).toBe("building");
+  const plan = JSON.parse(JSON.stringify(workShape(w.db, "RA")?.plan)) as unknown;
+  const entries = (typeof plan === "string" ? JSON.parse(plan) : plan) as {
+    blocked_by: number[];
+  }[];
+  expect(entries.map((e) => e.blocked_by)).toEqual([[], [1], [1]]);
+  expect(workTickets(w.db, "RA")).toHaveLength(3);
+  const note = journal(w, "RA", "plan_approved")[0]?.note;
+  expect(note).toContain("Removed from Ticket 3 blocked_by: 2");
+});
+
+test("an amendment on an entry outside the plan or a dependency the entry lacks is refused", () => {
+  const { w, planner, reviewer } = world();
+  draft3(w, planner);
+  const before = JSON.stringify(workShape(w.db, "RA")?.plan);
+  const outside = JSON.parse(
+    review(w, "RA", "P1", reviewer, {
+      kind: "approve",
+      why: "Fine.",
+      unblock: [{ ticket: 4, blocked_by: [1] }],
+    }),
+  );
+  expect(outside.verdict).toBeNull();
+  expect(outside.why).toContain("entry 4");
+  const lacks = JSON.parse(
+    review(w, "RA", "P2", reviewer, {
+      kind: "approve",
+      why: "Fine.",
+      unblock: [{ ticket: 2, blocked_by: [3] }],
+    }),
+  );
+  expect(lacks.verdict).toBeNull();
+  expect(lacks.why).toContain("does not wait for 3");
+  expect(workPlanReview(w.db, "P1")?.state).toBe("failed");
+  expect(workRequest(w.db, "RA")?.state).toBe("shaping");
+  expect(workShape(w.db, "RA")?.status).toBe("draft");
+  expect(workTickets(w.db, "RA")).toEqual([]);
+  expect(JSON.stringify(workShape(w.db, "RA")?.plan)).toBe(before);
+  expect(journal(w, "RA", "plan_approved")).toEqual([]);
 });

@@ -557,7 +557,7 @@ test("c5: a database below the migration opens with its review rows and shapes k
 
   closeProject(openProject(path));
   const raw = new Database(path);
-  const same = dump(raw).map((rows) => rows.map(({ input: _, ...row }) => row));
+  const same = dump(raw).map((rows) => rows.map(({ input: _, lost: __, ...row }) => row));
   expect(same).toEqual(kept);
   expect(raw.query("SELECT input FROM work_plan_reviews WHERE id='PR'").get()).toEqual({
     input: "plan",

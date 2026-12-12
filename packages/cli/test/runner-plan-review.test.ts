@@ -101,6 +101,15 @@ describe("the prompt of a plan review", () => {
       expect(p).toContain(k);
   });
 
+  test("it names the superfluous blocked_by rule and the unblock amendment", () => {
+    expect(p).toContain("no dependency in code");
+    expect(p).toContain("substantive remark");
+    expect(p).toContain("name which `blocked_by` are superfluous");
+    expect(p).toContain("not a reason to return a plan that is otherwise good");
+    expect(p).toContain("approve and list the removal in `unblock`");
+    expect(p).toContain('"unblock":[{"ticket":3,"blocked_by":[2]}]');
+  });
+
   test("it says to call a person only for an unresolved real choice", () => {
     expect(p).toContain("Call a person only for an unresolved real choice");
     expect(p).toContain(
