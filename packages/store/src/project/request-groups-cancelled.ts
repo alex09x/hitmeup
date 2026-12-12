@@ -16,7 +16,7 @@
 
 import type { Database } from "bun:sqlite";
 import { event } from "./events.ts";
-import { freeToChange } from "./request-groups-consolidation.ts";
+import { freeToChange, MERGED_INTO } from "./request-groups-consolidation.ts";
 import { REFUSAL_CLEARED, workingOr } from "./request-groups-wait.ts";
 
 /** The end note of a group whose Requests were all cancelled. */
@@ -52,13 +52,19 @@ export function closeCancelledTx(c: Database, at: number): number {
   return ids.length;
 }
 
-/** Done all-cancelled groups with a branch, no PR, and no report that the branch is gone. */
+/**
+ * Done groups with a branch, no PR, and no report that the branch is gone: the
+ * all-cancelled ones, and the source of a group merge whose branch was made (its
+ * work has landed in the target).
+ */
 export function branchesToDelete(c: Database): { code: string; branch: string; id: string }[] {
   return c
-    .query<{ code: string; branch: string; id: string }, [string]>(
+    .query<{ code: string; branch: string; id: string }, [string, string]>(
       `SELECT id, code, branch FROM request_groups
-        WHERE state='done' AND end_note=?1 AND branch IS NOT NULL AND pr_number IS NULL
-          AND merged_at IS NULL AND branch_deleted_at IS NULL ORDER BY seq`,
+        WHERE state='done' AND branch IS NOT NULL AND pr_number IS NULL
+          AND merged_at IS NULL AND branch_deleted_at IS NULL
+          AND (end_note=?1 OR (end_note LIKE ?2 AND branch_made_at IS NOT NULL))
+        ORDER BY seq`,
     )
-    .all(ALL_CANCELLED_NOTE);
+    .all(ALL_CANCELLED_NOTE, `${MERGED_INTO}%`);
 }

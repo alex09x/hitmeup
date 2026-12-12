@@ -28,7 +28,10 @@
 
 import { ApiError, groups } from "@hitmeup/proto";
 import { requestGroup, requestGroups } from "@hitmeup/store/src/project/request-groups.ts";
-import { mergeGroups } from "@hitmeup/store/src/project/request-groups-combine.ts";
+import {
+  cancelGroupMerge,
+  mergeGroups,
+} from "@hitmeup/store/src/project/request-groups-combine.ts";
 import { moveToGroup, takeOutOfGroup } from "@hitmeup/store/src/project/request-groups-move.ts";
 import { retryRelease as retryGroupRelease } from "@hitmeup/store/src/project/request-groups-release.ts";
 import { approveGroup, createGroups } from "@hitmeup/store/src/project/request-groups-write.ts";
@@ -106,6 +109,14 @@ export async function merge(c: Context, st: AppState): Promise<Response> {
   const result = mergeGroups(ip.db, c.req.param("g") ?? "", req.to, ip.me.id);
   notify(st.hub, ip.project.id);
   return c.json(result, result.status === "pending" ? 202 : 200);
+}
+
+/** `POST /v1/projects/{p}/request-groups/{g}/merge/cancel`. */
+export async function cancelMerge(c: Context, st: AppState): Promise<Response> {
+  const ip = inProjectAs(c, st);
+  const result = cancelGroupMerge(ip.db, c.req.param("g") ?? "", ip.me.id);
+  notify(st.hub, ip.project.id);
+  return c.json(result);
 }
 
 /** `POST /v1/projects/{p}/requests/{r}/group/take-out`. */

@@ -13,7 +13,9 @@ import { read, write } from "../src/conn.ts";
 import { CONFLICT_NOTE } from "../src/project/queue-group-conflict.ts";
 import { requestGroup } from "../src/project/request-groups.ts";
 import { branchBehind, branchMade, pendingBranches } from "../src/project/request-groups-branch.ts";
-import { mergeGroups } from "../src/project/request-groups-combine.ts";
+import { branchesToDelete } from "../src/project/request-groups-cancelled.ts";
+import { cancelGroupMerge, mergeGroups } from "../src/project/request-groups-combine.ts";
+import { joinProblem, openGroupsTx } from "../src/project/request-groups-join.ts";
 import { groupJournal } from "../src/project/request-groups-journal.ts";
 import {
   claimMerge,
@@ -170,6 +172,30 @@ test("a branch merge transfers Requests only after landing, and refusal and stal
   expect(source).toMatchObject({ state: "done", requests: [] });
   for (const g of [target, source]) expect(groupJournal(db, g?.id ?? "")).toHaveLength(1);
   expect(mergeLanding(db, "web", "g1", { status: "landed", head_sha: HEAD })?.applied).toBe(false);
+});
+
+test("a pending group merge can be cancelled, and its source branch is deleted once it lands", () => {
+  const s = stand();
+  const db = withSource(s);
+  expect(mergeGroups(db, "g2", "g1", "A").status).toBe("pending");
+  // Pending groups take no joins.
+  expect(read(db, (c) => joinProblem(c, "g1", 1, "Fits."))).toContain("merge pending");
+  expect(read(db, openGroupsTx).map((g) => g.code)).toEqual([]);
+  s.ok(s.held());
+  expect(() => cancelGroupMerge(db, "g1", "A")).toThrow();
+  mergeLanding(db, "web", "g1", REFUSED);
+  s.ok(s.held());
+  mergeLanding(db, "web", "g1", REFUSED);
+  expect(requestGroup(db, "g1")?.merge_state).toBe("failed");
+  expect(cancelGroupMerge(db, "g2", "A").target.merge_state).toBe("idle");
+  expect(() => cancelGroupMerge(db, "g2", "A")).toThrow();
+  expect(read(db, (c) => joinProblem(c, "g1", 1, "Fits."))).toBeNull();
+  expect(read(db, branchesToDelete)).toEqual([]);
+  // A new merge lands: the source branch is then to be deleted.
+  expect(mergeGroups(db, "g2", "g1", "A").status).toBe("pending");
+  s.ok(s.held());
+  mergeLanding(db, "web", "g1", { status: "landed", head_sha: HEAD });
+  expect(read(db, branchesToDelete).map((g) => g.code)).toEqual(["g2"]);
 });
 
 test("a proposed target can receive a working group's branch without starting work", () => {

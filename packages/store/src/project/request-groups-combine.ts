@@ -13,6 +13,7 @@ import { groups } from "@hitmeup/proto";
 import { write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { immediate } from "../tx.ts";
+import { event } from "./events.ts";
 import { now, type ProjectDb } from "./index.ts";
 import { groupTx, type RequestGroup } from "./request-groups.ts";
 import { groupRepoTx } from "./request-groups-branch.ts";
@@ -21,7 +22,7 @@ import {
   requireFreeGroupTx,
   transferGroupTx,
 } from "./request-groups-consolidation.ts";
-import { mergeWantedTx } from "./request-groups-merge.ts";
+import { mergeResetTx, mergeWantedTx } from "./request-groups-merge.ts";
 import { withinMaxTx } from "./request-groups-write.ts";
 import { rule } from "./work-sender.ts";
 import { ROLE } from "./work-shape.ts";
@@ -50,6 +51,40 @@ export interface GroupConsolidation {
   status: "merged" | "pending";
   source: RequestGroup;
   target: RequestGroup;
+}
+
+/**
+ * Drop the pending group merge of group `key` (source or target): both groups are
+ * free again and the target's merge state is reset. Refused while the merge Run
+ * is running or its result waits to land. Returns the target and the source.
+ */
+export function cancelGroupMerge(
+  db: ProjectDb,
+  key: string,
+  by: string,
+): { source: RequestGroup; target: RequestGroup } {
+  return write(db, (c) =>
+    immediate(c, (tx) => {
+      authorizedTx(tx, by);
+      const g = groupTx(tx, key);
+      if (g === null) throw rule(`There is no group ${key}.`);
+      const pending = consolidationOf(tx, g.id);
+      if (pending === null) throw rule(`Group ${g.code} has no group merge pending.`);
+      const target = groupTx(tx, pending.target_id) as RequestGroup;
+      if (target.merge_state === "running" || target.merge_state === "ready") {
+        throw rule("Wait for the merge Run to finish before cancelling the group merge.");
+      }
+      const at = now(db);
+      tx.query("DELETE FROM request_group_consolidations WHERE target_id=?1").run(target.id);
+      mergeResetTx(tx, target.id, at);
+      const source = groupTx(tx, pending.source_id) as RequestGroup;
+      const facts = { source: source.code, target: target.code, by };
+      const body = JSON.stringify({ merge_cancelled: true, ...facts });
+      event(tx, "work.group", target.id, null, body, at);
+      event(tx, "work.group", source.id, null, body, at);
+      return { source, target: groupTx(tx, target.id) as RequestGroup };
+    }),
+  );
 }
 
 /** Merge source into target, waiting for a merge Run when source has a made branch. */

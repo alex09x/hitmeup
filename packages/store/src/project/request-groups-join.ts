@@ -17,6 +17,7 @@
 import type { Database } from "bun:sqlite";
 import { groups } from "@hitmeup/proto";
 import { groupTx, type RequestGroup } from "./request-groups.ts";
+import { consolidationOf } from "./request-groups-consolidation.ts";
 import { addItemTx, joinableTx, maxSizeTx, touchTx } from "./request-groups-write.ts";
 
 /** An open group the grouper may join a Request to. */
@@ -40,6 +41,7 @@ export function openGroupsTx(c: Database): OpenGroup[] {
     .flatMap(({ code }) => {
       const g = groupTx(c, code) as RequestGroup;
       if (g.requests.length === 0 || g.requests.length >= max) return [];
+      if (consolidationOf(c, g.id) !== null) return [];
       return [
         {
           code: g.code,
@@ -59,6 +61,8 @@ export function joinProblem(c: Database, key: string, n: number, reason: string)
   if (g === null) return `There is no group ${key} to join.`;
   if (!groups.takesRequests(g.state))
     return `Group ${g.code} is in ${g.state}: it takes no new Requests.`;
+  if (consolidationOf(c, g.id) !== null)
+    return `Group ${g.code} has a group merge pending: it takes no new Requests.`;
   const max = maxSizeTx(c);
   if (g.requests.length + n > max)
     return `Group ${g.code} holds ${g.requests.length} Requests: ${n} more would pass the limit of ${max} (group_max_issues).`;

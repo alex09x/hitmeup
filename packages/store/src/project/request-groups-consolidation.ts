@@ -13,7 +13,7 @@ import { event } from "./events.ts";
 import { groupTx, type RequestGroup } from "./request-groups.ts";
 import { journalTx } from "./request-groups-journal.ts";
 import { REFUSAL_CLEARED } from "./request-groups-wait.ts";
-import { touchTx } from "./request-groups-write.ts";
+import { touchTx, withinMaxTx } from "./request-groups-write.ts";
 import { rule } from "./work-sender.ts";
 
 interface Consolidation {
@@ -21,6 +21,9 @@ interface Consolidation {
   source_id: string;
   started_by: string;
 }
+
+/** The start of the end note of a group merged into another one. */
+export const MERGED_INTO = "Merged into ";
 
 export const consolidationOf = (c: Database, group: string): Consolidation | null =>
   c
@@ -66,7 +69,7 @@ export function transferGroupTx(
     target.id,
   );
   touchTx(c, target.id, at);
-  const note = `Merged into ${target.code}.`;
+  const note = `${MERGED_INTO}${target.code}.`;
   c.query(
     `UPDATE request_groups SET state='done', end_note=?3, wait_reason=NULL, ${REFUSAL_CLEARED},
             rev=rev+1, updated_at=?2 WHERE id=?1`,
@@ -97,6 +100,8 @@ export function consolidatedTx(c: Database, targetId: string, at: number): void 
   const source = groupTx(c, pending.source_id);
   const target = groupTx(c, targetId);
   if (source === null || target === null) throw new Error("A pending merge lost a group.");
+  // A Request may have joined the target before the merge was held; the limit holds at landing.
+  withinMaxTx(c, target.code, source.requests.length + target.requests.length);
   transferGroupTx(c, source, target, pending.started_by, at);
   c.query("DELETE FROM request_group_consolidations WHERE target_id=?1").run(targetId);
 }
