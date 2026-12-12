@@ -36,6 +36,7 @@ import {
 } from "./runner-review.ts";
 import { reviewBase } from "./runner-review-base.ts";
 import { baselineSizeSection, oversizedAtBase, revisionSection } from "./runner-review-context.ts";
+import { alreadyDoneOf, alreadyDoneReview } from "./runner-review-done.ts";
 import { candidateChange, landedChange, landedOf, landedSection } from "./runner-review-landed.ts";
 import { REPEAT_REQUEST_BYTES, RERUN, RERUN_ENV, withRepeats } from "./runner-review-rerun.ts";
 import { changedPaths } from "./runner-review-ts.ts";
@@ -196,6 +197,8 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
       throw new Error(`The review hand-off is missing ${name}`);
     return x;
   };
+  // An already-done claim has no commit or ref: it is checked on the head of main.
+  if (alreadyDoneOf(h) !== undefined) return alreadyDoneReview(job);
   const cand = at(h, "candidate");
   const [id, base, head, ref] = [
     field(cand, "id"),
