@@ -17,10 +17,10 @@ function displaySeen(at:string|number|undefined){
   const date=new Date(at);return Number.isFinite(date.getTime())?date.toLocaleString():"Unknown";
 }
 // The weekly limits of the machine's providers, in the viewer's time zone.
-export function limitsBlock(limits:any,now?:number){
+export function limitsBlock(limits:any,now?:number,budgets?:any){
   const block=el("div","stack worker-limits",el("strong","note","Weekly limits"));
   block.dataset.key="limits";
-  showLimits(block,limits,"note worker-limit",()=>now===undefined?Date.now():now);
+  showLimits(block,limits,"note worker-limit",()=>now===undefined?Date.now():now,budgets);
   return block;
 }
 export async function machineSettings(ctx: WorkerContext): Promise<HTMLElement> {
@@ -40,7 +40,7 @@ export async function machineSettings(ctx: WorkerContext): Promise<HTMLElement> 
       (zone as any).keepOnRefresh = () => hold || Boolean(zone.contains?.(document.activeElement));
       const card = el("section", "panel", el("h2", "h3", w.name),
         el("p", "note", "Last seen · " + (displaySeen(w.last_seen_at??w.last_seen))),
-        el("p", "note", "1 slot · " + (w.report?.active || w.active_item?.title || (w.revoked_at?"Revoked":w.report?"Idle at last report":"No report yet"))), limitsBlock(w.report?.limits), reportView(w.report), zone);
+        el("p", "note", "1 slot · " + (w.report?.active || w.active_item?.title || (w.revoked_at?"Revoked":w.report?"Idle at last report":"No report yet"))), limitsBlock(w.report?.limits,undefined,w.report?.budgets), reportView(w.report), zone);
       card.dataset.key = "machine:" + w.id;
       const revoke = button("Revoke machine", "btn", () => {
         hold = true; note.textContent = "";

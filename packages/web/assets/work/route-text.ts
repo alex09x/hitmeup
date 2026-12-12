@@ -170,9 +170,29 @@ export function limitLines(limits: Limit[] | null | undefined, nowMs: number): L
   return lines.length ? lines : [{tool: "", state: "unknown", text: "Weekly limits: not reported by this machine yet"}];
 }
 
+export interface Budget { agent: string; budget_usd?: number; spent_usd?: number; estimated_usd?: number; left_usd?: number; spend_rate_usd_per_hour?: number; expires_at?: number | null; forecast?: number | null; off?: string | null }
+
+const money = (v: number) => "$" + Number(v.toFixed(2));
+
+/// One API agent's dollar budget as a line: what is left, the rate per hour,
+/// how much of the spend is an estimate, the expiry and the reason it is off.
+export function budgetLine(b: Budget): LimitLine {
+  const parts = [b.agent];
+  if (number(b.left_usd))
+    parts.push(money(b.left_usd) + " left" + (number(b.budget_usd) ? " of " + money(b.budget_usd) + " budget" : ""));
+  if (number(b.spend_rate_usd_per_hour)) parts.push("rate " + money(b.spend_rate_usd_per_hour) + " per hour");
+  if (number(b.spent_usd) && number(b.estimated_usd) && b.spent_usd > 0)
+    parts.push(Math.round(b.estimated_usd / b.spent_usd * 100) + " % of the spend is an estimate");
+  if (number(b.expires_at)) parts.push("credit ends " + local(b.expires_at));
+  if (number(b.forecast))
+    parts.push(b.forecast >= 0 ? "forecast " + money(b.forecast) + " left at the end" : "runs out before the end (forecast " + money(b.forecast) + ")");
+  if (b.off) parts.push("switched off: " + b.off);
+  return {tool: "", state: b.off ? "unknown" : "known", text: parts.join(" · ")};
+}
+
 const FAR = 2 ** 31 - 1;
 
-export interface LimitsLive { take(next: LimitsLive): void; stop(): void; refresh?(): void; limits: Limit[] | null | undefined; nowFn: () => number }
+export interface LimitsLive { take(next: LimitsLive): void; stop(): void; refresh?(): void; limits: Limit[] | null | undefined; budgets?: Budget[] | null; nowFn: () => number }
 
 /// Fill `host` with the limit lines and keep them true while the page stays
 /// open: when the nearest reset time arrives the lines are drawn again, so an
@@ -180,17 +200,20 @@ export interface LimitsLive { take(next: LimitsLive): void; stop(): void; refres
 /// lines it made, also while they wait detached for their page. When a refresh keeps
 /// this host in place of a new one, `take` moves the new data and its timer to
 /// the kept lines and clears the old timer (see reconcile.mjs).
-export function showLimits(host: HTMLElement, limits: Limit[] | null | undefined, cls: string, nowFn: () => number = Date.now): void {
+export function showLimits(host: HTMLElement, limits: Limit[] | null | undefined, cls: string, nowFn: () => number = Date.now, budgets?: Budget[] | null): void {
   const wrap = document.createElement("div");
   host.append(wrap);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const live: LimitsLive = {
-    limits, nowFn,
+    limits, budgets, nowFn,
     stop() { if (timer !== undefined) clearTimeout(timer); timer = undefined; },
-    take(next) { live.stop(); next.stop(); live.limits = next.limits; live.nowFn = next.nowFn; draw(); arm(); },
+    take(next) { live.stop(); next.stop(); live.limits = next.limits; live.budgets = next.budgets; live.nowFn = next.nowFn; draw(); arm(); },
   };
   const draw = () => {
-    wrap.replaceChildren(...limitLines(live.limits, live.nowFn()).map(l => {
+    const spend = (live.budgets || []).map(budgetLine);
+    // Budgets without weekly limits: the "not reported" line would be wrong.
+    const weekly = !(live.limits || []).length && spend.length ? [] : limitLines(live.limits, live.nowFn());
+    wrap.replaceChildren(...[...weekly, ...spend].map(l => {
       const p = document.createElement("p");
       p.className = cls; p.textContent = l.text; p.dataset.state = l.state;
       if (l.tool) p.dataset.tool = l.tool;

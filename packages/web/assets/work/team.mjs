@@ -125,8 +125,8 @@ export async function team(ctx){
   for(const m of data.machines||[]){
     const line=el("p","note team-machine",machineText(m));line.dataset.key="machine:"+JSON.stringify(m);root.append(line);
     // Under the machine: the weekly limit of each provider, in the viewer's zone.
-    const limits=el("div","team-limits");limits.dataset.key="limits:"+JSON.stringify(m.limits||[]);
-    showLimits(limits,m.limits,"note team-limit");
+    const limits=el("div","team-limits");limits.dataset.key="limits:"+JSON.stringify([m.limits||[],m.budgets||[]]);
+    showLimits(limits,m.limits,"note team-limit",Date.now,m.budgets);
     root.append(limits);
   }
   for(const [role,label] of roles){

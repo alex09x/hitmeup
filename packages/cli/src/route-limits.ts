@@ -15,7 +15,8 @@
 // threshold of its agents that may take work. The report itself starts nothing;
 // the worker's reads are in worker-limits-poll.ts.
 
-import type { Limit, LimitRecipe } from "@hitmeup/proto";
+import type { Budget, Limit, LimitRecipe } from "@hitmeup/proto";
+import { state as budgetState } from "./agent-budget.ts";
 import { limitKey } from "./limit-key.ts";
 import { codexPrograms, FLOOR, loadPace } from "./route-config.ts";
 import { overall, verdict } from "./route-limits-roles.ts";
@@ -132,6 +133,51 @@ export function addLimits(
       ...(rs.length > 0 ? { recipes: rs } : {}),
     }));
   }
+  const spent = budgets(config, live, now);
+  if (spent.length > 0) report.budgets = spent;
+}
+
+/** One line of at most 200 characters from a plain reason: controls become spaces. */
+const oneLine = (s: string) =>
+  [
+    ...s
+      .replace(/\p{Cc}+/gu, " ")
+      .replace(/ +/g, " ")
+      .trim(),
+  ]
+    .slice(0, 200)
+    .join("");
+
+/**
+ * The budgets of the catalog's agents that have the `api_key` setting, from
+ * the ledger: only amounts, the expiry and the plain off reason. The setting's
+ * Keychain service name and any key stay out. An agent without the setting
+ * has no entry. `forecast` (USD left at the expiry at the present rate) is
+ * there only when the expiry is ahead.
+ */
+export function budgets(config: string, c: Cached | undefined, now: number): Budget[] {
+  if (c === undefined) return [];
+  const out: Budget[] = [];
+  for (const a of c.catalog.agents) {
+    if (a.api_key === undefined) continue;
+    const s = budgetState(config, a.name, a.api_key, now);
+    const b: Budget = {
+      agent: a.name,
+      budget_usd: s.budget,
+      spent_usd: s.spent,
+      estimated_usd: Math.min(s.estimated, s.spent),
+      left_usd: Math.max(0, s.left),
+      spend_rate_usd_per_hour: s.rate,
+    };
+    if (s.expires_at !== null) {
+      b.expires_at = s.expires_at;
+      const hours = (s.expires_at * 1000 - now) / 3_600_000;
+      if (hours > 0) b.forecast = Math.round((s.left - s.rate * hours) * 100) / 100;
+    }
+    if (s.off !== null) b.off = oneLine(s.off.reason) || "switched off";
+    out.push(b);
+  }
+  return out.slice(0, 32);
 }
 
 /** Unix seconds as the record of a Run keeps them: `YYYY-MM-DD HH:MM UTC`. */

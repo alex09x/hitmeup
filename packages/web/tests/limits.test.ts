@@ -46,6 +46,29 @@ test("pace fields: rate, signed forecast and Run shares show when present, nothi
   expect(limitLine(week, now).text).not.toContain("Runs in");
 });
 
+test("a budget shows left of budget, the rate, the estimate share, the expiry and the off reason", async () => {
+  const {budgetLine, showLimits} = await import("../assets/work/route-text.ts");
+  const {Element} = await import("./agents-fixture.ts");
+  const b = {agent: "api-a", budget_usd: 200, spent_usd: 20, estimated_usd: 5, left_usd: 180, spend_rate_usd_per_hour: 1.25, expires_at: 1_800_100_000, forecast: 12.5};
+  const text = budgetLine(b).text;
+  expect(text).toContain("api-a");
+  expect(text).toContain("$180 left of $200 budget");
+  expect(text).toContain("rate $1.25 per hour");
+  expect(text).toContain("25 % of the spend is an estimate");
+  expect(text).toContain("credit ends " + at(1_800_100_000));
+  expect(text).not.toContain("switched off");
+  expect(budgetLine({...b, left_usd: 3, off: "the credit is exhausted"}).text).toContain("switched off: the credit is exhausted");
+  // Subscriptions get nothing extra: no budget text without budgets.
+  expect(limitLine(week, now).text).not.toContain("budget");
+  const host = new Element("div");
+  showLimits(host as any, [week], "note", () => now, [b]);
+  expect(host.textContent).toContain("62 % of the week left");
+  expect(host.textContent).toContain("$180 left of $200 budget");
+  const plain = new Element("div");
+  showLimits(plain as any, [week], "note", () => now);
+  expect(plain.textContent).not.toContain("budget");
+});
+
 test("an unknown limit says so and shows no share", () => {
   for (const l of [{tool: "codex"}, {tool: "codex", left: null, read_at: 1_799_999_000}]) {
     const line = limitLine(l, now);

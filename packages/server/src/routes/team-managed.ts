@@ -66,6 +66,7 @@ export function managed(server: ServerDb, ip: InProject, now: number, listing: J
             tools: report.parallel.tools,
             blocked: report.blocked ?? null,
             limits: ((reportToWire(report) as { limits?: unknown }).limits ?? null) as unknown,
+            ...(report.budgets === undefined ? {} : { budgets: report.budgets }),
           },
           devices,
         ]);

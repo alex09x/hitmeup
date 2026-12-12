@@ -13,6 +13,7 @@
 // only: never an argv to run, an environment or a secret.
 
 import { z } from "zod";
+import { agentName } from "./agent.ts";
 import { jsonMap } from "./json-map.ts";
 import { providerLabel } from "./provider.ts";
 
@@ -149,6 +150,29 @@ export const Limit = z.strictObject({
     .default(() => []),
 });
 
+const usd = z.number().finite().min(0).max(1_000_000_000);
+
+/**
+ * The dollar budget of one agent that runs on an API key, as the machine's
+ * ledger holds it: amounts, a rate, an expiry and a plain reason only. It
+ * never carries a key or the name of a Keychain item.
+ */
+export const Budget = z.strictObject({
+  agent: z.string().refine(agentName),
+  budget_usd: usd,
+  spent_usd: usd,
+  /** The part of `spent_usd` that is an estimate (a Run with no reported cost). */
+  estimated_usd: usd,
+  left_usd: usd,
+  spend_rate_usd_per_hour: usd,
+  /** Unix seconds when the bonus credit ends. */
+  expires_at: unix.optional(),
+  /** USD left at the expiry if the rate holds, signed; only with `expires_at`. */
+  forecast: z.number().finite().optional(),
+  /** Why the agent is switched off, in one line; absent while it works. */
+  off: line(200).optional(),
+});
+
 /** One agent a wait is for, with the provider whose week holds it back. */
 export const WaitAgent = z.strictObject({
   agent: line(80),
@@ -225,6 +249,8 @@ export const WorkerReport = z.strictObject({
   blocked: line(200).optional(),
   /** The weekly limits of the providers its recipes use. */
   limits: z.array(Limit).max(8).optional(),
+  /** The dollar budgets of the agents that run on an API key; absent when none does. */
+  budgets: z.array(Budget).max(32).optional(),
   /** The roles that wait for a weekly limit now; absent when none does. */
   waits: z.array(LimitWait).max(32).optional(),
   /** The folders of GitHub projects this machine refused to bind, with the reasons. */
@@ -248,6 +274,7 @@ export type Template = z.infer<typeof Template>;
 export type Parallel = z.infer<typeof Parallel>;
 export type WorkerReport = z.infer<typeof WorkerReport>;
 export type Limit = z.infer<typeof Limit>;
+export type Budget = z.infer<typeof Budget>;
 export type WaitAgent = z.infer<typeof WaitAgent>;
 export type LimitWait = z.infer<typeof LimitWait>;
 export type LimitRecipe = z.infer<typeof LimitRecipe>;

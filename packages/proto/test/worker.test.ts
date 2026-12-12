@@ -152,6 +152,49 @@ describe("the roles a machine reports as unavailable", () => {
   });
 });
 
+describe("the budgets of API agents in a machine report", () => {
+  const report = (budgets: unknown) =>
+    WorkerReport.safeParse({
+      recipes: [],
+      templates: [],
+      slot: 1,
+      active: null,
+      budgets,
+    }).success;
+  const budget = (): Record<string, unknown> => ({
+    agent: "api-a",
+    budget_usd: 200,
+    spent_usd: 14,
+    estimated_usd: 2,
+    left_usd: 186,
+    spend_rate_usd_per_hour: 1.5,
+    expires_at: 1_796_000_000,
+    forecast: -3.5,
+    off: "the credit is exhausted",
+  });
+
+  test("a budget is accepted, and an older report without the field still reads", () => {
+    expect(report([budget()])).toBe(true);
+    expect(report(undefined)).toBe(true);
+    const r = WorkerReport.parse({ recipes: [], templates: [], slot: 1, active: null });
+    expect(r.budgets).toBeUndefined();
+  });
+
+  test("a negative or non-finite figure, a long reason and extra fields are refused", () => {
+    const bad = (extra: Record<string, unknown>) => report([{ ...budget(), ...extra }]);
+    for (const f of ["budget_usd", "spent_usd", "estimated_usd", "left_usd"]) {
+      expect(bad({ [f]: -1 })).toBe(false);
+      expect(bad({ [f]: Number.POSITIVE_INFINITY })).toBe(false);
+      expect(bad({ [f]: Number.NaN })).toBe(false);
+    }
+    expect(bad({ spend_rate_usd_per_hour: -0.01 })).toBe(false);
+    expect(bad({ forecast: Number.NaN })).toBe(false);
+    expect(bad({ off: "one\ntwo" })).toBe(false);
+    expect(bad({ off: "x".repeat(201) })).toBe(false);
+    expect(bad({ keychain: "hitmeup-x" })).toBe(false);
+  });
+});
+
 describe("the weekly limits a machine reports per provider", () => {
   const report = (limits: unknown) =>
     WorkerReport.safeParse({
