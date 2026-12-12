@@ -16,6 +16,7 @@ import type { AppState } from "../state.ts";
 import * as checks from "./agent-checks.ts";
 import * as agents from "./agents.ts";
 import * as ci from "./ci.ts";
+import * as ciFlaky from "./ci-flaky.ts";
 import { ciRepos } from "./ci-repos.ts";
 import * as deploys from "./deploys.ts";
 import * as groupReleases from "./group-releases.ts";
@@ -48,6 +49,7 @@ export function workerRoutes(on: (method: Method, path: string, h: Handler) => v
   on("POST", "/worker/projects/:p/repos/:name/issues/batch", issues.batch);
   on("GET", "/worker/ci-repos", ciRepos);
   on("POST", "/worker/projects/:p/repos/:name/ci/base", ci.base);
+  on("POST", "/worker/projects/:p/repos/:name/ci/flaky", ciFlaky.flaky);
   on("GET", "/worker/main-check-repos", mainCheckRepos);
   on("GET", "/projects/:p/repos/:name/ci/log", ciLog);
   on("GET", "/worker/group-jobs", groupers.jobs);
