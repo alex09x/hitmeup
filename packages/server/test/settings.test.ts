@@ -42,7 +42,7 @@ test("a project without overrides reports every documented default from the glob
     ["github_poll_interval_s", 7200, "global"],
     ["ci_watch_interval_s", 300, "global"],
     ["grouping", true, "global"],
-    ["group_max_issues", 5, "global"],
+    ["group_max_issues", 6, "global"],
     ["ticket_test_scope", "affected", "global"],
     ["group_full_test", true, "global"],
     [ESC, 3, "global"],
@@ -64,6 +64,8 @@ test("a project without overrides reports every documented default from the glob
     ["lead_rounds_max", 2, "global"],
     ["lead_model", "", "global"],
     ["queue_batch_max", 4, "global"],
+    ["release_train_hours", 6, "global"],
+    ["release_train_groups", 4, "global"],
   ]);
   expect((await rows(t, t.alex)).may_edit).toBe(true);
   const g = await globals(t, t.bob);

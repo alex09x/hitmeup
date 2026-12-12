@@ -40,6 +40,12 @@ export const LEAD_ROUNDS_LIMITS = { min: 1, max: 10, default: 2 } as const;
 /** The limits of `queue_batch_max` (1: no batches). */
 export const QUEUE_BATCH_LIMITS = { min: 1, max: 10, default: 4 } as const;
 
+/** The limits of `release_train_hours` and `release_train_groups`, the release train's two due rules. */
+export const RELEASE_TRAIN_LIMITS = {
+  hours: { min: 1, default: 6 },
+  groups: { min: 1, default: 4 },
+} as const;
+
 /** The longest `lead_model` text, in characters. */
 export const LEAD_MODEL_MAX = 200;
 
@@ -128,6 +134,18 @@ export const SCHEMAS = {
     .min(QUEUE_BATCH_LIMITS.min)
     .max(QUEUE_BATCH_LIMITS.max)
     .default(QUEUE_BATCH_LIMITS.default),
+  /** Hours after the last release at which the release train is due (at least 1; 6). */
+  release_train_hours: z
+    .number()
+    .int()
+    .min(RELEASE_TRAIN_LIMITS.hours.min)
+    .default(RELEASE_TRAIN_LIMITS.hours.default),
+  /** Merged groups waiting for a release at which the release train is due at once (at least 1; 4). */
+  release_train_groups: z
+    .number()
+    .int()
+    .min(RELEASE_TRAIN_LIMITS.groups.min)
+    .default(RELEASE_TRAIN_LIMITS.groups.default),
 } as const;
 
 /** The name of one setting. */

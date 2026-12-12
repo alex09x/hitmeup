@@ -96,12 +96,15 @@ export interface RequestGroup {
   refusals_total: number;
   /** The reason of the last refusal (behind, conflict, other); null: none yet. */
   refusal_reason: string | null;
+  /** Marked as a hotfix: the release train is due at once and takes this group along. */
+  urgent: boolean;
   requests: GroupItem[];
 }
 
-type GroupRow = Omit<RequestGroup, "requests" | "release_steps"> & {
+type GroupRow = Omit<RequestGroup, "requests" | "release_steps" | "urgent"> & {
   seq: number;
   release_steps: string;
+  urgent: number;
 };
 
 export const GROUP_COLS = `id, seq, code, state, reason, decision_id, batch_id, rev, created_at,
@@ -109,7 +112,7 @@ export const GROUP_COLS = `id, seq, code, state, reason, decision_id, batch_id, 
   released_at, release_failed_at, release_steps, release_tag, release_repo, release_url,
   release_published_at, release_run_url, release_workflow_why,
   behind, behind_at, behind_base, merge_state, merge_attempts, merge_note,
-  merging_since, refusals_total, refusal_reason`;
+  merging_since, refusals_total, refusal_reason, urgent`;
 
 const ITEM_SELECT = `SELECT i.group_id AS group_id, i.request_id AS request_id, r.code AS code,
   r.title AS title, r.state AS request_state, r.issue_number AS issue_number,
@@ -119,9 +122,10 @@ const ITEM_SELECT = `SELECT i.group_id AS group_id, i.request_id AS request_id, 
 type ItemRow = GroupItem & { group_id: string };
 
 const view = (g: GroupRow, items: ItemRow[]): RequestGroup => {
-  const { seq: _seq, release_steps, ...rest } = g;
+  const { seq: _seq, release_steps, urgent, ...rest } = g;
   return {
     ...rest,
+    urgent: urgent === 1,
     release_steps: JSON.parse(release_steps) as groups.ReleaseStep[],
     requests: items.filter((i) => i.group_id === g.id).map(({ group_id: _g, ...item }) => item),
   };

@@ -14,9 +14,11 @@
 // starts; from `working` on it is in work and its Requests do not change.
 
 import { z } from "zod";
+import { ReleaseStep } from "./groups-release.ts";
 
 export * from "./groups-end.ts";
 export * from "./groups-release.ts";
+export * from "./groups-train.ts";
 
 /** The states of a group, in the order a group goes through them. */
 export const GroupState = z.enum([
@@ -113,6 +115,61 @@ export const TakeOutBody = z.strictObject({
   if_rev: z.number().int().optional(),
 });
 export type TakeOutBody = z.infer<typeof TakeOutBody>;
+
+/** One Request of a group as the server shows it. */
+export const GroupItem = z.strictObject({
+  request_id: z.string(),
+  code: z.string(),
+  title: z.string(),
+  request_state: z.string(),
+  issue_number: z.number().int().nullable(),
+  position: z.number().int(),
+  reason: z.string(),
+});
+export type GroupItem = z.infer<typeof GroupItem>;
+
+/** A group with its Requests, as the server shows it (`GET …/request-groups`). */
+export const Group = z.object({
+  id: z.string(),
+  /** `g1`. */
+  code: z.string(),
+  state: GroupState,
+  reason: z.string(),
+  decision_id: z.string(),
+  batch_id: z.string().nullable(),
+  rev: z.number().int(),
+  created_at: z.number().int(),
+  created_by: z.string(),
+  updated_at: z.number().int(),
+  approved_at: z.number().int().nullable(),
+  approved_by: z.string().nullable(),
+  pr_url: z.string().nullable(),
+  merged_at: z.number().int().nullable(),
+  end_note: z.string().nullable(),
+  wait_reason: z.string().nullable(),
+  released_at: z.number().int().nullable(),
+  release_failed_at: z.number().int().nullable(),
+  release_steps: z.array(ReleaseStep),
+  release_tag: z.string().nullable(),
+  release_repo: z.string().nullable(),
+  release_url: z.string().nullable(),
+  release_published_at: z.number().int().nullable(),
+  release_run_url: z.string().nullable(),
+  release_workflow_why: z.string().nullable(),
+  behind: z.number().int().nullable(),
+  behind_at: z.number().int().nullable(),
+  behind_base: z.string().nullable(),
+  merge_state: z.enum(["idle", "wanted", "running", "ready", "failed"]),
+  merge_attempts: z.number().int(),
+  merge_note: z.string().nullable(),
+  merging_since: z.number().int().nullable(),
+  refusals_total: z.number().int(),
+  refusal_reason: z.string().nullable(),
+  /** Marked as a hotfix: the release train is due at once and takes this group along. */
+  urgent: z.boolean(),
+  requests: z.array(GroupItem),
+});
+export type Group = z.infer<typeof Group>;
 
 /** The body of an approval. */
 export const ApproveBody = z.strictObject({ if_rev: z.number().int().optional() });

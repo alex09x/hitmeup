@@ -49,6 +49,8 @@ const ABOUT: Record<string, {label: string; unit?: string; choices?: string[]; h
   lead_rounds_max: {label: "Lead rounds per Ticket"},
   lead_model: {label: "Lead agent model", help: "Empty: the strongest model of the machine's catalog."},
   queue_batch_max: {label: "Most Tickets landed in one batch", help: "1 to 10. 1: no batches, the Queue lands one Ticket at a time."},
+  release_train_hours: {label: "Release train: hours since the last release", unit: "hours", help: "At least 1. The merged groups that wait are released when this many hours have passed since the last release."},
+  release_train_groups: {label: "Release train: waiting groups", help: "At least 1. The release train is due at once when this many merged groups wait for a release."},
 };
 const labelOf = (key: string) => ABOUT[key]?.label ?? key;
 const shown = (v: Value) => v === null ? "none" : typeof v === "object" && !Array.isArray(v) ? JSON.stringify(v) : Array.isArray(v) ? (v.length === 0 ? "none" : v.join(" ")) : typeof v === "boolean" ? (v ? "on" : "off") : String(v);
