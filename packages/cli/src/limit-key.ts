@@ -26,7 +26,11 @@ export interface LimitKey {
  * says claude or codex, else the agent's name. The parser is that tool, or
  * none when the agent is neither.
  */
-export function limitKey(a: Pick<Agent, "name" | "family" | "command">): LimitKey {
+export function limitKey(
+  a: Pick<Agent, "name" | "family" | "command"> & { api_key?: Agent["api_key"] },
+): LimitKey {
+  // An agent on an API key has its own key and no weekly parser: never the shared claude or codex week.
+  if (a.api_key !== undefined) return { key: a.name, parser: undefined };
   const program = limitOfProgram([a.command.program]);
   if (program !== undefined) return program;
   const family = a.family.toLowerCase();

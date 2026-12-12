@@ -35,6 +35,18 @@ test("a claude-family agent behind a custom wrapper and name gets the claude key
   });
 });
 
+test("an agent with the api_key setting has its own key and no parser, whatever its program", () => {
+  const api = { keychain: "hitmeup-x", budget_usd: 200 };
+  expect(limitKey({ ...agent("api-a", "anthropic", "claude-agent-acp"), api_key: api })).toEqual({
+    key: "api-a",
+    parser: undefined,
+  });
+  expect(limitKey({ ...agent("api-c", "codex", "codex-acp"), api_key: api })).toEqual({
+    key: "api-c",
+    parser: undefined,
+  });
+});
+
 test("another family keeps its name and has no parser", () => {
   expect(limitKey(agent("gem", "google", "gemini"))).toEqual({ key: "gem", parser: undefined });
 });

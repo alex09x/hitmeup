@@ -22,6 +22,7 @@ import { limitKey } from "./limit-key.ts";
 import { type Chosen, RefusedError, type Route } from "./route.ts";
 import { effortFor, fallback, urlHost } from "./route-catalog-util.ts";
 import { FLOOR, type Jev, loadRouting } from "./route-config.ts";
+import { divert } from "./route-divert.ts";
 import { JevError, type Judged, jevBody, judge } from "./route-jev.ts";
 import { held, localText, utcText } from "./route-limits.ts";
 import { corrections, type Entry, note, preferred, reorder } from "./route-pace-choice.ts";
@@ -55,6 +56,8 @@ const refused = (why: string) => new RefusedError({ said: why, kept: why });
 
 /** The stored week of `a`'s provider, or why its own threshold refuses it. */
 function under(config: string, a: Agent, now: number): Quota | undefined | RefusedError {
+  // An API agent has no weekly threshold: its own rule is the floor of its budget (agent-budget.ts).
+  if (a.api_key !== undefined) return undefined;
   const q = stored(config, limitKey(a).key, now);
   const floor = a.weekly_threshold ?? FLOOR;
   if (q !== undefined && held(q.weekly_left, floor)) return underRefused(a.name, q, floor);
@@ -192,7 +195,7 @@ async function pick(
   lead?: { model: string },
 ): Promise<Chosen> {
   const began = performance.now();
-  const cands = candidates(config, c, now, avoid);
+  let cands = candidates(config, c, now, avoid);
   // A lead Run's model is a rule too: the setting's model, else the strongest.
   let strongest: [number, string][] | undefined;
   if (lead !== undefined) strongest = leadRule(cands, c, lead.model);
@@ -213,6 +216,26 @@ async function pick(
         ? `the agent and model that failed review are not in this machine's catalog, so no stronger one can be told${tail}`
         : `no agent of this machine's catalog is stronger than the one that failed review${tail}`;
     throw new RefusedError({ said: why, kept: why, stronger: true });
+  }
+  // A subscription held or ahead of its pace gives way to the family's open API agents by rule.
+  let diverted: string | undefined;
+  {
+    // A lead or stronger Run keeps its constraint: only API agents in its order can take it.
+    const was = cands;
+    const inOrder = strongest === undefined ? undefined : new Set(strongest.map(([at]) => at));
+    const d = divert(
+      config,
+      was,
+      now,
+      inOrder === undefined ? undefined : (x) => inOrder.has(was.indexOf(x)) || false,
+    );
+    cands = d.cands;
+    diverted = d.why;
+    if (strongest !== undefined && cands !== was)
+      strongest = strongest.flatMap(([at, model]) => {
+        const i = cands.indexOf(was[at] as (typeof was)[number]);
+        return i < 0 ? [] : [[i, model] as [number, string]];
+      });
   }
   const opts = cands.flatMap((cand, i) =>
     cand.held
@@ -369,6 +392,8 @@ async function pick(
   // Jev's order is the one that ran (source jev) or the fallback order was paced (no Jev).
   if (paceNote !== undefined && (source === "jev" || judged === undefined))
     why = why === undefined ? paceNote : `${why}; ${paceNote}`;
+  if (diverted !== undefined && cand.agent.api_key !== undefined)
+    why = why === undefined ? diverted : `${why}; ${diverted}`;
   if (why !== undefined) route.why = [...why].slice(0, 200).join("");
   const host = sent ? urlHost(jev.endpoint) : undefined;
   if (host !== undefined) route.sent_to = host;

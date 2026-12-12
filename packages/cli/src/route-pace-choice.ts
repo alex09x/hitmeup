@@ -14,9 +14,10 @@
 // for a review. Jev's probabilities themselves are never changed.
 
 import type { Agent } from "@hitmeup/proto";
+import { state } from "./agent-budget.ts";
 import { limitKey } from "./limit-key.ts";
 import { loadPace, loadRouting } from "./route-config.ts";
-import { correction, evenPace, paceOf } from "./route-pace.ts";
+import { budgetCorrection, budgetPace, correction, evenPace, paceOf } from "./route-pace.ts";
 import { history, stored } from "./route-quota.ts";
 
 /** The bonus of a model the routing file prefers for a review: small beside the weight. */
@@ -36,7 +37,15 @@ export interface Entry {
  */
 export function corrections(config: string, agents: Agent[], now: number): number[] {
   const pace = loadPace(config);
-  const keys = [...new Set(agents.map((a) => limitKey(a).key))];
+  // An API agent's pace is its budget's (never a weekly sample); it is no pace for the others.
+  const budget = (a: Agent): number => {
+    if (a.api_key === undefined) return 0;
+    const s = state(config, a.name, a.api_key, now);
+    const c = budgetCorrection(budgetPace(s.left, s.rate, s.expires_at, now), pace.weight);
+    return Math.max(-pace.weight, Math.min(pace.weight, c));
+  };
+  const own = agents.filter((a) => a.api_key === undefined);
+  const keys = [...new Set(own.map((a) => limitKey(a).key))];
   const paces = new Map(
     keys.map((k) => [k, paceOf(history(config, k), now, pace.window_hours, pace.min_span_hours)]),
   );
@@ -53,7 +62,20 @@ export function corrections(config: string, agents: Agent[], now: number): numbe
     const c = correction(p, pace.weight);
     byKey.set(k, Math.max(-pace.weight, Math.min(pace.weight, c)));
   }
-  return agents.map((a) => byKey.get(limitKey(a).key) ?? 0);
+  return agents.map((a) =>
+    a.api_key === undefined ? (byKey.get(limitKey(a).key) ?? 0) : budget(a),
+  );
+}
+
+/**
+ * Whether the week of a subscription agent is ahead of its pace: the samples
+ * forecast it empty before the reset. No pace is not ahead.
+ */
+export function ahead(config: string, a: Agent, now: number): boolean {
+  if (a.api_key !== undefined) return false;
+  const pace = loadPace(config);
+  const p = paceOf(history(config, limitKey(a).key), now, pace.window_hours, pace.min_span_hours);
+  return p !== undefined && p.forecast < 0;
 }
 
 /** The models the routing file prefers for `role` (only a review is read). */

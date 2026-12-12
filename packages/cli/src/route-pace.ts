@@ -87,6 +87,52 @@ export function evenPace(weeklyLeft: number, resetsAt: number, now: number): Pac
   };
 }
 
+/** The pace of a dollar budget: it never resets, so the only date is the expiry of the bonus. */
+export interface BudgetPace {
+  /** USD per hour over the pace window. */
+  rate: number;
+  left: number;
+  /** Hours until the budget is empty at this rate; undefined when the rate is 0. */
+  hours_to_empty: number | undefined;
+  /** Hours to expires_at (signed); undefined without an expiry. */
+  hours_to_expiry: number | undefined;
+  /** left - rate * hours_to_expiry: positive is bonus that will go unused; undefined without an expiry. */
+  forecast: number | undefined;
+}
+
+/** The pace of a budget with `left` USD spending `rate` USD per hour; `expiresAt` in unix seconds or null. */
+export function budgetPace(
+  left: number,
+  rate: number,
+  expiresAt: number | null,
+  now: number,
+): BudgetPace {
+  const toExpiry = expiresAt === null ? undefined : (expiresAt * 1000 - now) / HOUR_MS;
+  return {
+    rate,
+    left,
+    hours_to_empty: rate > 0 ? left / rate : undefined,
+    hours_to_expiry: toExpiry,
+    forecast: toExpiry === undefined ? undefined : left - rate * toExpiry,
+  };
+}
+
+/**
+ * The correction of a budget pace, within `weight`: no expiry (no forecast)
+ * or an expiry already past gives 0; bonus that will go unused raises, a
+ * budget that runs out before the expiry lowers.
+ */
+export function budgetCorrection(pace: BudgetPace, weight: number): number {
+  const { forecast, hours_to_expiry: expiry, hours_to_empty: empty, left } = pace;
+  if (forecast === undefined || expiry === undefined || expiry <= 0) return 0;
+  if (forecast > 0 && left > 0) return (weight * (forecast / left)) / (1 + expiry / 24);
+  if (forecast < 0 && empty !== undefined) {
+    const e = Math.max(0, empty);
+    return (-weight * (1 - e / expiry)) / (1 + e / 24);
+  }
+  return 0;
+}
+
 /** The correction for a pace, scaled by `weight`; 0 for no pace. */
 export function correction(pace: PaceOf | undefined, weight: number): number {
   if (pace === undefined) return 0;
