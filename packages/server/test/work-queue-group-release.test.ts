@@ -8,10 +8,11 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The release of a group over HTTP: after the merge and the closed issues the
-// machine of an admin is given one release job (rules with their entry keys, the
-// group's Requests and issues, the release role's time limit), claims it once,
-// and reports. Success ends the group as released; failure leaves it waiting
+// The release of a group over HTTP. After the merge and the closed issues the
+// group ends done and waits for a release train (work-queue-train-release.test.ts).
+// A group releasing on the old per-group path gives the machine of an admin one
+// release job (rules with their entry keys, the group's Requests and issues, the
+// release role's time limit), which it claims once and reports. Success ends the group as released; failure leaves it waiting
 // for a person with the reason, and the person's retry keeps the recorded
 // steps. A project whose setting `release_after_group_merge` is off ends the
 // group as merged; the entry keys of the job are those of `release_rules_keys`.
@@ -84,18 +85,34 @@ async function stand(rules: Json | null, on = true) {
     (await ok(call(t.srv, "GET", "/v1/worker/group-release-jobs", machine))).items as Json[];
   const rel = (path: string, body: Json) =>
     call(t.srv, "POST", `/v1/worker/projects/shop/groups/g1/${path}`, machine, body);
-  return { t, send, state, jobs, rel };
+  // The old per-group path: the issue closed, then g1 put `releasing` with `for_train` 0,
+  // as a group that was releasing when the train came.
+  const legacy = async () => {
+    await send({ kind: "issue_closed", number: 41 });
+    write(db, (c) =>
+      c.run("UPDATE request_groups SET state='releasing', for_train=0 WHERE code='g1'"),
+    );
+  };
+  return { t, send, state, jobs, rel, legacy };
 }
 
-test("c1: after the merge one release job holds the rules, Requests, issues and the role's limit", async () => {
+test("c1: after the merge the group ends done and waits for a train; no job of its own", async () => {
   const s = await stand(RULES);
-  // The merge is recorded; the group is released only after its issue is closed.
   expect(await s.state()).toBe("merging");
+  expect((await s.send({ kind: "issue_closed", number: 41 })).state).toBe("done");
+  // One group waits and the hours have not passed: no train yet.
   expect(await s.jobs()).toEqual([]);
-  expect((await s.send({ kind: "issue_closed", number: 41 })).state).toBe("releasing");
+  expect((await ok(s.rel("release/start", {}))).applied).toBe(false);
+});
+
+test("c1: a group releasing on the old path has one job with the rules, Requests, issues and the role's limit", async () => {
+  const s = await stand(RULES);
+  expect(await s.jobs()).toEqual([]);
+  await s.legacy();
   const [job, ...more] = await s.jobs();
   expect(more).toEqual([]);
   expect(job).toMatchObject({
+    kind: "group",
     project: "shop",
     code: "g1",
     merge_sha: H2,
@@ -113,7 +130,7 @@ test("c1: after the merge one release job holds the rules, Requests, issues and 
 
 test("c2: a successful release ends the group as released, shown on its card", async () => {
   const s = await stand(RULES);
-  await s.send({ kind: "issue_closed", number: 41 });
+  await s.legacy();
   await ok(s.rel("release/start", {}));
   const done = await ok(
     s.rel("release", { attempt: 1, ok: true, steps: [{ name: "tag", detail: "v1.2.0" }] }),
@@ -128,7 +145,7 @@ test("c2: a successful release ends the group as released, shown on its card", a
 
 test("c3: a failed release waits for a person with the reason; the retry keeps the steps", async () => {
   const s = await stand(RULES);
-  await s.send({ kind: "issue_closed", number: 41 });
+  await s.legacy();
   await ok(s.rel("release/start", {}));
   // A failure with no reason is refused.
   expect((await s.rel("release", { attempt: 1, ok: false, steps: [] })).status).toBe(400);
@@ -157,7 +174,7 @@ test("c3: a failed release waits for a person with the reason; the retry keeps t
 
 test("a report of another claim than the one held changes nothing", async () => {
   const s = await stand(RULES);
-  await s.send({ kind: "issue_closed", number: 41 });
+  await s.legacy();
   await ok(s.rel("release/start", {}));
   const late = await ok(s.rel("release", { attempt: 2, ok: true, steps: [] }));
   expect(late.applied).toBe(false);
@@ -175,7 +192,7 @@ test("c4: with the setting off the group ends as merged, with no job, whatever t
 
 test("c6: an interrupted report before the delayed claim fences it; the next claim and success need no person", async () => {
   const s = await stand(RULES);
-  await s.send({ kind: "issue_closed", number: 41 });
+  await s.legacy();
   const [job] = await s.jobs();
   expect(job?.attempt).toBe(1);
   const interrupted = { attempt: 1, ok: false, interrupted: true, steps: [{ name: "tag" }] };
@@ -197,25 +214,26 @@ test("c6: an interrupted report before the delayed claim fences it; the next cla
 
 test("c7: a claim with no body and with {} is the unfenced claim", async () => {
   const a = await stand(RULES);
-  await a.send({ kind: "issue_closed", number: 41 });
+  await a.legacy();
   const none = (srv: typeof a.t.srv, machine: string) =>
     call(srv, "POST", "/v1/worker/projects/shop/groups/g1/release/start", machine);
   const machine = await sessionOf(a.t.srv, await machineOf(a.t.srv, a.t.alex, 71));
   expect((await ok(none(a.t.srv, machine))).applied).toBe(true);
   expect((await ok(none(a.t.srv, machine))).applied).toBe(false);
   const b = await stand(RULES);
-  await b.send({ kind: "issue_closed", number: 41 });
+  await b.legacy();
   expect((await ok(b.rel("release/start", {}))).applied).toBe(true);
   // An unknown key or a zero attempt in the claim is refused.
   const c = await stand(RULES);
-  await c.send({ kind: "issue_closed", number: 41 });
+  await c.legacy();
   expect((await c.rel("release/start", { attempt: 0 })).status).toBe(400);
   expect((await c.rel("release/start", { extra: 1 })).status).toBe(400);
-});
+  // Three projects stood up one after another: more than the default 5 s on a slow machine.
+}, 20_000);
 
 test("c7: the claim authorizes before it reads the body, and the body stays bounded", async () => {
   const a = await stand(RULES);
-  await a.send({ kind: "issue_closed", number: 41 });
+  await a.legacy();
   const big = { attempt: 1, pad: "x".repeat(600 * 1024) };
   const path = "/v1/worker/projects/shop/groups/g1/release/start";
   // No valid worker token: refused as unauthorized, whatever the body is.

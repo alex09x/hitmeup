@@ -18,13 +18,16 @@
 //     failed release) with the reason and the run link; a person retries it as
 //     any failed release.
 // A tag no group has is ignored; a published release is never changed again;
-// the same failed run reported again changes nothing.
+// the same failed run reported again changes nothing. A release train's tag is
+// looked up first (request-groups-train-tag.ts); the groups of a train are not
+// looked up one by one.
 
 import type { Database } from "bun:sqlite";
 import type { groups } from "@hitmeup/proto";
 import { read, write } from "../conn.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
+import { awaitedTrainTagsTx, trainTagReportTx } from "./request-groups-train-tag.ts";
 import { chainReleasePublishedTx } from "./work-chain-trigger.ts";
 
 /** The states in which a release waits for the verdict of its tag's workflow. */
@@ -55,18 +58,36 @@ export interface AwaitedTag {
   tag: string;
 }
 
-/** The (repository, tag) pairs whose release workflow verdict is awaited: published releases are not listed. */
+/**
+ * The (repository, tag) pairs whose release workflow verdict is awaited, each
+ * once: the groups' own releases and the trains (a train with no repository
+ * is not listed); published releases are not listed.
+ */
 export function awaitedReleaseTags(db: ProjectDb): AwaitedTag[] {
-  return read(db, (c) =>
-    c
+  return read(db, (c) => {
+    const groups = c
       .query<AwaitedTag, []>(
         `SELECT DISTINCT release_repo AS repo, release_tag AS tag FROM request_groups
-          WHERE release_tag IS NOT NULL AND release_repo IS NOT NULL
-            AND release_published_at IS NULL AND ${AWAITING}
-          ORDER BY release_repo, release_tag`,
+          WHERE release_tag IS NOT NULL AND release_repo IS NOT NULL AND train_id IS NULL
+            AND release_published_at IS NULL AND ${AWAITING}`,
       )
-      .all(),
-  );
+      .all();
+    const seen = new Set<string>();
+    return [...groups, ...awaitedTrainTagsTx(c)]
+      .filter((a) => {
+        const key = `${a.repo.toLowerCase()}\0${a.tag}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .sort((a, b) => (a.repo === b.repo ? cmp(a.tag, b.tag) : cmp(a.repo, b.repo)));
+  });
+}
+
+/** The order of two names, as SQLite's ORDER BY gives it (binary). */
+function cmp(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
 }
 
 /** What a tag report did. */
@@ -96,11 +117,15 @@ export function releaseTagReport(
   return write(db, (c) =>
     immediate(c, (tx) => {
       const at = now(db);
+      // A train with the tag first: its members are not looked at one by one.
+      const train = trainTagReportTx(tx, repo, report, at);
+      if (train !== null) return train;
       // The newest group of the tag in this repository: the same tag of another repository is not its.
       const g = tx
         .query<Row, [string, string]>(
           `SELECT id, code, state, release_published_at, release_run_url, release_workflow_why
              FROM request_groups WHERE release_tag=?1 AND release_repo=?2 COLLATE NOCASE
+              AND train_id IS NULL
             ORDER BY seq DESC LIMIT 1`,
         )
         .get(report.tag, repo);

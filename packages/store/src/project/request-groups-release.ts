@@ -8,15 +8,16 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The release of a group (no Rust counterpart). A merged group whose issues
-// are all closed ends in one of two ways:
-//   the setting `release_after_group_merge` is on: the group is `releasing`, and one
-//     release Run (an agent, under the knowledge-base entries of `release_rules_keys`)
-//     is claimed, carries the release out and reports the steps it did;
-//     success ends the group as `done` with `released_at`; failure leaves it
-//     `waiting_for_person` with the reason, and a person's retry sends it
-//     `releasing` again;
-//   the setting is off (the default): the group ends `done` as merged, with no Run.
+// The release of one group (no Rust counterpart): the old per-group path. A
+// merged group now ends `done` and, with the setting `release_after_group_merge`
+// on, waits for a release train (request-groups-train*.ts). A group that was
+// `releasing` or waiting for a person for its release when the train came
+// (`for_train` 0) keeps this path: one release Run (an agent, under the
+// knowledge-base entries of `release_rules_keys`) is claimed, carries the
+// release out and reports the steps it did; success ends the group as `done`
+// with `released_at`; failure leaves it `waiting_for_person` with the reason,
+// and a person's retry sends it `releasing` again (refused while a train of its
+// repository is held).
 // The steps a Run reported stay in `release_steps`; a retry hands them to the
 // next Run as done, so it does not repeat them. A Run that never reports
 // (a crash) is not replaced by a new Run: after its time limit and a grace the
@@ -32,6 +33,7 @@ import { now, type ProjectDb } from "./index.ts";
 import { groupTx, type RequestGroup } from "./request-groups.ts";
 import { INTERRUPTED_NOTE, interruptedTx, mergeSteps } from "./request-groups-release-interrupt.ts";
 import { releaseRepoTx } from "./request-groups-release-tag.ts";
+import { heldTrainTx, legacyRepoTx } from "./request-groups-train-block.ts";
 import { effectiveTx, projectSettings } from "./settings.ts";
 import { atRev } from "./work.ts";
 import { rule } from "./work-sender.ts";
@@ -46,15 +48,15 @@ export function releaseOnTx(c: Database): boolean {
 }
 
 /**
- * A merged group with no issue left to close ends: with the setting
- * `release_after_group_merge` on it goes to its release, otherwise it is done
- * as merged and no Run starts.
+ * A merged group with no issue left to close ends `done`: with the setting
+ * `release_after_group_merge` on it waits for a release train (`for_train`),
+ * otherwise it is done as merged, with no release and no train.
  */
 export function finishTx(c: Database, id: string, at: number): void {
-  const next = releaseOnTx(c) ? "releasing" : "done";
   c.query(
-    "UPDATE request_groups SET state=?3, rev=rev+1, updated_at=?2 WHERE id=?1 AND state='merging'",
-  ).run(id, at, next);
+    `UPDATE request_groups SET state='done', for_train=?3, rev=rev+1, updated_at=?2
+      WHERE id=?1 AND state='merging'`,
+  ).run(id, at, releaseOnTx(c) ? 1 : 0);
 }
 
 /**
@@ -74,6 +76,8 @@ export function lastReleaseTx(c: Database, repo: string, since: number): number 
 
 /** What the release Run is given about a group. */
 export interface ReleaseJob {
+  /** The release of one group (a train's job is `train`). */
+  kind: "group";
   code: string;
   branch: string;
   /** The merge commit of the group's PR. */
@@ -101,10 +105,10 @@ interface Row {
 const COLS = "id, code, branch, merge_sha, pr_url, release_attempts, release_steps";
 
 /** The claim a Run holds is given up after the release time limit and a grace. */
-const staleBefore = (db: ProjectDb, at: number): number =>
+export const staleBefore = (db: ProjectDb, at: number): number =>
   at - (projectSettings(db).run_limit_release_s * 1000 + GRACE_MS);
 
-const FREE = "state='releasing' AND release_started_at IS NULL";
+const FREE = "state='releasing' AND release_started_at IS NULL AND train_id IS NULL";
 
 /**
  * A claim whose Run said nothing within its time limit and a grace is given up
@@ -138,6 +142,7 @@ function jobOf(c: Database, g: Row): ReleaseJob {
     )
     .all(g.id);
   return {
+    kind: "group",
     code: g.code,
     branch: g.branch ?? "",
     merge_sha: g.merge_sha,
@@ -274,6 +279,11 @@ export function retryRelease(
       if (ifRev !== null) atRev(g.rev, ifRev);
       if (g.state !== "waiting_for_person" || g.release_failed_at === null)
         throw rule(`The release of group ${g.code} did not fail (${g.state}).`);
+      const held = heldTrainTx(tx, legacyRepoTx(tx, g.id));
+      if (held !== null)
+        throw rule(
+          `The release train ${held} of the same repository is running: retry the release of group ${g.code} once its Run has reported.`,
+        );
       tx.query(
         `UPDATE request_groups SET state='releasing', release_failed_at=NULL,
                 release_started_at=NULL, end_note=NULL, release_run_url=NULL,

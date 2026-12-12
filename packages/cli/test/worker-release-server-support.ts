@@ -50,7 +50,7 @@ export interface Front {
   log: { path: string; body: unknown; status?: number; answer?: unknown }[];
 }
 
-/** Group g1 merged, its issue closed: `releasing`, its job listed with attempt 1. */
+/** Group g1 merged, its issue closed, on the old per-group path: `releasing`, its job listed with attempt 1. */
 export async function releasing() {
   const t = await team();
   await ready(t);
@@ -95,6 +95,10 @@ export async function releasing() {
   await send({ kind: "ci_green", head: H1 });
   await send({ kind: "merged", sha: H2 });
   await send({ kind: "issue_closed", number: 41 });
+  // The old per-group path: g1 was releasing when the train came (`for_train` 0).
+  write(getProjectDb(t.srv.state.projects, t.pid), (c) =>
+    c.run("UPDATE request_groups SET state='releasing', for_train=0 WHERE code='g1'"),
+  );
   const group = () => get(t, t.alex, "/request-groups/g1");
   const jobs = async () =>
     (await ok(call(t.srv, "GET", "/v1/worker/group-release-jobs", machine))).items as Json[];

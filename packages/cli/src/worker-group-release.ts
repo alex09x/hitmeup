@@ -22,7 +22,11 @@
 // effective time limit of the release role. A Run a worker drain or stop cut
 // off is reported as interrupted, not failed (worker-release-drain.ts): the
 // group stays releasing, and the next Run (attempt above 1) is told to check
-// the outside state of every step before it does it.
+// the outside state of every step before it does it. A release train's job
+// (`kind: "train"`) takes the same lane with its own prompt
+// (worker-train-prompt.ts) and the train routes; its success carries the
+// version, tag and CHANGELOG section, and when the server refuses it the same
+// steps are reported as a failure with the server's reason.
 
 import { type Client, ClientError } from "@hitmeup/client";
 import { z } from "zod";
@@ -38,13 +42,16 @@ import {
   resendRecords,
   sendInterrupted,
 } from "./worker-release-record.ts";
+import { TrainJob, trainPrompt } from "./worker-train-prompt.ts";
 
 /** How the agent is run: `prompt`, for at most `timeoutS` seconds. */
 export type Run = (prompt: string, timeoutS: number) => Promise<RunOut>;
 
 const Step = z.object({ name: z.string(), detail: z.string().default("") });
 
-const Job = z.object({
+const GroupJob = z.object({
+  /** `group` (an older server sends none). */
+  kind: z.literal("group").optional(),
   project: z.string(),
   project_id: z.string(),
   code: z.string(),
@@ -60,19 +67,25 @@ const Job = z.object({
   steps: z.array(Step),
   rules: z.unknown().optional(),
 });
+export type GroupJob = z.infer<typeof GroupJob>;
+/** A legacy release of one group, or a release train's (worker-train-prompt.ts). */
+const Job = z.union([TrainJob, GroupJob]);
 export type ReleaseJob = z.infer<typeof Job>;
-/** The job a successful claim returns: the group as it is now (attempt, recorded steps). */
-const ClaimJob = Job.omit({ project: true, project_id: true, run_limit_s: true, rules: true });
+const OMIT = { project: true, project_id: true, run_limit_s: true, rules: true } as const;
+/** The job a successful claim returns: the group or train as it is now (attempt, recorded steps). */
+const ClaimJob = z.union([TrainJob.omit(OMIT), GroupJob.omit(OMIT)]);
 
 const Answer = z.object({
   ok: z.boolean(),
   steps: z.array(Step).default([]),
   why: z.string().optional(),
   tag: z.string().optional(),
+  version: z.string().optional(),
+  changelog: z.string().optional(),
 });
 export type Answer = z.infer<typeof Answer>;
 
-/** The merged groups of the projects this machine administers that wait for a release Run. */
+/** The legacy group releases and the train releases of the projects this machine administers that wait for a Run. */
 export async function releaseJobs(c: Client): Promise<ReleaseJob[]> {
   const r = z
     .object({ items: z.array(Job) })
@@ -81,8 +94,12 @@ export async function releaseJobs(c: Client): Promise<ReleaseJob[]> {
   return r.data.items;
 }
 
+/** What the release agent of a job is asked. */
+const promptOf = (job: ReleaseJob): string =>
+  job.kind === "train" ? trainPrompt(job) : releasePrompt(job);
+
 /** What the release agent is asked: the rules, the group, the steps already done, and the shape of the answer. */
-export function releasePrompt(job: ReleaseJob): string {
+export function releasePrompt(job: GroupJob): string {
   let p =
     `You are the release agent of a software project. Group ${job.code} (branch ${job.branch}) ` +
     `was merged into the base${job.merge_sha === null ? "" : ` at ${job.merge_sha}`}${job.pr_url === null ? "" : ` (PR ${job.pr_url})`}. ` +
@@ -143,7 +160,13 @@ type Report = {
   steps: { name: string; detail: string }[];
   why?: string;
   tag?: string;
+  version?: string;
+  changelog?: string;
 };
+
+/** `{key: value}` trimmed and clipped to `n`, or nothing when the value is empty. */
+const given = (key: "tag" | "version" | "changelog", v: string | undefined, n: number) =>
+  (v ?? "").trim() === "" ? {} : { [key]: clip((v ?? "").trim(), n) };
 
 /**
  * Whether the release Run may start. The job is listed only for a project
@@ -189,7 +212,9 @@ function reportOf(attempt: number, a: Answer): Report {
       .slice(0, 50)
       .map((s) => ({ name: clip(s.name.trim(), 200), detail: clip(s.detail.trim(), 1_000) })),
     ...(a.ok ? {} : { why: clip((a.why ?? "").trim(), 2_000) }),
-    ...((a.tag ?? "").trim() === "" ? {} : { tag: clip((a.tag ?? "").trim(), 200) }),
+    ...given("tag", a.tag, 200),
+    ...given("version", a.version, 200),
+    ...given("changelog", a.changelog, 100_000),
   };
 }
 
@@ -214,6 +239,29 @@ function reportOfRun(attempt: number, said: RunOut): Report {
         why: clip(`The release run gave no usable answer: ${got}`, 2_000),
       }
     : reportOf(attempt, got);
+}
+
+/**
+ * Send `body`. When the server refuses a success (a train whose tag does not
+ * match its version, or whose CHANGELOG section leaves out a Request), the
+ * same steps go as a failure with the server's reason, so a person looks.
+ */
+async function sendReport(
+  c: Client,
+  base: string,
+  body: Report,
+  say: (line: string) => void,
+  name: string,
+): Promise<unknown> {
+  try {
+    return await c.call("POST", base, { body });
+  } catch (e) {
+    if (!body.ok || !(e instanceof ClientError) || e.server?.code !== "work.move_refused") throw e;
+    const why = clip(`The server refused the release's success: ${e.server.message}`, 2_000);
+    say(`group release ${name}: ${why}`);
+    const failed: Report = { attempt: body.attempt, ok: false, steps: body.steps, why };
+    return await c.call("POST", base, { body: failed });
+  }
 }
 
 /** The Run of `r` was cut off: say so and send its interrupted report once; its record goes when answered. */
@@ -252,13 +300,14 @@ export async function releaseGroup(
   resolve: (job: ReleaseJob) => Promise<ReleaseJob> = async (j) => j,
   lane: ReleaseLane = releaseLane(undefined),
 ): Promise<boolean> {
-  const base = releasePath(job.project_id, job.code);
+  const base = releasePath(job.project_id, job.code, job.kind);
   let rec: ReleaseRecord = {
     project_id: job.project_id,
     project: job.project,
     code: job.code,
     attempt: job.attempt,
     at: Date.now(),
+    ...(job.kind === "train" ? { kind: "train" as const } : {}),
   };
   lane.records.save(rec);
   lane.name(`${job.project} ${job.code}`);
@@ -276,7 +325,7 @@ export async function releaseGroup(
     }
     // The claim's job is the one that is run: its attempt and the steps recorded
     // up to the claim (the list may be older). The report names its attempt.
-    const held: ReleaseJob = { ...job, ...claim.data.job };
+    const held = { ...job, ...claim.data.job } as ReleaseJob;
     if (held.attempt !== rec.attempt) {
       // An unfenced server gave another attempt: the record names the one held.
       rec = { ...rec, attempt: held.attempt };
@@ -294,7 +343,7 @@ export async function releaseGroup(
     else {
       // No agent starts once the drain began.
       if (lane.cause() !== undefined) return await interrupt(c, rec, lane, say);
-      const said = await lane.agent(ask(run, releasePrompt(ready), seconds));
+      const said = await lane.agent(ask(run, promptOf(ready), seconds));
       // Ended by its cancel, or not even then: the Run is interrupted, not failed.
       if (said === CUT || lane.cancelled()) return await interrupt(c, rec, lane, say);
       body = reportOfRun(attempt, said);
@@ -302,7 +351,9 @@ export async function releaseGroup(
     let result = `failed: ${body.why}`;
     if (body.ok) result = "released";
     say(`group release ${job.project} ${job.code}: ${result}`);
-    if ((await lane.bounded(c.call("POST", base, { body }))) === CUT) {
+    if (
+      (await lane.bounded(sendReport(c, base, body, say, `${job.project} ${job.code}`))) === CUT
+    ) {
       say(
         `group release ${job.project} ${job.code}: the report was not answered before the drain's bound; its record stays and the next worker sends it`,
       );

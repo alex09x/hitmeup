@@ -61,6 +61,8 @@ export function workerRoutes(on: (method: Method, path: string, h: Handler) => v
   on("GET", "/worker/group-release-jobs", groupReleases.jobs);
   on("POST", "/worker/projects/:p/groups/:code/release/start", groupReleases.start);
   on("POST", "/worker/projects/:p/groups/:code/release", groupReleases.report);
+  on("POST", "/worker/projects/:p/trains/:code/release/start", groupReleases.trainStart);
+  on("POST", "/worker/projects/:p/trains/:code/release", groupReleases.trainReportRoute);
   on("POST", "/worker/projects/:p/release-tag", groupReleases.tagReport);
   on("GET", "/worker/deploy-jobs", deploys.jobs);
   on("POST", "/worker/projects/:p/deploys/:id/claim", deploys.claim);

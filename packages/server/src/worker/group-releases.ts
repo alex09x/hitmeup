@@ -10,11 +10,16 @@
 
 // The release Run's routes for the machine (no Rust counterpart). The machine
 // acts for its account, which must own or administer the project:
-// - `GET /v1/worker/group-release-jobs`: every merged group of those projects
-//   whose project has `release_after_group_merge` on and that no Run holds,
-//   with the Requests and issues of the group, the steps already recorded, the
+// - `GET /v1/worker/group-release-jobs`: in those projects, every legacy group
+//   release (`kind: "group"`) that no Run holds, and the release train's job
+//   (`kind: "train"`, at most one per project; the listing starts a train that
+//   is due), each with the Requests and issues, the steps already recorded, the
 //   run time limit of the release role and the rules (the project's text with
 //   the entry keys of `release_rules_keys`);
+// - `POST /v1/worker/projects/{p}/trains/{code}/release/start` and
+//   `.../trains/{code}/release`: the claim and the report of a train's Run, as
+//   for a group; a train's success carries `version`, `tag` and `changelog`
+//   and is refused (422) when they do not fit;
 // - `POST /v1/worker/projects/{p}/groups/{code}/release/start`: the machine
 //   claims the group for its Run (`applied: false` when a Run holds it);
 // - `POST /v1/worker/projects/{p}/groups/{code}/release` `{ok, steps, why?}`:
@@ -25,6 +30,7 @@
 //   (`{attempt}`): it applies only while that attempt is the next one.
 
 import { ApiError, groups } from "@hitmeup/proto";
+import { isKind } from "@hitmeup/store";
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
 import {
   claimRelease,
@@ -32,6 +38,8 @@ import {
   releaseReport,
 } from "@hitmeup/store/src/project/request-groups-release.ts";
 import { releaseTagReport } from "@hitmeup/store/src/project/request-groups-release-tag.ts";
+import { claimTrain, trainJobs } from "@hitmeup/store/src/project/request-groups-train-jobs.ts";
+import { trainReport } from "@hitmeup/store/src/project/request-groups-train-report.ts";
 import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
 import { listMemberships } from "@hitmeup/store/src/server/projects.ts";
 import type { Context } from "hono";
@@ -65,7 +73,8 @@ export function jobs(c: Context, st: AppState): Response {
     const ip = resolveMember(st.db, st.projects, who.account_id, m.project_id);
     if (ip === null || ip.project.state !== "active" || !isAdmin(ip.me) || ip.me.paused_at !== null)
       continue;
-    for (const g of releaseJobs(ip.db)) {
+    // The legacy releases of one group each, then the train's job (at most one).
+    for (const g of [...releaseJobs(ip.db), ...trainJobs(ip.db)]) {
       items.push({
         project: ip.project.name,
         project_id: ip.project.id,
@@ -76,6 +85,36 @@ export function jobs(c: Context, st: AppState): Response {
     }
   }
   return c.json({ items });
+}
+
+/** `f`, with an unknown train refused as `address.not_found`. */
+function ofTrain<T>(code: string, f: () => T): T {
+  try {
+    return f();
+  } catch (e) {
+    if (isKind(e, "not_found")) throw ApiError.addressNotFound(`release train ${code}`);
+    throw e;
+  }
+}
+
+/** `POST /v1/worker/projects/{p}/trains/{code}/release/start`: the claim of a train. */
+export async function trainStart(c: Context, st: AppState): Promise<Response> {
+  const ip = adminOf(c, st);
+  const req: groups.ReleaseClaim = await optionalJsonBody(c, groups.ReleaseClaim, {});
+  const code = c.req.param("code") ?? "";
+  const done = ofTrain(code, () => claimTrain(ip.db, code, req.attempt));
+  if (done.applied) notify(st.hub, ip.project.id);
+  return c.json(done);
+}
+
+/** `POST /v1/worker/projects/{p}/trains/{code}/release`: the report of a train's Run. */
+export async function trainReportRoute(c: Context, st: AppState): Promise<Response> {
+  const ip = adminOf(c, st);
+  const req = await jsonBody(c, groups.ReleaseReport);
+  const code = c.req.param("code") ?? "";
+  const done = ofTrain(code, () => trainReport(ip.db, code, req));
+  if (done.applied) notify(st.hub, ip.project.id);
+  return c.json(done);
 }
 
 /** `POST /v1/worker/projects/{p}/groups/{code}/release/start`. */

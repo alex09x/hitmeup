@@ -8,15 +8,16 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The release of a group after its merge: a project whose rules define a
-// release sends the merged group to exactly one release Run, a success ends
-// it as released, a failure leaves it waiting for a person with the reason, and
-// the retry keeps the steps already recorded; a project whose rules define none
-// ends the group as merged and no Run is listed.
+// The release of a group after its merge. With the setting on a merged group
+// ends done and waits for a release train; with it off it ends done as merged
+// and no Run is listed. The old per-group path (a group put `releasing` with
+// `for_train` 0) keeps exactly one release Run: a success ends it as released,
+// a failure leaves it waiting for a person with the reason, and the retry keeps
+// the steps already recorded.
 
 import { expect, test } from "bun:test";
 import type { groups } from "@hitmeup/proto";
-import { write } from "../src/conn.ts";
+import { read, write } from "../src/conn.ts";
 import { requestGroup } from "../src/project/request-groups.ts";
 import { endReport } from "../src/project/request-groups-end.ts";
 import {
@@ -68,6 +69,21 @@ function merged(
 const close = (b: Board) => {
   for (const n of [11, 12]) endReport(b.db, "web", "g1", { kind: "issue_closed", number: n }, "A");
 };
+/** Whether g1 waits for a release train. */
+const forTrain = (b: Board) =>
+  read(b.db, (c) =>
+    c.query<{ f: number }, []>("SELECT for_train AS f FROM request_groups WHERE code='g1'").get(),
+  )?.f;
+/**
+ * The old per-group path: g1 merged with its issues closed, then put `releasing`
+ * with `for_train` 0, as a group that was releasing when the train came.
+ */
+const legacy = (b: Board) => {
+  close(b);
+  write(b.db, (c) =>
+    c.run("UPDATE request_groups SET state='releasing', for_train=0 WHERE code='g1'"),
+  );
+};
 const state = (b: Board) => requestGroup(b.db, "g1")?.state;
 const RELEASE = { text: "Release: bump the version, update CHANGELOG, tag, roll out.", keys: [] };
 const ok = (steps: string[], attempt = 1): groups.ReleaseReport => ({
@@ -76,13 +92,24 @@ const ok = (steps: string[], attempt = 1): groups.ReleaseReport => ({
   steps: steps.map((name) => ({ name, detail: "" })),
 });
 
-test("c1: after the merge exactly one release Run starts, with the Requests and issues of the group", () => {
+test("with the setting on a merged group ends done and waits for a train: no Run of its own", () => {
   const b = merged(RELEASE);
   close(b);
+  expect(state(b)).toBe("done");
+  expect(forTrain(b)).toBe(1);
+  expect(requestGroup(b.db, "g1")?.released_at).toBeNull();
+  expect(releaseJobs(b.db)).toEqual([]);
+  expect(claimRelease(b.db, "g1")).toEqual({ applied: false, state: "done" });
+});
+
+test("c1: a group releasing on the old path has exactly one release Run, with the Requests and issues of the group", () => {
+  const b = merged(RELEASE);
+  legacy(b);
   expect(state(b)).toBe("releasing");
   const [job, ...more] = releaseJobs(b.db);
   expect(more).toEqual([]);
   expect(job).toMatchObject({
+    kind: "group",
     code: "g1",
     merge_sha: H2,
     attempt: 1,
@@ -96,16 +123,16 @@ test("c1: after the merge exactly one release Run starts, with the Requests and 
   expect(releaseJobs(b.db)).toEqual([]);
 });
 
-test("the setting on with release keys and no rules text starts a release", () => {
+test("the setting on with release keys and no rules text sends the group to the train", () => {
   const b = merged(null, true, ["operations", "versioning"]);
   close(b);
-  expect(state(b)).toBe("releasing");
-  expect(releaseJobs(b.db)).toHaveLength(1);
+  expect(state(b)).toBe("done");
+  expect(forTrain(b)).toBe(1);
 });
 
 test("c2: a successful release ends the group as released", () => {
   const b = merged(RELEASE);
-  close(b);
+  legacy(b);
   claimRelease(b.db, "g1");
   expect(releaseReport(b.db, "g1", ok(["version bump", "tag"]))).toEqual({
     applied: true,
@@ -122,14 +149,14 @@ test("c2: a successful release ends the group as released", () => {
 
 test("a report from a Run that holds no claim changes nothing", () => {
   const b = merged(RELEASE);
-  close(b);
+  legacy(b);
   expect(releaseReport(b.db, "g1", ok(["tag"])).applied).toBe(false);
   expect(state(b)).toBe("releasing");
 });
 
 test("c3: a failed release waits for a person with the reason; the retry keeps the recorded steps", () => {
   const b = merged(RELEASE);
-  close(b);
+  legacy(b);
   claimRelease(b.db, "g1");
   const failed = releaseReport(b.db, "g1", {
     attempt: 1,
@@ -160,13 +187,13 @@ test("c3: a failed release waits for a person with the reason; the retry keeps t
 
 test("a retry is only for a failed release", () => {
   const b = merged(RELEASE);
-  close(b);
+  legacy(b);
   expect(() => retryRelease(b.db, "g1", null, "OWN")).toThrow("did not fail");
 });
 
 test("a Run that never reports is not replaced: the group waits for a person, and a late report is ignored", () => {
   const b = merged(RELEASE);
-  close(b);
+  legacy(b);
   claimRelease(b.db, "g1");
   write(b.db, (c) => c.run("UPDATE request_groups SET release_started_at=1 WHERE code='g1'"));
   // No new Run is listed or claimed by itself.
@@ -199,6 +226,8 @@ test("c4: with the setting off (the default) the group ends as merged, with no R
     const b = merged(r, false, ["hitmeup-release-runbook"]);
     close(b);
     expect(state(b)).toBe("done");
+    // No release and no train.
+    expect(forTrain(b)).toBe(0);
     expect(requestGroup(b.db, "g1")?.released_at).toBeNull();
     expect(releaseJobs(b.db)).toEqual([]);
   }
@@ -207,7 +236,8 @@ test("c4: with the setting off (the default) the group ends as merged, with no R
 test("the setting is read when the group ends, not the rules text", () => {
   const b = merged({ text: "Deploy to production after merging.", keys: [] }, true);
   close(b);
-  expect(state(b)).toBe("releasing");
+  expect(state(b)).toBe("done");
+  expect(forTrain(b)).toBe(1);
 });
 
 const INT = (attempt: number, steps: string[] = []): groups.ReleaseReport => ({
@@ -219,7 +249,7 @@ const INT = (attempt: number, steps: string[] = []): groups.ReleaseReport => ({
 const row = (b: Board) => requestGroup(b.db, "g1");
 const releasing = (): Board => {
   const b = merged(RELEASE);
-  close(b);
+  legacy(b);
   return b;
 };
 

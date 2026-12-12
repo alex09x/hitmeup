@@ -176,3 +176,49 @@ export function chainReleasePublishedTx(
     by: { actor, role: null, now },
   });
 }
+
+/**
+ * The release of train `train` was published at `now`: fire the rules on
+ * `group_release_published` once for the train, with the train's CHANGELOG
+ * section. The card the ask comes from is the train's oldest member group.
+ */
+export function chainTrainPublishedTx(
+  tx: Database,
+  train: string,
+  changelog: string,
+  now: number,
+): void {
+  if (!hasRules(tx, "group_release_published")) return;
+  const t = tx
+    .query<
+      { seq: number; tag: string | null; release_url: string | null; release_repo: string | null },
+      [string]
+    >("SELECT seq, tag, release_url, release_repo FROM release_trains WHERE id=?1")
+    .get(train);
+  const members = tx
+    .query<{ id: string; created_by: string; merge_sha: string | null }, [string]>(
+      "SELECT id, created_by, merge_sha FROM request_groups WHERE train_id=?1 ORDER BY seq",
+    )
+    .all(train);
+  const first = members[0];
+  if (t === null || first === undefined) return;
+  const actor = actorOf(
+    tx,
+    members.map((g) => g.created_by),
+  );
+  if (actor === null) return;
+  fire(tx, {
+    name: "group_release_published",
+    key: `group_release_published:train:${train}`,
+    source: { kind: "group", id: first.id },
+    label: `Release train t${t.seq}${t.tag === null ? "" : ` ${t.tag}`}`,
+    facts: {
+      tag: t.tag,
+      commit: members[members.length - 1]?.merge_sha ?? null,
+      release_url: t.release_url,
+      changelog,
+      repo: t.release_repo,
+    },
+    by: { actor, role: null, now },
+  });
+}

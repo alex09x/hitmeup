@@ -31,7 +31,7 @@ import { type Board, newBoard } from "./board-support.ts";
 const RUN = "https://github.com/o/r/actions/runs/9";
 const REL = "https://github.com/o/r/releases/tag/v1.4.0";
 
-/** Group g1 released by a Run that reported the tag v1.4.0. */
+/** Group g1 released on the old per-group path by a Run that reported the tag v1.4.0. */
 function released(tag: string | null = "v1.4.0"): Board {
   const b = newBoard();
   for (const n of [1, 2]) b.ticket(`T${n}`, b.building(`R${n}`, `r${n}`).id);
@@ -54,6 +54,10 @@ function released(tag: string | null = "v1.4.0"): Board {
   rulesSave(b.db, { text: "Release: tag it.", keys: [] }, "A");
   setProjectSetting(b.db, "release_after_group_merge", true, "OWN");
   for (const n of [11, 12]) endReport(b.db, "web", "g1", { kind: "issue_closed", number: n }, "A");
+  // The old per-group path: a group that was releasing when the train came.
+  write(b.db, (c) =>
+    c.run("UPDATE request_groups SET state='releasing', for_train=0 WHERE code='g1'"),
+  );
   claimRelease(b.db, "g1");
   releaseReport(b.db, "g1", {
     attempt: 1,

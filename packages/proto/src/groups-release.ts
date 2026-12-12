@@ -38,6 +38,10 @@ export const ReleaseReport = z
     why: z.string().trim().min(1).max(2_000).optional(),
     /** The tag the release made: the CI watcher reads the workflow runs of this tag. */
     tag: z.string().trim().min(1).max(200).optional(),
+    /** The version the release made: a train's success carries it, and the tag must match it. */
+    version: z.string().trim().min(1).max(200).optional(),
+    /** The CHANGELOG section the release wrote: a train's success carries it, naming every member Request. */
+    changelog: z.string().trim().min(1).max(100_000).optional(),
     /**
      * The Run was cut off (a worker restart), not failed: ok is false, no reason is needed,
      * and the group stays `releasing` for the next Run.

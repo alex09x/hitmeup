@@ -41,6 +41,8 @@ const Saved = z.object({
   attempt: z.number().int().positive(),
   /** When it was written (ms since the epoch). */
   at: z.number(),
+  /** `train` for a release train (`code` is the train's); a group's release by default. */
+  kind: z.enum(["group", "train"]).optional(),
 });
 export type ReleaseRecord = z.infer<typeof Saved>;
 
@@ -101,9 +103,9 @@ export function memoryRecords(): RecordStore {
   };
 }
 
-/** The release report path of a group. */
-export const releasePath = (projectId: string, code: string) =>
-  `/v1/worker/projects/${segment(projectId)}/groups/${segment(code)}/release`;
+/** The release report path of a group, or of a train (`kind` `train`). */
+export const releasePath = (projectId: string, code: string, kind?: "group" | "train") =>
+  `/v1/worker/projects/${segment(projectId)}/${kind === "train" ? "trains" : "groups"}/${segment(code)}/release`;
 
 /**
  * Send the interrupted report of `r` once, bounded by `ms`: "answered" (a 2xx
@@ -115,7 +117,7 @@ export async function sendInterrupted(
   ms: number,
 ): Promise<"answered" | string> {
   const body = { attempt: r.attempt, ok: false, interrupted: true, steps: [] };
-  const req = c.call("POST", releasePath(r.project_id, r.code), { body, timeoutMs: ms });
+  const req = c.call("POST", releasePath(r.project_id, r.code, r.kind), { body, timeoutMs: ms });
   req.catch(() => {});
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<"late">((resolve) => {
