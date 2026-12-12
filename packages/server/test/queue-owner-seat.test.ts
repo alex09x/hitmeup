@@ -35,7 +35,7 @@ async function stand(): Promise<{ t: Team; auth: string }> {
   await t.leave("ops", "dave");
   // The device's next poll finds no owner seat and parks the Ticket.
   const auth = await tokenOf(t, d);
-  expect(await ok(take(t, auth, "park"))).toEqual({ entry: null });
+  expect(await ok(take(t, auth, "park"))).toEqual({ entry: null, batch: [] });
   return { t, auth };
 }
 
@@ -56,7 +56,7 @@ test("the Ticket view carries the owner, the group and the fix; give-seat clears
     command: "hmu group give-seat ops lander",
   });
   // The Queue does not take it while the owner has no seat.
-  expect(await ok(take(t, auth, "early"))).toEqual({ entry: null });
+  expect(await ok(take(t, auth, "early"))).toEqual({ entry: null, batch: [] });
   expect((await ticket1(t)).state).toBe("accepted");
 
   expect((await ok(give(t, t.alex))).outcome).toBe("given");

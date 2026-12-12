@@ -22,6 +22,11 @@ import { type Json, ok, type Team, team } from "./team.ts";
 
 const entry = async (r: Promise<Response>) => (await ok(r)).entry as Json;
 const ticket1 = (t: Team) => get(t, t.alex, "/requests/site/tickets/1");
+/** Ticket 2 Ready: one made in a building Request is Ready already. */
+async function ready2(t: Team) {
+  if ((await get(t, t.alex, "/requests/site/tickets/2")).state !== "ready")
+    await ok(go(t, t.alex, 2, "ready"));
+}
 const unseat = async (t: Team, name: string) =>
   expect((await send(t, "DELETE", t.alex, `/groups/ops/members/${name}`, null)).status).toBe(204);
 
@@ -35,7 +40,7 @@ test("replay checks current group rights before reading the handoff", async () =
   expect((await entry(take(t, a, "take"))).name).toBe("site#1");
   expect(await entry(take(t, standby, "busy"))).toBeNull();
   await unseat(t, "lander");
-  expect(await ok(take(t, a, "take"))).toEqual({ entry: null });
+  expect(await ok(take(t, a, "take"))).toEqual({ entry: null, batch: [] });
   expect((await ticket1(t)).state).toBe("queue");
   await unseat(t, "standby");
   await take(t, a, "new");
@@ -53,7 +58,7 @@ test("the current policy skips an unsupported head and claims the next", async (
   );
   const newList = allowed(newer);
   await ticket(t, { title: "Second change", criteria: ["it opens"], profile: "web" });
-  await ok(go(t, t.alex, 2, "ready"));
+  await ready2(t);
   await accepted(t, 2, b, newList);
   const a = await queueDevice(t, "lander", 2);
   const old = { repo: "web", key: "same-key", allowed: list };
@@ -215,7 +220,7 @@ async function bareBuilt(t: Team): Promise<[Json, unknown, string]> {
   await ready(t);
   const bare = await ok(send(t, "PUT", t.alex, "/profiles/bare", { repo: "web", checks: [] }));
   await ticket(t, { title: "Bare change", criteria: ["it opens"], profile: "bare" });
-  await ok(go(t, t.alex, 2, "ready"));
+  await ready2(t);
   const list = allowed(bare);
   const [b] = await runner(t, "builder", 1);
   const h = await ok(claim(t, b, "build", list));
@@ -294,7 +299,9 @@ test("an intent replay after seat loss returns only landing data", async () => {
   expect((await ok(step(t, a, resumed, "found", observed("b", true)))).state).toBe("done");
 });
 
-test("an incomplete recheck with red checks keeps the candidate for a person", async () => {
+// An unavailable base diff goes to the lead before any person (basediff#2); with no
+// coordinator agent the Ticket waits for the lead.
+test("an incomplete recheck with red checks keeps the candidate for the lead", async () => {
   const t = await team();
   const list = allowed(await ready(t));
   const [b] = await runner(t, "builder", 1);
@@ -304,7 +311,7 @@ test("an incomplete recheck with red checks keeps the candidate for a person", a
   const red = { ...intent("b", "c", 1), action: "recheck", conflicts: null };
   expect((await ok(step(t, a, q, "red-recheck", red))).state).toBe("review");
   const tk = await ticket1(t);
-  expect(tk.waits).toBe("person");
+  expect(tk.waits).toBe("lead");
   const run0 = (tk.runs as Json[])[0] as Json;
   expect(run0.head_sha).toBe("c".repeat(40));
   expect((((run0.facts as Json).checks as Json[])[0] as Json).exit).toBe(1);

@@ -26,7 +26,9 @@ test("a queue claim serializes workers and acceptance order then replays the rea
   const first = await accepted(t, 1, b, list);
   expect(first.queue).toBe("no_device");
   await ticket(t, { title: "Second change", criteria: ["it opens"], profile: "web" });
-  await ok(go(t, t.alex, 2, "ready"));
+  // A Ticket made in a building Request is Ready already.
+  if ((await get(t, t.alex, "/requests/site/tickets/2")).state !== "ready")
+    await ok(go(t, t.alex, 2, "ready"));
   await accepted(t, 2, b, list);
   await expectError(await take(t, b, "unauthorized"), 403, "scope.forbidden");
   await expectError(

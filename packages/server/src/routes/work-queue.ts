@@ -11,8 +11,9 @@
 // The landing Queue's routes (hitmeup-server routes/work_queue.rs):
 // - `PUT /v1/projects/{p}/queue/devices/{agent}/{device}` `{repo}`: an
 //   admin enrolls a Queue device for a repository base;
-// - `POST …/queue/claim` `{repo, key, allowed?}`: the device takes the next
-//   entry of that base (`?replay_only=true`: only a lost answer again);
+// - `POST …/queue/claim` `{repo, key, allowed?, batch?}`: the device takes the
+//   next entry of that base, with `batch: true` a batch of them, answered as
+//   `{entry, batch}` (`?replay_only=true`: only a lost answer again);
 // - `POST …/queue/branches` `{repo}` and `POST …/queue/branches/{code}/made`
 //   `{repo}`: the groups whose branch the device has still to make from the
 //   base, and the report that one is made;
@@ -33,7 +34,12 @@ import {
   queuePeek,
   stagingRef,
 } from "@hitmeup/store/src/project/queue.ts";
-import { queueBeginClaimMode, queueClaim } from "@hitmeup/store/src/project/queue-claim.ts";
+import {
+  type Claimed,
+  queueBeginClaimMode,
+  queueClaim,
+  queueMayAct,
+} from "@hitmeup/store/src/project/queue-claim.ts";
 import { queueStep } from "@hitmeup/store/src/project/queue-finish.ts";
 import { queueEnroll } from "@hitmeup/store/src/project/queue-intake.ts";
 import { queueEffectiveLanding } from "@hitmeup/store/src/project/queue-landing.ts";
@@ -65,6 +71,7 @@ import { rulesBlock } from "../work/rules.ts";
 import { acceptedByPerson, evidence } from "../work/runs-core.ts";
 import { findAgent } from "./agent-views.ts";
 import { inProjectAs, intParam } from "./reading.ts";
+import { batchAsk, claimReply, noEntry } from "./work-queue-batch.ts";
 import { Action, offer, prepare, wireAction } from "./work-queue-step.ts";
 import { AllowedReq, receipt } from "./work-run-input.ts";
 import { profileView } from "./work-setup.ts";
@@ -178,6 +185,8 @@ const ClaimReq = z.object({
   repo: z.string(),
   key: z.string(),
   allowed: z.array(AllowedReq).default(() => []),
+  // The worker lands batches: the claim may take more waiting entries with the first one.
+  batch: z.boolean().optional(),
 });
 
 const POLICY_UNAVAILABLE = new StoreError({ kind: "queue_policy_unavailable" }).message;
@@ -188,7 +197,10 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
   const req = await jsonBody(c, ClaimReq);
   const wire: Record<string, unknown> = { repo: req.repo, key: req.key };
   if (req.allowed.length > 0) wire.allowed = req.allowed;
-  const digest = receipt(req.key, wire);
+  const asked = req.batch === true;
+  // A repeat of the key must ask for a batch the way the first claim did (the key keeps the flag).
+  const digest = receipt(req.key, asked ? { ...wire, batch: true } : wire);
+  const how = { batch: asked };
   const policy = JSON.stringify(req.allowed);
   if (req.allowed.length > 128 || policy.length > 128 * 1024)
     throw invalid("The Queue policy is too large.");
@@ -198,18 +210,18 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
   const who = caller(ip);
   if (!queueEnrolled(ip.db, who, req.repo)) throw ApiError.scopeForbidden();
   const refusal = (e: unknown) => {
-    if (isKind(e, "queue_policy_unavailable")) return c.json({ entry: null, why: e.message });
-    if (isKind(e, "forbidden")) return c.json({ entry: null });
+    if (isKind(e, "queue_policy_unavailable")) return c.json(noEntry(e.message));
+    if (isKind(e, "forbidden")) return c.json(noEntry());
     throw e;
   };
   try {
-    const q = queueBeginClaimMode(ip.db, who, req.repo, req.key, policy, replayOnly);
-    if (q !== null) return c.json({ entry: handoff(ip, q) });
-    if (replayOnly) return c.json({ entry: null });
+    const q = queueBeginClaimMode(ip.db, who, req.repo, req.key, policy, replayOnly, how);
+    if (q !== null) return c.json(claimReply(q, (e) => handoff(ip, e)));
+    if (replayOnly) return c.json(noEntry());
   } catch (e) {
     return refusal(e);
   }
-  if (projectPause(ip.db) !== null) return c.json({ entry: null, why: PROJECT_PAUSED_WHY });
+  if (projectPause(ip.db) !== null) return c.json(noEntry(PROJECT_PAUSED_WHY));
   if (maintain(ip.project.id, "admit Queue", () => admit(ip.project, ip.db, limits, now)) !== 0) {
     notify(st.hub, ip.project.id);
   }
@@ -229,7 +241,9 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
     line = visible ? post(ip, t, t.thread_id, limits, now) : null;
   }
   const pair = peek !== null && line !== null ? ([peek.id, line] as const) : null;
-  let taken: Entry | null;
+  const may = (q: Entry) => queueMayAct(ip.db, who, q, policy);
+  const ask = asked ? batchAsk(ip, peek, limits, now, may) : null;
+  let taken: Claimed | null;
   try {
     taken = queueClaim(
       ip.db,
@@ -239,14 +253,14 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
       policy,
       pair,
       limits.bodyChars,
+      ask,
     );
   } catch (e) {
     return refusal(e);
   }
   if (taken !== null) notify(st.hub, ip.project.id);
-  else if (queueProfileWaits(ip.db, who, req.repo))
-    return c.json({ entry: null, why: POLICY_UNAVAILABLE });
-  return c.json({ entry: taken === null ? null : handoff(ip, taken) });
+  else if (queueProfileWaits(ip.db, who, req.repo)) return c.json(noEntry(POLICY_UNAVAILABLE));
+  return c.json(claimReply(taken, (e) => handoff(ip, e)));
 }
 
 const BranchReq = z.object({ repo: z.string(), branch: z.string().optional() });

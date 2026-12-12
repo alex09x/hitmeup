@@ -360,18 +360,18 @@ const blocked = (q: Entry, repo: string, now: number) =>
  * is taken instead, wherever it stands: it is what turns the state green. An entry with a landing
  * intent is settled, not abandoned. While the failed jobs of the base head are rerun (a standing
  * hold) no entry without a landing intent is taken, not even one of the "fix main" Request.
+ * Any entry in flight with a live lease keeps the lane busy: a batch holds several at once.
  */
 export function pick(c: Database, rows: Entry[], repo: string, now: number): Entry | null {
   const head = rows[0];
   if (head === undefined) return null;
+  if (rows.some((q) => q.phase !== "waiting" && q.until !== null && q.until > now)) return null;
   if (!intent(head) && ciRerunHold(c, head.repo, head.branch, now) !== null) return null;
   const request = (q: Entry) => ticketTx(c, q.ticket)?.request_id ?? null;
   const red = ciRed(c, head.repo, head.branch);
   if (red === null || intent(head) || request(head) === red.request_id) {
     return blocked(head, repo, now) ? null : head;
   }
-  // A live claim of another entry keeps the lane busy, as it does with a green base.
-  if (rows.some((q) => q.phase !== "waiting" && q.until !== null && q.until > now)) return null;
   if (red.request_id === null) return null;
   const fix = (q: Entry) => !blocked(q, repo, now) && !intent(q) && request(q) === red.request_id;
   return rows.find(fix) ?? null;
