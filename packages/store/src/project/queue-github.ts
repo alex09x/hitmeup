@@ -120,6 +120,7 @@ export function githubUnheld(
 /** Apply a GitHub report (the entry holds the Queue's lease unless `githubUnheld`). */
 export function githubApply(
   c: Database,
+  project: string,
   q: Entry,
   t: Ticket,
   step: GithubStep,
@@ -152,7 +153,7 @@ export function githubApply(
     }
     case "gh_returned": {
       if (!intent(q)) throw gone();
-      const out = red(c, q, t, step.why, step.reason === "closed", null, now, true);
+      const out = red(c, project, q, t, step.why, step.reason === "closed", null, now, true);
       c.query("UPDATE work_queue SET gh_state=?2,gh_why=?3 WHERE id=?1").run(
         q.id,
         returned(step.reason),

@@ -33,7 +33,8 @@ export function reviewCandidateTx(c: Database, t: Ticket): Run | null {
   const id = t.candidate_id ?? t.fix_source_id;
   if (id === null) return null;
   const run = candidateRunTx(c, t, id);
-  if (run === null || !checksGreen(c, run.facts) || conflictUnavailable(c, run.facts)) return null;
+  // An unavailable base diff does not stop the move: buildReady sends it to the lead.
+  if (run === null || !checksGreen(c, run.facts)) return null;
   return run;
 }
 
@@ -62,7 +63,10 @@ export function readyToReviewTx(
   // Retires the Ready intent, sets Review and resets the failed Runs; fix_round stays.
   settleBuild(tx, t, true, false, by.now);
   buildReady(tx, db.projectId, t, candidate, candidate.facts, by.now);
-  tx.query("UPDATE work_tickets SET note=?2 WHERE id=?1").run(t.id, note);
+  // The generated note stays when the unavailable diff sent the candidate to the lead or a person.
+  if (!conflictUnavailable(tx, candidate.facts)) {
+    tx.query("UPDATE work_tickets SET note=?2 WHERE id=?1 AND waits IS NOT 'lead'").run(t.id, note);
+  }
   logTx(
     tx,
     "ticket",

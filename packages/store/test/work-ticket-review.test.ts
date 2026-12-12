@@ -92,6 +92,28 @@ test("a Ticket that waits in Ready for a person may go to Review with its candid
   expect(count(w, `${OPEN} AND purpose='review'`)).toBe(1);
 });
 
+test("a move with an unavailable conflict diff and spent lead rounds keeps the generated note", () => {
+  const w = resubmitWorld();
+  returned(w);
+  w.sql((c) =>
+    c
+      .query("UPDATE work_runs SET facts=?1 WHERE purpose='build'")
+      .run('{"checks":[{"name":"test","exit":0}],"conflicts":null}'),
+  );
+  w.sql((c) => {
+    c.query("UPDATE work_tickets SET lead_rounds=2 WHERE id='T1'").run();
+    const add = c.query(
+      `INSERT INTO work_lead_runs(id,ticket_id,ticket_rev,round,cause,state,why,created_at,ended_at)
+         VALUES (?1,'T1',1,?2,'cannot_check','failed','no session',1,2)`,
+    );
+    add.run("L1", 1);
+    add.run("L2", 2);
+  });
+  const t = toReview(w, "My own note.");
+  expect(t.waits).toBe("person");
+  expect(t.note).toContain("full base diff");
+});
+
 /** The move is refused with a rule error and the Ticket, its intents and its log stay as they were. */
 function refused(w: World) {
   const before = JSON.stringify(w.ticket());

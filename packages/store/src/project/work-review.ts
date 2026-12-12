@@ -18,6 +18,7 @@ import { leadReason, refusal } from "@hitmeup/proto";
 import { read } from "../conn.ts";
 import { isKind, StoreError } from "../error.ts";
 import type { ProjectDb } from "./index.ts";
+import { conflictToLeadTx, NEEDS_CONFLICT_REVIEW } from "./lead-conflict.ts";
 import type { LeadCause } from "./lead-core.ts";
 import { routeToLeadTx } from "./lead-route.ts";
 import { type Ticket, ticketTx } from "./work.ts";
@@ -35,9 +36,6 @@ import type { End, VerdictOutcome } from "./work-run-route.ts";
 import { type Run, runTx } from "./work-runs.ts";
 import { rule, senderTx } from "./work-sender.ts";
 import { type Runner, runnerTx } from "./work-setup.ts";
-
-const NEEDS_CONFLICT_REVIEW =
-  "The full base diff is unavailable. A person must check the resolution.";
 
 const gone = () => new StoreError({ kind: "run_gone" });
 
@@ -199,6 +197,8 @@ export function buildReady(
            waits=?3, note=coalesce(?4,note) WHERE id=?1`,
   ).run(t.id, build.id, waits ? "person" : null, unavailable ? NEEDS_CONFLICT_REVIEW : null);
   if (ready) openTx(c, t.id, t.rev + 1, "review", now);
+  // A resolved conflict that cannot be checked goes to the lead before any person.
+  if (unavailable && waits) conflictToLeadTx(c, project, t, build.agent_id, now);
   return waits;
 }
 
@@ -223,7 +223,7 @@ function decide(
     ];
   }
   if (conflictUnavailable(c, build.facts))
-    return ["review", true, null, t.fix_round, NEEDS_CONFLICT_REVIEW];
+    return ["review", true, null, t.fix_round, NEEDS_CONFLICT_REVIEW, "cannot_check"];
   // A review that passes ends the run of failed reviews: the count starts again.
   if (verdict === "met") return ["accepted", false, null, 0, "Accepted this checked candidate."];
   if (verdict === "not_met") {
@@ -315,6 +315,12 @@ export function settle(
     plain ? "build" : "fix",
   );
   if (next !== null) openTx(c, t.id, t.rev + 1, next, now);
+  // An unavailable base diff of a resolved conflict: the lead first, a person only when its rounds are used.
+  if (cause === "cannot_check" && conflictUnavailable(c, build.facts)) {
+    conflictToLeadTx(c, project, t, review.agent_id, now);
+    const leadNote = ticketTx(c, t.id)?.note ?? decided;
+    return [state, true, `${leadNote} Review failures: ${failed}. Fix rounds used: ${rounds}.`];
+  }
   // Reviews could not settle it: the lead decides when lead rounds remain and an agent can take the role.
   if (cause !== undefined && routeToLeadTx(c, project, t, cause, review.agent_id, now)) {
     const leadNote = ticketTx(c, t.id)?.note ?? decided;
@@ -361,7 +367,8 @@ export function finishReview(
     // A rebase Run that did not resolve the conflict: the next Run is a counted fix.
     if (run.rebase === 1 && !green && !unavailable && !settled)
       return [...rebaseFailedTx(tx, t, run, now), null];
-    return [state, waits, unavailable ? NEEDS_CONFLICT_REVIEW : null, null];
+    const note = unavailable ? (ticketTx(tx, t.id)?.note ?? NEEDS_CONFLICT_REVIEW) : null;
+    return [state, waits, note, null];
   }
   if (end.kind === "result") throw rule("A review cannot publish a build.");
   const lead = end.kind === "failed" ? leadReason(end.why) : undefined;

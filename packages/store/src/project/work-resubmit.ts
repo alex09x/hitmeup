@@ -17,7 +17,6 @@
 import type { Database } from "bun:sqlite";
 import type { Ticket } from "./work.ts";
 import { buildReady, candidateRunTx, type Finished, settleBuild } from "./work-review.ts";
-import { conflictUnavailable } from "./work-run-end.ts";
 import type { End } from "./work-run-route.ts";
 import type { Run } from "./work-runs.ts";
 import { rule } from "./work-sender.ts";
@@ -57,11 +56,7 @@ export function fixCandidateTx(c: Database, t: Ticket, run: Run, head: string): 
   if (!checksGreen(c, source.facts)) {
     throw rule("The candidate's checks did not all pass, so it cannot go back to review.");
   }
-  if (conflictUnavailable(c, source.facts)) {
-    throw rule(
-      "The full base diff of this candidate is unavailable, so it cannot go back to review.",
-    );
-  }
+  // An unavailable base diff does not stop it here: buildReady sends it to the lead.
   return source;
 }
 

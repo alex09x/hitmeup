@@ -49,7 +49,7 @@ test("the server requires exactly the criteria in the hand-off", async () => {
   expect([ended.ticket_state, ended.waits]).toEqual(["review", "person"]);
 });
 
-test("unavailable conflict evidence goes to a person even when checks fail", async () => {
+test("unavailable conflict evidence goes to the lead even when checks fail", async () => {
   const t = await team();
   const [list, builder, rev] = await reviewSetup(t);
   await build(t, builder, list, "build", "end");
@@ -58,7 +58,7 @@ test("unavailable conflict evidence goes to a person even when checks fail", asy
   const result = endBody(fix.run as Json, "fix-end", 1);
   (result.result as Json).conflicts = [{ base: "a".repeat(40), paths: ["NOTES.md"], diff: null }];
   const ended = await ok(post(t, builder, finish(fix), result));
-  expect([ended.ticket_state, ended.waits]).toEqual(["review", "person"]);
+  expect([ended.ticket_state, ended.waits]).toEqual(["review", "lead"]);
   expect(((((ended.run as Json).facts as Json).checks as Json[])[0] as Json).exit).toBe(1);
   for (const [who, k] of [
     [builder, "no-built-fix"],
@@ -71,7 +71,7 @@ test("unavailable conflict evidence goes to a person even when checks fail", asy
   expect(String(tk.note)).toContain("full base diff is unavailable");
 });
 
-test("an over-budget conflict still records a candidate for a person", async () => {
+test("an over-budget conflict still records a candidate and waits for the lead", async () => {
   const t = await team();
   const [list, builder] = await reviewSetup(t);
   await build(t, builder, list, "build", "end");
@@ -82,7 +82,7 @@ test("an over-budget conflict still records a candidate for a person", async () 
     { base: "a".repeat(40), paths: ["NOTES.md"], diff: "x".repeat(review.CONFLICT_EVIDENCE_BYTES) },
   ];
   const ended = await ok(post(t, builder, finish(fix), result));
-  expect([ended.ticket_state, ended.waits]).toEqual(["review", "person"]);
+  expect([ended.ticket_state, ended.waits]).toEqual(["review", "lead"]);
   const facts = (ended.run as Json).facts as Json;
   expect("conflicts" in facts && facts.conflicts === null).toBe(true);
 });
@@ -193,7 +193,8 @@ test("the revised candidate can pass with a nonblocking observation", async () =
   expect((await ok(post(t, rev, finish(h), v))).ticket_state).toBe("accepted");
   expect((await ok(post(t, rev, finish(h), v))).ticket_state).toBe("accepted");
   const followup = await get(t, t.alex, "/requests/site/tickets/2");
-  expect(followup.state).toBe("ready");
+  // The follow-up waits in Backlog for its source Ticket to land (followblock#1).
+  expect(followup.state).toBe("backlog");
 });
 
 test("an admin sets the fix rounds within the escalation limits", async () => {

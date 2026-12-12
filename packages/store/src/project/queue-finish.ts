@@ -20,6 +20,7 @@ import { lookup, record } from "../ops.ts";
 import { immediate } from "../tx.ts";
 import { ciHolds, ciReason } from "./ci-base.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
+import { conflictToLeadTx } from "./lead-conflict.ts";
 import {
   authorize,
   type Caller,
@@ -249,7 +250,7 @@ function apply(
     case "contained":
       return contained(c, q, t, step.base, now);
     case "red":
-      return red(c, q, t, step.why, step.manual, step.facts, now);
+      return red(c, project, q, t, step.why, step.manual, step.facts, now);
     case "recheck":
       return recheck(c, project, q, t, step, now);
     case "confirm":
@@ -257,7 +258,7 @@ function apply(
     case "main_moved":
       return mainMovedTx(c, project, q, t, step.base, now);
     default:
-      return githubApply(c, q, t, step, now);
+      return githubApply(c, project, q, t, step, now);
   }
 }
 
@@ -267,6 +268,7 @@ function apply(
  */
 export function red(
   c: Database,
+  project: string,
   q: Entry,
   t: Ticket,
   why: string,
@@ -279,7 +281,9 @@ export function red(
   const build = runTx(c, q.candidate);
   if (build === null) throw notFound();
   const baseConflict = why === "The candidate conflicts with the current base.";
-  const manual = asked || (!baseConflict && conflictUnavailable(c, build.facts));
+  // An unavailable base diff of a resolved conflict goes to the lead, not to a person.
+  const unavailable = !asked && !baseConflict && conflictUnavailable(c, build.facts);
+  const manual = asked || unavailable;
   // A conflict with a base that moved on first gets a short rebase Run, which is no fix round;
   // a result that was itself a rebase Run's goes the old way (a counted fix, or a person).
   const rebase = baseConflict && !asked && build.rebase === 0;
@@ -316,6 +320,10 @@ export function red(
     retry && !rebase ? 1 : 0,
   );
   if (retry) openTx(c, t.id, t.rev + 1, "fix", now, rebase);
+  if (unavailable) {
+    conflictToLeadTx(c, project, t, build.agent_id, now);
+    return [state, "retired", `Queue refused the candidate. ${detail} ${ticketTx(c, t.id)?.note}`];
+  }
   let next = "Three rounds used. A person decides.";
   if (rebase) next = "Ready for a rebase Run.";
   else if (retry) next = "Ready for a fix.";
