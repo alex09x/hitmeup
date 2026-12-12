@@ -15,6 +15,7 @@
 
 import { at, list } from "./json.ts";
 import { arg, line } from "./msgfmt.ts";
+import { alreadyDoneRules } from "./runner-already-done.ts";
 import { askPrompt } from "./runner-ask.ts";
 import { scopeNote } from "./runner-check-scope.ts";
 import { toolHintsSection } from "./runner-hints.ts";
@@ -94,6 +95,7 @@ export function handoffPrompt(addr: string, h: unknown, report: string, more = "
   out += askPrompt(h);
   out += askRules(h, report);
   if (at(run, "purpose") === "fix") out += unchangedRules(report);
+  if (at(run, "purpose") === "build") out += alreadyDoneRules(report);
   const checks = list(at(h, "profile"), "checks").map(
     (c) =>
       `- ${(Array.isArray(c) ? c : [])

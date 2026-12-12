@@ -33,6 +33,7 @@ import {
   takeCarry,
 } from "./carry-over.ts";
 import { at } from "./json.ts";
+import { alreadyDoneEnd, checkAlreadyDone, readEvidence } from "./runner-already-done.ts";
 import { testScope } from "./runner-check-scope.ts";
 import {
   attach,
@@ -153,6 +154,7 @@ export async function build(job: Job): Promise<[Record<string, unknown>, string 
     const [result, head] = await work(job, report);
     if (result.ask !== undefined) end = { ask: result.ask };
     else if (result.unchanged !== undefined) end = { unchanged: result.unchanged };
+    else if (result.already_done !== undefined) end = { already_done: result.already_done };
     else end = resultEnd(result);
     push = head;
   } catch (e) {
@@ -314,6 +316,9 @@ async function work(
       // The marker of a fix that changes no code: only a fix Run may leave it.
       const marked = readMarker(pinnedDir);
       if (marked) unchangedEnd(h, false);
+      // The marker of a build that finds its Ticket already on main, with the evidence.
+      const proof = readEvidence(pinnedDir);
+      if (proof !== undefined) checkAlreadyDone(h, proof);
       const answers = readAnswers(h, pinnedDir);
       // The folder is still the one that was made, not a link elsewhere.
       let real = false;
@@ -327,7 +332,7 @@ async function work(
       if (!real) throw new Error("the folder of the Run was replaced: nothing is taken from it");
       let message = ticketMessage(str(h, "ticket", "title"), str(h, "ticket", "name"));
       // The agent may have amended the message of its checkout's HEAD: that is a change too.
-      const nowMessage = marked ? undefined : await headMessage(git, ws.dir);
+      const nowMessage = marked || proof !== undefined ? undefined : await headMessage(git, ws.dir);
       // A new commit on top of the start is not an amend: its message is the agent's own.
       const amended =
         nowMessage !== undefined &&
@@ -342,6 +347,16 @@ async function work(
       }
       // The agent's folder stays until the Run's work ends (a preserve during the checks keeps it).
       if (marked) return [unchangedEnd(h, taken !== undefined), undefined];
+      if (proof !== undefined) {
+        if (taken !== undefined) alreadyDoneEnd(proof, true, "");
+        let main: string;
+        try {
+          main = await git.base(m, url, branch);
+        } catch (e) {
+          throw new Error(`the repository could not be fetched again: ${(e as Error).message}`);
+        }
+        return [alreadyDoneEnd(proof, false, main), undefined];
+      }
       if (taken === undefined) throw new Error("the agent changed nothing");
       // The base as it is now: a result is checked on top of it.
       let now: string;

@@ -15,6 +15,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { review } from "@hitmeup/proto";
 import { at } from "./json.ts";
+import { readEvidence } from "./runner-already-done.ts";
 import { askPrompt } from "./runner-ask.ts";
 import { attach, promptAt } from "./runner-comments.ts";
 import { transport } from "./runner-git-author.ts";
@@ -289,6 +290,8 @@ export async function reviewRun(job: Job): Promise<review.ReviewEnd> {
       : undefined;
     const done = await job.agent(argv, dir, stdin, runLimitMs(job.cfg, h), more, follow);
     if (!done.ok()) throw new Error(done.why("the reviewer"));
+    if (readEvidence(open) !== undefined)
+      throw new Error("the already-done marker is only for a build Run");
     const verdict = fix.result(done.out);
     await job.drop(scope);
     return { candidate: id, base_sha: base, head_sha: head, verdict, ocr: ocr.record };

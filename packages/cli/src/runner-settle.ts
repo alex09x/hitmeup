@@ -168,6 +168,8 @@ export function endedLine(
   if (typeof end.failed === "string") how = `failed (${said ?? end.failed})`;
   else if (end.unchanged !== undefined)
     how = "ended with the code unchanged, the same candidate is sent back";
+  else if (end.already_done !== undefined)
+    how = "ended already done: nothing changed, the evidence goes to review";
   return `run ${id} of ${name}: ${how}; the ${item} is in ${state}`;
 }
 
