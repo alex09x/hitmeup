@@ -128,7 +128,6 @@ export async function stand(ticket: boolean): Promise<Stand> {
   // none, so the stand gives this process one (the config is read from the Queue's own process).
   const gitconfig = join(h.dir, "gitconfig");
   writeFileSync(gitconfig, `[user]\n\tname = ${OWNER.name}\n\temail = ${OWNER.email}\n`);
-  process.env.GIT_CONFIG_GLOBAL = gitconfig;
   const writer = agent(h.dir, "writer", "echo first > first.txt");
   const origin = await shop(h, writer, []);
   policy(h, writer);
@@ -147,7 +146,15 @@ export async function stand(ticket: boolean): Promise<Stand> {
   makeGroup(h);
   await enrollQueue(h, origin);
   const queue = async () => {
-    const status = await h.run(["--as", "shop/lander", "queue", "--once"], h.vars);
+    const previous = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = gitconfig;
+    let status: number;
+    try {
+      status = await h.run(["--as", "shop/lander", "queue", "--once"], h.vars);
+    } finally {
+      if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = previous;
+    }
     const text = h.out.take() + h.err.take();
     expect([status, text]).toEqual([EXIT_OK, expect.any(String)]);
     return text;

@@ -72,7 +72,10 @@ export interface LandedMerge {
   base: string;
 }
 
-const clip = (why: string) => line(why, GROUP_MERGE_REASON_MAX - 1) || "the merge was refused";
+const clip = (why: string) =>
+  line(why, GROUP_MERGE_REASON_MAX - 1)
+    .slice(0, GROUP_MERGE_REASON_MAX)
+    .replace(/[\uD800-\uDBFF]$/, "") || "the merge was refused";
 
 /** The decision about one finished merge, before it is reported. */
 type Decision = { status: "landed" } | { status: "stale" } | { status: "refused"; reason: string };
