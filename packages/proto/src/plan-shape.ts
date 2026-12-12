@@ -36,3 +36,24 @@ export function planShape(tickets: readonly { blocked_by: readonly number[] }[])
     ),
   };
 }
+
+/** The numbers of a draft plan of unknown shape; null when it is not a non-empty list of Tickets. */
+export function planShapeOf(
+  plan: unknown,
+): { startsAtOnce: number; total: number; longestChain: number } | null {
+  if (!Array.isArray(plan) || plan.length === 0) return null;
+  return planShape(
+    plan.map((t: unknown) => {
+      const b = (t as { blocked_by?: unknown } | null)?.blocked_by;
+      return { blocked_by: Array.isArray(b) ? (b as number[]) : [] };
+    }),
+  );
+}
+
+/** `starts at once: 5 of 8; longest chain: 3`, or null when `plan` has no Tickets. */
+export function planShapeLine(plan: unknown): string | null {
+  const s = planShapeOf(plan);
+  return s === null
+    ? null
+    : `starts at once: ${s.startsAtOnce} of ${s.total}; longest chain: ${s.longestChain}`;
+}

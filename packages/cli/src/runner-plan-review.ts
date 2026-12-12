@@ -18,7 +18,7 @@
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { planReview } from "@hitmeup/proto";
+import { planReview, planShapeLine } from "@hitmeup/proto";
 import { at, list } from "./json.ts";
 import type { Job } from "./runner-job.ts";
 import { runLimitMs } from "./runner-limit.ts";
@@ -91,6 +91,8 @@ export function planReviewPrompt(h: unknown, result: string): string {
     p += fenced("The answers to the questions of the planner", JSON.stringify(answers));
   p += fenced("The spec", text(request, "spec"));
   p += fenced("The plan (tickets)", JSON.stringify(at(shape, "plan") ?? []));
+  const width = planShapeLine(at(shape, "plan"));
+  if (width !== null) p += fenced("The width of the plan (judge blocked_by by it)", width);
   if (later && typeof feedback === "string" && feedback.trim() !== "")
     p += fenced("The remarks of the previous round (check only these)", feedback);
   const decided = decisionLines(h);

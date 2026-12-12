@@ -12,6 +12,7 @@
 // reset_time.rs): its activity, its checks, its route, a delegation's marks,
 // and the shaping questions and plan.
 
+import { planShapeLine } from "@hitmeup/proto";
 import { at, type Json, list, maybeStr, shown, str } from "./json.ts";
 import { line, pad, terminalText } from "./msgfmt.ts";
 
@@ -176,6 +177,8 @@ export function shapeText(shape: Json): string {
   if (why !== undefined) out += `Shape: ${line(why, 300)}\n`;
   const plan = list(shape, "plan");
   if (plan.length > 0) out += "Draft Ticket plan:\n";
+  const width = planShapeLine(plan);
+  if (width !== null) out += `  ${width}\n`;
   plan.forEach((t, i) => {
     out += `  ${i + 1}. ${whole(at(t, "title"))} (profile ${whole(at(t, "profile"))})\n`;
     const text = maybeStr(t, "text");

@@ -12,7 +12,7 @@
 // work/view.rs, work/delegation.rs summaries, work/source.rs and the request
 // part of work/shape.rs).
 
-import { PENDING_MARK, work as proto, refusal } from "@hitmeup/proto";
+import { PENDING_MARK, planShapeOf, work as proto, refusal } from "@hitmeup/proto";
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
 import { links } from "@hitmeup/store/src/project/links.ts";
 import { principal } from "@hitmeup/store/src/project/principals.ts";
@@ -88,6 +88,8 @@ export const sourceShown = (s: RunSource): Json => ({
 /** A Request's shaping as its page shows it; null when it has none. */
 export function shapeView(s: Shape | null): Json | null {
   if (s === null) return null;
+  const plan = s.status === "draft" ? parsed(s.plan) : null;
+  const width = planShapeOf(plan);
   return {
     status: s.status,
     round: s.round,
@@ -96,7 +98,15 @@ export function shapeView(s: Shape | null): Json | null {
     why: s.why,
     questions: parsed(s.questions),
     answers: parsed(s.answers),
-    plan: s.status === "draft" ? parsed(s.plan) : null,
+    plan,
+    plan_shape:
+      width === null
+        ? null
+        : {
+            starts_at_once: width.startsAtOnce,
+            total: width.total,
+            longest_chain: width.longestChain,
+          },
   };
 }
 
