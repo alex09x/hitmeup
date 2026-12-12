@@ -17,6 +17,7 @@
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { activity, delegation, hasRegisteredSecrets, type usage } from "@hitmeup/proto";
+import { creditFailure } from "./agent-credit.ts";
 import { at } from "./json.ts";
 import { CLAUDE_LIMIT, type LimitKey, limitOfProgram } from "./limit-key.ts";
 import { claudeLine, claudeStream, type Seen, save as saveWeek } from "./route-quota.ts";
@@ -85,6 +86,11 @@ export interface JobInit {
   after?: (argv: string[]) => Promise<void>;
   /** The command starts an agent of the machine's catalog, which owns its session mode. */
   catalog?: boolean;
+  /**
+   * Set for an agent by API key: switches it off in the ledger with a plain
+   * reason when its failure is an exhausted credit or a refused key.
+   */
+  off?: (reason: string) => void;
   /** What ends the Run from outside (a lost claim, a stop). */
   cancel: Promise<string>;
   /** Whether that end is a preserve: the agent is stopped cleanly and the Run's work kept. */
@@ -131,6 +137,8 @@ export class Job {
   /** Released at all: the `after` hook waits for the worker that goes on with the Run. */
   #let = false;
   #inPipes = false;
+  /** The reason the agent of this Run was switched off for (credit or key), once it was. */
+  #off: string | undefined;
   constructor(readonly j: JobInit) {
     if (j.adopted !== undefined) this.#launched = true;
   }
@@ -144,6 +152,11 @@ export class Job {
     this.#let = true;
     if (!this.#launched) this.#early = true;
     this.#release();
+  }
+
+  /** Why the agent of this Run was switched off by the API's word; the Run is made again elsewhere. */
+  get switchedOff(): string | undefined {
+    return this.#off;
   }
 
   /** Whether an agent of this Run was started or adopted. */
@@ -262,10 +275,23 @@ export class Job {
     follow?: Follow,
   ): Promise<Done> {
     try {
-      return await this.#agentRun(argv, cwd, stdin, timeoutMs, more, follow);
+      const done = await this.#agentRun(argv, cwd, stdin, timeoutMs, more, follow);
+      this.#noteCredit(done);
+      return done;
     } finally {
       await this.#after(argv);
     }
+  }
+
+  /** An agent by API key whose failure is the API's word on credit or key is switched off. */
+  #noteCredit(done: Done): void {
+    if (this.j.off === undefined || this.#off !== undefined || done.ok()) return;
+    // A timeout or a stop is not the API's word, whatever the output held before it.
+    if (this.preserving || done.stopped !== undefined) return;
+    const bad = creditFailure(done.lead, done.out, done.err);
+    if (bad === undefined) return;
+    this.#off = bad.reason;
+    this.j.off(bad.reason);
   }
 
   /** The `after` hook for `argv`, unless the agent was let go or the Run is preserved. */

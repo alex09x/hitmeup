@@ -14,6 +14,7 @@
 // and state, with the machine's chooser of agents.
 
 import { type Client, files } from "@hitmeup/client";
+import { switchOff } from "./agent-budget.ts";
 import type { Env } from "./env.ts";
 import type { Failure } from "./failure.ts";
 import { serveHost } from "./host.ts";
@@ -25,7 +26,7 @@ import { after } from "./route-limits.ts";
 import { claimHeld } from "./route-wait.ts";
 import { serveRunner } from "./runner.ts";
 import { local } from "./worker-auth.ts";
-import { activeCatalog, still } from "./worker-catalog.ts";
+import { activeCatalog, agentOf, still } from "./worker-catalog.ts";
 import { chatRun } from "./worker-chat.ts";
 import { withRecovery } from "./worker-claim-mode.ts";
 import { BindingRefused, bindFolder, oneLine } from "./worker-folder.ts";
@@ -203,6 +204,11 @@ function router(env: Env, s: InstallSlot): Router {
             ...chosen,
             still: (argv: string[]) => still(env.configDir, name, argv),
             after: (argv: string[]) => after(env.configDir, argv, undefined, env.var),
+            ...(agentOf(c, name)?.api_key === undefined
+              ? {}
+              : {
+                  off: (reason: string) => switchOff(env.configDir, name, reason, env.now()),
+                }),
           };
     },
     async blocked(now) {

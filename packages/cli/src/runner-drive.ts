@@ -37,6 +37,7 @@ import {
 } from "./runner-preserve.ts";
 import { carryLost, keepAsCarry, stopAdopted } from "./runner-recover.ts";
 import { goneAfterRelease, renewReleased } from "./runner-release-gone.ts";
+import { repeatOff } from "./runner-repeat.ts";
 import { missingNote } from "./runner-rules.ts";
 import { resolveRulesFor } from "./runner-rules-source.ts";
 import { endOptions, forget, renew, settle } from "./runner-settle.ts";
@@ -203,6 +204,7 @@ export async function doRun(
       ...(chosen.still ? { still: chosen.still } : {}),
       ...(chosen.after ? { after: chosen.after } : {}),
       ...(chosen.agent !== undefined ? { catalog: true } : {}),
+      ...(chosen.off ? { off: chosen.off } : {}),
       // The scopes the Run discards while it runs end the way its folder does at its end.
       end: endOptions(r),
       salvage: salvageRoot(r.env.configDir),
@@ -354,6 +356,8 @@ export async function doRun(
         : undefined;
     if (refused !== undefined)
       r.say(`run ${id}: the activity list was not fully taken (${refused}); the Run goes on`);
+    if (out.kind === "built" && job.switchedOff !== undefined)
+      return repeatOff(r, k, job.switchedOff);
     if (out.kind === "preserve") {
       // No agent ever started and no resume record was written (the Run had no checkout yet):
       // nothing is saved, and the next worker begins the Run again rather than failing it.
