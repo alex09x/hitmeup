@@ -46,6 +46,7 @@ export * from "./name.ts";
 export * from "./origin.ts";
 export * from "./owner-seat.ts";
 export * as planReview from "./plan-review.ts";
+export * from "./plan-shape.ts";
 export * from "./preview.ts";
 export * from "./provider.ts";
 export * as questionReview from "./question-review.ts";
