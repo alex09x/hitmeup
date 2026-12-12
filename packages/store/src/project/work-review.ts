@@ -20,7 +20,8 @@ import { isKind, StoreError } from "../error.ts";
 import type { ProjectDb } from "./index.ts";
 import type { LeadCause } from "./lead-core.ts";
 import { routeToLeadTx } from "./lead-route.ts";
-import { type By, changedTx, logTx, type Post, type Ticket, ticketTx } from "./work.ts";
+import { type Ticket, ticketTx } from "./work.ts";
+import { alreadyDone, alreadyDoneTx, notConfirmed, rebaseTx } from "./work-already-done.ts";
 import { carriesProof, inbound, outbound, part, retryPurpose } from "./work-delegate.ts";
 import { openTx } from "./work-dispatch.ts";
 import { cannotCheckNote, lackOf, STRONGER_FAILED, toPersonTx } from "./work-escalation.ts";
@@ -28,7 +29,7 @@ import { limitTx } from "./work-fix-rounds.ts";
 import { resubmit } from "./work-resubmit.ts";
 import { leadReviewTx } from "./work-review-lead.ts";
 import { ROLE_REVIEWER } from "./work-run-assignment.ts";
-import { conflictUnavailable, lineTx, MAX_FAILED } from "./work-run-end.ts";
+import { conflictUnavailable, MAX_FAILED } from "./work-run-end.ts";
 import type { End, VerdictOutcome } from "./work-run-route.ts";
 import { type Run, runTx } from "./work-runs.ts";
 import { rule, senderTx } from "./work-sender.ts";
@@ -80,42 +81,6 @@ export function settleBuild(
   return [state, waits];
 }
 
-/** A review no Runner may take with the policy offered: the Ticket waits for one, with a note. */
-export function noteReviewPolicy(
-  db: ProjectDb,
-  tx: Database,
-  ticket: Ticket,
-  post: Post,
-  by: By,
-  max: number,
-): void {
-  if (ticket.waits === "no_runner") return;
-  const rev = ticket.rev + 1;
-  const note =
-    "No Runner may take this review with the policy offered. Allow the candidate's repository and check profile revision, or review it by hand.";
-  const line = lineTx(db, tx, post, note, max);
-  retireIntent(tx, ticket, by.now);
-  tx.query("UPDATE work_tickets SET waits='no_runner', rev=?2, updated_at=?3 WHERE id=?1").run(
-    ticket.id,
-    rev,
-    by.now,
-  );
-  openTx(tx, ticket.id, rev, "review", by.now);
-  logTx(
-    tx,
-    "ticket",
-    ticket.id,
-    rev,
-    "review_waits",
-    by.actor,
-    ["review", "review"],
-    note,
-    line,
-    by.now,
-  );
-  changedTx(tx, "ticket", ticket.id, ticket.chat_id, "review", rev, by.now);
-}
-
 /** Whether a person may accept the current artifact (or a wholly manual Ticket). */
 export function workAcceptsCandidate(db: ProjectDb, ticket: Ticket): boolean {
   return read(db, (c) => ticket.fence === 0 || candidateTx(c, ticket) !== null);
@@ -156,7 +121,8 @@ export function candidateRunTx(c: Database, t: Ticket, id: string): Run | null {
     t.profile === r.profile &&
     r.head_sha !== null &&
     r.base_sha !== null &&
-    r.ref_name !== null;
+    // An already-done build has no branch: base and head are the main head it checked.
+    (r.ref_name !== null || alreadyDone(r));
   return fits ? r : null;
 }
 
@@ -298,7 +264,7 @@ export function settle(
   if (build === null) throw gone();
   if (review.candidate_id !== build.id) throw gone();
   const failed = verdict !== null ? 0 : t.failed_reviews + Number(count);
-  const [state, waits, next, rounds, decided, cause] = decide(
+  const [state, waits, given, fixRounds, decided, cause] = decide(
     c,
     project,
     t,
@@ -307,15 +273,21 @@ export function settle(
     failed,
     now,
   );
+  // An already-done claim the review did not confirm: a plain build again (no commit to fix).
+  const plain = alreadyDone(build) && state === "ready";
+  const next = plain ? "build" : given;
+  const rounds = plain ? t.fix_round : fixRounds;
   // Retain unverified criteria for the fix or person deciding a returned ticket.
-  const note = verdict === "not_met" ? decided + cannotCheckNote(verdictText) : decided;
+  const returned = plain ? notConfirmed(verdictText) : decided;
+  const note = verdict === "not_met" ? returned + cannotCheckNote(verdictText) : decided;
   retireIntent(c, t, now);
   c.query(
     `UPDATE work_tickets SET state=?2, waits=?3, holder=NULL, failed_reviews=?4,
            escalated=CASE WHEN ?2='accepted' THEN 0 ELSE escalated END,
            review_returns=CASE WHEN ?2='accepted' THEN 0 ELSE review_returns END,
-           fix_round=?5, purpose=CASE WHEN ?2='ready' THEN 'fix' ELSE purpose END,
-           fix_source_id=CASE WHEN ?2='ready' THEN candidate_id ELSE fix_source_id END,
+           fix_round=?5, purpose=CASE WHEN ?2='ready' THEN ?9 ELSE purpose END,
+           fix_source_id=CASE WHEN ?2='ready' THEN (CASE WHEN ?9='fix' THEN candidate_id END)
+             ELSE fix_source_id END,
            candidate_id=CASE WHEN ?2='ready' THEN NULL ELSE candidate_id END,
            accepted_candidate_id=?6, rev=rev+1, updated_at=?7, note=?8,
            queue_hold=CASE WHEN ?2='accepted' THEN 0 ELSE queue_hold END,
@@ -329,6 +301,7 @@ export function settle(
     state === "accepted" ? build.id : null,
     now,
     note,
+    plain ? "build" : "fix",
   );
   if (next !== null) openTx(c, t.id, t.rev + 1, next, now);
   // Reviews could not settle it: the lead decides when lead rounds remain and an agent can take the role.
@@ -359,6 +332,7 @@ export function finishReview(
   // A Run no agent could take is not a failure of the Ticket.
   const count = !(end.kind === "failed" && refusal(end.why) !== undefined);
   if (end.kind === "unchanged") return resubmit(tx, project, t, run, end, now);
+  if (end.kind === "already_done") return alreadyDoneTx(tx, project, t, run, now);
   if (run.purpose !== "review") {
     if (end.kind === "review") throw rule("A build cannot give a review verdict.");
     // An escalated build found no stronger agent: a person decides, with that reason.
@@ -380,20 +354,20 @@ export function finishReview(
   if (lead !== undefined) return leadReviewTx(tx, t, lead, now);
   let outcome: VerdictOutcome | null = null;
   let verdict: string | null = null;
+  let moved: string | null = null;
   if (end.kind === "review") {
     const build = candidateTx(tx, t);
     if (build === null) throw gone();
-    if (
-      t.rev !== run.ticket_rev ||
-      build.id !== end.candidate ||
-      build.base_sha !== end.base_sha ||
-      build.head_sha !== end.head_sha
-    ) {
-      throw gone();
-    }
+    if (t.rev !== run.ticket_rev || build.id !== end.candidate) throw gone();
+    // Only an already-done candidate checked on a newer main head may differ (it moves there).
+    if (build.base_sha !== end.base_sha || build.head_sha !== end.head_sha)
+      moved = rebaseTx(tx, t, run, build, end);
+    // A verdict on an already-done claim holds at the head it was checked at: kept with the review.
+    if (alreadyDone(build))
+      tx.query("UPDATE work_runs SET checked_sha=?2 WHERE id=?1").run(run.id, end.head_sha);
     outcome = end.outcome;
     verdict = end.verdict;
   }
   const [state, waits, note] = settle(tx, project, t, run, outcome, count, now, verdict);
-  return [state, waits, note, verdict];
+  return [state, waits, moved === null ? note : `${moved} ${note}`, verdict];
 }

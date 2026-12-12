@@ -24,6 +24,7 @@ import { type Entry, entry, note, report, reportWithNote } from "./queue.ts";
 import { roster } from "./queue-policy.ts";
 import { groupTargetTx, heldByGroupTx } from "./request-groups-order.ts";
 import { type By, type Post, requestTx, type Ticket, ticketTx } from "./work.ts";
+import { alreadyDone } from "./work-already-done.ts";
 import { lineTx } from "./work-run-end.ts";
 import { type Run, runTx } from "./work-runs.ts";
 import { adminTx, type Repo, repoTx } from "./work-setup.ts";
@@ -181,7 +182,8 @@ export function queueAdmit(
         request.origin !== null ||
         b.head_sha === null ||
         b.base_sha === null ||
-        b.ref_name === null ||
+        // An already-done candidate has no branch: the Queue only confirms it (queue-already-done.ts).
+        (b.ref_name === null && !alreadyDone(b)) ||
         !currentBinding(tx, b.repo, b.repo_url, b.base)
       ) {
         return false;

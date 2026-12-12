@@ -161,6 +161,10 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
       head_sha: b.head_sha,
       family,
       checks: reviewChecks(b),
+      // No commit of its own: check the evidence on main, and end at the main head checked.
+      ...(b.already_done === 1
+        ? { already_done: { head_sha: b.head_sha, evidence: b.evidence } }
+        : {}),
       ...(prior === null ? {} : { previous_review: prior }),
       ...resubmitted(ip.db, b),
       ...earlierAcceptance(ip.db, b),

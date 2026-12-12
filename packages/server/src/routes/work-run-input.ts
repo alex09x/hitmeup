@@ -97,6 +97,8 @@ export const EndReq = z.object({
   ask: ask.RunAsk.nullish(),
   /** A fix round that changed no code: the head of the candidate it sends back to review. */
   unchanged: z.object({ head_sha: z.string() }).nullish(),
+  /** A build that changed nothing because main has it: the main head it checked, and where (evidence). */
+  already_done: z.object({ head_sha: z.string(), evidence: z.string() }).nullish(),
   report: z.string().nullish(),
   review: review.ReviewEnd.nullish(),
   /** How the machine chose the model (display data). */
@@ -131,11 +133,13 @@ export function endReceipt(r: EndReq): Uint8Array {
     const bad = routeError(r.route);
     if (bad !== undefined) throw invalid(bad);
   }
-  const given = [r.result, r.failed, r.review, r.ask, r.unchanged].filter(
+  const given = [r.result, r.failed, r.review, r.ask, r.unchanged, r.already_done].filter(
     (x) => x !== undefined && x !== null,
   ).length;
   if (given !== 1) {
-    throw invalid("Give one of `result`, `review`, `ask`, `failed` or `unchanged`.");
+    throw invalid(
+      "Give one of `result`, `review`, `ask`, `failed`, `unchanged` or `already_done`.",
+    );
   }
   const w: Record<string, unknown> = {
     fence: r.fence,
@@ -162,6 +166,9 @@ export function endReceipt(r: EndReq): Uint8Array {
   if (r.ask !== undefined && r.ask !== null) w.ask = r.ask;
   if (r.unchanged !== undefined && r.unchanged !== null) {
     w.unchanged = { head_sha: r.unchanged.head_sha };
+  }
+  if (r.already_done !== undefined && r.already_done !== null) {
+    w.already_done = { head_sha: r.already_done.head_sha, evidence: r.already_done.evidence };
   }
   if (r.review !== undefined && r.review !== null) w.review = r.review;
   if (r.route !== undefined && r.route !== null) w.route = r.route;

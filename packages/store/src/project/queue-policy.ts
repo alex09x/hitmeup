@@ -20,6 +20,7 @@ import { now as clock, type ProjectDb } from "./index.ts";
 import { ownerSeatReason } from "./owner-seat.ts";
 import { type Caller, eligible, group } from "./queue.ts";
 import { type Ticket, ticketTx } from "./work.ts";
+import { alreadyDone } from "./work-already-done.ts";
 import { needsConsent } from "./work-delegate.ts";
 import { pinned } from "./work-git-authors.ts";
 import { deviceTx, type Run, runTx } from "./work-runs.ts";
@@ -82,7 +83,8 @@ export type Roster = { agent: string } | { why: string; seat?: OwnerSeatReason }
  */
 export function roster(c: Database, project: string, t: Ticket, b: Run, now: number): Roster {
   if (needsConsent(c, t)) return { why: delegation.CONSENT_REQUIRED };
-  if (pinned(c, b.id) === null) return { why: REBUILD };
+  // An already-done candidate makes no commit: it needs no author.
+  if (pinned(c, b.id) === null && !alreadyDone(b)) return { why: REBUILD };
   let anyLive = false;
   let anyGroup = false;
   let unknown: string | null = null;

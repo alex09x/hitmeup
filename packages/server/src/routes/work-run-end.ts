@@ -10,7 +10,8 @@
 
 // The end of a Run, and what its agent does meanwhile
 // (hitmeup-server routes/work_run_finish.rs, work_run_activity.rs):
-// - `POST …/runs/{id}/end` `{fence, key, result | review | ask | failed | unchanged, report}`:
+// - `POST …/runs/{id}/end`
+//   `{fence, key, result | review | ask | failed | unchanged | already_done, report}`:
 //   the Runner's facts end the Run; `report` is its agent's words, kept as
 //   words;
 // - `POST …/runs/{id}/activity` and `…/shape-runs/{id}/activity`
@@ -176,6 +177,13 @@ export async function end(c: Context, st: AppState): Promise<Response> {
     what = `Run ${run8}: code unchanged at ${short(head)}, same candidate resubmitted.`;
     body = `${name}: Running → Review. ${what}`;
     e = { kind: "unchanged", head_sha: head };
+  } else if (req.already_done !== undefined && req.already_done !== null) {
+    const a = req.already_done;
+    const head = sha(a.head_sha, "head_sha");
+    const where = cut(a.evidence.trim().replaceAll("\n", " "), 300);
+    what = `Run ${run8}: already done on main at ${short(head)}, nothing changed. Evidence: ${where}`;
+    body = `${name}: Running → Review. ${what}`;
+    e = { kind: "already_done", head_sha: head, evidence: a.evidence };
   } else {
     const why = req.failed ?? "";
     what = `Run ${run8} failed: ${cut(why.trim(), 160)}`;

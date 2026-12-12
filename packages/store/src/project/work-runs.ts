@@ -41,7 +41,7 @@ import type { Claim } from "./work-claim-input.ts";
 import { bind } from "./work-comment-outcomes.ts";
 import { claimGuard, peerClaimed, peerRef } from "./work-delegate.ts";
 import { pin, pinned } from "./work-git-authors.ts";
-import { noteReviewPolicy } from "./work-review.ts";
+import { noteReviewPolicy } from "./work-review-policy.ts";
 import { assignmentTx, ROLE_BUILDER, ROLE_REVIEWER } from "./work-run-assignment.ts";
 import { liveTx } from "./work-run-end.ts";
 import { rule, senderTx } from "./work-sender.ts";
@@ -95,6 +95,10 @@ export interface Run {
   verdict: string | null;
   /** The external review record of a review's end (JSON). */
   ocr: string | null;
+  /** 1 when a build ended "already done": no commit of its own, base = head = the main head it checked. */
+  already_done: number;
+  /** The evidence of an already-done end (where the ask already is on main). */
+  evidence: string | null;
 }
 
 /** The functional role a Run's work rests on. */
@@ -106,7 +110,7 @@ export const runTicketState = (r: Run) => (r.purpose === "review" ? "review" : "
 export const RUN = `id, ticket_id, purpose, fence, agent_id, session_id, device_id, mode,
   machine, ticket_rev, criteria_rev, repo, repo_url, base, profile, profile_rev, state, lease_until,
   base_sha, head_sha, ref AS ref_name, report, facts, why, created_at, ended_at, end_key, outcome, end_digest,
-  family, candidate_id, verdict, ocr`;
+  family, candidate_id, verdict, ocr, already_done, evidence`;
 
 /** The Run with id `id`, inside the caller's transaction. */
 export const runTx = (c: Database, id: string) =>

@@ -166,6 +166,8 @@ function handoff(ip: InProject, q: Entry): Record<string, unknown> | null {
       ...(note === undefined ? {} : { landing_note: note }),
       delegated: out !== null && carriesProof(out),
       checked: offer(ip, cand, p.checks),
+      // No commit: the Queue confirms main is still at `head`, or says it moved.
+      ...(cand.already_done === 1 ? { already_done: { evidence: cand.evidence } } : {}),
     },
   };
 }
@@ -326,9 +328,13 @@ export async function step(c: Context, st: AppState): Promise<Response> {
   const r = t === null ? null : workRequest(ip.db, t.request_id);
   if (t === null || r === null) throw new StoreError({ kind: "not_found" });
   const ticketLine = req.action === "renew" ? null : post(ip, t, t.thread_id, limits, now);
-  const requestLine = ["observed", "contained", "github_merged", "github_branch"].includes(
-    req.action,
-  )
+  const requestLine = [
+    "observed",
+    "contained",
+    "confirm",
+    "github_merged",
+    "github_branch",
+  ].includes(req.action)
     ? post(ip, t, r.thread_id, limits, now)
     : null;
   const prepared = prepare(ip, q, req);

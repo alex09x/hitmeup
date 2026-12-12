@@ -104,6 +104,9 @@ export const Action = z.discriminatedUnion("action", [
   z.object({ action: z.literal("refused"), base: z.string(), why: z.string() }),
   z.object({ action: z.literal("contained"), base: z.string() }),
   z.object({ action: z.literal("observed"), base: z.string(), contains_head: z.boolean() }),
+  // An accepted already-done candidate: main is still at its head, or main moved to `base`.
+  z.object({ action: z.literal("confirm"), head_sha: z.string() }),
+  z.object({ action: z.literal("main_moved"), base: z.string() }),
   // GitHub landing: a PR waits, it merged, it came back, the branch alone was pushed, the folder note.
   z.object({
     action: z.literal("github_waiting"),
@@ -292,6 +295,10 @@ export function prepare(ip: InProject, q: Entry, a: Action): Step {
       return { kind: "contained", base: sha(a.base, "base") };
     case "observed":
       return { kind: "observed", base: sha(a.base, "base"), contains_head: a.contains_head };
+    case "confirm":
+      return { kind: "confirm", head: sha(a.head_sha, "head_sha") };
+    case "main_moved":
+      return { kind: "main_moved", base: sha(a.base, "base") };
     case "github_waiting":
       return {
         kind: "gh_waiting",

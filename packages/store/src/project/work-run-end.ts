@@ -27,6 +27,8 @@
 //   the Run asks a linked project; the Ticket waits for the ask, and the end
 //   counts as no failure and uses no fix round. Unchanged (work-resubmit.ts):
 //   a fix round that changed no code sends the same candidate back to Review.
+//   Already done (work-already-done.ts): a build that changed nothing because
+//   main has it goes to Review with its evidence, no failure counted.
 //   The end has a key, and
 //   what it did is kept with the Run: a repeat answers as the first did.
 
@@ -40,6 +42,7 @@ import { now as clock, type ProjectDb } from "./index.ts";
 import { writeTx } from "./messages.ts";
 import { followUpTx } from "./review-followup.ts";
 import { type By, changedTx, logTx, type Post, type Ticket, ticketTx } from "./work.ts";
+import { checkAlreadyDone } from "./work-already-done.ts";
 import { finish as finishComments } from "./work-comment-outcomes.ts";
 import { finishRun, liveGuard, verifyHead } from "./work-delegate.ts";
 import { pinBuilt } from "./work-git-authors.ts";
@@ -168,11 +171,12 @@ export function workRenewRun(
   return until;
 }
 
-/** The base, head and ref an end names. */
-const shas = (end: End) =>
-  end.kind === "result"
-    ? { base: end.base_sha, head: end.head_sha, ref: end.ref_name }
-    : { base: null, head: null, ref: null };
+/** The base, head and ref an end names (an already-done end: the main head it checked, no ref). */
+function shas(end: End) {
+  if (end.kind === "result") return { base: end.base_sha, head: end.head_sha, ref: end.ref_name };
+  if (end.kind === "already_done") return { base: end.head_sha, head: end.head_sha, ref: null };
+  return { base: null, head: null, ref: null };
+}
 
 /**
  * End Run `id` (fence `fence`) as `end` says. A repeat with the same key
@@ -217,6 +221,7 @@ export function workEndRun(
           message: "A result needs full base and head commit ids.",
         });
       }
+      if (end.kind === "already_done") checkAlreadyDone(tx, run, end);
       if (end.kind === "unchanged" && !delegation.sha(end.head_sha)) {
         throw new StoreError({
           kind: "invalid",
@@ -303,7 +308,7 @@ export function workEndRun(
       tx.query(
         `UPDATE work_runs SET state=?2, base_sha=?3, head_sha=?4, ref=?5, facts=?6, why=?7,
                    end_key=?8, ended_at=?9, report=?10, outcome=?11, end_digest=?12, verdict=?13, ocr=?14,
-                   candidate_id=COALESCE(?15, candidate_id)
+                   candidate_id=COALESCE(?15, candidate_id), already_done=?16, evidence=?17
                  WHERE id=?1`,
       ).run(
         id,
@@ -321,6 +326,8 @@ export function workEndRun(
         verdict,
         end.kind === "review" ? (end.ocr ?? null) : null,
         kept?.id ?? null,
+        end.kind === "already_done" ? 1 : 0,
+        end.kind === "already_done" ? end.evidence.trim() : null,
       );
       routeTx(tx, id, said.route);
       if (end.kind === "result") finishComments(tx, "ticket", t.id, id, as, said.answers);

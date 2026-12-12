@@ -34,6 +34,7 @@ import {
   report,
   stagingRef,
 } from "./queue.ts";
+import { confirmTx, mainMovedTx, stepFits } from "./queue-already-done.ts";
 import { type GithubStep, githubApply, githubUnheld, isGithub } from "./queue-github.ts";
 import { type GroupFix, groupConflictTx } from "./queue-group-conflict.ts";
 import { capability } from "./queue-policy.ts";
@@ -66,6 +67,9 @@ export type Step =
   | { kind: "refused"; base: string; why: string }
   | { kind: "contained"; base: string }
   | { kind: "observed"; base: string; contains_head: boolean }
+  // An accepted already-done candidate: main is at its head, or moved (queue-already-done.ts).
+  | { kind: "confirm"; head: string }
+  | { kind: "main_moved"; base: string }
   | GithubStep;
 
 export interface Lines {
@@ -145,6 +149,7 @@ export function queueStep(
         const candidate = runTx(tx, q.candidate);
         if (candidate === null || capability(tx, device, candidate) !== true) throw gone();
       }
+      if (!quiet) stepFits(tx, q, step);
       const pausing = step.kind === "refused" && q.refusals === 2;
       let applied: Applied;
       if (step.kind === "red" && step.group !== undefined) {
@@ -248,6 +253,10 @@ function apply(
       return red(c, q, t, step.why, step.manual, step.facts, now);
     case "recheck":
       return recheck(c, project, q, t, step, now);
+    case "confirm":
+      return confirmTx(c, q, t, step.head, now);
+    case "main_moved":
+      return mainMovedTx(c, project, q, t, step.base, now);
     default:
       return githubApply(c, q, t, step, now);
   }

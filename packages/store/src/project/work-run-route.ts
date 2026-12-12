@@ -45,6 +45,11 @@ export type End =
   | RunAskEnd
   /** A fix round that changed no code: it names the head of the candidate to submit again (work-resubmit.ts). */
   | { kind: "unchanged"; head_sha: string }
+  /**
+   * A build that changed nothing because what the Ticket asks is already on main
+   * at `head_sha` (work-already-done.ts): `evidence` says where, and is kept.
+   */
+  | { kind: "already_done"; head_sha: string; evidence: string }
   | {
       kind: "review";
       candidate: string;
