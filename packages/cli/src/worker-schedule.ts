@@ -25,10 +25,12 @@ import { DRAINED, laneStop, Stop, untilDrain } from "./host-stop.ts";
 import { type Limits, limitsBlocked, loadLimits, loadRouting } from "./route-config.ts";
 import { addLimits } from "./route-limits.ts";
 import { onSaved } from "./route-quota.ts";
+import { limitWait } from "./route-wait.ts";
 import { local, login, machine } from "./worker-auth.ts";
 import { active, type Cached, cap, eligible, refresh } from "./worker-catalog.ts";
 import { serveChecks } from "./worker-chat.ts";
 import { CI_CHECK_MS, ciRepos, watchCi } from "./worker-ci.ts";
+import { admitsNew, recoveryAtClaim } from "./worker-claim-mode.ts";
 import { deploysDue, runDeploys } from "./worker-deploy.ts";
 import { clearLeftovers, drainRequestOf, snapshotter } from "./worker-drain.ts";
 import { clearDry, heldBack, noteDry, positionOf } from "./worker-dry.ts";
@@ -65,8 +67,16 @@ const UNCATALOGUED =
  * agents' free places. A lane that only keeps the claim of a Run with no agent (a `--full`
  * drain's wait let it go before its agent started) takes no place.
  */
-function catalogRoom(config: string, c: Cached, p: Policy, limits: Limits, lanes: Lanes): boolean {
-  const n = lanes.agentPlaces();
+function catalogRoom(
+  config: string,
+  c: Cached,
+  p: Policy,
+  limits: Limits,
+  lanes: Lanes,
+  /** The places the asking lane holds already: 1 once it is among the lanes, 0 before. */
+  own = 0,
+): boolean {
+  const n = lanes.agentPlaces() - own;
   if (n >= limits.max) return false;
   let agents: ReturnType<typeof eligible>;
   try {
@@ -370,6 +380,30 @@ export async function pass(
     (l) => env.out(`${l}\n`),
   );
   let started = 0;
+  // Whether a new line of role `s` would be admitted now, as the lanes below are: asked at a
+  // lane's claim (worker-claim-mode.ts), when the lane already holds its own agent place.
+  // The gates are read afresh at the claim (a sign-in may take long): the block, the weekly
+  // limit, the dry record and the free places as they are then; the ready hint is the pass's.
+  const admits = (s: InstallSlot) =>
+    admitsNew({
+      draining: () => stop.isDraining,
+      blocked: () => limitsBlocked(limits, stateDir(config), env.var),
+      holdNew: () => lanes.holdNew,
+      limitWait: () =>
+        managed !== undefined &&
+        limitWait(config, managed, p.trust, s.role.role, env.now()) !== undefined,
+      catalogued: () => managed !== undefined,
+      ready: () => hints.has(s.role.device_id),
+      heldBack: () =>
+        heldBack(
+          lanes,
+          address(s),
+          positionOf(s.role.device_id, stamps.get(s.role.device_id)),
+          env.now(),
+          () => {},
+        ),
+      room: () => managed !== undefined && catalogRoom(config, managed, p, limits, lanes, 1),
+    });
   const start = (
     s: InstallSlot,
     lane: number,
@@ -377,6 +411,8 @@ export async function pass(
     tool: string | undefined,
     position?: string,
   ) => {
+    // The mode is chosen at the lane's claim, not here: a drain's wait may begin as it signs in.
+    const mode = () => recoveryAtClaim(recovering, stop, s.role.role, () => admits(s));
     const root = lanes.worktrees === undefined ? undefined : join(lanes.worktrees, s.grant.project);
     const key = `${address(s)}\0${lane}`;
     // A new lane that finds no work tells the role's record, with the position it started in.
@@ -390,7 +426,7 @@ export async function pass(
     // The lane's own Stop: the worker's drain hands over its Run (worker-lane-drain.ts).
     const named = (id: string | undefined) => lanes.name(key, id);
     spawnRoleLane(env, lanes, stop, key, s.role.role, tool, (own, drained) =>
-      drive(env, s, lane, root, recovering, delegated, own, named, empty, drained),
+      drive(env, s, lane, root, mode, delegated, own, named, empty, drained),
     );
     started += 1;
   };
@@ -415,10 +451,9 @@ export async function pass(
   // and only while it lasts: looked at as each lane starts, after the awaits above, so a
   // pass that resumes once the last long lane ended (or at the limit) starts none.
   const held = (s: InstallSlot) => stop.isHeld && (!shortRole(s.role.role) || stop.closed);
-  // The short roles claim as always during that wait: a lane with a claim made earlier
-  // replays it with a plain claim, not in recovery mode (HMU_WORKER_RECOVER_ONLY,
-  // `replay_only`), as it would outside a drain once recovered.
-  const recover = !stop.isHeld;
+  // A lane with unsettled work starts in recovery mode (HMU_WORKER_RECOVER_ONLY, `replay_only`);
+  // during that wait a short role's lane claims plain only where a new line would be admitted
+  // (`admits`), chosen at its claim (worker-claim-mode.ts), else it still only replays.
   const say = (l: string) => env.out(`${l}\n`);
   const room = () =>
     !draining && managed !== undefined && catalogRoom(config, managed, p, limits, lanes);
@@ -436,11 +471,11 @@ export async function pass(
     const idle = idleOf(s);
     if (s.role.role === "queue") {
       queues.push(s);
-      if (idle(0) && pending.length > 0) start(s, 0, recover, "*");
+      if (idle(0) && pending.length > 0) start(s, 0, true, "*");
     } else if (s.role.role === "chat") {
-      if (idle(0) && pending.length > 0) start(s, 0, recover, "*");
+      if (idle(0) && pending.length > 0) start(s, 0, true, "*");
     } else {
-      for (const k of pending.filter(idle)) start(s, k, recover, "*");
+      for (const k of pending.filter(idle)) start(s, k, true, "*");
     }
   }
   // The same gates for every role that starts a new line, queue and chat included.

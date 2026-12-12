@@ -46,7 +46,7 @@ export function sniffer(server: string) {
   // Requests whose first line has a key of this in it are answered here with its JSON body.
   const answering = new Map<string, unknown>();
   // A request held back (and what follows it on its connection) until `release`.
-  const gate: { path: string | undefined; conns: Socket<Side>[] } = {
+  const gate: { path: string | undefined; needle?: string; conns: Socket<Side>[] } = {
     path: undefined,
     conns: [],
   };
@@ -121,7 +121,12 @@ export function sniffer(server: string) {
           c.end();
           return;
         }
-        if (gate.path !== undefined && c.data.held !== true && first.includes(gate.path)) {
+        if (
+          gate.path !== undefined &&
+          c.data.held !== true &&
+          first.includes(gate.path) &&
+          (gate.needle === undefined || Buffer.from(b).toString("latin1").includes(gate.needle))
+        ) {
           gate.path = undefined;
           c.data.held = true;
           gate.conns.push(c);
@@ -157,9 +162,11 @@ export function sniffer(server: string) {
     requests,
     /** The first lines (`METHOD path HTTP/1.1`) of the requests that came in at or after `at` (ms since the epoch). */
     since: (at: number) => arrived.filter((a) => a.at >= at).map((a) => a.line),
-    /** Hold back the next request whose first line has `path` in it. */
-    hold: (path: string) => {
+    /** Hold back the next request whose first line has `path` in it (and, when given, whose first bytes have `needle`). */
+    hold: (path: string, needle?: string) => {
       gate.path = path;
+      if (needle === undefined) delete gate.needle;
+      else gate.needle = needle;
     },
     /** Answer every request whose first line has `path` in it with a 503 (undefined: let them through). */
     refuse: (path: string | undefined) => {

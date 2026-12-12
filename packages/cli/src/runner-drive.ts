@@ -167,6 +167,7 @@ export async function doRun(
     // Not at once again: the Ticket waits and the poll paces it.
     return "idle";
   }
+  let offHold = () => {};
   try {
     const rt = chosen.route;
     r.say(`run ${id} of ${name}: ${rt !== undefined ? startedWith(rt) : "started"}`);
@@ -218,6 +219,10 @@ export async function doRun(
       kind: "built" as const,
       r,
     }));
+    // A hold (`--full` wait) before the agent launched ends the preparation too (runner-hold.ts).
+    offHold = r.stop.onHold(() => {
+      if (heldBeforeStart(r, adopted !== undefined, job.launched)) abandon("the worker holds");
+    });
     type Out =
       | { kind: "built"; r: Awaited<ReturnType<typeof build>> }
       | { kind: "quit" | "gone" | "unconfirmed" | "preserve" }
@@ -389,6 +394,7 @@ export async function doRun(
     await settle(r, k);
     return out.kind === "quit" ? "quit" : "ran";
   } finally {
+    offHold();
     chosen.release?.();
   }
 }

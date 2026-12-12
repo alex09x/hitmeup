@@ -27,6 +27,7 @@ import { serveRunner } from "./runner.ts";
 import { local } from "./worker-auth.ts";
 import { activeCatalog, still } from "./worker-catalog.ts";
 import { chatRun } from "./worker-chat.ts";
+import { withRecovery } from "./worker-claim-mode.ts";
 import { BindingRefused, bindFolder, oneLine } from "./worker-folder.ts";
 import {
   address,
@@ -219,16 +220,14 @@ function router(env: Env, s: InstallSlot): Router {
 }
 
 /** The scope of role `s` for a lane: its slot (key, policy, state, chooser) and the env the lane runs with. */
-function laneOf(env: Env, s: InstallSlot, recovery: boolean) {
+function laneOf(env: Env, s: InstallSlot, recovery: boolean | (() => boolean)) {
   const key = agentReference(env.configDir, s.grant.project, s.role.agent);
   if (key === undefined) throw local("Missing worker binding.");
   if (key.device_id !== s.role.device_id || key.agent_id !== s.role.agent_id)
     throw local("Worker scope no longer matches its binding.");
-  // A local-only signal lets the driver reconcile without claiming fresh work.
-  const lenv: Env = {
-    ...env,
-    var: (k) => (k === "HMU_WORKER_RECOVER_ONLY" ? (recovery ? "1" : "0") : env.var(k)),
-  };
+  // A local-only signal lets the driver reconcile without claiming fresh work; read at each use,
+  // so it is the mode of the claim boundary (worker-claim-mode.ts).
+  const lenv = withRecovery(env, recovery);
   const slot = {
     agentId: s.role.agent_id,
     policy: policyPath(env.configDir, s),
@@ -247,7 +246,7 @@ export async function drive(
   s: InstallSlot,
   lane: number,
   root: string | undefined,
-  recovery: boolean,
+  recovery: boolean | (() => boolean),
   delegated: boolean,
   stop: Stop,
   named?: (id: string | undefined) => void,

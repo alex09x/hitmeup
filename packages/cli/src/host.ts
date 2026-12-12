@@ -199,6 +199,16 @@ export class Host {
       return "idle";
     }
     const [item, takenAt] = taken;
+    // A take that returned while the worker drained or held its long lanes (`--full` wait) starts
+    // no chat agent: the stop's own way ends it, and the delivery's lease lapses unanswered.
+    if (this.stop.noNewWork) {
+      if (this.stop.isSet) return this.stopped();
+      this.say(
+        `stopped ${item.id}: the worker is draining; no answer is run and nothing is posted`,
+      );
+      noteDrained("stopped", `answer ${item.id}`);
+      return "quit";
+    }
     // Its answer may be kept by now (another host here ran it): settled, never run.
     const answer = this.keptFor(item.id);
     if (answer !== undefined) {
