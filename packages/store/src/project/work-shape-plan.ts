@@ -174,7 +174,7 @@ export function acceptPlan(
 
 /**
  * Ticket `blocker` ended (`ended`): the Backlog Tickets that waited for it
- * are released (a landed blocker readies a planned Ticket whose blockers
+ * are released (a landed blocker readies any Ticket, planned or not, whose blockers
  * are all done; a cancelled or superseded one makes them wait for a
  * person), each with a line when one can be written. `cancelRequest`: the
  * Request being cancelled, whose Tickets are left to that cancel.
@@ -193,11 +193,11 @@ export function releaseDependents(
   const ids = tx
     .query<{ id: string }, [string, string, string | null]>(
       `SELECT t.id AS id FROM work_blocks b
-        JOIN work_tickets t ON t.id=b.ticket_id LEFT JOIN work_shape_tickets s ON s.ticket_id=t.id
+        JOIN work_tickets t ON t.id=b.ticket_id
         JOIN work_requests r ON r.id=t.request_id
         WHERE b.blocked_by=?1 AND t.state='backlog' AND r.state IN ('shaping','building') AND r.cancel_pending=0
           AND (?3 IS NULL OR r.id<>?3)
-          AND (?2<>'done' OR (r.state='building' AND s.ticket_id IS NOT NULL AND NOT EXISTS(
+          AND (?2<>'done' OR (r.state='building' AND NOT EXISTS(
                SELECT 1 FROM work_blocks k JOIN work_tickets p ON p.id=k.blocked_by
                WHERE k.ticket_id=t.id AND p.state<>'done')
                AND NOT EXISTS(SELECT 1 FROM work_asks a WHERE a.ticket_id=t.id AND a.outcome IS NULL)))`,

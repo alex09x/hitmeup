@@ -144,8 +144,7 @@ test("the end of an ask leaves a Ticket in Backlog while another blocker holds i
   const { a } = pair();
   a.ticket("T2", "site");
   const t3 = a.ticket("T3", "site", ["T2"]);
-  // A planned Ticket (as the Coordinator made it): released when its blockers land.
-  write(a.db, (c) => c.run("INSERT INTO work_shape_tickets(ticket_id) VALUES('T3')"));
+  // Released when its blockers land, planned or not.
   ask(a, t3, "K3");
   expect(state(a, "T3")).toBe("backlog");
   // The blocker lands while the ask is open: the Ticket is not promoted.
