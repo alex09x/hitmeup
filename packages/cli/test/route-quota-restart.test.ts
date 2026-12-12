@@ -60,6 +60,16 @@ test("c2: a save with the history lost seeds it from the reading it replaces", (
   expect(history(c, "claude").map((s) => s.weekly_left)).toEqual([0.5, 0.4]);
 });
 
+test("rebuilding preserves providers whose last readings are more than eight days apart", () => {
+  const c = dir();
+  save(c, "claude", week(0.5, NOW - 9 * D));
+  save(c, "codex", week(0.9, NOW));
+  rmSync(file(c));
+  expect(history(c, "claude")).toEqual([{ tool: "claude", ...week(0.5, NOW - 9 * D) }]);
+  expect(history(c, "codex")).toEqual([{ tool: "codex", ...week(0.9, NOW) }]);
+  expect(raw(c)).toHaveLength(2);
+});
+
 test("c2: an empty history file is rebuilt too; with no limits.json nothing is invented", () => {
   const c = dir();
   save(c, "claude", week(0.5, NOW - 2000));

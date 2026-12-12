@@ -120,7 +120,7 @@ export function loadHistory(config: string, readings: () => Record<string, Seen>
     const s = { tool, weekly_left: r?.weekly_left, resets_at: r?.resets_at, at: r?.at };
     if (isSample(s)) seed.push(s);
   }
-  const merged = mergeSamples([seed]);
-  if (merged.length > 0) persist(config, HISTORY_FILE, JSON.stringify(merged));
-  return merged;
+  seed.sort((a, b) => a.at - b.at);
+  if (seed.length > 0) persist(config, HISTORY_FILE, JSON.stringify(seed));
+  return seed;
 }
