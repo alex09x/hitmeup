@@ -129,13 +129,15 @@ export function offersText(list: Offer[] | null | undefined): string {
   return (list || []).map(offerText).join(" · ");
 }
 
-export interface Limit { tool: string; left?: number | null; resets_at?: number | null; read_at?: number | null; threshold?: number | null; paused?: boolean }
+export interface Limit { tool: string; left?: number | null; resets_at?: number | null; read_at?: number | null; threshold?: number | null; paused?: boolean; spend_rate?: number | null; forecast?: number | null; run_share?: number | null; build_fix_share?: number | null }
 export type LimitState = "known" | "unknown" | "reset";
 export interface LimitLine { tool: string; state: LimitState; text: string }
 
 const local = (seconds: number) => new Date(seconds * 1000).toLocaleString();
 const toolName = (t: string) => t === "claude" ? "Claude" : t === "codex" ? "Codex" : t;
 const number = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+/// A share as a percent, rounded to one decimal. The forecast is not run through it: it prints as given.
+const pct = (v: number) => Number((v * 100).toFixed(1)) + " %";
 
 /// One provider's weekly limit as one line, with times in the viewer's zone.
 /// No number: "limit not known yet". The reset time passed: the old share is
@@ -152,6 +154,11 @@ export function limitLine(l: Limit, nowMs: number): LimitLine {
     return {tool: l.tool, state: "reset", text: [name, "the week has reset, waiting for new data", "reset " + local(l.resets_at), "last " + updated].join(" · ")};
   const parts = [name, Math.round(l.left * 100) + " % of the week left",
     number(l.resets_at) ? "resets " + local(l.resets_at) : "reset time not known", updated];
+  if (number(l.spend_rate)) parts.push("rate " + pct(l.spend_rate) + " of the week per hour");
+  if (number(l.forecast))
+    parts.push(l.forecast >= 0 ? "burns " + String(l.forecast) + " of the week at the reset" : "runs out before the reset (forecast " + String(l.forecast) + " of the week)");
+  if (number(l.run_share)) parts.push(pct(l.run_share) + " of Runs in 24 h");
+  if (number(l.build_fix_share)) parts.push(pct(l.build_fix_share) + " of build/fix Runs in 24 h");
   if (l.paused) parts.push("no new Runs" + (number(l.threshold) ? " under " + Math.round(l.threshold * 100) + " %" : ""));
   return {tool: l.tool, state: "known", text: parts.join(" · ")};
 }

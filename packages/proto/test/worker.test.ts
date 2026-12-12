@@ -182,6 +182,33 @@ describe("the weekly limits a machine reports per provider", () => {
     expect(WorkerReport.parse(wire)).toEqual(r.data as WorkerReport);
   });
 
+  test("pace fields round-trip, a negative forecast is kept, bad ones are refused", () => {
+    const l = good();
+    Object.assign(l[0] as Record<string, unknown>, {
+      spend_rate: 0.01,
+      forecast: -1.8,
+      run_share: 0.4,
+      build_fix_share: 0.25,
+    });
+    const r = report(l);
+    expect(r.success).toBe(true);
+    const wire = reportToWire(r.data as WorkerReport) as { limits: Record<string, unknown>[] };
+    expect(wire.limits[0]?.forecast).toBe(-1.8);
+    expect(WorkerReport.parse(wire)).toEqual(r.data as WorkerReport);
+    const bad = (extra: Record<string, unknown>) => {
+      const m = good();
+      Object.assign(m[0] as Record<string, unknown>, extra);
+      return report(m).success;
+    };
+    for (const f of ["run_share", "build_fix_share"]) {
+      expect(bad({ [f]: 1.1 })).toBe(false);
+      expect(bad({ [f]: -0.1 })).toBe(false);
+    }
+    expect(bad({ spend_rate: -0.1 })).toBe(false);
+    expect(bad({ forecast: Number.POSITIVE_INFINITY })).toBe(false);
+    expect(bad({ forecast: Number.NaN })).toBe(false);
+  });
+
   test("a report without limits still reads, and writes none", () => {
     const r = WorkerReport.parse({ recipes: [], templates: [], slot: 1, active: null });
     expect(r.limits).toBeUndefined();

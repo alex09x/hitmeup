@@ -32,6 +32,20 @@ test("a known week shows the share left, the reset and the update time in the lo
   expect(l.text).toBe(["Claude", "62 % of the week left", "resets " + at(1_800_100_000), "updated " + at(1_799_999_000)].join(" · "));
 });
 
+test("pace fields: rate, signed forecast and Run shares show when present, nothing when absent", () => {
+  const pace = {...week, spend_rate: 0.012, forecast: 0.2, run_share: 0.35, build_fix_share: 0.5};
+  const text = limitLine(pace, now).text;
+  expect(text).toContain("rate 1.2 % of the week per hour");
+  expect(text).toContain("burns 0.2 of the week at the reset");
+  expect(text).toContain("35 % of Runs in 24 h");
+  expect(text).toContain("50 % of build/fix Runs in 24 h");
+  const out = limitLine({...week, forecast: -1.8}, now).text;
+  expect(out).toContain("runs out before the reset (forecast -1.8 of the week)");
+  expect(limitLine({...week, forecast: -0.0001}, now).text).toContain("(forecast -0.0001 of the week)");
+  expect(limitLine(week, now).text).not.toContain("rate");
+  expect(limitLine(week, now).text).not.toContain("Runs in");
+});
+
 test("an unknown limit says so and shows no share", () => {
   for (const l of [{tool: "codex"}, {tool: "codex", left: null, read_at: 1_799_999_000}]) {
     const line = limitLine(l, now);

@@ -132,6 +132,17 @@ export const Limit = z.strictObject({
   threshold: share.optional(),
   /** The machine takes no new Runs on this provider now. */
   paused: z.boolean().default(false),
+  /** Spend rate: the share of the week used per hour (>= 0). */
+  spend_rate: z.number().finite().min(0).optional(),
+  /**
+   * What is left at the reset if the rate holds: a plain signed number, kept
+   * as it is (below -1 when the rate would use more than one allowance).
+   */
+  forecast: z.number().finite().optional(),
+  /** The share of all Runs of the last 24 hours that went to this provider. */
+  run_share: share.optional(),
+  /** The share of the build and fix Runs of the last 24 hours that went to this provider. */
+  build_fix_share: share.optional(),
   recipes: z
     .array(LimitRecipe)
     .max(64)
