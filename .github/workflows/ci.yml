@@ -8,9 +8,13 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels the run still going for it. A push to
+# main never does: every started main run completes and gives the CI watcher a
+# verdict for its commit, and each main run has its own group, so a queued one
+# is not replaced by a newer one either.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:

@@ -188,6 +188,20 @@ test("c2: a green report and a red report each remove the hold", () => {
   expect(s.app("red", "b").unheld).toBe(false);
 });
 
+test("c2: a green report of an older commit than the hold's head ends the hold and the red period", () => {
+  const s = heldWorld();
+  s.app("red", "a");
+  // The head `c` is still running; the rerun of the red commit `b` below it is held for `c`.
+  s.rerun("c");
+  expect([s.code(), s.peek()]).toEqual(["base_rerun", null]);
+  // The rerun of `b` passed: green is reported for `b`, not for the head.
+  const g = s.app("green", "b");
+  expect([g.unheld, g.ended]).toEqual([true, true]);
+  expect(read(s.w.db, (c) => rerunTx(c, "app"))).toBeNull();
+  expect(ciBase(s.w.db, "app")).toMatchObject({ state: "green", head_sha: sha("b") });
+  expect([s.code(), s.peek(), s.stop()]).toEqual(["waiting", "T1", null]);
+});
+
 test("c2: a hold not refreshed within the limit no longer stops the Queue", () => {
   const s = heldWorld();
   s.rerun("a");

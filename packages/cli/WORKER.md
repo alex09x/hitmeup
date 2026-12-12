@@ -396,6 +396,20 @@ While the rerun runs, the watcher reports `rerun` for that head and looks again 
 
 When the rerun passes, the watcher reports green, which ends the hold and any red period. Then it reports the tests that failed first as flaky (`ci/flaky`, up to 20 tests per report), one Request per test. If a flaky report fails, the next look sends only the tests not sent yet, without a second green report, even when a Ticket has landed meanwhile and the base head is a newer commit. When the rerun ends, the base runs are read again before the outcome is reported, so a rerun that passed while the watcher looked is not reported red. When the rerun fails again, the watcher reports red with the rerun mark. The Queue pauses, and the fix main Request says the failed jobs were rerun once and failed again.
 
+### A head without a verdict (CI watcher)
+
+A cancelled or skipped run gives no verdict for its commit: the commit is not green because of it, and not red. The walk back through the commits goes past a commit whose runs are all cancelled or skipped, as it goes past one that is still running; such a commit is never the last green commit, and a head with only such runs is not green. The ci workflow cancels in-progress runs for pull requests only, and every push to the base branch has a concurrency group of its own, so each started run of the base completes and gives its commit a verdict.
+
+When the head has no verdict (it is still running, it has no run yet, or it has only cancelled or skipped runs), the newest settled commit below it decides. Commits below the head that are running or have no verdict are passed over.
+
+- **Green:** nothing is reported, as before. The base waits for the head's own verdict.
+- **Red, with no green commit between the head and it:** its failed jobs are rerun once, as for a red head. The record (`green-rerun-<sha>.json`) is that commit's, so it is never rerun a second time, also after a restart, and also when a newer head runs over it later. The `rerun` report is sent for the head, and holds the Queue of the base. Each look refreshes it, about a minute apart, as for a head rerun. A commit below the head whose own rerun is still running (the record says so) keeps the hold the same way.
+- **The rerun fails again:** red is reported for the head, with `first_red_sha` and `last_green_sha` found from the red commit, the failed run and log excerpt of that commit, and the rerun mark. The Queue pauses and the fix main Request opens. Later looks report red again, with the mark, for whatever head the base has, and ask no second rerun.
+- **The rerun passes while the head is still running:** green is reported for that older commit. The server ends the hold and any red period on a green report, whichever commit it names. The tests that failed first are reported flaky as after a head rerun, and the journal says "passed on the rerun". Then the watcher waits for the head's own verdict and reports nothing more for that commit.
+- **The head settles while the older rerun still runs:** the head's verdict is used as for any head: green is reported green, red goes through its own one rerun. A cancelled rerun leaves its commit without a verdict, and holds nothing.
+
+The journal names such a commit as `base commit <sha> (head <sha> has no verdict yet)`.
+
 The watcher also checks whether the same commit has a completed, successful `pull_request` or `pull_request_target` run. If it has, the fix main Request (red) and the flaky Requests (green) say "The same commit passed in its pull_request run.", and so does the worker's log line for either outcome.
 
 ### Main checks by the test stand

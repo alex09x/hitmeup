@@ -16,6 +16,12 @@
 // base. Settled green: green is reported, then the tests that failed first go
 // to `ci/flaky`, a batch at a time (worker-ci-flaky.ts). Settled red: red with
 // the rerun mark. Both say whether the same commit passed in its pull_request run.
+// A head that has no verdict (still running, no run yet, only cancelled runs)
+// is decided by the newest settled commit below it: green says nothing; red
+// has its failed jobs rerun once (the record is that commit's), the rerun report
+// is sent for the head, and red after the rerun is reported for the head; a
+// rerun that passes while the head still runs is reported green for that
+// commit, which ends the hold and any red period.
 
 import { CI_EXCERPT_MAX } from "@hitmeup/proto";
 import type { GithubActions, WorkflowRun } from "./github-actions.ts";
@@ -39,7 +45,7 @@ import {
   said,
   whereOf,
 } from "./worker-ci-flaky.ts";
-import { type Verdict, verdictOf } from "./worker-ci-verdict.ts";
+import { belowHead, commitVerdict, type Red, stateOf, verdictOf } from "./worker-ci-verdict.ts";
 
 /** While a rerun runs, the head is looked at again this soon (ms), which refreshes the hold. */
 export const RERUN_LOOK_MS = 60_000;
@@ -50,8 +56,6 @@ export const RERUN_LOOK_MS = 60_000;
  * Undefined: nothing was said (no run yet, or the head is still running).
  */
 export type BaseLook = { sent: number; soon: boolean } | undefined;
-
-type Red = Extract<Verdict, { state: "red" }>;
 
 /** The runs a base rerun looks at: the base branch's own, not the pull_request ones. */
 const scope = (io: BaseIo, mark?: RerunScope["mark"]): RerunScope => ({
@@ -83,8 +87,12 @@ export async function lookAtBase(
 ): Promise<BaseLook> {
   const v = verdictOf(runs, order);
   let look: BaseLook;
-  if (v === undefined) look = await pending(io, order[0]);
-  else if (v.state === "green") look = await green(io, v.head);
+  if (v === undefined) {
+    // The head has no verdict: its own rerun still holds; else the newest settled commit below decides.
+    look =
+      (await pending(io, order[0], stateOf(runs, order, order[0] ?? "") === "none")) ??
+      (await older(io, runs, order));
+  } else if (v.state === "green") look = await green(io, v.head);
   else look = await red(io, v, order);
   const left = await flakyLeft(io, order[0]);
   if (left.sent === 0 && !left.failed) return look;
@@ -100,9 +108,11 @@ async function hold(io: BaseIo, head: string): Promise<BaseLook> {
 /**
  * The head is still running. While the rerun of its failed jobs runs, GitHub
  * shows its runs in progress: the hold is refreshed. A record lost on this
- * machine is rebuilt from GitHub's attempt, never by a second rerun.
+ * machine is rebuilt from GitHub's attempt, never by a second rerun. A head
+ * without a verdict (`none`: its rerun was cancelled) is not held for once the
+ * rerun is over.
  */
-async function pending(io: BaseIo, head: string | undefined): Promise<BaseLook> {
+async function pending(io: BaseIo, head: string | undefined, none = false): Promise<BaseLook> {
   if (head === undefined) return undefined;
   const rec = await recoverRerun(
     io.a,
@@ -112,8 +122,35 @@ async function pending(io: BaseIo, head: string | undefined): Promise<BaseLook> 
   );
   if (rec?.base !== "rerun") return undefined;
   // Runs whose rerun was not asked yet (a stop in between) are asked now.
-  await rerunProgress(io.a, io.dir, rec);
+  const progress = await rerunProgress(io.a, io.dir, rec);
+  if (none && progress === "settled") return undefined;
   return hold(io, head);
+}
+
+/**
+ * The head has no verdict (running, no run yet, or only cancelled runs): the newest settled
+ * commit below it decides. A commit below that is running under its own rerun keeps the hold.
+ * Green: nothing is said, except for a commit whose rerun passed: it is reported green (which ends
+ * the hold and any red period) with its flaky tests. Red: the commit's failed jobs are rerun once
+ * and the rerun is reported for the head; red after it is reported for the head, with the rerun mark.
+ */
+async function older(io: BaseIo, runs: WorkflowRun[], order: string[]): Promise<BaseLook> {
+  const head = order[0];
+  if (head === undefined) return undefined;
+  for (const c of belowHead(runs, order)) {
+    if (c.state === "none") continue;
+    const rec = readRerun(io.dir, c.sha);
+    if (c.state === "pending") {
+      // A running commit is unknown, unless its own rerun runs: then the hold stands.
+      if (rec?.base !== "rerun") continue;
+      await rerunProgress(io.a, io.dir, rec);
+      return hold(io, head);
+    }
+    if (c.state === "red") return red(io, commitVerdict(runs, order, c.sha) as Red, order);
+    const sendsFlaky = rec?.base === "green" && rec.sent < rec.tests.length;
+    return rec?.base === "rerun" || sendsFlaky ? green(io, c.sha) : undefined;
+  }
+  return undefined;
 }
 
 /** Red as reported before the rerun was known: the failed run, the commits and the log excerpt. */
@@ -135,15 +172,19 @@ function mark(io: BaseIo, rec: RerunRecord, base: NonNullable<RerunRecord["base"
   keepRerun(io.dir, rec);
 }
 
+/**
+ * A red commit: `v.commit` is the head, or the newest settled commit below a head that has no verdict
+ * yet. The rerun and its record are of `v.commit`; every report is for `v.head`, the head of the base.
+ */
 async function red(io: BaseIo, v: Red, order: string[]): Promise<BaseLook> {
-  const head = v.head;
-  const rec = await recoverRerun(io.a, io.dir, head, scope(io));
+  const { head, commit } = v;
+  const rec = await recoverRerun(io.a, io.dir, commit, scope(io));
   if (rec === undefined) {
     // The mark is kept before GitHub is asked: a stop right after still holds.
     const started = await startRerun(
       io.a,
       io.dir,
-      head,
+      commit,
       scope(io, { base: "rerun", repo: whereOf(io) }),
     );
     // No failed workflow run that can be rerun: red at once, as before.
@@ -151,7 +192,7 @@ async function red(io: BaseIo, v: Red, order: string[]): Promise<BaseLook> {
       await post(io, "base", await redBody(io, v));
       return { sent: 1, soon: false };
     }
-    said(io, head, "red, failed jobs rerun once");
+    tell(io, v, "red, failed jobs rerun once");
     return hold(io, head);
   }
   let now = v;
@@ -159,18 +200,23 @@ async function red(io: BaseIo, v: Red, order: string[]): Promise<BaseLook> {
     if ((await rerunProgress(io.a, io.dir, rec)) !== "settled") {
       if (rec.base !== "rerun") {
         mark(io, rec, "rerun");
-        said(io, head, "red, failed jobs rerun once");
+        tell(io, v, "red, failed jobs rerun once");
       }
       return hold(io, head);
     }
     // Settled: the branch runs read before may predate the rerun's end, so they are read again.
-    const again = verdictOf(await io.a.branchRuns(io.branch), order);
-    if (again === undefined) return rec.base === "rerun" ? hold(io, head) : { sent: 0, soon: true };
-    if (again.state === "green") return green(io, head);
+    const runs = await io.a.branchRuns(io.branch);
+    const again = commitVerdict(runs, order, commit);
+    if (again === undefined) {
+      // A rerun that was cancelled leaves the commit without a verdict: it holds nothing.
+      if (stateOf(runs, order, commit) === "none") return older(io, runs, order);
+      return rec.base === "rerun" ? hold(io, head) : { sent: 0, soon: true };
+    }
+    if (again.state === "green") return green(io, commit);
     now = again;
   }
   // Red after the one rerun (or red again later): never a second rerun.
-  const pr = await prPassed(io.a, head);
+  const pr = await prPassed(io.a, commit);
   await post(io, "base", {
     ...(await redBody(io, now)),
     rerun: true,
@@ -178,9 +224,18 @@ async function red(io: BaseIo, v: Red, order: string[]): Promise<BaseLook> {
   });
   if (rec.base !== "red") {
     mark(io, rec, "red");
-    said(io, head, `red again after the rerun of the failed jobs${pr ? `; ${SAME_PR}` : ""}`);
+    tell(io, v, `red again after the rerun of the failed jobs${pr ? `; ${SAME_PR}` : ""}`);
   }
   return { sent: 1, soon: false };
+}
+
+/** The journal line of a red commit: the base head, or a commit below the head that has no verdict yet. */
+function tell(io: BaseIo, v: Red, what: string) {
+  if (v.commit === v.head) said(io, v.head, what);
+  else
+    io.say(
+      `CI of ${io.project}/${io.repo}: base commit ${v.commit} (head ${v.head} has no verdict yet) ${what}`,
+    );
 }
 
 /**

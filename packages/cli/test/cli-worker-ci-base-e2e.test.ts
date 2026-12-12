@@ -219,3 +219,44 @@ for (const pr of [true, false]) {
     fake.stop();
   });
 }
+
+test("c5: the base head still running over a commit that is red after its rerun: the Queue claims nothing, the board shows red and paused", async () => {
+  const { h, fake, base, run, said, tick } = await stand(false);
+  // A newer commit landed and its run is still going: the head has no verdict.
+  const RUNNING = "b".repeat(40);
+  fake.actions.addRun({ sha: RUNNING, ref: "main", status: "in_progress", conclusion: null });
+  fake.actions.branchCommits.set("main", [RUNNING, base, OLD]);
+  const settle = slowRerun(fake);
+  expect(await tick(400_000)).toBe(1);
+  // The failed jobs of the red commit below the head are rerun; the hold is the head's.
+  expect(fake.actions.reruns).toEqual([run.id]);
+  expect(said).toContain(
+    `CI of shop/web: base commit ${base} (head ${RUNNING} has no verdict yet) red, failed jobs rerun once`,
+  );
+  await queue(h, fake);
+  expect((await info(h, "site#1")).queue).toBe("base_rerun");
+  expect(await baseCi(h)).toMatchObject({ state: "green", rerunning: RUNNING });
+  // The rerun fails while the head still runs: red for the head, and the Queue pauses.
+  settle("failure");
+  expect(await tick()).toBe(1);
+  const [st, out] = await queue(h, fake);
+  expect(st).toBe(EXIT_OK);
+  expect(out).not.toContain("site#1: done");
+  expect(await info(h, "site#1")).toMatchObject({ queue: "base_red" });
+  expect(await baseCi(h)).toMatchObject({
+    state: "red",
+    head_sha: RUNNING,
+    first_red_sha: base,
+    last_green_sha: OLD,
+    rerun: true,
+    rerunning: null,
+  });
+  const fix = fixMain(h);
+  expect(fix).toHaveLength(1);
+  expect(fix[0]?.text).toContain(RERUN_LINE);
+  // A later look reports red again: no second rerun, no second Request.
+  await tick(400_000);
+  expect(fake.actions.reruns).toEqual([run.id]);
+  expect(fixMain(h)).toHaveLength(1);
+  fake.stop();
+});
