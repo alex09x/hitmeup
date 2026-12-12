@@ -190,6 +190,8 @@ export function shapeText(shape: Json): string {
     });
     const blocks = list(t, "blocked_by").map((b) => shown(b));
     if (blocks.length > 0) out += `    Waits for planned Tickets ${blocks.join(", ")}.\n`;
+    const waits = list(t, "waits_for").map((b) => whole(b));
+    if (waits.length > 0) out += `    Waits for Tickets of other Requests ${waits.join(", ")}.\n`;
   });
   return out;
 }

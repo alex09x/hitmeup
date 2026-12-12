@@ -11,7 +11,7 @@
 // The planner prompt tells the Coordinator to plan for parallel builds.
 
 import { expect, test } from "bun:test";
-import { shapePrompt, TICKET_SIZE_RULE } from "../src/runner-shape.ts";
+import { parseResult, shapePrompt, TICKET_SIZE_RULE } from "../src/runner-shape.ts";
 
 test("shape planning asks for parallel builds and blocked_by only for real code dependencies", () => {
   const p = shapePrompt("data.json", "result.json", '"builder"');
@@ -40,4 +40,29 @@ test("shape planning says sequential parts are one Ticket", () => {
   expect(p).toContain("the second is blocked_by the first and nothing runs in parallel");
   expect(p).toContain("are one Ticket");
   expect(p).toContain("about 800-1000 changed lines without tests");
+});
+
+test("shape planning tells the Coordinator to put cross-Request dependencies into waits_for", () => {
+  const p = shapePrompt("data.json", "result.json", '"builder"');
+  expect(p).toContain("`waits_for`");
+  expect(p).toContain("another Request");
+  expect(p).toContain("PR #2170 must be on main");
+  expect(p).toContain("not only written in the text");
+  expect(p).toContain('"blocked_by":[],"waits_for":["code#2"]');
+});
+
+test("a draft with waits_for is accepted and keeps the field; one without behaves as before", () => {
+  const ticket = {
+    title: "T",
+    text: "x",
+    criteria: ["c"],
+    profile: "builder",
+    blocked_by: [] as number[],
+  };
+  const draft = (t: object) =>
+    JSON.stringify({ kind: "draft", spec: "S", assumptions: [], tickets: [t] });
+  const [withIt] = parseResult({}, draft({ ...ticket, waits_for: ["code#2"] }));
+  expect(withIt.kind === "draft" && withIt.tickets[0]?.waits_for).toEqual(["code#2"]);
+  const [without] = parseResult({}, draft(ticket));
+  expect(without.kind === "draft" && without.tickets[0]?.waits_for).toEqual([]);
 });

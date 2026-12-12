@@ -84,6 +84,7 @@ export function planReviewPrompt(h: unknown, result: string, extra = ""): string
     "A remark about the form of the criteria (split a criterion, word it better, make it explicitly checkable) is never a reason to return: approve and put it in `notes`.\n" +
     "A Ticket that waits (`blocked_by`) for another with no dependency in code (it does not use code that the other Ticket adds) is a substantive remark: name which `blocked_by` are superfluous. " +
     "This alone is not a reason to return a plan that is otherwise good: approve and list the removal in `unblock`, and the plan is accepted without those dependencies.\n" +
+    "A Ticket whose text names a Ticket or a PR of another Request as a prerequisite (for example 'PR #2170 must be on main') without a matching `waits_for` (names like `code#n`) is a substantive remark: return the plan so the planner sets `waits_for`. The `unblock` amendments concern only `blocked_by`, never `waits_for`.\n" +
     "The same rule holds for a plan split too finely: a Ticket is one complete change that one agent makes in one pass. " +
     "A chain with no parallel neighbours (entries that wait one for the other while nothing runs beside them) is one Ticket split into steps. " +
     "This is not a reason to return the plan either: approve and list the chain in `merge`, and the plan is accepted with it combined into one Ticket. " +

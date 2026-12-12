@@ -77,6 +77,7 @@ const TICKET: Kind = {
     ["criteria", { array: "str" }, true],
     ["profile", "str", true],
     ["blocked_by", { array: "number" }, false],
+    ["waits_for", { array: "str" }, false],
   ],
 };
 const QUESTION: Kind = {

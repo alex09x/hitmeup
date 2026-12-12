@@ -276,3 +276,13 @@ describe("the prompt of a later plan review round", () => {
     expect(p).not.toContain("one condition that a reviewer can check");
   });
 });
+
+describe("the prompt of a plan review and waits_for", () => {
+  test("a missing waits_for is a substantive remark; unblock stays on blocked_by", () => {
+    const p = planReviewPrompt(handoff, "/r/plan-review.json");
+    expect(p).toContain("names a Ticket or a PR of another Request as a prerequisite");
+    expect(p).toContain("without a matching `waits_for`");
+    expect(p).toContain("is a substantive remark");
+    expect(p).toContain("concern only `blocked_by`");
+  });
+});
