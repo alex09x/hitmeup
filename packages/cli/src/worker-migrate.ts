@@ -48,6 +48,7 @@ import {
   setHold,
 } from "./worker-catalog.ts";
 import { CHECK_LIMIT_MS, check } from "./worker-chat.ts";
+import { apiAgents } from "./worker-migrate-api.ts";
 import {
   approve,
   approved,
@@ -327,7 +328,20 @@ export function plan(config: string, v: Var): Plan | undefined {
     if (reason !== undefined) missing[a.name] = reason;
     agents.push([a, mine.map((x) => x.recipe.tool)]);
   }
-  if (agents.length === 0) return undefined;
+  const own =
+    routing?.api === undefined || routing.api.agents.length === 0
+      ? undefined
+      : apiAgents(
+          routing.api,
+          (t) =>
+            adapter(
+              PROVIDERS.find((p) => p.agent === t) as Provider,
+              olds.map((o) => o.command),
+              v,
+            ),
+          agents.length,
+        );
+  if (agents.length === 0 && own === undefined) return undefined;
   const parallel = routing?.parallel;
   const perAgent: Record<string, number> = {};
   for (const [key, n] of Object.entries(parallel?.tools ?? {})) {
@@ -335,13 +349,15 @@ export function plan(config: string, v: Var): Plan | undefined {
     const named = agents.find(([a, tools]) => to?.agent === a.name || tools.includes(key));
     if (named !== undefined && perAgent[named[0].name] === undefined) perAgent[named[0].name] = n;
   }
+  Object.assign(missing, own?.missing);
+  Object.assign(perAgent, own?.perAgent);
   const descriptions: Partial<Record<Effort, string>> = {};
   for (const e of EFFORTS) {
     const d = models?.effort_descriptions[e]?.trim();
     if (d !== undefined && d !== "") descriptions[e] = d;
   }
   const catalog: Catalog = {
-    agents: agents.map(([a]) => a),
+    agents: [...agents.map(([a]) => a), ...(own?.agents ?? [])],
     concurrency: { total: parallel?.max ?? MAX, per_agent: perAgent },
     effort_descriptions: descriptions,
   };
