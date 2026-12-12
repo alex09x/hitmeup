@@ -1,6 +1,16 @@
-Done: syncConflict and wantedMerges now accept a merging group whose sync_state is wanted (OPEN condition in request-groups-merge.ts), so a sync_conflict report makes the group merge Run wanted. The group stays merging and waiting_for_person is not set. When mergeLanding lands such a Run, syncedTx moves the group to full_test on the merge commit (review_head moved, ci_green_at cleared, sync idle), so the merge is not offered until ci_green. A failed Run keeps the existing failTx lead hand-off. Working-group behaviour is unchanged (existing tests pass).
-Not done: no server or CLI change. The Queue's repeated sync job while the Run is wanted/running hits the no-op path of mergeWantedTx.
-Review note: request-groups-merge.ts is exactly 400 lines.
+# agentlimits#1 report
+
+Added `packages/proto/src/agent-limits.ts` (project header, 150 lines) and exported it from `packages/proto/src/index.ts`.
+
+- Exports: `AgentLimitsReport` (+ `AgentLimitsReportShape`), `AgentLimitsShape`, `Subscription`, `KeyBudget`, `Runs24h`, `Held`, their types, `AGENT_LIMITS_PATH = "/v1/agent-limits"`, and the limit constants.
+- Report is `{at, agents}`; `agents` and `by_project` are `jsonMap`s (own keys, `__proto__` safe). Agents: at most 32, names by `agentName`. Projects: at most 256, names 1-64 characters.
+- Subscription: `forecast_left` signed (min -100000, max 100). Optional `forecast_kind` (burns_out | runs_out_early); `forecast_hours` is required with runs_out_early and refused otherwise. No category is valid.
+- key_budget: money 0..1e9; `off_reason` is required exactly when `state` is `off`.
+- Percents are 0..100; counts are non-negative integers.
+
+Not done: server route, worker, web (other Tickets). The path `/v1/agent-limits` is my choice: machine identity comes from the worker's session. The server Ticket may change the constant.
+
+Checks: `bun test packages/proto/test/agent-limits.test.ts` (11 pass), `bunx tsc -b` (0 errors), `biome check --write` on the three files.
 
 ## Test files
-packages/store/test/request-groups-merge-sync.test.ts
+packages/proto/test/agent-limits.test.ts
