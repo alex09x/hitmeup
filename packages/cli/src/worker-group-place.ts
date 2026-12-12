@@ -17,7 +17,7 @@
 
 import type { GroupMergeJob } from "@hitmeup/proto";
 import { configsOf } from "./repo-places.ts";
-import { loadRunnerConfig, type RunnerConfig, runnerStateDir } from "./runner-config.ts";
+import { loadSlotConfig, type RunnerConfig, runnerStateDir } from "./runner-config.ts";
 import { mergeDenied } from "./runner-group-merge.ts";
 import {
   address,
@@ -56,7 +56,7 @@ function slotPlace(config: string, s: InstallSlot, job: GroupMergeJob): MergePla
     return `the build slot ${address(s)} has no agent reference on this machine`;
   let cfg: RunnerConfig;
   try {
-    cfg = loadRunnerConfig(policyPath(config, s), s.role.agent_id);
+    cfg = loadSlotConfig(policyPath(config, s), s.role.agent_id);
   } catch (e) {
     return `the policy of the build slot ${address(s)} cannot be used: ${(e as Error).message}`;
   }

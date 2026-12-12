@@ -20,6 +20,8 @@ import { type GroupMergeClaim, GroupMergeJob, work } from "@hitmeup/proto";
 import { RunnerConfig, runnerConfigPath } from "../src/runner-config.ts";
 import { Git } from "../src/runner-git.ts";
 import { groupMergeRun } from "../src/runner-group-merge.ts";
+import { type InstallSlot, policyPath } from "../src/worker-install.ts";
+import { bind, persist, saveMachine } from "../src/worker-state.ts";
 import { agent, git } from "./runner-support.ts";
 
 export const OWNER = { name: "Test Owner", email: "owner@example.org" };
@@ -105,3 +107,72 @@ export async function mergeWith(s: Stand, body: string, cancel = never) {
     cancel,
   });
 }
+
+/** Install a build slot (agent id `id`) of project shop on the stand's machine. */
+export function install(
+  s: ReturnType<typeof stand>,
+  id: string,
+  policy: Record<string, unknown> | undefined = {},
+): InstallSlot {
+  const digest = work.profileDigest("web", 1, "web", s.job.profile.checks, 60);
+  const role = {
+    role: "build" as const,
+    recipe: "build",
+    agent: "builder",
+    agent_id: id,
+    device_id: "D1",
+    family: "f",
+  };
+  const slot: InstallSlot = {
+    grant: {
+      project: "shop",
+      project_id: "P1",
+      group: "G",
+      repo: { name: "web", url: s.origin, base: "main" },
+      profile: {
+        name: "web",
+        repo: "web",
+        rev: 1,
+        sha256: digest,
+        checks: s.job.profile.checks,
+        timeout_s: 60,
+      },
+      roles: [role],
+    },
+    role,
+  };
+  saveMachine(s.configDir, {
+    server: "http://x",
+    server_id: "S",
+    worker_id: "W",
+    name: "m",
+    secret: "k",
+    ca_file: null,
+  });
+  bind(s.configDir, {
+    project: "shop",
+    project_id: "P1",
+    agent: "builder",
+    agent_id: id,
+    device_id: "D1",
+  });
+  persist(s.configDir, "installed.json", JSON.stringify([slot]));
+  const file = policyPath(s.configDir, slot);
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(
+    file,
+    JSON.stringify({
+      agent_id: id,
+      command: ["agent-program"],
+      repos: { web: { url: s.origin, base: "main", folder: s.store } },
+      profiles: { web: { rev: 1, sha256: digest } },
+      git_env: ["PATH", "HOME"],
+      state_dir: join(s.dir, "slot-state"),
+      ...policy,
+    }),
+  );
+  return slot;
+}
+
+/** The policy of a catalog build slot: no `command`, the agent is the catalog's. */
+export const CATALOG = { command: undefined, prompt: "arg", timeout_s: 600 };

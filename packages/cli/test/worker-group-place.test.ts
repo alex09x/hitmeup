@@ -14,16 +14,17 @@
 // check until the job is claimed.
 
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Client, ClientError } from "@hitmeup/client";
-import { GroupMergeRefused, GroupMergeResult, work } from "@hitmeup/proto";
+import { GroupMergeRefused, GroupMergeResult } from "@hitmeup/proto";
+import { configsOf } from "../src/repo-places.ts";
 import { RefusedError } from "../src/route.ts";
 import type { MergeOutcome, MergeRunInput } from "../src/runner-group-merge.ts";
 import { reportNotTaken, serveGroupMerges } from "../src/worker-group-merge.ts";
-import { type InstallSlot, policyPath } from "../src/worker-install.ts";
-import { bind, persist, saveMachine } from "../src/worker-state.ts";
-import { never, OWNER, program, type Stand, stand } from "./group-merge-support.ts";
+import { mergePlace } from "../src/worker-group-place.ts";
+import { policyPath } from "../src/worker-install.ts";
+import { CATALOG, install, never, OWNER, program, stand } from "./group-merge-support.ts";
 
 setDefaultTimeout(60_000);
 
@@ -43,73 +44,8 @@ function server(calls: Call[], answer: (c: Call) => unknown): Client {
 
 const noRoute = () => ClientError.protocol("HTTP 404 Not Found without an error body");
 
-/** Install a build slot (agent id `id`) of project shop on the stand's machine. */
-function install(
-  s: Stand,
-  id: string,
-  policy: Record<string, unknown> | undefined = {},
-): InstallSlot {
-  const digest = work.profileDigest("web", 1, "web", s.job.profile.checks, 60);
-  const role = {
-    role: "build" as const,
-    recipe: "build",
-    agent: "builder",
-    agent_id: id,
-    device_id: "D1",
-    family: "f",
-  };
-  const slot: InstallSlot = {
-    grant: {
-      project: "shop",
-      project_id: "P1",
-      group: "G",
-      repo: { name: "web", url: s.origin, base: "main" },
-      profile: {
-        name: "web",
-        repo: "web",
-        rev: 1,
-        sha256: digest,
-        checks: s.job.profile.checks,
-        timeout_s: 60,
-      },
-      roles: [role],
-    },
-    role,
-  };
-  saveMachine(s.configDir, {
-    server: "http://x",
-    server_id: "S",
-    worker_id: "W",
-    name: "m",
-    secret: "k",
-    ca_file: null,
-  });
-  bind(s.configDir, {
-    project: "shop",
-    project_id: "P1",
-    agent: "builder",
-    agent_id: id,
-    device_id: "D1",
-  });
-  persist(s.configDir, "installed.json", JSON.stringify([slot]));
-  const file = policyPath(s.configDir, slot);
-  mkdirSync(join(file, ".."), { recursive: true });
-  writeFileSync(
-    file,
-    JSON.stringify({
-      agent_id: id,
-      command: ["agent-program"],
-      repos: { web: { url: s.origin, base: "main", folder: s.store } },
-      profiles: { web: { rev: 1, sha256: digest } },
-      git_env: ["PATH", "HOME"],
-      state_dir: join(s.dir, "slot-state"),
-      ...policy,
-    }),
-  );
-  return slot;
-}
-
-const dropOldFile = (s: Stand) => rmSync(join(s.configDir, "runner"), { recursive: true });
+const dropOldFile = (s: ReturnType<typeof stand>) =>
+  rmSync(join(s.configDir, "runner"), { recursive: true });
 
 /** The inputs of the Runs a lane starts, and a stub that ends them as failed. */
 function runs() {
@@ -121,7 +57,7 @@ function runs() {
   return { seen, run };
 }
 
-const lane = (s: Stand, over: Record<string, unknown> = {}) => ({
+const lane = (s: ReturnType<typeof stand>, over: Record<string, unknown> = {}) => ({
   configDir: s.configDir,
   choose: async () => ({ argv: ["x"], acp: false }),
   identity: async () => OWNER,
@@ -130,7 +66,7 @@ const lane = (s: Stand, over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-const jobs = (s: Stand, calls: Call[], extra?: (c: Call) => unknown) =>
+const jobs = (s: ReturnType<typeof stand>, calls: Call[], extra?: (c: Call) => unknown) =>
   server(calls, (x) => {
     if (x.path === "/v1/worker/group-merge-jobs") return { items: [s.job] };
     if (x.path === `${route}/claim`) return s.claim;
@@ -270,4 +206,45 @@ test("once a place fits again the job is claimed and no more reports are sent", 
   expect(refusedBodies(calls)).toHaveLength(1);
   expect(r.seen).toHaveLength(1);
   expect(calls.at(-2)?.path).toBe(`${route}/claim`);
+});
+
+test("a catalog slot policy without `command` is the merge place, with its state folder and address", () => {
+  const s = stand();
+  dropOldFile(s);
+  install(s, "S1", CATALOG);
+  const p = mergePlace(s.configDir, s.job);
+  if ("why" in p) throw new Error(p.why);
+  expect([p.cfg.agent_id, p.cfg.command, p.state, p.addr]).toEqual([
+    "S1",
+    [],
+    join(s.dir, "slot-state"),
+    "shop/builder",
+  ]);
+});
+
+test("a slot whose policy is missing, not JSON or for another agent is refused", () => {
+  const spoils: [string, (f: string) => void][] = [
+    ["missing", (f) => rmSync(f)],
+    ["not JSON", (f) => writeFileSync(f, "{nope")],
+    ["other agent", (f) => writeFileSync(f, JSON.stringify({ agent_id: "X" }))],
+  ];
+  for (const [name, spoil] of spoils) {
+    const s = stand();
+    dropOldFile(s);
+    const slot = install(s, "S1", CATALOG);
+    spoil(policyPath(s.configDir, slot));
+    const p = mergePlace(s.configDir, s.job);
+    if (!("why" in p)) throw new Error(`${name}: a place was returned`);
+    expect(p.why).toContain("cannot be used");
+  }
+});
+
+test("an old role file without `command` is still read by configsOf and is the place when no slot fits", () => {
+  const s = stand();
+  const text = readFileSync(join(s.configDir, "runner", "shop", "A.json"), "utf8");
+  expect(JSON.parse(text).command).toBeUndefined();
+  expect(configsOf(s.configDir, "shop").map((c) => c.agent_id)).toEqual(["A"]);
+  const p = mergePlace(s.configDir, s.job);
+  if ("why" in p) throw new Error(p.why);
+  expect([p.cfg.agent_id, p.addr]).toEqual(["A", "shop/builder"]);
 });

@@ -14,14 +14,14 @@
 // nothing; the lane is one of the worker pass's lanes.
 
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type Client, ClientError } from "@hitmeup/client";
 import { GroupMergeResult } from "@hitmeup/proto";
 import { Stop } from "../src/host-stop.ts";
 import { groupLane } from "../src/worker-group-lane.ts";
 import { runGroupMerges, serveGroupMerges } from "../src/worker-group-merge.ts";
-import { BRANCH, never, OWNER, program, stand } from "./group-merge-support.ts";
+import { BRANCH, CATALOG, install, never, OWNER, program, stand } from "./group-merge-support.ts";
 
 setDefaultTimeout(60_000);
 
@@ -186,4 +186,24 @@ test("the lane of the worker pass returns at once when the worker drains", async
   const pass = readFileSync(join(import.meta.dir, "../src/worker-schedule.ts"), "utf8");
   expect(pass).toContain('lanes.spawn("group-merges\\0"');
   expect(pass).toContain("runGroupMerges(c, config, env.var, stop");
+});
+
+test("a catalog slot policy without `command`: the job is claimed, run with the chosen agent and reported", async () => {
+  const s = stand();
+  rmSync(join(s.configDir, "runner"), { recursive: true });
+  install(s, "S1", CATALOG);
+  const calls: Call[] = [];
+  const route = "/v1/worker/projects/shop/groups/G1/merge";
+  const c = server(calls, (x) => {
+    if (x.path === "/v1/worker/group-merge-jobs") return { items: [s.job] };
+    if (x.path === `${route}/claim`) return s.claim;
+    return { applied: true };
+  });
+  const n = await serveGroupMerges(
+    c,
+    lane(s.configDir, [program(s, "printf 'group\\nbase\\n' > shared.txt")]),
+  );
+  expect(n).toBe(1);
+  expect(calls.some((x) => x.path.endsWith("/refused"))).toBe(false);
+  expect(GroupMergeResult.parse(calls.at(-1)?.body).status).toBe("ok");
 });

@@ -144,11 +144,23 @@ export function parseRunnerConfig(
   return c;
 }
 
+/**
+ * The launch configuration of an installed catalog build slot: its policy never has a
+ * `command` (the agent program is the catalog's), in or outside a worker role scope.
+ */
+export function loadSlotConfig(file: string, agentId: string): RunnerConfig {
+  return parseRunnerConfig(file, readPolicy(file, agentId), agentId, false);
+}
+
 /** Load and check the policy for agent `agentId`; in a worker no command is read. */
 export function loadRunnerConfig(file: string, agentId: string): RunnerConfig {
-  let text: string;
+  return parseRunnerConfig(file, readPolicy(file, agentId), agentId, current() === undefined);
+}
+
+/** The text of the policy file; a missing file gives the owner's instructions. */
+function readPolicy(file: string, agentId: string): string {
   try {
-    text = readFileSync(file, "utf8");
+    return readFileSync(file, "utf8");
   } catch (e) {
     throw new Error(
       `no runner policy at ${file} (${(e as Error).message}). The owner of this machine writes it, for example: ` +
@@ -156,7 +168,6 @@ export function loadRunnerConfig(file: string, agentId: string): RunnerConfig {
         "Then allow what it may work on: `hmu --as <project>/<agent> runner trust repo NAME` and `… runner trust profile NAME`.",
     );
   }
-  return parseRunnerConfig(file, text, agentId, current() === undefined);
 }
 
 export type Grant = { repo: RepoAllow } | { profile: ProfileAllow };

@@ -36,6 +36,7 @@ import { adoptKept } from "./runner-adopt.ts";
 import { resumeHeld } from "./runner-carry.ts";
 import {
   loadRunnerConfig,
+  loadSlotConfig,
   type RunnerConfig,
   runnerConfigPath,
   runnerStateDir,
@@ -350,10 +351,8 @@ export async function serveRunner(
   const k = own.key;
   let cfg: RunnerConfig;
   try {
-    cfg = loadRunnerConfig(
-      policyPath(runnerConfigPath(env.configDir, k.project, k.agent)),
-      k.agent_id,
-    );
+    const load = current() !== undefined ? loadSlotConfig : loadRunnerConfig;
+    cfg = load(policyPath(runnerConfigPath(env.configDir, k.project, k.agent)), k.agent_id);
   } catch (e) {
     throw fail("client.config", (e as Error).message);
   }
