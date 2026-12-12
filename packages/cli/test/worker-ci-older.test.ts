@@ -287,6 +287,39 @@ test("c2: the head settles while the older rerun still runs: the head's verdict 
   expect(s.states()).toEqual(["rerun", "green"]);
 });
 
+for (const outcome of ["success", "failure"] as const) {
+  test(`the head settles ${outcome} between reads as the older rerun fails`, async () => {
+    green(GOOD);
+    const bad = failed(RED);
+    const head = running(HEAD);
+    head.jobs = bad.jobs;
+    commits(HEAD, RED, GOOD);
+    const settle = slowRerun();
+    const s = server();
+    const w = ticker(s);
+    expect(await w.tick()).toBe(1);
+    settle("failure");
+    let reads = 0;
+    Object.defineProperty(head, "status", {
+      configurable: true,
+      get() {
+        if (++reads === 2) head.conclusion = outcome;
+        return reads >= 2 ? "completed" : "in_progress";
+      },
+      set() {},
+    });
+    expect(await w.tick()).toBe(1);
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(s.bases().at(-1)?.body).toEqual({
+      branch: "main",
+      state: outcome === "success" ? "green" : "rerun",
+      head_sha: HEAD,
+    });
+    expect(s.flaky()).toEqual([]);
+    expect(fake.actions.reruns).toEqual(outcome === "success" ? [bad.id] : [bad.id, head.id]);
+  });
+}
+
 test("c3: a cancelled or skipped run is neither a green head nor the last green commit", async () => {
   green(GOOD);
   cancelled(HEAD);
