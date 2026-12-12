@@ -66,7 +66,7 @@ export function limits(
   recipes: LimitRecipe[],
   now: number,
 ): Limit[] {
-  const windowHours = loadPace(config).window_hours;
+  const { window_hours: windowHours, min_span_hours: minSpan } = loadPace(config);
   const shares = share(config, now);
   return tools.map((tool) => {
     const week = stored(config, tool, now);
@@ -95,7 +95,7 @@ export function limits(
     const read = readAt(config, tool);
     if (read !== undefined) l.read_at = Math.floor(read / 1000);
     // Signed and unclamped: below -1 when the rate would use more than a week.
-    const pace = paceOf(history(config, tool), now, windowHours);
+    const pace = paceOf(history(config, tool), now, windowHours, minSpan);
     if (pace !== undefined) {
       l.spend_rate = pace.rate;
       l.forecast = pace.forecast;

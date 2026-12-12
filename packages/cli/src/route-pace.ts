@@ -17,6 +17,9 @@ import type { Sample } from "./route-quota.ts";
 const HOUR_MS = 3600 * 1000;
 const WEEK_MS = 7 * 24 * HOUR_MS;
 
+/** The least span, in hours, a pace needs: no setting goes below it (6 minutes). */
+export const MIN_SPAN_FLOOR_HOURS = 0.1;
+
 /** The pace of one provider. */
 export interface PaceOf {
   /** Share of the week spent per hour, 0 or more. */
@@ -40,8 +43,17 @@ export function weekSamples(samples: Sample[]): Sample[] {
   return sorted.filter((s) => s.at >= began);
 }
 
-/** The pace of a provider from its samples; undefined: no pace. */
-export function paceOf(samples: Sample[], now: number, windowHours: number): PaceOf | undefined {
+/**
+ * The pace of a provider from its samples; undefined: no pace. The samples
+ * must span at least max(minSpanHours, floor) and weekly_left must differ
+ * over that span, so two readings seconds apart say nothing.
+ */
+export function paceOf(
+  samples: Sample[],
+  now: number,
+  windowHours: number,
+  minSpanHours: number = MIN_SPAN_FLOOR_HOURS,
+): PaceOf | undefined {
   const week = weekSamples(samples);
   const newest = week.at(-1);
   if (week.length < 2 || newest === undefined || newest.resets_at === null) return undefined;
@@ -49,7 +61,8 @@ export function paceOf(samples: Sample[], now: number, windowHours: number): Pac
   let start = week[0] as Sample;
   for (const s of week) if (s.at <= windowStart) start = s;
   const hours = (newest.at - start.at) / HOUR_MS;
-  if (!(hours > 0)) return undefined;
+  if (!(hours >= Math.max(minSpanHours, MIN_SPAN_FLOOR_HOURS))) return undefined;
+  if (start.weekly_left === newest.weekly_left) return undefined;
   const rate = Math.max(0, (start.weekly_left - newest.weekly_left) / hours);
   const toReset = (newest.resets_at * 1000 - now) / HOUR_MS;
   return {
@@ -58,6 +71,19 @@ export function paceOf(samples: Sample[], now: number, windowHours: number): Pac
     hours_to_empty: rate > 0 ? newest.weekly_left / rate : undefined,
     forecast: newest.weekly_left - rate * toReset,
     weekly_left: newest.weekly_left,
+  };
+}
+
+/** What a provider without a pace would show if it spent its week evenly: the comparison on what exists. */
+export function evenPace(weeklyLeft: number, resetsAt: number, now: number): PaceOf {
+  const toReset = (resetsAt * 1000 - now) / HOUR_MS;
+  const rate = 1 / 168;
+  return {
+    rate,
+    hours_to_reset: toReset,
+    hours_to_empty: weeklyLeft / rate,
+    forecast: weeklyLeft - toReset / 168,
+    weekly_left: weeklyLeft,
   };
 }
 

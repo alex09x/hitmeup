@@ -18,6 +18,7 @@ import { existsSync, readFileSync, statfsSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { label } from "@hitmeup/proto";
 import { z } from "zod";
+import { MIN_SPAN_FLOOR_HOURS } from "./route-pace.ts";
 import { RulesCommand } from "./rules-command.ts";
 import { activeCatalog, concurrency } from "./worker-catalog.ts";
 import { stateDir } from "./worker-state.ts";
@@ -55,6 +56,7 @@ export type EndOfRun = z.infer<typeof EndOfRun>;
 export const Pace = z.strictObject({
   weight: z.number().min(0).max(1).default(0.3),
   window_hours: z.number().min(1).max(168).default(6),
+  min_span_hours: z.number().min(MIN_SPAN_FLOOR_HOURS).max(168).default(1),
 });
 export type Pace = z.infer<typeof Pace>;
 

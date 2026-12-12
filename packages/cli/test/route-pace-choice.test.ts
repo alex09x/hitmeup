@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, commandDigest } from "@hitmeup/proto";
 import { chooseRun } from "../src/route-catalog.ts";
+import { corrections } from "../src/route-pace-choice.ts";
 import { save as saveWeek } from "../src/route-quota.ts";
 import { share } from "../src/route-runs.ts";
 import { type Cached, saveCatalog } from "../src/worker-catalog.ts";
@@ -112,8 +113,8 @@ describe("the pace corrects Jev's order", () => {
     answer = { "claude/claude-small": 0.5, "codex/codex-small": 0.5 };
     named = "codex/codex-small";
     const { config, c } = two();
-    week(config, "claude", 0.2, 0.2, 2, 5);
-    week(config, "codex", 0.8, 0.8, 2, 6 * 24);
+    week(config, "claude", 0.21, 0.2, 2, 5);
+    week(config, "codex", 0.81, 0.8, 2, 6 * 24);
     const ch = await chooseRun(config, c, "build", ticket, key, NOW);
     expect(ch.route?.tool).toBe("claude");
     // Jev's own values stay; the note says the order changed.
@@ -154,11 +155,33 @@ describe("the pace corrects Jev's order", () => {
       { jev: { endpoint: `http://127.0.0.1:${jev.port}/v1` } },
     );
     // Claude: little left, resetting soon (a big bonus), but under its floor.
-    week(config, "claude", 0.2, 0.2, 2, 5);
-    week(config, "codex", 0.8, 0.8, 2, 6 * 24);
+    week(config, "claude", 0.21, 0.2, 2, 5);
+    week(config, "codex", 0.81, 0.8, 2, 6 * 24);
     const ch = await chooseRun(config, c, "build", ticket, key, NOW);
     expect(ch.route?.tool).toBe("codex");
     ch.release?.();
+  });
+
+  test("c3: a provider without a pace gets an even-pace correction, not a bonus; none have a pace: 0", () => {
+    const agents = [agent("claude", "anthropic", 0), agent("codex", "openai", 1)];
+    const { config } = machine(agents);
+    // Claude: a real pace, heading for empty. Codex: one reading, 0.2 left, 72 h to the reset.
+    week(config, "claude", 0.5, 0.44, 3, 72);
+    const resets_at = secs(NOW + 72 * HOUR);
+    saveWeek(config, "codex", { weekly_left: 0.2, resets_at, at: NOW });
+    const [a, b] = corrections(config, agents, NOW);
+    expect(a).toBeLessThan(0);
+    // even pace: 0.2 left against 72/168 of the week ahead: behind, so a penalty
+    expect(b).toBeLessThan(0);
+    const spare = machine(agents);
+    saveWeek(spare.config, "codex", { weekly_left: 0.9, resets_at, at: NOW });
+    week(spare.config, "claude", 0.5, 0.44, 3, 72);
+    expect((corrections(spare.config, agents, NOW)[1] ?? 0) > 0).toBe(true);
+    // nobody has a pace: all 0, whatever is stored
+    const none = machine(agents);
+    saveWeek(none.config, "claude", { weekly_left: 0.1, resets_at, at: NOW });
+    saveWeek(none.config, "codex", { weekly_left: 0.9, resets_at, at: NOW });
+    expect(corrections(none.config, agents, NOW)).toEqual([0, 0]);
   });
 
   test("without Jev the fallback models are ordered by the correction", async () => {

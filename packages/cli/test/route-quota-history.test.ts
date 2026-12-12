@@ -15,6 +15,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadPace, loadRouting } from "../src/route-config.ts";
+import { paceOf } from "../src/route-pace.ts";
 import { history, save, stored } from "../src/route-quota.ts";
 
 const D = 24 * 3600 * 1000;
@@ -59,13 +60,35 @@ const routing = (body: unknown) => {
 };
 
 test("c8: pace defaults, with or without a routing file", () => {
-  expect(loadPace(dir())).toEqual({ weight: 0.3, window_hours: 6 });
-  expect(loadPace(routing({}))).toEqual({ weight: 0.3, window_hours: 6 });
-  expect(loadPace(routing({ pace: { weight: 0.5 } }))).toEqual({ weight: 0.5, window_hours: 6 });
+  expect(loadPace(dir())).toEqual({ weight: 0.3, window_hours: 6, min_span_hours: 1 });
+  expect(loadPace(routing({}))).toEqual({ weight: 0.3, window_hours: 6, min_span_hours: 1 });
+  expect(loadPace(routing({ pace: { weight: 0.5 } }))).toEqual({
+    weight: 0.5,
+    window_hours: 6,
+    min_span_hours: 1,
+  });
   expect(loadPace(routing({ pace: { weight: 0, window_hours: 168 } }))).toEqual({
     weight: 0,
     window_hours: 168,
+    min_span_hours: 1,
   });
+});
+
+test("c4: min_span_hours defaults to 1, takes 0.1 and 168, rejects 0 and 169", () => {
+  expect(loadPace(dir()).min_span_hours).toBe(1);
+  expect(loadPace(routing({ pace: { min_span_hours: 0.1 } })).min_span_hours).toBe(0.1);
+  expect(loadPace(routing({ pace: { min_span_hours: 168 } })).min_span_hours).toBe(168);
+  for (const v of [0, 169]) {
+    const c = routing({ pace: { min_span_hours: v } });
+    expect(() => loadRouting(c)).toThrow(join(c, "worker", "routing.json"));
+  }
+  // a value below the floor given straight to paceOf still gives no pace for seconds
+  const at = NOW - 1000;
+  const two = [
+    { tool: "t", weekly_left: 0.5, resets_at: NOW / 1000 + 86400, at },
+    { tool: "t", weekly_left: 0.4, resets_at: NOW / 1000 + 86400, at: NOW },
+  ];
+  expect(paceOf(two, NOW, 6, 0.001)).toBeUndefined();
 });
 
 test("c8: a bad pace value is rejected with the file path", () => {

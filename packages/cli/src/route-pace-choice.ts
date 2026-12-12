@@ -16,8 +16,8 @@
 import type { Agent } from "@hitmeup/proto";
 import { limitKey } from "./limit-key.ts";
 import { loadPace, loadRouting } from "./route-config.ts";
-import { correction, paceOf } from "./route-pace.ts";
-import { history } from "./route-quota.ts";
+import { correction, evenPace, paceOf } from "./route-pace.ts";
+import { history, stored } from "./route-quota.ts";
 
 /** The bonus of a model the routing file prefers for a review: small beside the weight. */
 export const PREFERRED_BONUS = 0.02;
@@ -29,21 +29,31 @@ export interface Entry {
   p: number;
 }
 
-/** The correction of each candidate (by index), 0 for a provider without a pace. */
+/**
+ * The correction of each candidate (by index). A provider without a pace is
+ * compared by an even-pace estimate when another has a real pace; with no
+ * pace anywhere every correction is 0.
+ */
 export function corrections(config: string, agents: Agent[], now: number): number[] {
   const pace = loadPace(config);
+  const keys = [...new Set(agents.map((a) => limitKey(a).key))];
+  const paces = new Map(
+    keys.map((k) => [k, paceOf(history(config, k), now, pace.window_hours, pace.min_span_hours)]),
+  );
+  const anyPace = [...paces.values()].some((p) => p !== undefined);
   const byKey = new Map<string, number>();
-  return agents.map((a) => {
-    const key = limitKey(a).key;
-    let v = byKey.get(key);
-    if (v === undefined) {
-      const c = correction(paceOf(history(config, key), now, pace.window_hours), pace.weight);
-      // The largest possible correction is the weight: never more, whatever the samples say.
-      v = Math.max(-pace.weight, Math.min(pace.weight, c));
-      byKey.set(key, v);
+  for (const k of keys) {
+    let p = paces.get(k);
+    if (p === undefined && anyPace) {
+      const w = stored(config, k, now);
+      if (w?.weekly_left !== undefined && w.resets_at !== null)
+        p = evenPace(w.weekly_left, w.resets_at, now);
     }
-    return v;
-  });
+    // The largest possible correction is the weight: never more, whatever the samples say.
+    const c = correction(p, pace.weight);
+    byKey.set(k, Math.max(-pace.weight, Math.min(pace.weight, c)));
+  }
+  return agents.map((a) => byKey.get(limitKey(a).key) ?? 0);
 }
 
 /** The models the routing file prefers for `role` (only a review is read). */
