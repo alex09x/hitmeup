@@ -1,0 +1,171 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// The dollar ledger of the agents that run on an API key, kept in
+// `<worker state>/budget.json` (the same persist helper as the catalog): per
+// agent name the USD spent, the part of it that is an estimate, dated samples
+// for the spend rate, and an optional `off` record. It holds no key, only
+// amounts, times and plain reasons. An agent without the `api_key` setting is
+// never closed by it.
+
+import { files } from "@hitmeup/client";
+import type { Agent, ApiKey } from "@hitmeup/proto";
+import { z } from "zod";
+import { loadPace } from "./route-config.ts";
+import type { Cached } from "./worker-catalog.ts";
+import { persist, stateDir } from "./worker-state.ts";
+
+/** An agent with less than this left takes no work. */
+export const FLOOR_USD = 5;
+
+const FILE = "budget.json";
+const HOUR_MS = 3_600_000;
+/** Samples older than the longest pace window are dropped. */
+const KEEP_MS = 168 * HOUR_MS;
+
+const Off = z.strictObject({
+  reason: z.string(),
+  /** Unix ms. */
+  at: z.number(),
+  /** The server was told the agent is off. */
+  told: z.boolean().default(false),
+  /** A pulled catalog showed the agent disabled since. */
+  seen: z.boolean().default(false),
+});
+export type Off = z.infer<typeof Off>;
+
+const Entry = z.strictObject({
+  spent: z.number().default(0),
+  estimated: z.number().default(0),
+  /** [unix ms, USD] of each spend. */
+  samples: z.array(z.tuple([z.number(), z.number()])).default(() => []),
+  off: Off.optional(),
+});
+type Entry = z.infer<typeof Entry>;
+
+const Ledger = z.strictObject({ agents: z.record(z.string(), Entry).default(() => ({})) });
+export type Ledger = z.infer<typeof Ledger>;
+
+/** What the machine shows of one agent's budget. */
+export interface BudgetState {
+  budget: number;
+  spent: number;
+  estimated: number;
+  left: number;
+  /** USD per hour over the pace window of the routing file. */
+  rate: number;
+  /** Unix seconds; null: the credit has no expiry. */
+  expires_at: number | null;
+  off: Off | null;
+}
+
+function load(config: string): Ledger {
+  const v = files.loadJson(stateDir(config), FILE);
+  return v === undefined ? { agents: {} } : Ledger.parse(v);
+}
+
+const save = (config: string, l: Ledger) => persist(config, FILE, JSON.stringify(l));
+
+function entry(l: Ledger, agent: string): Entry {
+  const e = l.agents[agent] ?? Entry.parse({});
+  l.agents[agent] = e;
+  return e;
+}
+
+const cents = (x: number) => Math.round(x * 1e6) / 1e6;
+
+/** Charge `usd` to `agent` at `at` (unix ms); `estimated` marks a guessed amount. */
+export function spend(
+  config: string,
+  agent: string,
+  usd: number,
+  at: number,
+  estimated = false,
+): void {
+  if (!Number.isFinite(usd) || usd < 0) {
+    throw new Error(`the spend of a Run is a number of dollars, 0 or more, not ${usd}`);
+  }
+  const l = load(config);
+  const e = entry(l, agent);
+  e.spent = cents(e.spent + usd);
+  if (estimated) e.estimated = cents(e.estimated + usd);
+  e.samples = [...e.samples, [at, usd] as [number, number]].filter(([t]) => t >= at - KEEP_MS);
+  save(config, l);
+}
+
+/** The budget of `agent` under `setting` at `now` (unix ms). */
+export function state(config: string, agent: string, setting: ApiKey, now: number): BudgetState {
+  const e = load(config).agents[agent] ?? Entry.parse({});
+  const hours = loadPace(config).window_hours;
+  const since = now - hours * HOUR_MS;
+  const recent = e.samples.filter(([t]) => t > since && t <= now).reduce((s, [, u]) => s + u, 0);
+  return {
+    budget: setting.budget_usd,
+    spent: e.spent,
+    estimated: e.estimated,
+    left: cents(setting.budget_usd - e.spent),
+    rate: recent / hours,
+    expires_at: setting.expires_at ?? null,
+    off: e.off ?? null,
+  };
+}
+
+/** Switch `agent` off with a plain reason; an older record is kept (its reason stands). */
+export function switchOff(config: string, agent: string, reason: string, at: number): void {
+  const l = load(config);
+  const e = entry(l, agent);
+  if (e.off !== undefined) return;
+  e.off = { reason, at, told: false, seen: false };
+  save(config, l);
+}
+
+/** The server was told that `agent` is off. */
+export function markTold(config: string, agent: string): void {
+  const l = load(config);
+  const o = l.agents[agent]?.off;
+  if (o === undefined || o.told) return;
+  o.told = true;
+  save(config, l);
+}
+
+/** Why `agent` takes no work by the ledger (off, or left under the floor); undefined: it may. */
+export function closed(config: string, agent: Agent, now: number): string | undefined {
+  if (agent.api_key === undefined) return undefined;
+  const s = state(config, agent.name, agent.api_key, now);
+  if (s.off !== null) return `the agent ${agent.name} is switched off: ${s.off.reason}`;
+  if (s.left < FLOOR_USD) {
+    return `the agent ${agent.name} has ${s.left.toFixed(2)} USD left, under the floor of ${FLOOR_USD} USD`;
+  }
+  return undefined;
+}
+
+/**
+ * The re-enable rule on a ledger: an off record is marked seen when the
+ * catalog shows its agent disabled, and cleared when it then shows it enabled.
+ * An agent that was always enabled keeps its record.
+ */
+export function noted(l: Ledger, cached: Cached): Ledger {
+  const out: Ledger = structuredClone(l);
+  for (const [name, e] of Object.entries(out.agents)) {
+    if (e.off === undefined) continue;
+    const a = cached.catalog.agents.find((x) => x.name === name);
+    if (a === undefined) continue;
+    if (!a.enabled) e.off.seen = true;
+    else if (e.off.seen) delete e.off;
+  }
+  return out;
+}
+
+/** Apply `noted` to the stored ledger with a freshly pulled catalog; writes only a change. */
+export function noteCatalog(config: string, cached: Cached): void {
+  const l = load(config);
+  const n = noted(l, cached);
+  if (JSON.stringify(n) !== JSON.stringify(l)) save(config, n);
+}

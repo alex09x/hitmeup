@@ -74,7 +74,7 @@ function candidates(config: string, c: Cached, now: number, avoid?: string): Can
   // The pool the report of the limits reads too (route-pool.ts).
   let p: ReturnType<typeof pool>;
   try {
-    p = pool(config, c, trust, avoid);
+    p = pool(config, c, trust, avoid, now);
   } catch (e) {
     throw refused((e as Error).message);
   }
@@ -99,6 +99,7 @@ function candidates(config: string, c: Cached, now: number, avoid?: string): Can
       `every agent that may take this work runs as many Runs as the limits allow (the agent ${full}; the limits of parallel Runs in all or per agent)`,
     );
   }
+  if (p.shut.length > 0) throw refused(p.shut.map((x) => x.why).join("; "));
   throw refused("no agent of this machine's catalog may take this work");
 }
 

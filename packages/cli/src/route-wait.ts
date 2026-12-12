@@ -33,6 +33,8 @@ export interface Held {
   threshold: number;
   /** Unix seconds; null: the week reports no reset. */
   resets_at: number | null;
+  /** Set when the budget ledger closes the agent (an API agent): why. */
+  closed?: string;
 }
 
 /** What a role waits for. */
@@ -47,7 +49,11 @@ const pct = (x: number) => `${(x * 100).toFixed(0)} %`;
 /** The wait in one line: who it waits for, and until when (or that the time is unknown). */
 export function describe(w: Waiting, zone?: string): string {
   const who = w.agents
-    .map((a) => `${a.agent} (${a.provider}: ${pct(a.left)} left, under ${pct(a.threshold)})`)
+    .map((a) =>
+      a.closed !== undefined
+        ? `${a.agent} (${a.closed})`
+        : `${a.agent} (${a.provider}: ${pct(a.left)} left, under ${pct(a.threshold)})`,
+    )
     .join(", ");
   const when =
     w.resets_at === null ? "reset time unknown" : `resets ${localText(w.resets_at, zone)}`;
@@ -66,14 +72,21 @@ function familiesOf(c: Cached, trust: Trust): string[] {
 function heldIn(config: string, c: Cached, trust: Trust, avoid: string | undefined, now: number) {
   let p: ReturnType<typeof pool>;
   try {
-    p = pool(config, c, trust, avoid);
+    p = pool(config, c, trust, avoid, now);
   } catch {
     return undefined;
   }
   // An agent above its threshold with a free place lifts the wait. One above it
   // without a free place is busy: it holds the wait while it is busy, and is
   // not listed. At least one agent must be under its week.
-  const out: Held[] = [];
+  const out: Held[] = p.shut.map(({ agent, why }) => ({
+    agent: agent.name,
+    provider: limitKey(agent).key,
+    left: 0,
+    threshold: FLOOR,
+    resets_at: null,
+    closed: why,
+  }));
   const open = new Set(p.open.map((a) => a.name));
   for (const a of p.kept) {
     const h = under(config, a, now);
