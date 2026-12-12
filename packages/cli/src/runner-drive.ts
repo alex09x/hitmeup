@@ -200,7 +200,7 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
     if (refused !== undefined)
       r.say(`run ${id}: the activity list was not fully taken (${refused}); the Run goes on`);
     if (out.kind === "gone") {
-      // A Run that never delivers gives the carry-over it took to the next Run of the Ticket.
+      // A Run that never delivers leaves the carry-over it took used; the reason goes in its salvage note.
       releaseGone(r, k);
       const item = kept.runKind(k) === "runs" ? "Ticket" : "Request";
       r.say(
