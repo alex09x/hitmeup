@@ -94,7 +94,7 @@ describe("c1: the report from a config dir", () => {
     entry = buildLimitsReport(other.config, other.c, NOW).agents.api;
     expect(entry?.key_budget?.off_reason).toBe("bad_key");
     expect(entry?.key_budget?.state).toBe("off");
-    expect(entry?.held?.reason).toBe("budget");
+    expect(entry?.held?.reason).toBe("bad_key");
   });
   test("weekly_left, resets_at, pace, forecast and floor in percent; Runs by role and project", async () => {
     const { config, c } = machine([claude, codex]);

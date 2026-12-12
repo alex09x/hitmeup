@@ -142,7 +142,7 @@ export function buildLimitsReport(config: string, c: Cached, now: number): Agent
         budgetHold === undefined
           ? heldOf(config, a, now)
           : {
-              reason: "budget",
+              reason: entry.key_budget?.off_reason === "bad_key" ? "bad_key" : "budget",
               text: [...budgetHold.replace(/\s+/g, " ").trim()].slice(0, LIMITS_TEXT_MAX).join(""),
             };
     }

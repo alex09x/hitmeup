@@ -120,7 +120,7 @@ export const Runs24h = Runs24hShape.superRefine((r, ctx) => {
   }
 });
 
-export const HeldReason = z.enum(["floor", "budget", "pace"]);
+export const HeldReason = z.enum(["floor", "budget", "pace", "bad_key"]);
 /** Why an agent takes no work, and the line the page shows. */
 export const HeldShape = z.strictObject({
   reason: HeldReason,
