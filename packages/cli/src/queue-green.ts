@@ -31,30 +31,21 @@ import { files } from "@hitmeup/client";
 import { type GitHubRepo, parseGitHubRepo } from "@hitmeup/proto";
 import type { Env } from "./env.ts";
 import { fail } from "./failure.ts";
-import { type Github, GithubError, github, type PullRequest } from "./github.ts";
-import { actionsGithub, type GithubActions } from "./github-actions.ts";
+import { type Github, github, type PullRequest } from "./github.ts";
+import { actionsGithub } from "./github-actions.ts";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
+import { checksWhy, transient, waitChecks } from "./queue-checks.ts";
 import { config, field, git_, noWord } from "./queue-job.ts";
 import { pullBody } from "./queue-pr-body.ts";
-import {
-  batchesOfFlakyChecks,
-  keepRerun,
-  recoverRerun,
-  rerunProgress,
-  startRerun,
-} from "./queue-rerun.ts";
 import type { RunnerConfig } from "./runner-config.ts";
+import type { Git } from "./runner-git.ts";
 import { transport } from "./runner-git-author.ts";
 import { landingRemote } from "./runner-git-folder.ts";
 import { updateBase } from "./runner-git-merge.ts";
 import { useStore } from "./runner-store.ts";
 
 type Obj = Record<string, unknown>;
-
-/** How often the checks are asked about, and how many answers in a row may fail. */
-const POLL_MS = 15_000;
-const MAX_ERRORS = 20;
 
 /** What the Queue needs from its worker while a GitHub landing waits. */
 export interface GreenIo {
@@ -105,11 +96,7 @@ export function withTicket(state: string, q: Obj): Obj {
   return { ...q, name: own, title: own };
 }
 
-/** Whether a GitHub answer is worth asking again for: not a refusal of this machine's login or request. */
-export function transient(e: GithubError): boolean {
-  if (/no GitHub login/.test(e.message)) return false;
-  return e.status === undefined || e.status >= 500 || e.status === 429 || e.status === 403;
-}
+export { transient };
 
 export type Seen =
   | { kind: "open" }
@@ -129,13 +116,7 @@ export async function context(io: GreenIo) {
   const [old, head, ref] = [field(q, "old"), field(q, "head"), field(q, "staging_ref")];
   const branch = ticketBranch(field(q, "name"));
   const remote = await landingRemote(git, m, url);
-  const client: Github = github({
-    repo: `${link.owner}/${link.name}`,
-    ...(io.env.var("HMU_GITHUB_API") !== undefined
-      ? { apiBase: io.env.var("HMU_GITHUB_API") as string }
-      : {}),
-    ...(io.env.var("HMU_GH") !== undefined ? { gh: io.env.var("HMU_GH") as string } : {}),
-  });
+  const client = clientFor(io.env, link);
   await git_(git.fetchCommit(m, m, ref, head));
 
   /** Where the base is now, against the commit this landing is for. */
@@ -183,16 +164,38 @@ export async function publish(c: Context): Promise<void> {
     const hold = at(c.q, "hold_reason");
     throw config(typeof hold === "string" ? hold : "The landing waits for a person.");
   }
-  const spec = `refs/heads/${c.branch}`;
-  const tip = await git_(c.git.remote(c.m, c.remote, spec));
-  if (tip === c.head) return;
-  const pushed = await c.git.pushWithLease(
-    c.m,
-    c.remote,
+  await publishTo(c.git, c.m, c.remote, c.branch, c.head);
+}
+
+/** `head` goes to `branch` at `remote`; a branch that holds another commit is replaced under a lease. */
+export async function publishTo(
+  git: Git,
+  m: string,
+  remote: string,
+  branch: string,
+  head: string,
+): Promise<void> {
+  const spec = `refs/heads/${branch}`;
+  const tip = await git_(git.remote(m, remote, spec));
+  if (tip === head) return;
+  const pushed = await git.pushWithLease(
+    m,
+    remote,
     `--force-with-lease=${spec}:${tip ?? ""}`,
-    `${c.head}:${spec}`,
+    `${head}:${spec}`,
   );
   if (pushed !== undefined) throw noWord(pushed.why);
+}
+
+/** The GitHub client of the project's linked repository (the test addresses from the environment). */
+export function clientFor(env: Env, link: GitHubRepo): Github {
+  return github({
+    repo: `${link.owner}/${link.name}`,
+    ...(env.var("HMU_GITHUB_API") !== undefined
+      ? { apiBase: env.var("HMU_GITHUB_API") as string }
+      : {}),
+    ...(env.var("HMU_GH") !== undefined ? { gh: env.var("HMU_GH") as string } : {}),
+  });
 }
 
 /** Land entry `io.landing` by its PR; the evidence the server records, or undefined when stopped. */
@@ -217,55 +220,20 @@ export async function landGreen(io: GreenIo): Promise<Obj | undefined> {
   if (io.env.var("HMU_QUEUE_ENDS_AFTER_WAIT") !== undefined)
     throw fail("client.test", "ended while waiting for checks");
 
-  let required: string[] | undefined;
-  let errors = 0;
   const actions = actionsGithub(client, `${link.owner}/${link.name}`);
-  const pollMs = Number(io.env.var("HMU_QUEUE_POLL_MS")) || POLL_MS;
-  for (;;) {
-    if (await io.renew()) return undefined;
+  const of = { client, actions, base, head, ticket: field(q, "name"), prUrl: pr.url };
+  const w = await waitChecks(io, { ...of, repo: field(at(q, "repo"), "name") }, async () => {
+    if (await io.renew()) return "stopped";
     const now = await seen();
     if (now.kind === "landed") return finished(now.base);
     if (now.kind === "moved") return moved(now.base);
-    try {
-      required ??= (await client.branchRules(base)).requiredChecks;
-      const st = await client.checkState(head, required);
-      errors = 0;
-      if (st.state === "red") {
-        // The first red of a commit: only its failed jobs are rerun, once, and the wait goes on.
-        // No record, but GitHub shows attempt 2: the rerun was asked before (the record was lost).
-        const prior = await recoverRerun(actions, io.state, head);
-        const rec = prior ?? (await startRerun(actions, io.state, head));
-        // Failed again after the finished rerun (or nothing to rerun): the Ticket returns.
-        let how: "asked" | "waiting" | "settled" = "settled";
-        if (rec !== undefined)
-          how = prior === undefined ? "asked" : await rerunProgress(actions, io.state, rec);
-        if (how === "settled") {
-          const why = `GitHub check${st.failing.length === 1 ? "" : "s"} failed on ${head.slice(0, 12)}: ${st.failing.join(", ")}`;
-          return { action: "github_returned", reason: "checks", why: line(why, 600) };
-        }
-        if (how === "asked") {
-          io.say(
-            `${field(q, "name")}: ${st.failing.join(", ")} failed on ${head.slice(0, 12)}; rerunning only the failed jobs once`,
-          );
-          if (io.env.var("HMU_QUEUE_ENDS_AFTER_RERUN") !== undefined)
-            throw fail("client.test", "ended after the rerun");
-        }
-      } else if (st.state === "green") {
-        // Green after the one rerun: what failed first is flaky, and the Ticket stays where it is.
-        await flaky(io, actions, q, pr.url, head);
-        break;
-      }
-    } catch (e) {
-      if (!(e instanceof GithubError) || !transient(e)) throw noWord((e as Error).message);
-      if (++errors > MAX_ERRORS) throw noWord(`GitHub did not answer: ${e.message}`);
-      io.say(`${field(q, "name")}: GitHub gave no answer (${line(e.message, 200)}); asking again`);
-    }
-    const waited = await Promise.race([
-      io.env.sleep(pollMs).then(() => false),
-      io.stopped.then(() => true),
-    ]);
-    if (waited) return undefined;
-  }
+    return undefined;
+  });
+  if (w.kind === "stopped") return undefined;
+  if (w.kind === "ended") return w.value;
+  // Red after the one rerun (or with nothing to rerun): the Ticket returns.
+  if (w.kind === "red")
+    return { action: "github_returned", reason: "checks", why: checksWhy(w.failing, head) };
 
   // Green: the same commit moves the base by fast-forward, only from the base it was built on.
   if (await io.renew()) return undefined;
@@ -291,46 +259,13 @@ export async function landGreen(io: GreenIo): Promise<Obj | undefined> {
   throw noWord(pushed?.why ?? "The remote still holds the expected old SHA.");
 }
 
-/**
- * The commit's checks are green. When its failed jobs were rerun first, the
- * tests that failed are reported flaky, once: the record on this machine says
- * so, and a report that did not get through is made again by the next pass.
- */
-async function flaky(
-  io: GreenIo,
-  actions: GithubActions,
-  q: Obj,
-  prUrl: string,
-  head: string,
-): Promise<void> {
-  // A lost record is rebuilt from GitHub's run attempt; the rerun is never asked again.
-  const rec = await recoverRerun(actions, io.state, head);
-  if (rec === undefined || rec.sent >= rec.tests.length) return;
-  for (const tests of batchesOfFlakyChecks(rec)) {
-    try {
-      await io.flaky({
-        repo: field(at(q, "repo"), "name"),
-        ticket: field(q, "name"),
-        pr_url: prUrl,
-        tests,
-      });
-    } catch (e) {
-      throw noWord(`The flaky tests could not be reported: ${(e as Error).message}`);
-    }
-    rec.sent += tests.length;
-    keepRerun(io.state, rec);
-  }
-  io.say(
-    `${field(q, "name")}: passed on the rerun; flaky: ${rec.tests.map((t) => t.name).join(", ")}`,
-  );
-}
-
-/** The open PR of `branch`, or the one opened now; never two. */
+/** The open PR of `branch`, or the one opened now with `text` (else the Ticket's own); never two. */
 export async function pullFor(
   client: Github,
   branch: string,
   base: string,
   q: Obj,
+  text?: { title: string; body: string },
 ): Promise<PullRequest> {
   try {
     const open = await client.findOpenPull(branch);
@@ -342,8 +277,8 @@ export async function pullFor(
     return await client.openPull({
       head: branch,
       base,
-      title: line(field(q, "title"), 200),
-      body: pullBody(q),
+      title: line(text?.title ?? field(q, "title"), 200),
+      body: text?.body ?? pullBody(q),
     });
   } catch (e) {
     // Another attempt opened it between the look and the open: that one is the PR.

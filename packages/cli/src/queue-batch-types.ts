@@ -71,8 +71,9 @@ export interface BatchIo {
   say(text: string): void;
   /**
    * Renew every member's lease in chain order. `kept` is the number of leading
-   * items that still hold their lease in phase landing; items after the first
-   * one that does not are no longer part of the chain.
+   * items (of the items handed to landBatch, in their order, the ones already
+   * on the base included) that still hold their lease in phase landing; items
+   * after the first one that does not are no longer part of the chain.
    */
   renew(): Promise<{ kept: number } | "stopped">;
   /** One step for one entry, with that entry's own fence; returns the server reply. */

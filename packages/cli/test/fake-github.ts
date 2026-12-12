@@ -13,10 +13,12 @@
 // when its head commit is an ancestor of the base branch head in the bare
 // repository (a fast-forward push of the head to the base), as on GitHub.
 
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { answerActions, type FakeActions, newActions } from "./fake-github-actions.ts";
+
+export { fakeGh } from "./fake-gh.ts";
 
 export interface FakeRules {
   contexts: string[];
@@ -235,10 +237,17 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
       pulls.push(p);
       return json(pullJson(p), 201);
     }
-    const one = at("GET", /^\/pulls\/(\d+)$/);
+    const one = at("GET", /^\/pulls\/(\d+)$/) ?? at("PATCH", /^\/pulls\/(\d+)$/);
     if (one) {
       const p = pulls[Number(one[1]) - 1];
-      return p ? json(pullJson(p)) : json({ message: "Not Found" }, 404);
+      if (!p) return json({ message: "Not Found" }, 404);
+      // PATCH state: a closed PR reopens only while its head branch is there and it is not merged.
+      const want = req.method === "PATCH" ? ((await req.json()) as { state?: string }).state : "";
+      if (want === "open" && (merged(p) || !rev(p.head)))
+        return json({ message: "Validation Failed: state cannot be changed" }, 422);
+      if (want === "open" || want === "closed") p.closed = want === "closed";
+      if (want) log.push(`-- pull ${p.number} ${want}`);
+      return json(pullJson(p));
     }
     if (req.method === "GET" && path === "/issues") {
       if (state.rateLimit)
@@ -385,16 +394,4 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
       rmSync(dir, { recursive: true, force: true });
     },
   };
-}
-
-/** A fake `gh` program: prints the token, or fails when token is undefined. */
-export function fakeGh(dir: string, token: string | undefined): string {
-  const path = join(dir, "gh");
-  const body =
-    token === undefined
-      ? '#!/bin/sh\necho "You are not logged into any GitHub hosts" >&2\nexit 1\n'
-      : `#!/bin/sh\n[ "$1 $2" = "auth token" ] || exit 2\necho ${token}\n`;
-  writeFileSync(path, body);
-  chmodSync(path, 0o755);
-  return path;
 }
