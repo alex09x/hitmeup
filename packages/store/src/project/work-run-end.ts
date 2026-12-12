@@ -355,8 +355,10 @@ export function workEndRun(
       if (done === null) throw new StoreError({ kind: "not_found" });
       finishRun(db, tx, t, done, green || kept !== null, waits, as, lines.post);
       if (end.kind === "review") {
-        // Some older verdicts are plain text. Only structured observations open work.
-        for (const f of reviewProto.storedVerdict(verdict)?.observations ?? []) {
+        // Some older verdicts are plain text. Only structured nonblocking remarks open work;
+        // a repeated remark of this Run is recorded once (work_review_followups).
+        const v = reviewProto.storedVerdict(verdict);
+        for (const remark of v === null ? [] : reviewProto.followUps(v)) {
           followUpTx(
             db,
             tx,
@@ -367,7 +369,7 @@ export function workEndRun(
               chat: t.chat_id,
               profile: t.profile,
             },
-            `${f.path}:${f.line} ${f.text}`,
+            remark,
             as.actor,
             as.now,
           );

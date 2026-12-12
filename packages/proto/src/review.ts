@@ -100,11 +100,13 @@ export const Finding = z.strictObject({
   line: z.number().int().min(0).max(0xffff_ffff),
   text: z.string(),
   kind: z.enum(["defect", "test", "contract"]).optional(),
+  /** Whether the finding blocks acceptance; absent in older verdicts (see findingBlocks). */
+  blocking: z.boolean().optional(),
 });
 export const Verdict = z.strictObject({
   criteria: z.array(Criterion),
   findings: z.array(Finding).default(() => []),
-  observations: z.array(Finding.omit({ kind: true })).optional(),
+  observations: z.array(Finding.omit({ kind: true, blocking: true })).optional(),
   /** Text for the body of the landing commit; see landingNoteError. */
   landing_note: z.string().optional(),
 });
@@ -139,6 +141,23 @@ export function storedVerdict(raw: string | null): Verdict | null {
   }
 }
 export type ReviewEnd = z.infer<typeof ReviewEnd>;
+
+/**
+ * Whether finding `f` blocks acceptance. Its own flag decides. A finding
+ * without one (a verdict from before the flag) reads as before: it blocks
+ * when it names a kind.
+ */
+export const findingBlocks = (f: Finding): boolean => f.blocking ?? f.kind !== undefined;
+
+/**
+ * The nonblocking remarks of `v` that become follow-up work, as `path:line
+ * text`: the findings marked nonblocking, then the observations. A finding
+ * without the flag keeps its old reading and opens no work.
+ */
+export const followUps = (v: Verdict): string[] =>
+  [...v.findings.filter((f) => f.blocking === false), ...(v.observations ?? [])].map(
+    (f) => `${f.path}:${f.line} ${f.text}`,
+  );
 
 /** The most characters of a criterion's reason in a verdict. */
 export const REASON_MAX = 2000;

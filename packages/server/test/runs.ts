@@ -11,7 +11,7 @@
 // Runners in tests (hitmeup-server tests/common/board.rs, its Run part).
 
 import { code, create, type Device, enroll, key, session } from "./agent.ts";
-import { building, go, post, seat, send, site, ticket } from "./board.ts";
+import { building, get, go, post, seat, send, site, ticket } from "./board.ts";
 import { type Json, ok, type Team } from "./team.ts";
 
 /** Repository `web` and its check profile `web` (`true`), set by alex; the profile. */
@@ -66,7 +66,9 @@ export async function ready(t: Team): Promise<Json> {
   await building(t);
   const profile = await webProfile(t);
   await ticket(t, { title: "Write the page", criteria: ["it opens"], profile: "web" });
-  await ok(go(t, t.alex, 1, "ready"));
+  // A Ticket made in a building Request is Ready already.
+  if ((await get(t, t.alex, "/requests/site/tickets/1")).state !== "ready")
+    await ok(go(t, t.alex, 1, "ready"));
   return profile;
 }
 

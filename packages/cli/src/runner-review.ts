@@ -71,14 +71,21 @@ const TESTS_EVIDENCE = `A check's tail ends with a line "${RESULT_MARK}": the Ru
 const NEWEST_REPORT =
   "The hand-off carries fix_report: the report of a fix round that changed no code and resubmitted this same candidate. It is the newest report. Read it first.\n";
 
+/** What makes a finding block acceptance, and what a nonblocking one does. */
+export const FINDINGS_RULES =
+  'Every finding says whether it blocks acceptance: "blocking": true or false. Set kind to "defect", "test" or "contract". ' +
+  "Blocking (true): a criterion that is not met, a failing check or test, and a defect on the normal path: a crash, loss of data or work, corrupted state, a security hole, or a violation of the repository's rules. A blocking finding returns the Ticket for a fix. " +
+  "Nonblocking (false): rare edge cases, races and improvements. They do not return the Ticket and do not change a criterion outcome: when every criterion is met and no finding blocks, the Ticket is accepted and its nonblocking findings go to the Request's follow-up Ticket. " +
+  "Do not mark a finding blocking to have it addressed sooner, and do not mark a real normal-path defect nonblocking.\n";
+
 /** The closing instructions of a review prompt: the verdict file, its shape and the ids to give. */
 export function verdictTail(file: string, ids: string[]): string {
   const example =
     ids.length > 0 ? [{ id: ids[0], outcome: "not_met", reason: "The heading is missing." }] : [];
   return (
     `Write a JSON verdict to ${file}. If you cannot write that file, give the verdict as your last message: the JSON only, with no other text. Use this shape:\n` +
-    `{"criteria":${JSON.stringify(example)},"findings":[{"path":"index.html","line":1,"text":"Add the main heading.","kind":"contract"}],"observations":[]}\n` +
-    'Use findings for defects, broken tests and contract violations. Set kind to "defect", "test" or "contract". Put nonblocking observations in observations with path, line and text. They become separate work. A nonblocking observation does not change a criterion outcome.\n' +
+    `{"criteria":${JSON.stringify(example)},"findings":[{"path":"index.html","line":1,"text":"Add the main heading.","kind":"contract","blocking":true}]}\n` +
+    FINDINGS_RULES +
     `Give exactly these ids: ${ids.join(", ")}. Give one outcome per criterion: met, not_met (with reason), or cannot_check. Each reason is at most ${review.REASON_MAX} characters; a longer one makes the verdict invalid. Use repository-relative paths and positive line numbers. When the Ticket wants text in the commit message, do not return a Ticket and do not mark a criterion not_met only because of its commit message: write the text you want in the "landing_note" field of the verdict, as "landing_note": "<text>" (at most ${review.LANDING_NOTE_MAX} characters, no co-author, generated-with, Ticket, Fixes or Refs line). The Queue adds that text to the commit body at landing. Then stop.\n`
   );
 }

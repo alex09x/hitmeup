@@ -197,7 +197,8 @@ function runs(v: Json, zone?: string): string {
       out += `  ${s(c, "id")} ${s(c, "outcome").replaceAll("_", " ")}${reason === undefined ? "" : ` — ${line(reason, 500)}`}\n`;
     }
     for (const f of list(verdict, "findings")) {
-      out += `  ${terminalText(str(f, "path"))}:${shown(at(f, "line"))} ${line(str(f, "text"))}\n`;
+      const nonblocking = at(f, "blocking") === false ? " (nonblocking)" : "";
+      out += `  ${terminalText(str(f, "path"))}:${shown(at(f, "line"))} ${line(str(f, "text"))}${nonblocking}\n`;
     }
   }
   return out;
