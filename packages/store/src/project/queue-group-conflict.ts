@@ -11,65 +11,52 @@
 // The base does not merge into the branch of a group (no Rust counterpart).
 // The Queue reports it as a manual red with the conflicting paths. The Ticket
 // is taken out of the Queue and waits for the lead (`waits='lead'`, state
-// `accepted`, its acceptance kept), and one Request to fix the group branch is
-// opened for the lead; the same conflict reported again opens no second one.
-// A clean sync of the branch (the Queue reports it 0 behind the base, see
-// request-groups-branch.ts) ends the wait: the Ticket is admitted again.
+// `accepted`, its acceptance kept), and a group merge Run is wanted
+// (request-groups-merge.ts); no Request is opened. The same conflict reported
+// again changes nothing. While the merge has failed, the note is the manual
+// one. A clean sync of the branch (the Queue reports it 0 behind the base,
+// see request-groups-branch.ts) ends the wait: the Ticket is admitted again.
 
 import type { Database } from "bun:sqlite";
 import { read } from "../conn.ts";
 import type { ProjectDb } from "./index.ts";
 import type { Entry } from "./queue.ts";
 import type { Applied } from "./queue-finish.ts";
-import type { By, Post, Ticket } from "./work.ts";
-import { type NewRequest, newRequestTx } from "./work-requests.ts";
+import { groupIdOfTx } from "./request-groups.ts";
+import { CONFLICT_NOTE, conflictNoteTx, mergeWantedTx } from "./request-groups-merge.ts";
+import type { By, Ticket } from "./work.ts";
 import { coordinatorCandidates, coordinatorFrom } from "./work-shape.ts";
 
-/** The Request the server made ready for a group conflict: used only when none is open for it. */
-export interface GroupFix {
-  /** The code of the group (`g1`): its open fix Request is found by it. */
-  group: string;
-  request: NewRequest;
-  post: Post;
-}
+export { CONFLICT_NOTE };
 
-/** What every title of a fix Request of group `code` starts with: one open Request per group. */
-export const fixPrefix = (code: string): string => `Fix group branch ${code}:`;
-
-/** The note a Ticket gets while it waits on a group-branch conflict; only such waits end with the sync. */
-export const CONFLICT_NOTE = "Waits for the lead on the group branch: ";
-
-/** Whether a fix Request of group `code` is open (not done, not cancelled). */
-const open = (c: Database, code: string): boolean => {
-  const prefix = fixPrefix(code);
-  return (
-    c
-      .query(
-        "SELECT 1 FROM work_requests WHERE substr(title,1,length(?1))=?1 AND state NOT IN ('done','cancelled')",
-      )
-      .get(prefix) !== null
-  );
-};
-
-/** The Coordinators (the lead) who may work in chat `chat`: the fix Request is addressed to them. */
+/** The Coordinators (the lead) who may work in chat `chat`: a line about the group is addressed to them. */
 export function groupLeads(db: ProjectDb, chat: string): string[] {
   return read(db, (c) =>
     coordinatorCandidates(c).filter((a) => coordinatorFrom(db, c, [a], chat, null)),
   );
 }
 
-/** Take entry `q` out of the Queue; Ticket `t` waits for the lead; open the fix Request unless one is open. */
+/** Take entry `q` out of the Queue; Ticket `t` waits for the lead; a merge Run of its group is wanted. */
 export function groupConflictTx(
-  db: ProjectDb,
   c: Database,
   q: Entry,
   t: Ticket,
   why: string,
   facts: string | null,
-  fix: GroupFix | null,
+  group: { branch: string; paths: string[] },
   by: By,
 ): Applied {
-  const note = `${CONFLICT_NOTE}${why}`.slice(0, 1_000);
+  const groupId = groupIdOfTx(c, t.request_id);
+  const state =
+    groupId === null
+      ? null
+      : mergeWantedTx(
+          c,
+          groupId,
+          { branch: group.branch, base: q.branch, paths: group.paths },
+          by.now,
+        );
+  const note = conflictNoteTx(c, groupId, why);
   c.query(
     "UPDATE work_queue SET phase='retired',lease_until=NULL,checks=coalesce(?2,checks) WHERE id=?1",
   ).run(q.id, facts);
@@ -77,12 +64,10 @@ export function groupConflictTx(
     `UPDATE work_tickets SET state='accepted',waits='lead',holder=NULL,note=?2,rev=rev+1,
             updated_at=?3, failed_runs=0 WHERE id=?1`,
   ).run(t.id, note, by.now);
-  let opened = "";
-  if (fix !== null && !open(c, fix.group)) {
-    newRequestTx(db, c, fix.request, by, fix.post, `group branch conflict of ${t.id}`);
-    opened = ` Request ${fix.request.code} asks the lead to fix the group branch.`;
-  }
-  return ["accepted", "retired", `The group branch conflicts with the base. ${why}${opened}`];
+  let then = "";
+  if (state === "failed") then = ` ${note.slice(CONFLICT_NOTE.length)}`;
+  else if (state !== null) then = " A merge Run brings the base into the group branch.";
+  return ["accepted", "retired", `The group branch conflicts with the base. ${why}${then}`];
 }
 
 /**

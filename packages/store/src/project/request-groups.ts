@@ -84,6 +84,12 @@ export interface RequestGroup {
   behind_at: number | null;
   /** The base branch `behind` counts against. */
   behind_base: string | null;
+  /** The group merge Run: idle, wanted, running, ready (to land) or failed (waits for the lead). */
+  merge_state: "idle" | "wanted" | "running" | "ready" | "failed";
+  /** Failed attempts of the merge Run since the branch was last up to date. */
+  merge_attempts: number;
+  /** While the merge has failed: what to do by hand (the branch, the base, the paths, the steps). */
+  merge_note: string | null;
   requests: GroupItem[];
 }
 
@@ -96,7 +102,7 @@ export const GROUP_COLS = `id, seq, code, state, reason, decision_id, batch_id, 
   created_by, updated_at, approved_at, approved_by, pr_url, merged_at, end_note, wait_reason,
   released_at, release_failed_at, release_steps, release_tag, release_repo, release_url,
   release_published_at, release_run_url, release_workflow_why,
-  behind, behind_at, behind_base`;
+  behind, behind_at, behind_base, merge_state, merge_attempts, merge_note`;
 
 const ITEM_SELECT = `SELECT i.group_id AS group_id, i.request_id AS request_id, r.code AS code,
   r.title AS title, r.state AS request_state, r.issue_number AS issue_number,

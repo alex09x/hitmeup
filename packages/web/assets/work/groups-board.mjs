@@ -31,6 +31,13 @@ export const groupStateText=(g,needApproval)=>
 export const behindText=g=>
   Number.isInteger(g.behind)&&g.behind>0&&g.state!=="done"&&typeof g.behind_base==="string"&&g.behind_base?
     "The group branch is behind "+g.behind_base+" by "+g.behind+(g.behind===1?" commit":" commits"):"";
+// The group merge Run when the base does not merge into the group branch: empty while idle; failed carries the manual steps.
+const MERGE={wanted:"A merge Run will merge the base into the group branch.",
+  running:"A merge Run is merging the base into the group branch.",
+  ready:"The merge of the base waits for the Queue to land it."};
+export const mergeText=g=>
+  g.merge_state==="failed"?(g.merge_note||"The merge Run failed: the lead merges the base by hand."):
+  MERGE[g.merge_state]||"";
 const movable=g=>OPEN.includes(g.state);
 const tone=g=>g.state==="done"?"done":g.state==="waiting_for_person"||(g.state==="proposed")?"you":
   movable(g)?"wait":"run";
@@ -85,6 +92,12 @@ function card(g,ctx,data,manage){
   if(lag){
     const p=el("p","note group__behind",lag);
     p.dataset.behind=String(g.behind);
+    node.append(p);
+  }
+  const merging=mergeText(g);
+  if(merging){
+    const p=el("p","note group__merge",merging);
+    p.dataset.merge=g.merge_state;
     node.append(p);
   }
   const steps=g.release_steps||[];

@@ -22,6 +22,7 @@ import { read, write } from "../conn.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
 import { groupConflictClearedTx } from "./queue-group-conflict.ts";
+import { mergeResetTx } from "./request-groups-merge.ts";
 
 /** A started group whose branch the Queue has still to make. */
 export interface PendingBranch {
@@ -172,10 +173,16 @@ export function branchBehind(
       tx.query(
         "UPDATE request_groups SET behind=?2, behind_at=?3, behind_base=?4, behind_commit=?5 WHERE id=?1",
       ).run(g.id, behind, now(db), base, measured);
-      // Up to date with the base: a Ticket that waited for the lead on a conflict goes on.
+      // Up to date with the base: a Ticket that waited for the lead on a conflict goes on, and
+      // the group's merge Run state and its failed attempts reset.
       const freed = behind === 0 ? groupConflictClearedTx(tx, g.id, now(db)) : 0;
+      const reset = behind === 0 && mergeResetTx(tx, g.id, now(db));
       return (
-        g.behind !== behind || g.behind_base !== base || g.behind_commit !== measured || freed > 0
+        g.behind !== behind ||
+        g.behind_base !== base ||
+        g.behind_commit !== measured ||
+        freed > 0 ||
+        reset
       );
     }),
   );

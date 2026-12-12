@@ -29,6 +29,7 @@ import * as queue from "../routes/work-queue.ts";
 import * as clean from "../routes/work-queue-clean.ts";
 import * as flaky from "../routes/work-queue-flaky.ts";
 import * as groupEnd from "../routes/work-queue-groups.ts";
+import * as merges from "../routes/work-queue-merges.ts";
 import * as repoLink from "../routes/work-repo-link.ts";
 import * as requests from "../routes/work-requests.ts";
 import * as rules from "../routes/work-rules.ts";
@@ -39,6 +40,7 @@ import * as shape from "../routes/work-shape.ts";
 import * as workStream from "../routes/work-stream.ts";
 import * as tickets from "../routes/work-tickets.ts";
 import type { AppState } from "../state.ts";
+import * as groupMerges from "../worker/group-merges.ts";
 
 type Handler = (c: Context, st: AppState) => Response | Promise<Response>;
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -94,6 +96,12 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("POST", `${p}/queue/branches`, queue.branches);
   on("POST", `${p}/queue/branches/:code/made`, queue.branchDone);
   on("POST", `${p}/queue/branches/:code/behind`, queue.branchBehindRoute);
+  on("POST", `${p}/queue/branches/:code/conflict`, merges.conflictRoute);
+  on("POST", `${p}/queue/merges`, merges.readyRoute);
+  on("POST", `${p}/queue/merges/:code/landing`, merges.landingRoute);
+  on("GET", "/worker/group-merge-jobs", groupMerges.jobs);
+  on("POST", "/worker/projects/:p/groups/:code/merge/claim", groupMerges.claim);
+  on("POST", "/worker/projects/:p/groups/:code/merge/result", groupMerges.report);
   on("POST", `${p}/queue/groups`, groupEnd.endJobsRoute);
   on("POST", `${p}/queue/groups/:code/report`, groupEnd.endReportRoute);
   on("POST", `${p}/queue/flaky`, flaky.flakyRoute);

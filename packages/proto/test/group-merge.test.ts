@@ -76,10 +76,10 @@ describe("group merge wire shapes", () => {
     };
     expect(GroupMergeReady.parse(ready).head_sha).toBe(c);
     expect(GroupMergeLanding.parse({ status: "landed", head_sha: c }).status).toBe("landed");
-    expect(GroupMergeLanding.parse({ status: "stale" }).status).toBe("stale");
-    expect(GroupMergeLanding.parse({ status: "refused", reason: "wrong parents" }).status).toBe(
-      "refused",
-    );
+    expect(GroupMergeLanding.parse({ status: "stale", head_sha: c }).status).toBe("stale");
+    expect(
+      GroupMergeLanding.parse({ status: "refused", head_sha: c, reason: "wrong parents" }).status,
+    ).toBe("refused");
     expect(GroupSyncConflict.parse({ repo: "site", base: "main", branch: "b" }).paths).toEqual([]);
   });
 
@@ -87,6 +87,9 @@ describe("group merge wire shapes", () => {
     expect(GroupMergeResult.safeParse({ ...ok, head_sha: "xyz" }).success).toBe(false);
     expect(GroupMergeResult.safeParse({ ...ok, old_head: "A".repeat(40) }).success).toBe(false);
     expect(GroupMergeLanding.safeParse({ status: "landed", head_sha: "abc" }).success).toBe(false);
+    // A stale or refused report names the merge commit it is about.
+    expect(GroupMergeLanding.safeParse({ status: "stale" }).success).toBe(false);
+    expect(GroupMergeLanding.safeParse({ status: "refused", reason: "x" }).success).toBe(false);
   });
 
   test("rejects too many paths", () => {

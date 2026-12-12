@@ -36,7 +36,7 @@ import {
 } from "./queue.ts";
 import { confirmTx, mainMovedTx, stepFits } from "./queue-already-done.ts";
 import { type GithubStep, githubApply, githubUnheld, isGithub } from "./queue-github.ts";
-import { type GroupFix, groupConflictTx } from "./queue-group-conflict.ts";
+import { groupConflictTx } from "./queue-group-conflict.ts";
 import { capability } from "./queue-policy.ts";
 import { requestLine } from "./queue-request-line.ts";
 import { type By, type Post, requestTx, type Ticket, ticketTx } from "./work.ts";
@@ -77,8 +77,6 @@ export interface Lines {
   ticket: Post | null;
   request: Post | null;
   max: number;
-  /** The Request to fix a group branch, used only for a group conflict with none open. */
-  fix?: GroupFix | null;
 }
 
 /** What a step did: the Ticket's state, the entry's phase, and the note for the thread. */
@@ -155,7 +153,7 @@ export function queueStep(
       let applied: Applied;
       if (step.kind === "red" && step.group !== undefined) {
         before(tx, q, t);
-        applied = groupConflictTx(db, tx, q, t, step.why, step.facts, lines.fix ?? null, by);
+        applied = groupConflictTx(tx, q, t, step.why, step.facts, step.group, by);
       } else applied = apply(tx, db.projectId, q, t, step, now);
       const [state, phase, note] = applied;
       if (note !== null) {

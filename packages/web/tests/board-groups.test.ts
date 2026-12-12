@@ -212,6 +212,22 @@ test("c4: a group card says how far its branch is behind the base, and nothing w
   expect(old.root.querySelectorAll(".group__behind")).toHaveLength(0);
 });
 
+test("a group card says the state of its merge Run, and the manual steps once it failed", () => {
+  const MANUAL = "The merge Run failed 2 times: check out hmu/group/g2, merge main into it, resolve, push.";
+  const merging = (code: string, state: string | undefined, note: string | null = null) => ({
+    ...group(code, "working", [item(`site-${code}`, null)]),
+    merge_state: state,
+    merge_note: note,
+  });
+  const { root } = mount(dataOf([merging("g1", "wanted"), merging("g2", "failed", MANUAL), merging("g3", "idle"), merging("g4", undefined)]));
+  const at = (code: string) => root.querySelector(`[data-group='${code}']`).querySelector(".group__merge");
+  expect(at("g1").textContent).toContain("A merge Run will merge the base");
+  expect(at("g2").textContent).toBe(MANUAL);
+  expect(at("g2").dataset.merge).toBe("failed");
+  expect(at("g3")).toBeFalsy();
+  expect(at("g4")).toBeFalsy();
+});
+
 test("a repaint updates the cards in place and keeps their handlers", async () => {
   const first = dataOf(two());
   const m = mount(first);

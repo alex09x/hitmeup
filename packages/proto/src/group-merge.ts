@@ -124,13 +124,17 @@ export const GroupMergeReady = z.strictObject({
 });
 export type GroupMergeReady = z.infer<typeof GroupMergeReady>;
 
-/** The Queue's report of a landing: pushed, branch moved, or refused. */
+/**
+ * The Queue's report of a landing: pushed, branch moved, or refused. Each
+ * names the merge commit (`head_sha` of the finished merge) it is about, so a
+ * late report never changes a newer result.
+ */
 export const GroupMergeLanding = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("landed"), head_sha: sha }),
   /** The branch moved: nothing was pushed, the Run is repeated and no attempt is counted. */
-  z.strictObject({ status: z.literal("stale") }),
+  z.strictObject({ status: z.literal("stale"), head_sha: sha }),
   /** The result is wrong or the push was refused for another reason: one failed attempt. */
-  z.strictObject({ status: z.literal("refused"), reason }),
+  z.strictObject({ status: z.literal("refused"), head_sha: sha, reason }),
 ]);
 export type GroupMergeLanding = z.infer<typeof GroupMergeLanding>;
 

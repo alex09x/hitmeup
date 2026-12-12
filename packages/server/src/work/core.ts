@@ -199,6 +199,22 @@ export function line(
   // The group with its audience as it is now.
   const chat = groupChat(ip, given.builtin ? "#all" : given.id);
   checkPost(ip, chat);
+  return serverLine(ip, chat, thread, body, limits, now);
+}
+
+/**
+ * The line `body` in `chat` (with its audience) that the server writes on its
+ * own account of a change the caller was allowed to make: no posting right of
+ * the caller is asked. It wakes nobody.
+ */
+export function serverLine(
+  ip: InProject,
+  chat: Chat,
+  thread: string | null,
+  body: string,
+  limits: Limits,
+  now: number,
+): Post {
   // No text is read for mentions: the line is the server's.
   const fan = fanOut(ip, chat, "", {
     notify: null,
