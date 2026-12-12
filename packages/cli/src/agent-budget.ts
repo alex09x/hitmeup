@@ -49,7 +49,7 @@ const Entry = z.strictObject({
   estimated: z.number().default(0),
   /** [unix ms, USD] of each spend. */
   samples: z.array(z.tuple([z.number(), z.number()])).default(() => []),
-  /** The invocations already charged (their keys, the newest last), so none is charged twice. */
+  /** The invocations already charged (their keys, the newest last), kept for good, so none is charged twice. */
   charged: z.array(z.string()).default(() => []),
   off: Off.optional(),
 });
@@ -101,9 +101,6 @@ function entry(l: Ledger, agent: string): Entry {
 
 const cents = (x: number) => Math.round(x * 1e6) / 1e6;
 
-/** How many charged invocations the ledger remembers per agent. */
-const KEEP_CHARGED = 20_000;
-
 function add(e: Entry, usd: number, at: number, estimated: boolean): void {
   if (!Number.isFinite(usd) || usd < 0) {
     throw new Error(`the spend of a Run is a number of dollars, 0 or more, not ${usd}`);
@@ -141,7 +138,9 @@ export function chargeOnce(
     const e = entry(l, agent);
     if (e.charged.includes(key)) return;
     add(e, usd, at, estimated);
-    e.charged = [...e.charged, key].slice(-KEEP_CHARGED);
+    // Never forgotten: a detached Run can be adopted again at any later time, and
+    // a record dropped for age would let it be charged a second time.
+    e.charged.push(key);
     done = true;
   });
   return done;

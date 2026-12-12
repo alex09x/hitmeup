@@ -11,11 +11,19 @@
 // The budget ledger: spend, rate, floor, off record and the re-enable rule.
 
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Agent } from "@hitmeup/proto";
-import { closed, FLOOR_USD, noteCatalog, spend, state, switchOff } from "../src/agent-budget.ts";
+import {
+  chargeOnce,
+  closed,
+  FLOOR_USD,
+  noteCatalog,
+  spend,
+  state,
+  switchOff,
+} from "../src/agent-budget.ts";
 import type { Cached } from "../src/worker-catalog.ts";
 import { stateDir } from "../src/worker-state.ts";
 
@@ -112,6 +120,23 @@ test("noteCatalog clears an off record only after disabled, then enabled", () =>
   noteCatalog(d, cached(agent("api-a", true)));
   expect(closed(d, agent(), NOW)).toBeUndefined();
   expect(state(d, "api-a", setting, NOW).off).toBeNull();
+});
+
+test("an invocation is charged once however many charges came after it", () => {
+  const d = tmp();
+  expect(chargeOnce(d, "api-a", "R1:1", 1, NOW, false)).toBe(true);
+  // Far more later charges than any bound a ledger could keep.
+  const dir = stateDir(d);
+  const file = join(dir, "budget.json");
+  const ledger = JSON.parse(readFileSync(file, "utf8"));
+  for (let i = 0; i < 25_000; i++) ledger.agents["api-a"].charged.push(`R${i + 2}:1`);
+  writeFileSync(file, JSON.stringify(ledger));
+  expect(chargeOnce(d, "api-a", "R1:1", 1, NOW, false)).toBe(false);
+  expect(chargeOnce(d, "api-a", "new-1:1", 1, NOW, false)).toBe(true);
+  expect(chargeOnce(d, "api-a", "new-2:1", 1, NOW, false)).toBe(true);
+  expect(chargeOnce(d, "api-a", "R1:1", 1, NOW, false)).toBe(false);
+  expect(chargeOnce(d, "api-a", "new-2:1", 1, NOW, false)).toBe(false);
+  expect(state(d, "api-a", setting, NOW).spent).toBe(3);
 });
 
 test("budget.json holds no key", () => {

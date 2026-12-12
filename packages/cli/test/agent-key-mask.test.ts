@@ -11,12 +11,16 @@
 import { afterEach, expect, test } from "bun:test";
 import {
   chmodSync,
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -48,20 +52,64 @@ test("c8: the key the agent writes into its report is masked on disk while the a
     .job(k)
     .agent([t.programs.claude, "-p"], t.s.cwd, "x", 20_000, [["FAKE_HOLD", hold]]);
   // The fake wrote the key and now waits: the report is masked before the agent ends.
+  const masked = `report ${"*".repeat(t.key.length)}\n`;
   let seen = "";
   for (let i = 0; i < 80; i++) {
     seen = existsSync(report) ? readFileSync(report, "utf8") : "";
-    if (seen === "report ***\n") break;
+    if (seen === masked) break;
     await Bun.sleep(50);
   }
   expect(existsSync(join(t.dump, "key-agent.txt"))).toBe(false);
-  expect(seen).toBe("report ***\n");
+  expect(seen).toBe(masked);
   writeFileSync(hold, "go");
   const done = await running;
   expect(done.exit).toBe(0);
   expect(holding(t.state, t.key)).toEqual([]);
   expect(holding(dirname(t.s.cwd), t.key)).toEqual([]);
   expect(t.offs).toEqual([]);
+});
+
+test("a report is masked where it lies: a writer that still holds it open writes into the file that is read", () => {
+  const dir = folder();
+  const key = "sk-secret-key-value";
+  const stars = "*".repeat(key.length);
+  const opened = (name: string, flags: "a" | "w") => {
+    const path = join(dir, name);
+    const fd = openSync(path, flags);
+    writeSync(fd, `key ${key}\n`);
+    return { path, fd, ino: statSync(path).ino, size: statSync(path).size };
+  };
+  // One writer appends, the other keeps its own offset.
+  const a = opened("append.md", "a");
+  const w = opened("offset.md", "w");
+  expect(maskFiles([dir], key, false)).toEqual([]);
+  for (const x of [a, w]) {
+    expect(statSync(x.path).ino).toBe(x.ino);
+    expect(statSync(x.path).size).toBe(x.size);
+    writeSync(x.fd, "later line\n");
+    closeSync(x.fd);
+    expect(readFileSync(x.path, "utf8")).toBe(`key ${stars}\nlater line\n`);
+  }
+  expect(maskFiles([dir], key)).toEqual([]);
+});
+
+test("a verdict is masked where it lies: the same file and length, still valid JSON", () => {
+  const dir = folder();
+  const key = "sk-secret-key-value";
+  const path = join(dir, "verdict.json");
+  const verdict = { criteria: [{ id: "c1", outcome: "met", reason: `fine, ${key} was seen` }] };
+  writeFileSync(path, `${JSON.stringify(verdict, null, 2)}\n`);
+  const before = statSync(path);
+  expect(maskFiles([dir], key, false)).toEqual([]);
+  const after = statSync(path);
+  expect([after.ino, after.size]).toEqual([before.ino, before.size]);
+  const text = readFileSync(path, "utf8");
+  expect(text).not.toContain(key);
+  expect(JSON.parse(text).criteria[0]).toEqual({
+    id: "c1",
+    outcome: "met",
+    reason: `fine, ${"*".repeat(key.length)} was seen`,
+  });
 });
 
 test("a short key masks the text of a verdict, never its field names or fixed words", () => {
@@ -113,6 +161,8 @@ test("a file that can be neither masked nor removed is reported, not ignored", (
   const sub = join(dir, "run");
   mkdirSync(sub);
   writeFileSync(join(sub, "report.md"), "key sk-secret-key-value\n");
+  // Neither writable (no masking in place) nor removable (the folder is read-only).
+  chmodSync(join(sub, "report.md"), 0o400);
   chmodSync(sub, 0o500);
   try {
     const left = maskFiles([sub], "sk-secret-key-value");

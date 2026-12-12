@@ -78,7 +78,8 @@ test("c1, c5, c8: the agent alone sees the Keychain key and its own folder; argv
   expect(done.tail(500)).toBe("the key is ***");
   const dir = openDir(dirname(t.s.cwd));
   try {
-    expect(readReport(dir)).toBe("report ***\n");
+    // On disk the key is masked where it lies, as many `*` as the key had bytes.
+    expect(readReport(dir)).toBe(`report ${"*".repeat(t.key.length)}\n`);
   } finally {
     closeDir(dir);
   }
@@ -96,7 +97,9 @@ test("c1, c5, c8: the agent alone sees the Keychain key and its own folder; argv
   expect(readFileSync(join(t.state, "runs", "R1.json"), "utf8")).not.toContain(t.key);
   // The agent wrote the key into its report: the file on disk is masked too, so a preserved
   // Run or a carry-over never holds it. No file under the worker state or the Run does.
-  expect(readFileSync(join(dirname(t.s.cwd), "report.md"), "utf8")).toBe("report ***\n");
+  expect(readFileSync(join(dirname(t.s.cwd), "report.md"), "utf8")).toBe(
+    `report ${"*".repeat(t.key.length)}\n`,
+  );
   expect(holding(t.state, t.key)).toEqual([]);
   expect(holding(dirname(t.s.cwd), t.key)).toEqual([]);
   expect(holding(t.own, t.key)).toEqual([]);

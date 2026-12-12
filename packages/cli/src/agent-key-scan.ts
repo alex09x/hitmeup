@@ -18,17 +18,16 @@
 import {
   closeSync,
   constants,
+  fstatSync,
   lstatSync,
   openSync,
   readdirSync,
   readFileSync,
   readSync,
-  renameSync,
   rmSync,
-  writeFileSync,
+  writeSync,
 } from "node:fs";
 import { extname, join, relative } from "node:path";
-import { MASK } from "@hitmeup/proto";
 
 /** The backstop reads a file in pieces of this size, so no file is too large for it. */
 const CHUNK = 1024 * 1024;
@@ -108,55 +107,98 @@ export function holds(path: string, needle: Buffer): boolean {
   }
 }
 
-/** `value` with the key masked in the strings of its free-text fields only. */
-function maskFields(value: unknown, key: string, free: boolean): unknown {
-  if (typeof value === "string") return free ? value.split(key).join(MASK) : value;
-  if (Array.isArray(value)) return value.map((v) => maskFields(v, key, free));
+/** `value` with the key replaced by `fill` in the strings of its free-text fields only. */
+function maskFields(value: unknown, key: string, fill: string, free: boolean): unknown {
+  if (typeof value === "string") return free ? value.split(key).join(fill) : value;
+  if (Array.isArray(value)) return value.map((v) => maskFields(v, key, fill, free));
   if (value !== null && typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) out[k] = maskFields(v, key, FREE_TEXT.has(k));
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = maskFields(v, key, fill, FREE_TEXT.has(k));
+    }
     return out;
   }
   return value;
 }
 
 /**
- * The content of a file `name` with `key` masked the way its kind allows, or
- * undefined when that leaves the file as it is (a structured file whose key is
- * only in fields that are not free text: nothing to mask there).
+ * The content of file `name` with `key` masked the way its kind allows, in
+ * exactly as many bytes as it had; undefined when nothing is to be masked (a
+ * structured file whose key is only in fields that are not free text). The
+ * length is kept so that the file can be changed where it lies: a writer that
+ * still holds it open keeps its inode and its offsets, and what it writes next
+ * is in the file the Runner reads. Text: each occurrence of the key becomes as
+ * many `*`. JSON: only the free-text strings are masked, the value is written
+ * compactly and padded with spaces to its old length; throws when it would be longer.
  */
-function masked(name: string, text: string, key: string): string | undefined {
+function masked(name: string, data: Buffer, key: string): Buffer | undefined {
   const ext = extname(name).toLowerCase();
-  const lines = ext === ".jsonl" ? text.split("\n") : [text];
-  if (ext !== ".json" && ext !== ".jsonl") return text.split(key).join(MASK);
+  if (ext !== ".json" && ext !== ".jsonl") {
+    const needle = Buffer.from(key);
+    let at = data.indexOf(needle);
+    if (at < 0) return undefined;
+    const out = Buffer.from(data);
+    for (; at >= 0; at = out.indexOf(needle, at + needle.length)) {
+      out.fill(0x2a, at, at + needle.length);
+    }
+    return out;
+  }
+  const fill = "*".repeat(key.length);
+  const text = data.toString("utf8");
   let changed = false;
-  const out = lines.map((l) => {
+  const out = (ext === ".jsonl" ? text.split("\n") : [text]).map((l) => {
     if (l.trim() === "") return l;
     const v = JSON.parse(l);
-    const next = JSON.stringify(maskFields(v, key, false));
+    const next = JSON.stringify(maskFields(v, key, fill, false));
     if (next === JSON.stringify(v)) return l;
     changed = true;
-    return next;
+    const pad = Buffer.byteLength(l) - Buffer.byteLength(next);
+    if (pad < 0) throw new Error("the masked text is longer than the file");
+    return next + " ".repeat(pad);
   });
-  return changed ? out.join("\n") : undefined;
+  if (!changed) return undefined;
+  const result = Buffer.from(out.join("\n"));
+  if (result.length !== data.length) throw new Error("the masked file changed its length");
+  return result;
 }
 
-/** Replace the file at `path` whole: written aside and renamed, so no crash leaves half of it. */
-function replaceWhole(path: string, text: string): void {
-  const tmp = `${path}.${process.pid}.masking`;
+/** Write into `fd` the stretches where `after` differs from `before` (same length), nothing else. */
+function overwrite(fd: number, before: Buffer, after: Buffer): void {
+  for (let i = 0; i < before.length; ) {
+    if (before[i] === after[i]) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < before.length && before[j] !== after[j]) j++;
+    writeSync(fd, after, i, j - i, i);
+    i = j;
+  }
+}
+
+/**
+ * Mask the key in the regular file `path` where it lies: the same inode, the
+ * same length, only the bytes of the key changed. The file is never replaced, so
+ * a writer that holds it open writes into the file that is read.
+ */
+function maskInPlace(path: string, name: string, key: string): void {
+  const fd = openSync(path, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    writeFileSync(tmp, text, { mode: 0o600, flag: "w" });
-    renameSync(tmp, path);
-  } catch (e) {
-    rmSync(tmp, { force: true });
-    throw e;
+    if (!fstatSync(fd).isFile()) throw new Error("not a regular file");
+    const data = readFileSync(fd);
+    const next = masked(name, data, key);
+    if (next !== undefined) overwrite(fd, data, next);
+  } finally {
+    closeSync(fd);
   }
 }
 
 /**
  * Mask `key` in the regular files directly inside each of `dirs` (the Run's own
  * folders: the agent's report and the files it writes), so that no file of the
- * Run keeps what the agent wrote as the key. Text is masked as it is; a JSON
+ * Run keeps what the agent wrote as the key. Each file is masked where it lies
+ * (the same inode and length, see `masked`), never replaced by another file,
+ * because the agent may still hold it open. Text is masked as it is; a JSON
  * file only in its free-text fields. A file that cannot be masked (too large,
  * not readable as its kind, not writable) is deleted; the paths of those that
  * hold the key still are returned. While the agent runs (`last` false) a file
@@ -179,9 +221,8 @@ export function maskFiles(dirs: string[], key: string, last = true): string[] {
         if (!st.isFile() || !holds(path, needle)) continue;
         if (st.size <= REWRITE_MAX) {
           try {
-            const text = masked(name, readFileSync(path, "utf8"), key);
             // A structured file with the key only outside its free text stays as it is.
-            if (text !== undefined) replaceWhole(path, text);
+            maskInPlace(path, name, key);
             continue;
           } catch {
             // A file the agent is still writing may not be whole yet: the last pass decides.
