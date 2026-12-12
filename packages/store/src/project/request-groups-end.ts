@@ -34,13 +34,21 @@ import { now, type ProjectDb } from "./index.ts";
 import { groupRepoTx } from "./request-groups-branch.ts";
 import { branchesToDelete, closeCancelledTx } from "./request-groups-cancelled.ts";
 import { attribute, type Problem, sendBackTx } from "./request-groups-fix.ts";
+import {
+  baseHead,
+  mergeOffered,
+  REFUSAL_COLS,
+  type RefusalRow,
+  refuseTx,
+  syncedTx,
+} from "./request-groups-refusal.ts";
 import { finishTx } from "./request-groups-release.ts";
 import { reviewRequests as requestsOf } from "./request-groups-review.ts";
 import { sweepWaits } from "./request-groups-wait.ts";
 import { projectSettings } from "./settings.ts";
 
 /** What the Queue is asked to do next for a group. */
-export type EndAction = "diff" | "pr" | "ci" | "merge" | "close_issues" | "delete_branch";
+export type EndAction = "diff" | "pr" | "ci" | "merge" | "sync" | "close_issues" | "delete_branch";
 
 export interface EndJob {
   code: string;
@@ -56,23 +64,20 @@ export interface EndJob {
   issues: number[];
   /** The repository's landing mode: a person merges for `pr_person`. */
   landing: LandingMode;
+  /** `sync`: the head and base the group had when its merge was refused as behind; else null. */
+  sync: groups.GroupJobSync;
 }
 
-interface G {
-  id: string;
-  code: string;
-  state: string;
+type G = RefusalRow & {
   branch: string;
-  review_head: string | null;
   review_files: string | null;
   review_passed_at: number | null;
   pr_number: number | null;
   ci_green_at: number | null;
-  merged_at: number | null;
-}
+};
 
 const COLS = `id, code, state, branch, review_head, review_files, review_passed_at, pr_number,
-  ci_green_at, merged_at`;
+  ci_green_at, merged_at, ${REFUSAL_COLS}`;
 
 const rule = (message: string) => new StoreError({ kind: "work_rule", message });
 
@@ -150,6 +155,8 @@ export function sweepEnds(db: ProjectDb): number {
         tx.query(
           `UPDATE request_groups SET state='group_review', review_head=NULL, review_diff=NULL,
                   review_files=NULL, review_passed_at=NULL, ci_green_at=NULL, end_note=NULL,
+                  refusals_same=0, refusal_reason=NULL, refusal_head=NULL, refusal_base=NULL, refusal_seen_base=NULL,
+                  sync_state='idle', sync_old_head=NULL, sync_base=NULL,
                   rev=rev+1, updated_at=?2 WHERE id=?1`,
         ).run(id, at);
         n++;
@@ -200,12 +207,19 @@ export function endJobs(db: ProjectDb, repo: string): EndJob[] {
       if (!sameRepo(groupRepoTx(c, g.id), repo)) continue;
       let action: EndAction | null = null;
       let issues: number[] = [];
+      let sync: groups.GroupJobSync = null;
       if (g.state === "group_review") {
         if (g.review_head === null) action = "diff";
         else if (g.review_passed_at !== null) action = "pr";
       } else if (g.state === "full_test") action = "ci";
-      else if (g.merged_at === null) action = "merge";
-      else {
+      else if (g.merged_at === null) {
+        // Behind its base: the branch is brought up to date, and the merge waits for that. A
+        // merge is never repeated unchanged (same head and base as the last refusal).
+        if (g.sync_state === "wanted" && g.sync_old_head !== null && g.sync_base !== null) {
+          action = "sync";
+          sync = { old_head: g.sync_old_head, base_sha: g.sync_base };
+        } else if (g.sync_state === "idle" && mergeOffered(g, baseHead(c, repo))) action = "merge";
+      } else {
         issues = outstanding(c, g.id);
         if (issues.length > 0) action = "close_issues";
       }
@@ -221,6 +235,7 @@ export function endJobs(db: ProjectDb, repo: string): EndJob[] {
         requests: requestsOf(c, g.id),
         issues,
         landing: landing ?? DEFAULT_LANDING,
+        sync,
       });
     }
     for (const g of branchesToDelete(c)) {
@@ -235,6 +250,7 @@ export function endJobs(db: ProjectDb, repo: string): EndJob[] {
         requests: requestsOf(c, g.id),
         issues: [],
         landing: landing ?? DEFAULT_LANDING,
+        sync: null,
       });
     }
     return out;
@@ -363,9 +379,11 @@ export function endReport(
           if (!branchesToDelete(tx).some((x) => x.id === g.id)) return no();
           return bump("branch_deleted_at=?1");
         }
-        // Contract only until the store Tickets of this Request handle them.
         case "merge_refused":
+          return refuseTx(tx, g, report, baseHead(tx, repo), at) ? stateNow() : no();
         case "synced":
+          return syncedTx(tx, g, report.head, at) ? stateNow() : no();
+        // Contract only until the store Ticket of the sync conflict handles it.
         case "sync_conflict":
           return no();
       }
