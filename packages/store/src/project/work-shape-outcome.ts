@@ -24,7 +24,7 @@ import { now as clock, type ProjectDb } from "./index.ts";
 import { atRev, type By, type Post, type Request, requestTx } from "./work.ts";
 import { originOf } from "./work-ask.ts";
 import { askAnsweredTx } from "./work-ask-answer.ts";
-import { noteAnswerTx, reachedTx, STOPPED } from "./work-ask-rounds.ts";
+import { noteAnswerTx, STOPPED } from "./work-ask-rounds.ts";
 import { postPlannerTx } from "./work-ask-thread.ts";
 import { finish, validateReturn } from "./work-comment-outcomes.ts";
 import { blocked, manualRecovery, pending } from "./work-comments.ts";
@@ -32,6 +32,7 @@ import { inbound, openingCommit } from "./work-delegate.ts";
 import { lineTx } from "./work-run-end.ts";
 import { rule } from "./work-sender.ts";
 import { getShape, human, lineOf, MAX_FAILURES, MAX_RETURNS, record } from "./work-shape.ts";
+import { mayAsk, mayEndCovered, ONE_ROUND } from "./work-shape-ask.ts";
 import { findShapeRun, liveShape, sameDevice } from "./work-shape-attempts.ts";
 import { routeRound } from "./work-shape-qreview.ts";
 import { journal } from "./work-sources.ts";
@@ -108,7 +109,7 @@ function answered(
   end: { text: string; author: string; project: string },
 ): string {
   const o = originOf(tx, r.id);
-  if (o === null) throw rule(NO_ORIGIN);
+  if (o === null) return covered(db, tx, r, by, reply, end);
   postPlannerTx(
     tx,
     o,
@@ -123,6 +124,27 @@ function answered(
   const line = reply.post === null ? null : lineTx(db, tx, reply.post, body, reply.max);
   record(tx, r, "done", by, "shape_answered", cut(end.text), line, false);
   askAnsweredTx(tx, r.id, end.text, by.now);
+  return "answered";
+}
+
+/**
+ * The planner ends Request `r` (no ask, returned by the lead with findings) as
+ * covered: the explanation is in the journal and the thread, there are no Tickets.
+ */
+function covered(
+  db: ProjectDb,
+  tx: Database,
+  r: Request,
+  by: By,
+  reply: ShapeReply,
+  end: { text: string },
+): string {
+  tx.query("UPDATE work_shapes SET status='answered',failed=0,why=NULL WHERE request_id=?1").run(
+    r.id,
+  );
+  const body = `${r.code}: Covered, the planner needs no more work. ${cut(end.text)} The Request is done.`;
+  const line = reply.post === null ? null : lineTx(db, tx, reply.post, body, reply.max);
+  record(tx, r, "done", by, "shape_answered", cut(end.text), line, false);
   return "answered";
 }
 
@@ -196,19 +218,16 @@ export function workShapeEnd(
       const origin = originOf(tx, r.id);
       const talks = end.kind === "questions" || end.kind === "answer";
       // At the round limit (and once the work is ordered) the planner plans: no question, no answer.
-      if (talks && origin !== null && reachedTx(tx, origin.link_id, origin.ask_id)) {
+      if (talks && origin !== null && !mayAsk(tx, r.id, shape)) {
         invalid = STOPPED;
       } else if (end.kind === "questions") {
         if (origin !== null) {
           if (end.thread === undefined)
             invalid = "The questions of an ask Request go to its thread.";
-        } else if (shape.round > 0 || (shape.returns > 0 && !pending(tx, r.id))) {
-          invalid =
-            "Only one round of questions is allowed. Put any remaining unknowns in Assumptions.";
-        }
+        } else if (!mayAsk(tx, r.id, shape)) invalid = ONE_ROUND;
       } else if (end.kind === "draft") invalid = profileError(tx, end.plan, run.profiles);
       else if (end.kind === "answer") {
-        if (origin === null) invalid = NO_ORIGIN;
+        if (origin === null && !mayEndCovered(tx, r.id, shape)) invalid = NO_ORIGIN;
       } else invalid = end.why;
       let status: string;
       let why: string | null = null;

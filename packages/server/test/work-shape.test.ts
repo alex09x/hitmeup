@@ -228,6 +228,63 @@ test("legacy claim attribution requires one run at the original revision", async
   expect(claimEntry()?.run_id).toBeNull();
 });
 
+const ONE_ROUND =
+  "Only one round of questions is allowed. Put any remaining unknowns in Assumptions.";
+const oneQuestion = () =>
+  report({
+    kind: "questions",
+    questions: [{ text: "Use a team page?", options: ["Yes", "No"], recommended: 1 }],
+  });
+
+test("the hand-off tells the Coordinator whether it may ask, and the refusal reaches the next claim", async () => {
+  const t = await team();
+  await site(t);
+  const list = allowed(await webProfile(t));
+  const c = await coordinator(t, "planner", 1);
+  let q = await ok(ask(t, c, "fresh", list));
+  expect((q.shape as Json).may_ask).toBe(true);
+  expect((q.shape as Json).may_end_covered).toBe(false);
+  await ok(finish(t, c, q, "questions", oneQuestion()));
+  const r = await get(t, t.alex, "/requests/site");
+  await ok(post(t, t.alex, "/requests/site/answer", { if_rev: r.rev, round: 1, choices: "1a" }));
+  q = await ok(ask(t, c, "used", list));
+  expect((q.shape as Json).may_ask).toBe(false);
+  const refused = await ok(finish(t, c, q, "again", oneQuestion()));
+  expect(refused.shape).toBe("ready");
+  expect(refused.why).toBe(ONE_ROUND);
+  q = await ok(ask(t, c, "retry", list));
+  expect((q.shape as Json).previous_refusal).toBe(ONE_ROUND);
+  expect((q.shape as Json).may_ask).toBe(false);
+});
+
+test("a Request returned with feedback may end as covered; any other answer is refused", async () => {
+  const t = await team();
+  await site(t);
+  const list = allowed(await webProfile(t));
+  const c = await coordinator(t, "planner", 1);
+  const explanation = "The page already exists, nothing to build.";
+  const answer = () => report({ kind: "answer", text: explanation });
+  let q = await ok(ask(t, c, "plain", list));
+  const refused = await ok(finish(t, c, q, "no-feedback", answer()));
+  expect(refused.shape).toBe("ready");
+  expect(String(refused.why)).toContain("came from another project");
+  q = await ok(ask(t, c, "draft", list));
+  await ok(finish(t, c, q, "draft", draft()));
+  const r = await get(t, t.alex, "/requests/site");
+  await ok(post(t, t.alex, "/requests/site/return", { if_rev: r.rev, note: "Check the page." }));
+  q = await ok(ask(t, c, "returned", list));
+  expect((q.shape as Json).may_end_covered).toBe(true);
+  const ended = await ok(finish(t, c, q, "covered", answer()));
+  expect([ended.request_state, ended.shape]).toEqual(["done", "answered"]);
+  const done = await get(t, t.alex, "/requests/site");
+  expect(done.state).toBe("done");
+  expect(done.tickets).toEqual([]);
+  const entry = (done.log as Json[]).findLast((e) => e.op === "shape_answered") as Json;
+  expect(String(entry.note)).toContain(explanation);
+  const words = await thread(t, t.alex, done.thread_id);
+  expect(words.some((s) => s.includes(explanation))).toBe(true);
+});
+
 test("recovery only checks existing shape receipts", async () => {
   const t = await team();
   await site(t);

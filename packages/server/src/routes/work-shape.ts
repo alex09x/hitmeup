@@ -39,6 +39,7 @@ import { workInbound } from "@hitmeup/store/src/project/work-delegate.ts";
 import { workKeepRoute } from "@hitmeup/store/src/project/work-run-route.ts";
 import { workProfiles, workRepos } from "@hitmeup/store/src/project/work-setup.ts";
 import { ROLE, workShape, workShapePending } from "@hitmeup/store/src/project/work-shape.ts";
+import { workShapeMay } from "@hitmeup/store/src/project/work-shape-ask.ts";
 import {
   type ClaimedShape,
   LEASE_MS,
@@ -114,6 +115,7 @@ function handoff(ip: InProject, snap: ClaimedShape, now: number) {
       reply: s.reply,
       previous_refusal: s.why,
       previous_plan: parse(s.plan),
+      ...workShapeMay(ip.db, r.id),
     },
     ...rulesBlock(ip.db),
   };
