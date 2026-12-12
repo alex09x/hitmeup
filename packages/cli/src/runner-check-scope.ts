@@ -14,7 +14,7 @@
 // check without it runs as written and narrows itself from HMU_CHECK_SCOPE and
 // HMU_CHECK_CHANGED. Only a check the profile marks `full_only` is left for the
 // full test and recorded so. In `full` mode (and with a server that sends no
-// scope) every check runs as written.
+// scope) the placeholder argument is removed and the check runs over the whole tree.
 
 import { readFileSync } from "node:fs";
 import { activity } from "@hitmeup/proto";
@@ -44,6 +44,11 @@ export function expandChanged(argv: string[], paths: string[]): string[] {
   return argv.flatMap((a) => (a === CHANGED_PLACEHOLDER ? paths : [a]));
 }
 
+/** `argv` with each placeholder argument removed: in full scope the check runs over the whole tree. */
+export function dropChanged(argv: string[]): string[] {
+  return argv.filter((a) => a !== CHANGED_PLACEHOLDER);
+}
+
 /** Whether the profile of the hand-off marks the check at `position` as full test only (absent or empty: none). */
 export function isFullOnly(handoff: unknown, position: number): boolean {
   const list = at(at(handoff, "profile"), "full_only");
@@ -61,8 +66,9 @@ export function readPaths(file: string): string[] {
 export function scopeNote(handoff: unknown): string {
   const s = at(handoff, "test_scope");
   if (s === "affected")
-    return `Check scope: affected. The Runner runs the profile's checks. A check that names the changed paths (${CHANGED_PLACEHOLDER}) gets only the paths the change touches; every check gets HMU_CHECK_SCOPE=affected and HMU_CHECK_CHANGED, a file with the changed paths one per line, and narrows itself. Only a check the profile marks full test only is recorded as left_for_full_test: it gives no result for this Ticket and runs in the full test.\n`;
-  if (s === "full") return "Check scope: full. The Runner runs every check of the profile.\n";
+    return `Check scope: affected. The Runner runs the profile's checks. A check that names the changed paths (${CHANGED_PLACEHOLDER}) gets only the paths the change touches; every check gets HMU_CHECK_SCOPE=affected and HMU_CHECK_CHANGED, a file with the changed paths one per line, and narrows itself. A test check should name ${CHANGED_PLACEHOLDER}, so that it serves all three uses: the affected scope, the full scope (the Runner removes that argument and the check runs the whole suite) and a repeat of tests. Only a check the profile marks full test only is recorded as left_for_full_test: it gives no result for this Ticket and runs in the full test.\n`;
+  if (s === "full")
+    return `Check scope: full. The Runner runs every check of the profile; a check that names the changed paths (${CHANGED_PLACEHOLDER}) runs without that argument, over the whole tree.\n`;
   return "";
 }
 

@@ -183,7 +183,8 @@ esac`,
     expect(await queue(h, false)).toBe(EXIT_OK);
     expect(await queue(h, false)).toBe(EXIT_OK);
     const back = await info(h, "site#2");
-    expect([back.state, back.fix_round]).toEqual(["ready", 1]);
+    // The first conflict with a base that moved on starts a rebase Run, which is no fix round.
+    expect([back.state, back.fix_round]).toEqual(["ready", 0]);
     expect(await ok(h, ["-p", "shop", "chat", "#dev"])).toContain(
       "site#2: Queue refused the candidate",
     );
@@ -219,7 +220,7 @@ fi`,
     expect(String(conflicts[0]?.diff)).toContain("-hitmeup");
     expect((await passAs(h, "shop/reviewer"))[0]).toBe(EXIT_OK);
     const returned = await info(h, "site#2");
-    expect([returned.state, returned.fix_round]).toEqual(["ready", 2]);
+    expect([returned.state, returned.fix_round]).toEqual(["ready", 1]);
     const criteria = (run(returned).verdict as Json).criteria as Json[];
     expect(criteria.some((c) => c.id === "preserve_base" && c.outcome === "not_met")).toBe(true);
     expect(g(h, origin, "rev-parse", "main")).toBe(firstSha);
@@ -333,6 +334,32 @@ printf '%s\\0' "$file" | cmp - "$HMU_CHECK_CHANGED_PATHS"`;
   expect(g(h, origin, "rev-list", "--count", `${advanced}..main`)).toBe("1");
   // The reviewed attempt is not main's head: the Queue made its own merge.
   expect(g(h, origin, "rev-parse", "main")).not.toBe(secondSha);
+});
+
+test("the landing check removes {changed_paths} and runs the whole suite", async () => {
+  const h = await Harness.start();
+  const build = agent(h.dir, "writer", "echo page > page.txt");
+  const seen = join(h.dir, "landing-args.txt");
+  // Fails when it gets any argument (the literal placeholder included); records each run.
+  const script = `echo "args=$#" >> '${seen}'; test "$#" -eq 0`;
+  const origin = await shop(h, build, [["/bin/sh", "-c", script, "check", "{changed_paths}"]]);
+  policy(h, build);
+  expect((await pass(h))[0]).toBe(EXIT_OK);
+  await accept(h, "site#1");
+  // Move the base so that the Queue checks its own merge instead of trusting the Runner's.
+  const main = g(h, origin, "rev-parse", "main");
+  const tree = g(h, origin, "rev-parse", "main^{tree}");
+  const next = g(h, origin, "commit-tree", tree, "-p", main, "-m", "Advance the base");
+  g(h, origin, "update-ref", "refs/heads/main", next, main);
+  await enrollQueue(h, origin);
+  const before = readFileSync(seen, "utf8").split("\n").filter(Boolean).length;
+  const [code, said] = await queueSaid(h, false);
+  expect(code).toBe(EXIT_OK);
+  expect(said).not.toContain("checked by Run");
+  expect((await info(h, "site#1")).state).toBe("done");
+  const runs = readFileSync(seen, "utf8").split("\n").filter(Boolean);
+  expect(runs.length).toBeGreaterThan(before);
+  expect(new Set(runs)).toEqual(new Set(["args=0"]));
 });
 
 const BRIEF = "Add a Team note and link to it from the landing page.";

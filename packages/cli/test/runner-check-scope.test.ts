@@ -10,12 +10,13 @@
 
 // The Ticket test scope in the Runner: in affected mode a check with the
 // changed-paths placeholder runs once with the touched paths and the others
-// are left for the full test; in full mode every check runs as written.
+// are left for the full test; in full mode the placeholder argument is removed.
 
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { EXIT_OK } from "../src/index.ts";
 import {
   CHANGED_PLACEHOLDER,
+  dropChanged,
   expandChanged,
   isFullOnly,
   LEFT_TAIL,
@@ -49,6 +50,8 @@ describe("the placeholder", () => {
     // Only a whole argument is the placeholder.
     expect(namesChanged(["x", `--files=${CHANGED_PLACEHOLDER}`])).toBe(false);
     expect(namesChanged(["x", CHANGED_PLACEHOLDER])).toBe(true);
+    expect(dropChanged(["bun", "test", CHANGED_PLACEHOLDER])).toEqual(["bun", "test"]);
+    expect(dropChanged(["true"])).toEqual(["true"]);
   });
 
   test("a left check is skipped for the full test and is not a failure", () => {
@@ -156,7 +159,7 @@ describe("the checks of a Run", () => {
     expect((runOf(await ticket(h)).facts as Json).test_scope).toBe("affected");
   });
 
-  test("full: every check runs as written, the placeholder untouched", async () => {
+  test("full: the placeholder argument is removed and the fact records the command that ran", async () => {
     const h = await Harness.start();
     h.testScope("full");
     await shop(h, agent(h.dir, "agent-page", "echo '<h1>web</h1>' > index.html"), checks);
@@ -168,7 +171,10 @@ describe("the checks of a Run", () => {
       [0, false, false],
       [0, false, false],
     ]);
-    expect(facts[0]?.tail).toBe(`seen: ${CHANGED_PLACEHOLDER}`);
+    expect(facts[0]?.tail).toBe("seen:");
+    expect(facts[0]?.argv).toEqual(checks[0]);
+    expect(facts[0]?.shown).toBe("echo seen:");
+    expect(facts[1]?.shown).toBe("true");
   });
 
   test("full: a check gets HMU_CHECK_SCOPE=full", async () => {

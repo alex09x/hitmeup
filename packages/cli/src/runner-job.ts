@@ -26,6 +26,7 @@ import { type Follow, runAcp, type Want } from "./runner-acp.ts";
 import { ranFact, skippedFact } from "./runner-check-fact.ts";
 import { listFiles, withNeighbors } from "./runner-check-neighbors.ts";
 import {
+  dropChanged,
   expandChanged,
   isFullOnly,
   LEFT_EMPTY_TAIL,
@@ -487,14 +488,12 @@ export class Job {
       }
       const scope = await this.fresh(`check-${step}`);
       const dir = join(scope, "tree");
-      try {
-        await git.export(m, { dir, index: idx }, head);
-      } catch (e) {
-        throw new Error(`no copy of the result for a check: ${(e as Error).message}`);
-      }
+      await git.export(m, { dir, index: idx }, head).catch((e: Error) => {
+        throw new Error(`no copy of the result for a check: ${e.message}`);
+      });
       const paths = join(scope, "changed-paths.nul");
       await changedPaths(git, m, base, head, paths);
-      let command = argv;
+      let command = affected ? argv : dropChanged(argv);
       let skippedNeighbors: string[] = [];
       const touched = readPaths(paths);
       const listing = join(scope, "changed.txt");

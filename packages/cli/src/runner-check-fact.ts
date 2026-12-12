@@ -59,7 +59,8 @@ export function ranFact(
   return {
     argv,
     entry,
-    shown: activity.shown(argv),
+    // `argv` stays the profile's check; `shown` is the command that ran.
+    shown: activity.shown(ran),
     exit,
     secs: Math.round(done.secs * 10) / 10,
     tail: result === "" ? tail : `${tail}\n${result}`,

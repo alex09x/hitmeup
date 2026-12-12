@@ -302,7 +302,7 @@ A Ticket whose builds keep failing review is not left to wait for a person. The 
 
 A lead Run that fails or expires counts as a round. `lead_model` names the model of the lead; empty means the strongest one. The same lead also takes a plan that used up its review rounds. It then says `approve`, `edit` (it writes the whole spec and Tickets, within the planner's limits) or `person`. A Request group waits while one of its Tickets waits for a person, but not while it waits for the lead.
 
-When a review could not check a criterion because no tests ran, the reviewer or the lead can ask the Runner for a repeat: N isolated runs of the profile's test command. The Runner does it and returns the result in the same session.
+When a review could not check a criterion because no tests ran, the reviewer or the lead can ask the Runner for a repeat: N isolated runs of the profile's test command. The Runner does it and returns the result in the same session. A repeat uses the first check of the profile that names `{changed_paths}` (see the profile section); the other checks of the profile are not run.
 
 ### Return only for real errors
 
@@ -459,6 +459,8 @@ Nothing is stored for the wait. It is worked out each time a view is made, so se
 If the other Tickets use two different profiles, the Request gives no default. A name given with `--profile` is used as it is.
 
 A profile can also have no checks: `hmu profile set docs --no-checks`. Then the builder and the reviewer run the tests themselves, and no Runner check follows. A group whose Tickets all use such profiles skips its full test.
+
+A test check should name `{changed_paths}` as one argument, for example `["bun", "test", "{changed_paths}"]`. One such check serves three uses. In the affected scope the Runner replaces the argument with the paths the change touches and their neighbouring tests. In the full scope (a Ticket checked in full, the Queue's landing check, the full test of a group) the Runner removes the argument, so the check runs over the whole tree; the check fact records the command that ran. A repeat of tests uses the same check with the requested files in place of the argument.
 
 ## Run the worker as a service
 

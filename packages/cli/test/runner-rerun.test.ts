@@ -129,6 +129,13 @@ describe("the repeat executor", () => {
     );
   });
 
+  test("a plain check before a test check that names the placeholder does not refuse the repeat", async () => {
+    const f = fake(profile([["sh", "-c", "true"], TEST]), green);
+    const text = await runRepeats(f.host, { tests: ["a.test.ts"], times: 1, one_by_one: true });
+    expect(text).not.toBe(NO_TEST_CHECK);
+    expect(f.calls).toEqual([["bun", "test", "a.test.ts"]]);
+  });
+
   test("a profile without the placeholder check is refused and nothing runs", async () => {
     const f = fake(profile([["true"], ["bun", "test"]]), green);
     const text = await runRepeats(f.host, { tests: ["a.test.ts"], times: 2, one_by_one: true });
