@@ -20,11 +20,14 @@ import { type Agent, type Effort, label, routeError } from "@hitmeup/proto";
 import { at } from "./json.ts";
 import { limitKey } from "./limit-key.ts";
 import { type Chosen, RefusedError, type Route } from "./route.ts";
+import { effortFor, fallback, urlHost } from "./route-catalog-util.ts";
 import { FLOOR, type Jev, loadRouting } from "./route-config.ts";
 import { JevError, type Judged, jevBody, judge } from "./route-jev.ts";
 import { held, localText, utcText } from "./route-limits.ts";
+import { corrections, type Entry, note, preferred, reorder } from "./route-pace-choice.ts";
 import { pool } from "./route-pool.ts";
 import { type Quota, stored } from "./route-quota.ts";
+import { record } from "./route-runs.ts";
 import { escalationOf, type Failed, leadOf, leadOrder, strongerOrder } from "./route-stronger.ts";
 import { type Cached, cap, launch, modelNames, total } from "./worker-catalog.ts";
 import { takeSeat } from "./worker-lanes-util.ts";
@@ -122,30 +125,6 @@ export function workText(h: unknown): string {
   const criteria = at(t, "criteria");
   for (const c of Array.isArray(criteria) ? criteria : []) out += `- ${s(c, "text")}\n`;
   return out;
-}
-
-/** The host of an endpoint, for the record of where the work text went. */
-function urlHost(url: string): string | undefined {
-  const i = url.indexOf("://");
-  if (i < 0) return undefined;
-  let host = url.slice(i + 3).split(/[/?#]/)[0] ?? "";
-  const atSign = host.lastIndexOf("@");
-  if (atSign >= 0) host = host.slice(atSign + 1);
-  return host === "" ? undefined : host;
-}
-
-/** The effort `want` as the agent offers it: itself when on, else the nearest (medium first). */
-const effortFor = (a: Agent, want: Effort) =>
-  a.efforts.includes(want)
-    ? want
-    : (["medium", "low", "high"] as Effort[]).find((e) => a.efforts.includes(e));
-
-/** The fallback of a candidate: its fallback model when on, else its first that is. */
-function fallback(a: Agent): string {
-  const on = (id: string) => a.models.some((m) => m.enabled && m.id === id);
-  if (a.fallback_model !== undefined && a.fallback_model !== null && on(a.fallback_model))
-    return a.fallback_model;
-  return a.models.find((m) => m.enabled)?.id ?? "";
 }
 
 /** The agent, model and effort of a Run of role `role` with hand-off `h`; throws a RefusedError. */
@@ -289,11 +268,23 @@ async function pick(
   let confidence: number | undefined;
   let second: Route["second"];
   let why: string | undefined;
+  // The pace of each provider's week corrects the order; the floor stays a hard rule below.
+  const names = cands.map((x) => x.agent.name);
+  const corr = corrections(
+    config,
+    cands.map((x) => x.agent),
+    now,
+  );
+  const prefer = preferred(config, role);
+  let paceNote: string | undefined;
   if (judged !== undefined) {
-    order = judged.models.flatMap(([k]) => {
+    const entries = judged.models.flatMap(([k, p]) => {
       const o = find(k);
-      return o === undefined ? [] : [[o.at, o.model] as [number, string]];
+      return o === undefined ? [] : [{ at: o.at, model: o.model, p }];
     });
+    const paced = reorder(entries, corr, prefer);
+    order = paced.map((e) => [e.at, e.model] as [number, string]);
+    paceNote = note(entries, paced, names);
     const two = judged.models[1];
     const o2 = two !== undefined && two[1] > 0 ? find(two[0]) : undefined;
     if (o2 !== undefined && two !== undefined && label(o2.model))
@@ -315,8 +306,12 @@ async function pick(
   // Jev's own order first; after it, each agent's fallback model (agents Jev was not offered too).
   // An escalation has no fallback: a weaker model is no escalation.
   const fromJev = order.length;
-  if (strongest === undefined)
-    order.push(...cands.map((x, i) => [i, fallback(x.agent)] as [number, string]));
+  if (strongest === undefined) {
+    const base: Entry[] = cands.map((x, i) => ({ at: i, model: fallback(x.agent), p: 0 }));
+    const paced = reorder(base, corr, prefer);
+    order.push(...paced.map((e) => [e.at, e.model] as [number, string]));
+    if (judged === undefined) paceNote = note(base, paced, names);
+  }
   // A newer week may have come meanwhile: the threshold is checked again on the store as it is now.
   const later = now + Math.round(performance.now() - began);
   let low: RefusedError | undefined;
@@ -355,6 +350,9 @@ async function pick(
   if (e !== undefined) route.effort = e;
   if (confidence !== undefined) route.confidence = confidence;
   if (second !== undefined) route.second = second;
+  // Jev's order is the one that ran (source jev) or the fallback order was paced (no Jev).
+  if (paceNote !== undefined && (source === "jev" || judged === undefined))
+    why = why === undefined ? paceNote : `${why}; ${paceNote}`;
   if (why !== undefined) route.why = [...why].slice(0, 200).join("");
   const host = sent ? urlHost(jev.endpoint) : undefined;
   if (host !== undefined) route.sent_to = host;
@@ -367,6 +365,11 @@ async function pick(
   if (bad !== undefined) {
     release();
     throw refused(bad);
+  }
+  try {
+    record(config, { tool: limitKey(cand.agent).key, role, at: later });
+  } catch {
+    // The journal only feeds a report: a Run is not refused for it.
   }
   const want =
     e !== undefined
