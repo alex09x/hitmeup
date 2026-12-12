@@ -36,6 +36,13 @@ export type GroupState = z.infer<typeof GroupState>;
 export const inWork = (s: GroupState): boolean => s !== "proposed" && s !== "approved";
 
 /**
+ * Whether a group in state `s` takes new Requests: before work on it starts, and
+ * while it is `working`. From `group_review` on its Requests are fixed.
+ */
+export const takesRequests = (s: GroupState): boolean =>
+  s === "proposed" || s === "approved" || s === "working";
+
+/**
  * The form of a group's branch, `hmu/group/g<N>` or, when the remote already held a branch of
  * that name made by someone else, `hmu/group/<project id>-g<N>`: the Queue lands the group's
  * Tickets on it.
@@ -68,6 +75,17 @@ export const DecisionGroup = z.strictObject({
   reason,
 });
 export type DecisionGroup = z.infer<typeof DecisionGroup>;
+
+/**
+ * One entry of the grouper's answer: a new group, or (with `join`, the code of an
+ * open group) Requests that join that group. The reason says why they fit.
+ */
+export const GrouperGroup = DecisionGroup.extend({ join: key.optional() });
+export type GrouperGroup = z.infer<typeof GrouperGroup>;
+
+/** A join the fallback is told of: a waiting Request (code) joins an open group, with a reason. */
+export const FallbackJoin = z.strictObject({ request: key, group: key, reason });
+export type FallbackJoin = z.infer<typeof FallbackJoin>;
 
 /** The body of `POST …/groups`: the groups a decision makes (a group of one Request goes alone). */
 export const Decision = z.strictObject({

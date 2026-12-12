@@ -52,7 +52,7 @@ export const SCHEMAS = {
   /** Whether issues of one poll are formed into groups. */
   grouping: z.boolean().default(true),
   /** The most issues in one group. */
-  group_max_issues: z.number().int().min(1).max(50).default(5),
+  group_max_issues: z.number().int().min(1).max(50).default(6),
   /** What a Ticket runs: the tests the change affects, or all of them. */
   ticket_test_scope: z.enum(["affected", "full"]).default("affected"),
   /** Whether a group ends with one full test. */

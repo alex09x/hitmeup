@@ -10,8 +10,8 @@
 
 // Groups of Requests, the writes that change who is in a group (no Rust
 // counterpart): move a Request to another group, or take it out into a group
-// of its own. Only groups not yet in work change: a group that is in work
-// neither takes a Request nor gives one up. A group that loses its last
+// of its own. A group takes a Request while it is proposed, approved or
+// working; a group in work (working and later) never gives one up. A group that loses its last
 // Request is removed. Only a person who owns or administers the project may,
 // checked in the transaction.
 
@@ -26,6 +26,7 @@ import {
   groupableTx,
   insertGroupTx,
   notInWork,
+  takesNew,
   touchTx,
   withinMaxTx,
 } from "./request-groups-write.ts";
@@ -52,8 +53,8 @@ function leaveTx(c: Database, from: RequestGroup, requestId: string, at: number)
 
 /**
  * Move Request `key` into group `to` (id or code), with `reason`. The Request
- * may be in another group or in none yet; neither group may be in work, and
- * `to` may not grow beyond the project's maximum. `ifRev` is the revision of
+ * may be in another group or in none yet; the group it leaves may not be in
+ * work, `to` must take Requests (proposed, approved or working), and `to` may not grow beyond the project's maximum. `ifRev` is the revision of
  * `to` the caller saw. Returns `to` as it is now.
  */
 export function moveToGroup(
@@ -74,7 +75,7 @@ export function moveToGroup(
       if (fromId === target.id) throw rule(`Request ${r.code} is already in group ${target.code}.`);
       const from = fromId === null ? null : existing(tx, fromId);
       if (from !== null) notInWork(from);
-      notInWork(target);
+      takesNew(target);
       withinMaxTx(tx, target.code, target.requests.length + 1);
       const at = now(db);
       if (from !== null) leaveTx(tx, from, r.id, at);

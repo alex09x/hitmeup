@@ -91,7 +91,7 @@ test("the built-in defaults are the documented ones", () => {
     github_poll_interval_s: 7200,
     ci_watch_interval_s: 300,
     grouping: true,
-    group_max_issues: 5,
+    group_max_issues: 6,
     ticket_test_scope: "affected",
     group_full_test: true,
     review_failures_before_escalation: 3,
@@ -258,9 +258,9 @@ test("a global change reaches projects that inherit it, not those that override 
     global: 12,
   });
   const g = globalRows(srv).find((r) => r.key === "group_max_issues");
-  expect(g).toEqual({ key: "group_max_issues", value: 12, default: 5, set: true });
+  expect(g).toEqual({ key: "group_max_issues", value: 12, default: 6, set: true });
   resetGlobalSetting(srv, "group_max_issues", "O");
-  expect(rowOf(inherits, "group_max_issues")?.value).toBe(5);
+  expect(rowOf(inherits, "group_max_issues")?.value).toBe(6);
   expect(globalRows(srv).every((r) => !r.set)).toBe(true);
 });
 
@@ -379,9 +379,9 @@ test("a stored value that is no longer valid falls back to the layer below", () 
     c.query("INSERT INTO settings VALUES ('group_max_issues', '\"many\"', 1, 'O')").run(),
   );
   write(db, (c) => c.query("INSERT INTO settings VALUES ('grouping', 'not json', 1, 'A')").run());
-  expect(globalSettings(srv).group_max_issues).toBe(5);
+  expect(globalSettings(srv).group_max_issues).toBe(6);
   expect(rowOf(db, "grouping")).toMatchObject({ value: true, source: "global" });
-  expect(read(db, (c) => effectiveTx(c, "group_max_issues"))).toBe(5);
+  expect(read(db, (c) => effectiveTx(c, "group_max_issues"))).toBe(6);
 });
 
 test("the migration turns a project's fix rounds into its escalation override", () => {

@@ -14,13 +14,17 @@
 // keep each group within the project's size limit; an answer that does not is
 // refused whole and makes no group. When the allowed attempts fail, every
 // pending Request becomes a group of its own, the reason saying grouping
-// failed. The writes run as the machine's account, which administers the project.
+// failed. An entry of the answer may instead `join` an open group (in
+// proposed, approved or working, with room), the reason stored; the fallback
+// joins only the Requests it is told to, each with a reason. The writes run as the machine's account, which administers the project.
 
 import type { Database } from "bun:sqlite";
+import type { groups } from "@hitmeup/proto";
 import { read, write } from "../conn.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
-import type { RequestGroup } from "./request-groups.ts";
+import { groupTx, type RequestGroup } from "./request-groups.ts";
+import { joinProblem, joinTx } from "./request-groups-join.ts";
 import { createGroupsTx, maxSizeTx, type NewGroup } from "./request-groups-write.ts";
 import { rule } from "./work-sender.ts";
 import { adminTx } from "./work-setup.ts";
@@ -59,17 +63,21 @@ export function batchesToGroup(db: ProjectDb): { batch: string; pending: Pending
   );
 }
 
+/** An entry of the answer: a new group, or Requests that join the open group `join`. */
+export type Placed = NewGroup & { join?: string | undefined };
+
 /**
- * The groups of `answer` for the `pending` Requests of a batch, each Request
- * named by its code exactly once and no group above `max`; else the refusal.
+ * The entries of `answer` for the `pending` Requests of a batch, each Request
+ * named by its code exactly once and no new group above `max`; else the refusal.
+ * A joining entry is checked against its group later, in the transaction.
  */
-export function checkAnswer(pending: Pending[], max: number, answer: NewGroup[]): NewGroup[] {
+export function checkAnswer(pending: Pending[], max: number, answer: Placed[]): Placed[] {
   const byCode = new Map(pending.map((p) => [p.code.toLowerCase(), p]));
   const seen = new Map<string, number>();
   for (const [n, g] of answer.entries()) {
     if (g.reason.trim() === "") throw rule(`Group ${n + 1} has no reason.`);
     if (g.requests.length === 0) throw rule(`Group ${n + 1} has no Requests.`);
-    if (g.requests.length > max) {
+    if (g.join === undefined && g.requests.length > max) {
       throw rule(
         `Group ${n + 1} holds ${g.requests.length} Requests: at most ${max} per group are allowed.`,
       );
@@ -86,6 +94,7 @@ export function checkAnswer(pending: Pending[], max: number, answer: NewGroup[])
   return answer.map((g) => ({
     requests: g.requests.map((k) => (byCode.get(k.toLowerCase()) as Pending).id),
     reason: g.reason.trim(),
+    ...(g.join === undefined ? {} : { join: g.join }),
   }));
 }
 
@@ -97,7 +106,7 @@ export function checkAnswer(pending: Pending[], max: number, answer: NewGroup[])
 export function decideBatch(
   db: ProjectDb,
   batch: string,
-  answer: NewGroup[],
+  answer: Placed[],
   by: string,
 ): RequestGroup[] {
   return write(db, (c) =>
@@ -106,7 +115,17 @@ export function decideBatch(
       const pending = pendingTx(tx, batch);
       if (pending.length === 0) throw rule(`Batch ${batch} has no Requests waiting for grouping.`);
       const checked = checkAnswer(pending, maxSizeTx(tx), answer);
-      return createGroupsTx(tx, batch, checked, by, now(db));
+      const at = now(db);
+      const joined = new Set<string>();
+      for (const g of checked) {
+        if (g.join === undefined) continue;
+        const problem = joinProblem(tx, g.join, g.requests.length, g.reason);
+        if (problem !== null) throw rule(problem);
+        joined.add(joinTx(tx, g.join, g.requests, g.reason, by, at));
+      }
+      const fresh = checked.filter((g) => g.join === undefined);
+      const made = fresh.length === 0 ? [] : createGroupsTx(tx, batch, fresh, by, at);
+      return [...[...joined].map((id) => groupTx(tx, id) as RequestGroup), ...made];
     }),
   );
 }
@@ -118,21 +137,49 @@ export const failedReason = (why: string): string =>
     2000,
   );
 
-/** Grouping of batch `batch` failed for good (`why`): every waiting Request is a group of its own. */
-export function groupAlone(db: ProjectDb, batch: string, why: string, by: string): RequestGroup[] {
+/**
+ * Grouping of batch `batch` failed for good (`why`): every waiting Request is a
+ * group of its own, except those with a join decision (`joins`, each with a
+ * reason) whose group takes them: those join it, the reason stored. A decision
+ * that is malformed (empty reason, a Request not waiting, a Request twice)
+ * refuses the call; one whose group is unknown, full or closed to Requests
+ * leaves its Request in a group of its own. Without decisions nothing joins.
+ */
+export function groupAlone(
+  db: ProjectDb,
+  batch: string,
+  why: string,
+  by: string,
+  joins: groups.FallbackJoin[] = [],
+): RequestGroup[] {
   return write(db, (c) =>
     immediate(c, (tx) => {
       adminTx(tx, by);
       const pending = pendingTx(tx, batch);
       if (pending.length === 0) throw rule(`Batch ${batch} has no Requests waiting for grouping.`);
+      const byCode = new Map(pending.map((p) => [p.code.toLowerCase(), p]));
+      const decided = new Map<string, groups.FallbackJoin>();
+      for (const j of joins) {
+        const p = byCode.get(j.request.toLowerCase());
+        if (p === undefined) throw rule(`${j.request} is not a Request waiting in this batch.`);
+        if (decided.has(p.id)) throw rule(`Request ${p.code} has more than one join decision.`);
+        if (j.reason.trim() === "") throw rule(`The join of ${p.code} has no reason.`);
+        decided.set(p.id, j);
+      }
+      const at = now(db);
       const reason = failedReason(why);
-      return createGroupsTx(
-        tx,
-        batch,
-        pending.map((p) => ({ requests: [p.id], reason })),
-        by,
-        now(db),
-      );
+      const joined = new Set<string>();
+      const alone: NewGroup[] = [];
+      for (const p of pending) {
+        const j = decided.get(p.id);
+        if (j !== undefined && joinProblem(tx, j.group, 1, j.reason) === null) {
+          joined.add(joinTx(tx, j.group, [p.id], j.reason, by, at));
+        } else {
+          alone.push({ requests: [p.id], reason });
+        }
+      }
+      const made = alone.length === 0 ? [] : createGroupsTx(tx, batch, alone, by, at);
+      return [...[...joined].map((id) => groupTx(tx, id) as RequestGroup), ...made];
     }),
   );
 }

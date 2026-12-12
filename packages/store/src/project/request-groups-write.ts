@@ -49,6 +49,15 @@ export function notInWork(g: { code: string; state: groups.GroupState }): void {
   }
 }
 
+/** Refuse a new Request in a group that no longer takes any (`group_review` and later). */
+export function takesNew(g: { code: string; state: groups.GroupState }): void {
+  if (!groups.takesRequests(g.state)) {
+    throw rule(
+      `Group ${g.code} is in ${g.state}: it takes no new Requests. Only a proposed, approved or working group does.`,
+    );
+  }
+}
+
 /** Refuse a group of `n` Requests when the project allows fewer. */
 export function withinMaxTx(c: Database, code: string, n: number): void {
   const max = maxSizeTx(c);

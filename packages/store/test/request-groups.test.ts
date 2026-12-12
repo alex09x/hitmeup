@@ -243,16 +243,34 @@ test("a group in work takes no Request and gives none up", () => {
     // Out of it, into it, and out of it into a group of its own.
     const out = message(() => moveToGroup(db, "r1", "g2", null, null, "A"));
     expect(out).toContain("Group g1 is in work");
-    expect(message(() => moveToGroup(db, "r3", "g1", null, null, "A"))).toContain(
-      "Group g1 is in work",
-    );
     expect(message(() => takeOutOfGroup(db, "r1", null, null, "A"))).toContain(
       "Group g1 is in work",
     );
-    expect(message(() => moveToGroup(db, "r5", "g1", null, null, "A"))).toContain("is in work");
+    if (state !== "working") {
+      // A group in work takes no Request; only a `working` group does (tested below).
+      expect(message(() => moveToGroup(db, "r3", "g1", null, null, "A"))).toContain(
+        "takes no new Requests",
+      );
+      expect(message(() => moveToGroup(db, "r5", "g1", null, null, "A"))).toContain(
+        "takes no new Requests",
+      );
+    }
     expect(codes(db, "g1")).toEqual(["r1", "r2"]);
     expect(codes(db, "g2")).toEqual(["r3"]);
   }
+});
+
+test("a group in working takes a moved Request, with the reason, while its own Requests stay", () => {
+  const db = stand();
+  createGroups(db, null, [{ requests: ["r1", "r2"], reason: "pair" }], "A");
+  write(db, (c) => c.run("UPDATE request_groups SET state='working' WHERE code='g1'"));
+  const g = moveToGroup(db, "r3", "g1", "Same page.", null, "A");
+  expect(g.state).toBe("working");
+  expect(g.requests.map((r) => [r.code, r.reason])).toEqual([
+    ["r1", "pair"],
+    ["r2", "pair"],
+    ["r3", "Same page."],
+  ]);
 });
 
 test("only a person who owns or administers the project changes groups", () => {

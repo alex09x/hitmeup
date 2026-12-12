@@ -16,16 +16,20 @@
 // - `POST /v1/worker/projects/{p}/batches/{b}/groups` `{groups: [{requests, reason}]}`:
 //   the grouper's decision, Requests named by code. An answer that leaves out
 //   or repeats a Request, or has a group over the size limit, is refused
-//   (`work.move_refused`) and makes no group;
-// - `POST …/batches/{b}/groups/fallback` `{why}`: the attempts failed; each
-//   waiting Request becomes a group of its own, the reason saying so.
+//   (`work.move_refused`) and makes no group. An entry may carry `join: <code>`
+//   of an open group (listed in the job as `open_groups`) with a reason;
+// - `POST …/batches/{b}/groups/fallback` `{why, joins?}`: the attempts failed; each
+//   waiting Request becomes a group of its own, the reason saying so, unless
+//   `joins` ({request, group, reason}) puts it in an open group.
 
 import { ApiError, groups } from "@hitmeup/proto";
+import { read } from "@hitmeup/store/src/conn.ts";
 import {
   batchesToGroup,
   decideBatch,
   groupAlone,
 } from "@hitmeup/store/src/project/request-groups-decide.ts";
+import { openGroupsTx } from "@hitmeup/store/src/project/request-groups-join.ts";
 import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
 import { listMemberships } from "@hitmeup/store/src/server/projects.ts";
 import type { Context } from "hono";
@@ -66,6 +70,7 @@ export function jobs(c: Context, st: AppState): Response {
         project_id: ip.project.id,
         batch: b.batch,
         max_issues: max,
+        open_groups: read(ip.db, openGroupsTx),
         ...runLimit(ip, "grouper"),
         issues: b.pending.map((p) => ({
           code: p.code,
@@ -81,7 +86,7 @@ export function jobs(c: Context, st: AppState): Response {
 }
 
 const Answer = z.strictObject({
-  groups: z.array(groups.DecisionGroup).min(1).max(groups.MAX_DECISION_GROUPS),
+  groups: z.array(groups.GrouperGroup).min(1).max(groups.MAX_DECISION_GROUPS),
 });
 
 /** `POST /v1/worker/projects/{p}/batches/{b}/groups`. */
@@ -93,13 +98,16 @@ export async function decide(c: Context, st: AppState): Promise<Response> {
   return c.json({ items }, 201);
 }
 
-const Fallback = z.strictObject({ why: z.string().max(1000) });
+const Fallback = z.strictObject({
+  why: z.string().max(1000),
+  joins: z.array(groups.FallbackJoin).max(groups.MAX_DECISION_GROUPS).optional(),
+});
 
 /** `POST /v1/worker/projects/{p}/batches/{b}/groups/fallback`. */
 export async function fallback(c: Context, st: AppState): Promise<Response> {
   const req = await jsonBody(c, Fallback, 8192);
   const ip = adminOf(c, st);
-  const items = groupAlone(ip.db, c.req.param("b") ?? "", req.why, ip.me.id);
+  const items = groupAlone(ip.db, c.req.param("b") ?? "", req.why, ip.me.id, req.joins);
   notify(st.hub, ip.project.id);
   return c.json({ items }, 201);
 }
