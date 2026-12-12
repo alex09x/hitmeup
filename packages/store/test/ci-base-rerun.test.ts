@@ -145,6 +145,15 @@ test("c1: a red report after the hold admits as a red base does; a lapsed hold a
   expect(s.admit()).toBe(true);
 });
 
+test("a withdrawn accepted Ticket has no rerun problem", () => {
+  const s = heldWorld(false);
+  s.rerun("b");
+  expect(queueProblem(s.w.db, "T1")).not.toBeNull();
+  s.w.sql((c) => c.run("UPDATE work_tickets SET queue_hold=1 WHERE id='T1'"));
+  expect(s.code()).toBe("withdrawn");
+  expect(queueProblem(s.w.db, "T1")).toBeNull();
+});
+
 test("c1: the hold stops the fix main Ticket that a red base lets through", () => {
   const s = heldWorld();
   s.app("red", "a");

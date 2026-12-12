@@ -306,7 +306,8 @@ export const queueProblem = (db: ProjectDb, ticket: string) =>
 /** Why accepted Ticket `id` does not enter the Queue at `now`: a standing rerun hold; else null. */
 function admissionHeld(c: Database, id: string, now: number): string | null {
   const t = ticketTx(c, id);
-  if (t === null || t.state !== "accepted" || t.accepted_candidate_id === null) return null;
+  if (t === null || t.state !== "accepted" || t.queue_hold || t.accepted_candidate_id === null)
+    return null;
   const b = runTx(c, t.accepted_candidate_id);
   const hold = b === null ? null : ciRerunHold(c, b.repo, b.base, now);
   return hold === null ? null : ciRerunReason(hold);
