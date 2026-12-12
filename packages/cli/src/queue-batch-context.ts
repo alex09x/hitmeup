@@ -13,12 +13,12 @@
 // and the steps settled so far. Also the step bodies and the PR text.
 
 import { type GitHubRepo, parseGitHubRepo } from "@hitmeup/proto";
-import type { Github, PullRequest } from "./github.ts";
+import { type Github, GithubError, type PullRequest } from "./github.ts";
 import { actionsGithub } from "./github-actions.ts";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
 import type { BatchIo, BatchItem } from "./queue-batch-types.ts";
-import { type Checked, checksWhy, waitChecks } from "./queue-checks.ts";
+import { type Checked, checksWhy, transient, waitChecks } from "./queue-checks.ts";
 import { clientFor, publishTo, pullFor } from "./queue-green.ts";
 import { config, field, git_, noWord } from "./queue-job.ts";
 import { PR_LAST_LINE } from "./queue-pr-body.ts";
@@ -27,6 +27,10 @@ import { landingRemote } from "./runner-git-folder.ts";
 import { useStore } from "./runner-store.ts";
 
 type Obj = Record<string, unknown>;
+
+/** How often the reopen of the batch's closed PR is tried, and the wait between tries. */
+const REOPEN_TRIES = 6;
+const REOPEN_WAIT_MS = 5_000;
 
 /** The batch's branch on GitHub: one per batch, the same on every retry. */
 export const batchBranch = (batchId: number) => `hitmeup/batch-${batchId}`;
@@ -83,13 +87,29 @@ export async function batchPull(
   const closed = pulls.filter((p) => p.state === "closed").sort((a, b) => b.number - a.number)[0];
   if (pulls.some((p) => p.state === "open") || closed === undefined)
     return pullFor(c.client, c.branch, c.base, (chain[0] as BatchItem).entry, batchText(chain));
-  try {
-    await c.client.request("PATCH", `/repos/${c.slug}/pulls/${closed.number}`, { state: "open" });
-    c.io.say(`batch ${c.io.batchId}: reopened its PR ${closed.url}`);
-  } catch (e) {
-    c.io.say(`batch ${c.io.batchId}: ${closed.url} could not be reopened: ${(e as Error).message}`);
+  for (let tries = 1; ; tries++) {
+    try {
+      await c.client.request("PATCH", `/repos/${c.slug}/pulls/${closed.number}`, {
+        state: "open",
+      });
+      c.io.say(`batch ${c.io.batchId}: reopened its PR ${closed.url}`);
+      return closed;
+    } catch (e) {
+      // A passing GitHub failure (503, 429) is asked again: waiting for the checks of a PR that
+      // stayed closed would never see the PR-triggered ones. A refusal leaves it closed.
+      const again = e instanceof GithubError && transient(e);
+      if (!again) {
+        c.io.say(
+          `batch ${c.io.batchId}: ${closed.url} could not be reopened: ${(e as Error).message}`,
+        );
+        return closed;
+      }
+      if (tries >= REOPEN_TRIES)
+        throw noWord(`GitHub did not reopen ${closed.url}: ${(e as Error).message}`);
+      c.io.say(`batch ${c.io.batchId}: ${closed.url} could not be reopened yet; asking again`);
+      await c.io.env.sleep(Number(c.io.env.var("HMU_QUEUE_POLL_MS")) || REOPEN_WAIT_MS);
+    }
   }
-  return closed;
 }
 
 /** The store, the remote, the client and the branch of a batch, and its settled steps. */

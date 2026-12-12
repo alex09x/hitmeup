@@ -77,6 +77,8 @@ export interface FakeGithub {
   notModified: number;
   /** Answer the issues endpoint with a rate-limit 403 until cleared. */
   rateLimit: boolean;
+  /** How many more PR reopens (PATCH state open) are answered with 503 before they work. */
+  reopenUnavailable: number;
   /** Add an issue (or, with pull: true, a pull request in the issues list). */
   addIssue(a: {
     title: string;
@@ -129,7 +131,7 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
   const hooks: FakeGithub["hooks"] = {};
   const owner = repo.split("/")[0] ?? "";
   const issues: FakeIssue[] = [];
-  const state = { notModified: 0, rateLimit: false };
+  const state = { notModified: 0, rateLimit: false, reopenUnavailable: 0 };
   const actions = newActions();
 
   const rev = (ref: string): string | undefined => {
@@ -243,6 +245,10 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
       if (!p) return json({ message: "Not Found" }, 404);
       // PATCH state: a closed PR reopens only while its head branch is there and it is not merged.
       const want = req.method === "PATCH" ? ((await req.json()) as { state?: string }).state : "";
+      if (want === "open" && state.reopenUnavailable > 0) {
+        state.reopenUnavailable--;
+        return json({ message: "Service Unavailable" }, 503);
+      }
       if (want === "open" && (merged(p) || !rev(p.head)))
         return json({ message: "Validation Failed: state cannot be changed" }, 422);
       if (want === "open" || want === "closed") p.closed = want === "closed";
@@ -337,6 +343,12 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
     },
     set rateLimit(v: boolean) {
       state.rateLimit = v;
+    },
+    get reopenUnavailable() {
+      return state.reopenUnavailable;
+    },
+    set reopenUnavailable(v: number) {
+      state.reopenUnavailable = v;
     },
     addIssue: (a) => {
       const i: FakeIssue = {

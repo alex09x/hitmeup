@@ -345,8 +345,11 @@ test("restart after a bisect push (last probe green), and again after its cleanu
   // Again after the branch went (which closed the PR), no step sent: the PR reopens, never a second.
   expect(s.fake.pulls[0]?.closed).toBe(true);
   const at3 = s.fake.log.length;
+  // GitHub answers 503 to the first two reopens: they are asked again before the checks are awaited.
+  s.fake.reopenUnavailable = 2;
   const r3 = batchIo(s);
   expect((await landBatch(r3.io, s.items)).steps).toEqual(out.steps);
+  expect(s.fake.reopenUnavailable).toBe(0);
   expect(s.fake.pulls).toHaveLength(1);
   expect(s.fake.log.slice(at3)).toContain("-- pull 1 open");
   expect(r3.reports.map(([id, b]) => [id, b.pr_number])).toEqual([[104, 1]]);
