@@ -27,6 +27,7 @@
 import { dirname } from "node:path";
 import { NEEDED } from "@hitmeup/proto";
 import { Done, type Exec, exec } from "./runner-exec.ts";
+import { gitCancel } from "./runner-git-cancel.ts";
 import { adoptRuns, baseCommit, checkCommit } from "./runner-git-fetch.ts";
 import {
   CREDENTIALS_MISSING,
@@ -139,7 +140,8 @@ export class Git {
     if (stdoutFd !== undefined) x.stdoutFd = stdoutFd;
     if (stdin !== undefined) x.stdin = stdin;
     // Several Runs of a role share its mirror: one git command at a time.
-    return repo === undefined ? exec(x) : oneAtATime(repo[0], () => exec(x));
+    const cancel = gitCancel();
+    return repo === undefined ? exec(x, cancel) : oneAtATime(repo[0], () => exec(x, cancel));
   }
 
   static said(done: Done, list: string[]): string {

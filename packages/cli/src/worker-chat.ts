@@ -306,6 +306,8 @@ export async function serveChecks(c: Client, config: string, stop?: Stop): Promi
   }
 }
 
+const HALTED = Symbol("halted");
+
 /** serveChecks with `halt`, which ends the probe that runs. */
 async function answerChecks(
   c: Client,
@@ -314,13 +316,22 @@ async function answerChecks(
   stop?: Stop,
 ): Promise<number> {
   let done = 0;
+  // A drain or a stop ends the lane at once, also while it waits for the server (the take, the
+  // catalog): the request is let go, and what it brings later is not used.
+  const halted = halt.then(() => HALTED);
   for (;;) {
     if (stop?.noNewWork) return done;
-    const taken = o(await c.call("POST", "/v1/worker/agent-checks/take", { body: {} }));
-    const ch = o(taken.check);
+    const call = c.call("POST", "/v1/worker/agent-checks/take", { body: {} });
+    // A request let go may still fail later: nobody waits for it.
+    call.catch(() => {});
+    const answer = await Promise.race([call, halted]);
+    if (answer === HALTED) return done;
+    const ch = o(o(answer).check);
     if (typeof ch.id !== "string" || typeof ch.agent !== "string" || typeof ch.digest !== "string")
       return done;
-    await refresh(c, config);
+    const fresh = refresh(c, config);
+    fresh.catch(() => {});
+    if ((await Promise.race([fresh, halted])) === HALTED) return done;
     if (stop?.noNewWork) return done;
     const result = await check(config, ch.agent, ch.digest, CHECK_LIMIT_MS, halt);
     if (stop?.noNewWork) return done;

@@ -126,16 +126,20 @@ export async function reviewGroup(
   run: Run,
   say: (line: string) => void = () => {},
   cap: (project: string) => number | undefined = () => undefined,
+  stopped: () => boolean = () => false,
 ): Promise<boolean> {
   const seconds = runLimitMs({ timeout_s: cap(job.project) }, job) / 1000;
   let why = "";
   for (let n = 1; n <= ATTEMPTS; n++) {
+    // The worker stops or drains: no agent starts and no verdict is sent; the group stays listed.
+    if (stopped()) return false;
     let said: RunOut;
     try {
       said = await run(reviewPrompt(job, n === 1 ? undefined : why), seconds);
     } catch (e) {
       said = { text: "", failed: (e as Error).message };
     }
+    if (stopped()) return false;
     const got =
       said.failed === undefined ? parseVerdict(said.text) : `the agent failed: ${said.failed}`;
     if (typeof got === "string") why = got;
@@ -168,7 +172,7 @@ export async function serveGroupReviews(
   for (const job of await reviewJobs(c)) {
     if (stopped()) break;
     try {
-      if (await reviewGroup(c, job, run, say, cap)) done += 1;
+      if (await reviewGroup(c, job, run, say, cap, stopped)) done += 1;
     } catch (e) {
       if (e instanceof ClientError && e.server?.code === "address.not_found") continue;
       throw e;

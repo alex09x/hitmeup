@@ -13,9 +13,9 @@
 // planning or review Run made for its agent (a shape Run's copy, a Ticket
 // review's scratch checkout), each against the commit it was made of.
 
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { FOLDER, type Salvaged } from "./salvage.ts";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { join, sep } from "node:path";
+import { addNote, FOLDER, type Salvaged } from "./salvage.ts";
 import { emptyTree, hasCommit, readResume, savedPatch } from "./saved-work.ts";
 
 /**
@@ -52,6 +52,13 @@ export async function copiesPatch(
   for (const copy of copies) {
     const tree = join(saved, copy);
     if (!existsSync(join(tree, ".git"))) continue;
+    // Git trusts the checkout it is run in: a link that leads out of the saved folder
+    // would make it read (and run the hooks and configuration of) another repository.
+    const outside = outsideOf(saved, [tree, join(tree, ".git")]);
+    if (outside !== undefined) {
+      addNote(entry, `no patch of ${copy}: ${outside} resolves outside the saved folder`);
+      continue;
+    }
     try {
       parts.push(await savedPatch(tree, await savedBase(tree, entry)));
     } catch {
@@ -59,4 +66,43 @@ export async function copiesPatch(
     }
   }
   return Buffer.concat(parts);
+}
+
+/** The first of `paths` that does not resolve to a place inside folder `saved` (or cannot be resolved), or undefined. */
+function outsideOf(saved: string, paths: string[]): string | undefined {
+  let root: string;
+  try {
+    root = realpathSync(saved);
+  } catch {
+    return saved;
+  }
+  for (const p of paths) {
+    try {
+      const real = realpathSync(p);
+      if (real !== root && !real.startsWith(root + sep)) return p;
+    } catch {
+      return p;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The writable copies saved folder `saved` holds when its resume record cannot
+ * say: the checkout (`tree`) of every scope folder of a Run that works in a copy
+ * of the repository (a shape Run, a Ticket review), relative to `saved`. Each is
+ * told from the listing made when it was filled (`tree.files.json` beside it)
+ * and from the commit it was made of.
+ */
+export function foundCopies(saved: string): string[] {
+  let names: string[];
+  try {
+    names = readdirSync(saved).filter((n) => /^(shape|review)(-[0-9]+)?$/.test(n));
+  } catch {
+    return [];
+  }
+  return names
+    .sort()
+    .map((n) => `${n}/tree`)
+    .filter((t) => existsSync(join(saved, t, ".git")));
 }

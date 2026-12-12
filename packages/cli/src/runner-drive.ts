@@ -21,6 +21,7 @@ import { streams } from "./run-activity.ts";
 import type { Pass, Runner } from "./runner.ts";
 import { build, handoffDenied } from "./runner-build.ts";
 import { GONE, releaseGone } from "./runner-carry.ts";
+import { withGitCancel } from "./runner-git-cancel.ts";
 import type { Handover } from "./runner-handover.ts";
 import { Job } from "./runner-job.ts";
 import { catalogRouter } from "./runner-lead-route.ts";
@@ -201,7 +202,16 @@ export async function doRun(
       ...(resumed ? { resumed: true } : {}),
       ...(adopted !== undefined ? { adopted } : {}),
     });
-    const built = build(job).then((r) => ({ kind: "built" as const, r }));
+    // The Run's preparation (checkout, fetch) is Git commands that may hold for minutes: a
+    // drain, a stop or a lost claim before its agent starts ends them, never waits for them.
+    let abandon: (why: string) => void = () => {};
+    const abandoned = new Promise<string>((res) => {
+      abandon = res;
+    });
+    const built = withGitCancel(abandoned, () => build(job)).then((r) => ({
+      kind: "built" as const,
+      r,
+    }));
     type Out =
       | { kind: "built"; r: Awaited<ReturnType<typeof build>> }
       | { kind: "quit" | "gone" | "unconfirmed" | "preserve" }
@@ -262,6 +272,9 @@ export async function doRun(
       if (job.continues(chosen.argv)) out = { kind: "preserve" };
       else {
         job.release();
+        // Released before its agent started: the Git command that holds the preparation ends,
+        // and the Run is preserved as far as it got (the next worker resumes or restarts it).
+        if (!job.launched) abandon("the worker was drained during the Run's preparation");
         const done = await built.catch(() => undefined);
         if (handedOverJob(job)) {
           // Both bounded by the handover's budget: the records are kept whatever the server does.
@@ -311,6 +324,7 @@ export async function doRun(
         unconfirmed: "its claim could not be renewed in time",
       };
       cancel(why[out.kind]);
+      if (!job.launched) abandon(why[out.kind]);
       const done = await built.catch(() => undefined);
       // The build ended its work before the preserve came (its folder went): that end is delivered.
       if (out.kind === "preserve" && done !== undefined && endedWork(job)) out = done;

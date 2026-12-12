@@ -115,16 +115,21 @@ export async function groupBatch(
   run: Run,
   say: (line: string) => void = () => {},
   cap: (project: string) => number | undefined = () => undefined,
+  stopped: () => boolean = () => false,
 ): Promise<number> {
   const seconds = runLimitMs({ timeout_s: cap(job.project) }, job) / 1000;
   let why = "";
   for (let n = 1; n <= ATTEMPTS; n++) {
+    // The worker stops or drains: no agent starts, and nothing is decided (not even the
+    // fallback): the batch is listed again for the next worker. 0 attempts used.
+    if (stopped()) return 0;
     let said: RunOut;
     try {
       said = await run(groupPrompt(job, n === 1 ? undefined : why), seconds);
     } catch (e) {
       said = { text: "", failed: (e as Error).message };
     }
+    if (stopped()) return 0;
     const got =
       said.failed === undefined ? parseGroups(said.text) : `the agent failed: ${said.failed}`;
     if (typeof got === "string") {
@@ -140,6 +145,7 @@ export async function groupBatch(
     }
     say(`grouper ${job.project} batch ${job.batch}: attempt ${n} refused: ${why}`);
   }
+  if (stopped()) return 0;
   await c.call("POST", path(job, "/fallback"), { body: { why: why.slice(0, 900) } });
   return ATTEMPTS;
 }
@@ -156,8 +162,7 @@ export async function serveGroupers(
   for (const job of await groupJobs(c)) {
     if (stopped()) break;
     try {
-      await groupBatch(c, job, run, say, cap);
-      done += 1;
+      if ((await groupBatch(c, job, run, say, cap, stopped)) > 0) done += 1;
     } catch (e) {
       // Gone meanwhile (decided by a person, or the project changed): nothing to say.
       if (e instanceof ClientError && e.server?.code === "address.not_found") continue;

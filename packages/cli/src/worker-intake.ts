@@ -19,7 +19,7 @@
 
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
-import { type Client, ClientError, segment } from "@hitmeup/client";
+import { type Client, ClientError, files, segment } from "@hitmeup/client";
 import {
   INTAKE_DESCRIPTION_MAX,
   INTAKE_NAME_MAX,
@@ -38,6 +38,7 @@ import {
   originRepo,
   suggestLanding,
 } from "./worker-intake-github.ts";
+import { stateDir } from "./worker-state.ts";
 import { workspaceFolders } from "./worker-workspaces.ts";
 
 /** How long the agent may take (s). */
@@ -188,6 +189,56 @@ async function send(c: Client, id: string, claim: string, result: IntakeResult):
   }
 }
 
+/** What letGo gives when the stop came first. */
+const STOPPED = Symbol("stopped");
+
+/** What `p` gives, or STOPPED as soon as `stop` is set; a request let go is not waited for. */
+function letGo<T>(p: Promise<T>, stop?: Stop): Promise<T | typeof STOPPED> {
+  if (stop === undefined) return p;
+  p.catch(() => {});
+  let off = () => {};
+  const stopped = new Promise<typeof STOPPED>((r) => {
+    off = stop.onStop(() => r(STOPPED));
+  });
+  return Promise.race([p, stopped]).finally(off);
+}
+
+/** The file of the worker's state that keeps the take key still without an answer. */
+const KEY_FILE = "intake-take.json";
+
+/** The take key of `config` still without an answer (this process's, else the file's), else a new one, kept. */
+function takeKey(config: string): string {
+  let key = pendingKeys.get(config);
+  if (key === undefined) {
+    try {
+      const kept = (files.loadJson(stateDir(config), KEY_FILE) as { key?: unknown } | undefined)
+        ?.key;
+      if (typeof kept === "string" && kept !== "") key = kept;
+    } catch {
+      // An unreadable file is no key.
+    }
+  }
+  key ??= randomUUID();
+  pendingKeys.set(config, key);
+  try {
+    files.createDir(stateDir(config));
+    files.save(stateDir(config), KEY_FILE, JSON.stringify({ key }));
+  } catch {
+    // The key is kept in this process still.
+  }
+  return key;
+}
+
+/** The take of `config` was answered: its key is done. */
+function dropKey(config: string): void {
+  pendingKeys.delete(config);
+  try {
+    files.remove(stateDir(config), KEY_FILE);
+  } catch {
+    // A file that cannot be removed holds a key the server knows: the next take finds its answer.
+  }
+}
+
 /** Answer the intakes the server holds for this machine, one at a time; how many. */
 export async function serveIntakes(
   c: Client,
@@ -202,22 +253,26 @@ export async function serveIntakes(
     if (stop?.isSet) return done;
     // A shutdown waits for a take or a hand-back only a little. A take whose reply was lost is
     // asked again under its key: the same intake and claim come back, never left to its lease.
-    // A key whose take never reached an answer (the server not reached twice) is used again on the
-    // next pass: the take the server may have made under it is then found, not left to its lease.
-    const key = pendingKeys.get(config) ?? randomUUID();
-    pendingKeys.set(config, key);
+    // A key whose take never reached an answer (the server not reached twice, or the worker
+    // stopping or draining while it waited) is kept, in a file of the worker's state too, and used
+    // again on the next pass or by the next worker: the take the server may have made under it is
+    // then found, not left to its lease.
+    const key = takeKey(config);
     const takeOnce = () =>
       c.call("POST", "/v1/worker/intakes/take", { body: { key }, timeoutMs: TAKE_MS });
     let reply: unknown;
     try {
-      reply = await takeOnce();
+      reply = await letGo(takeOnce(), stop);
     } catch (e) {
-      // Asked again even while stopping: a take made with a lost reply is then known, and handed back.
       if (!unreached(e)) throw e;
-      reply = await takeOnce();
+      // Once the stop is set the take is not asked again: the key stays for the next worker.
+      if (stop?.isSet) return done;
+      reply = await letGo(takeOnce(), stop);
     }
+    // The stop came while the take was asked: nothing waits for its answer, and the key stays.
+    if (reply === STOPPED) return done;
     // Answered: this key is done.
-    pendingKeys.delete(config);
+    dropKey(config);
     const taken = reply as { id?: unknown; claim?: unknown; source?: unknown } | null;
     if (
       typeof taken?.id !== "string" ||

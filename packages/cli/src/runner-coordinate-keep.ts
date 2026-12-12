@@ -35,7 +35,7 @@ import {
   questionOf,
   scopesOf,
 } from "./runner-plan-layout.ts";
-import { salvageRun, stopAdopted } from "./runner-recover.ts";
+import { refreshResume, salvageRun, stopAdopted } from "./runner-recover.ts";
 import { salvageRoot } from "./salvage.ts";
 import { readResume, writeResume } from "./saved-work.ts";
 
@@ -205,10 +205,11 @@ export async function carryJob(
   const layout = layoutOf();
   const scope = scopesOf(folder, layout).at(-1);
   const start = questionOf(h);
-  if (scope !== undefined && how.untouched !== true && readResume(folder).kind === "missing") {
+  if (scope !== undefined && how.untouched !== true) {
     const input = planSave(jobHandoff(h), layout, folder, scope, start, how.complete === true, why);
     try {
-      await writeResume(folder, input);
+      // A record an earlier preserve wrote is brought up to date: the restarted Coordinator went on after it.
+      await refreshResume(folder, input);
     } catch (e) {
       r.say(`coordinator job ${message}: no resume record written (${(e as Error).message})`);
     }

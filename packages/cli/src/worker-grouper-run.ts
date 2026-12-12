@@ -17,6 +17,7 @@ import type { Client } from "@hitmeup/client";
 import type { Stop } from "./host-stop.ts";
 import { configsOf } from "./repo-places.ts";
 import { chatRun } from "./worker-chat.ts";
+import { groupLane } from "./worker-group-lane.ts";
 import { serveGroupers } from "./worker-grouper.ts";
 
 /** How often the worker looks for batches waiting for grouping (ms). */
@@ -49,33 +50,27 @@ export async function runGroupers(
   stop: Stop | undefined,
   log: (line: string) => void,
 ): Promise<number> {
-  const ended = new AbortController();
-  let say: (why: string) => void = () => {};
-  const cancel = new Promise<string>((r) => {
-    say = r;
-  });
-  const off = stop?.onStop(() => {
-    ended.abort();
-    say("the worker stopped");
-  });
+  // A drain ends the agent, starts none for the next attempt or batch, and does not wait for the server.
+  const lane = groupLane(stop);
   try {
-    return await serveGroupers(
+    const served = serveGroupers(
       c,
       (prompt, timeoutS) =>
         chatRun(
           config,
           { timeout_s: timeoutS, max_output_bytes: MAX_OUTPUT },
           prompt,
-          cancel,
+          lane.cancel,
           v,
           undefined,
           (started) => log(`grouper: ${started}`),
         ),
       log,
-      () => stop?.isSet === true,
+      lane.stopped,
       (project) => localCap(config, project),
     );
+    return (await lane.until(served)) ?? 0;
   } finally {
-    off?.();
+    lane.end();
   }
 }

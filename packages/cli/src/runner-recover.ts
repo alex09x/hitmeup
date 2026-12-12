@@ -39,6 +39,7 @@ import {
   type ResumeRead,
   type ResumeRecord,
   readResume,
+  type SaveInput,
   writeResume,
 } from "./saved-work.ts";
 
@@ -175,18 +176,37 @@ async function carryLostPlan(r: Runner, k: kept.Kept, why: string): Promise<stri
   const scope = layout === undefined ? undefined : scopesOf(folder, layout).at(-1);
   // A Run whose scope went at its end saved no work.
   if (layout === undefined || scope === undefined) return undefined;
-  if (readResume(folder).kind === "missing") {
-    const complete = k.end !== null && typeof k.end.failed !== "string";
-    try {
-      await writeResume(
-        folder,
-        planSave(k.handoff, layout, folder, scope, startOf(scope) ?? null, complete, why),
-      );
-    } catch (e) {
-      r.say(`run ${kept.keptId(k)}: no resume record written (${(e as Error).message})`);
-    }
+  const complete = k.end !== null && typeof k.end.failed !== "string";
+  try {
+    await refreshResume(
+      folder,
+      planSave(k.handoff, layout, folder, scope, startOf(scope) ?? null, complete, why),
+    );
+  } catch (e) {
+    r.say(`run ${kept.keptId(k)}: no resume record written (${(e as Error).message})`);
   }
   return keepAsCarry(r, k, why);
+}
+
+/**
+ * Write the resume record of `input` for Run folder `folder` as it is now, before
+ * it is kept as a carry-over: when there is none, or when a readable one an earlier
+ * preserve wrote is there (the agent that was started again in the folder went on
+ * after it: its manifest and its completion flag are of the folder as it was then,
+ * and would not match it). The earlier record's start commit and completion stay
+ * when `input` has none. A record that cannot be read is left as it is.
+ */
+export async function refreshResume(folder: string, input: SaveInput): Promise<void> {
+  const read = readResume(folder);
+  if (read.kind === "missing") {
+    await writeResume(folder, input);
+  } else if (read.kind === "readable") {
+    await writeResume(folder, {
+      ...input,
+      start_commit: input.start_commit ?? read.record.start_commit,
+      agent_complete: input.agent_complete === true || read.record.agent_complete === true,
+    });
+  }
 }
 
 /** The file of a build Run's agent folder that names the commit its checkout started from. */

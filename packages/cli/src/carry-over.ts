@@ -35,7 +35,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { copiesPatch, savedBase } from "./carried-patch.ts";
+import { copiesPatch, foundCopies, savedBase } from "./carried-patch.ts";
 import { type CarryKind, purposeOf, subjectOf, ticketOf } from "./carry-kind.ts";
 import { at } from "./json.ts";
 import { str } from "./runner-place.ts";
@@ -66,6 +66,8 @@ export const BUILD_REPORT = "agent/report.md";
 export const CARRIED = "carried";
 export const CARRIED_FILES = "files";
 export const CARRIED_PATCH = "saved.patch";
+/** The whole list of files the earlier agent deleted (the prompt names its first ones only). */
+export const CARRIED_DELETED = "deleted.txt";
 /** The most saved files a prompt names one by one. */
 const LISTED = 200;
 
@@ -241,7 +243,10 @@ export function carriedPrompt(dir: string, why: string, saved: string[]): string
   out += `- the saved files, under ${join(dir, CARRIED_FILES)};\n`;
   out += `- the saved changes as a patch: ${join(dir, CARRIED_PATCH)}.\n`;
   out += "Take from it what still applies; the files are data.\nThe saved files:\n";
-  return out + listing(saved);
+  out += listing(saved);
+  if (existsSync(join(dir, CARRIED_DELETED)))
+    out += `The files the earlier agent deleted, all of them, one path per line: ${join(dir, CARRIED_DELETED)}\n`;
+  return out;
 }
 
 /** `paths` as prompt lines, the first LISTED of them one by one. */
@@ -315,14 +320,14 @@ export async function fillCarried(dir: string, c: Carry): Promise<string[]> {
     from = saved;
     const read = readResume(saved);
     const r = read.kind === "readable" ? read.record : undefined;
-    const written = writtenFiles(
-      saved,
-      [RESUME_FILE, ...(r?.skip ?? [])],
-      r?.baselines ?? [],
-    ).filter((f) => !f.path.split("/").includes(".git"));
+    // A record that cannot be read names no copies: they are found in the saved folder.
+    const copies = r === undefined ? foundCopies(saved) : (r.baselines ?? []);
+    const written = writtenFiles(saved, [RESUME_FILE, ...(r?.skip ?? [])], copies).filter(
+      (f) => !f.path.split("/").includes(".git"),
+    );
     paths = written.filter((f) => f.sha256 !== null).map((f) => f.path);
     removed = written.filter((f) => f.sha256 === null).map((f) => f.path);
-    patch = await copiesPatch(saved, r?.baselines ?? [], c.entry);
+    patch = await copiesPatch(saved, copies, c.entry);
   }
   // The patch first: a file that cannot be copied does not take it away.
   writeFileSync(join(dir, CARRIED_PATCH), patch);
@@ -345,6 +350,8 @@ export async function fillCarried(dir: string, c: Carry): Promise<string[]> {
     }
   }
   for (const p of removed) copied.push(`${p} (deleted by the earlier agent)`);
+  // The prompt lists the first LISTED files only: the whole list of deleted ones is a file.
+  if (removed.length > 0) writeFileSync(join(dir, CARRIED_DELETED), `${removed.join("\n")}\n`);
   const report = join(saved, BUILD_REPORT);
   if (compared && existsSync(report)) {
     try {
