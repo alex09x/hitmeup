@@ -282,9 +282,16 @@ async function pick(
       const o = find(k);
       return o === undefined ? [] : [{ at: o.at, model: o.model, p }];
     });
+    const preferenceOrder = reorder(entries, [], prefer);
     const paced = reorder(entries, corr, prefer);
     order = paced.map((e) => [e.at, e.model] as [number, string]);
-    paceNote = note(entries, paced, names);
+    paceNote =
+      [
+        note(entries, preferenceOrder, names, "the review model preference"),
+        note(preferenceOrder, paced, names, "the pace of the weekly limits"),
+      ]
+        .filter(Boolean)
+        .join("; ") || undefined;
     const two = judged.models[1];
     const o2 = two !== undefined && two[1] > 0 ? find(two[0]) : undefined;
     if (o2 !== undefined && two !== undefined && label(o2.model))
@@ -308,9 +315,17 @@ async function pick(
   const fromJev = order.length;
   if (strongest === undefined) {
     const base: Entry[] = cands.map((x, i) => ({ at: i, model: fallback(x.agent), p: 0 }));
+    const preferenceOrder = reorder(base, [], prefer);
     const paced = reorder(base, corr, prefer);
     order.push(...paced.map((e) => [e.at, e.model] as [number, string]));
-    if (judged === undefined) paceNote = note(base, paced, names);
+    if (judged === undefined)
+      paceNote =
+        [
+          note(base, preferenceOrder, names, "the review model preference"),
+          note(preferenceOrder, paced, names, "the pace of the weekly limits"),
+        ]
+          .filter(Boolean)
+          .join("; ") || undefined;
   }
   // A newer week may have come meanwhile: the threshold is checked again on the store as it is now.
   const later = now + Math.round(performance.now() - began);

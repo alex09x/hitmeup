@@ -67,7 +67,12 @@ export function reorder(entries: Entry[], corr: number[], prefer: string[]): Ent
 }
 
 /** A short note when the correction changed the order; undefined when it did not. */
-export function note(before: Entry[], after: Entry[], names: string[]): string | undefined {
+export function note(
+  before: Entry[],
+  after: Entry[],
+  names: string[],
+  reason: string,
+): string | undefined {
   const same = (x: Entry, y: Entry | undefined) =>
     y !== undefined && x.at === y.at && x.model === y.model;
   const a = before[0];
@@ -75,5 +80,5 @@ export function note(before: Entry[], after: Entry[], names: string[]): string |
   // Only a change of the first choice is worth a word; the rest is noise among zero chances.
   if (a === undefined || b === undefined || same(a, b)) return undefined;
   const name = (e: Entry) => `${names[e.at]}/${e.model}`;
-  return `the pace of the weekly limits put ${name(b)} ahead of ${name(a)}`;
+  return `${reason} put ${name(b)} ahead of ${name(a)}`;
 }

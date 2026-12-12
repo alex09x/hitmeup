@@ -216,6 +216,8 @@ describe("a review", () => {
       NOW,
     );
     expect(b.route?.tool).toBe("gem");
+    expect(b.route?.why).toContain("the review model preference put gem/gem-small ahead");
+    expect(b.route?.why).not.toContain("the pace of the weekly limits");
     b.release?.();
   });
 });
