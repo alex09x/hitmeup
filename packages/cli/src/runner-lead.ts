@@ -19,32 +19,35 @@
 // runs the lead agent and reads its one decision strictly (zod,
 // `lead.Decision`). A result that is not one decision in the required form is
 // a refusal: its public text names only schema fields and positions, and the
-// raw result is kept on this machine like a shape refusal.
+// raw result is kept on this machine like a shape refusal. A lead Run that
+// was handed over, preserved or left a carry-over goes on from its saved work
+// (runner-plan-work.ts).
 
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { lead, SHAPE_BYTES } from "@hitmeup/proto";
-import type { z } from "zod";
+import { type lead, SHAPE_BYTES } from "@hitmeup/proto";
 import { at } from "./json.ts";
 import type { RunnerConfig } from "./runner-config.ts";
+import type { Done } from "./runner-exec.ts";
 import { transport } from "./runner-git-author.ts";
 import type { Job } from "./runner-job.ts";
+import { LEAD_RESULT, parseDecision } from "./runner-lead-decision.ts";
 import { leadPrompt, writeLeadData } from "./runner-lead-prompt.ts";
 import { leadFollow, leadRepeatSection } from "./runner-lead-rerun.ts";
 import { setReadOnly } from "./runner-lead-tree.ts";
 import { runLimitMs } from "./runner-limit.ts";
 import { indexPath, runDir } from "./runner-place.ts";
-import { closeDir, openDir, readNamed } from "./runner-report.ts";
+import { type PlanLayout, planLayout } from "./runner-plan-layout.ts";
+import { planWork } from "./runner-plan-work.ts";
+import { closeDir, openDir, type Pinned, readNamed } from "./runner-report.ts";
 import { jobHost, type RepeatHost, runRepeats } from "./runner-rerun.ts";
 import { REPEAT_REQUEST_BYTES, RERUN, RERUN_ENV } from "./runner-review-rerun.ts";
 import { publicRefusal } from "./runner-shape.ts";
 import { notAllowed, str, withPrompt } from "./runner-start.ts";
 import { useStore } from "./runner-store.ts";
-import { parseStrict, type StrictJsonError } from "./runner-strict-json.ts";
 import { ValidationFailure } from "./runner-validation.ts";
 
-/** The name of the lead's result file. */
-export const LEAD_RESULT = "lead-decision.json";
+export { LEAD_RESULT, parseDecision };
 /** The decision file of a lead Run (the lead's result file). */
 export const DECISION = LEAD_RESULT;
 /** A refused decision goes back to the lead this many times. */
@@ -63,84 +66,19 @@ export function leadDenied(cfg: RunnerConfig, h: unknown): string | undefined {
   return undefined;
 }
 
-/** The kinds of decision, as a refusal names them. */
-const KINDS = "rewrite, split, replan, close, accept, ask";
-
-/** The place of an issue, in schema names and positions from 1: `.tickets[2].title`. */
-const placeOf = (path: readonly PropertyKey[]) =>
-  path.map((p) => (typeof p === "number" ? `[${p + 1}]` : `.${String(p)}`)).join("");
-
-/** One zod issue said by schema fields only (an unknown key is never named). */
-function issueText(i: z.core.$ZodIssue): string {
-  const where = `Lead decision${placeOf(i.path)}`;
-  switch (i.code) {
-    case "unrecognized_keys":
-      return `${where} contains an unknown field.`;
-    case "invalid_union": {
-      const top = i.path.at(-1) === "kind" ? i.path.slice(0, -1) : i.path;
-      return `Lead decision${placeOf(top)}.kind must be one of ${KINDS}.`;
-    }
-    case "invalid_type":
-      return /received undefined$/.test(i.message)
-        ? `${where} is missing.`
-        : `${where} must be a ${i.expected}.`;
-    case "invalid_value":
-      return `${where} must be a supported choice.`;
-    default:
-      // Our own texts (limits, options, the split's numbers) name schema fields only.
-      return `${where}: ${i.message}`;
-  }
-}
-
-/**
- * The lead's result `raw` for hand-off `h`, read strictly: one decision of
- * `lead.Decision`, and an accept names the Ticket's current candidate.
- * Throws a ValidationFailure.
- */
-export function parseDecision(h: unknown, raw: string): lead.Decision {
-  let value: unknown;
-  try {
-    value = parseStrict(raw);
-  } catch (e) {
-    const j = e as StrictJsonError;
-    throw new ValidationFailure(
-      `Invalid lead JSON at line ${j.line}, column ${j.column}: ${j.kind} fault.`,
-      j.message,
-    );
-  }
-  if (value === null || typeof value !== "object" || Array.isArray(value))
-    throw new ValidationFailure("Lead decision must be an object.");
-  const typed = lead.Decision.safeParse(value);
-  if (!typed.success) {
-    const first = typed.error.issues[0];
-    throw new ValidationFailure(
-      first === undefined ? "Invalid lead decision: field type fault." : issueText(first),
-      typed.error.message,
-    );
-  }
-  const d = typed.data;
-  if (d.kind === "accept") {
-    const current = at(at(h, "ticket"), "candidate");
-    if (typeof current !== "string" || current === "")
-      throw new ValidationFailure(
-        "Lead decision.candidate: the Ticket has no candidate to accept.",
-      );
-    if (d.candidate !== current)
-      throw new ValidationFailure(
-        "Lead decision.candidate is not the Ticket's current candidate.",
-        `expected ${current}`,
-      );
-  }
-  return d;
-}
-
 /**
  * The whole prompt of a lead Run of hand-off `h`; `file` is the decision file,
  * `data` the folder of the data files. `session`: the program keeps one
  * session, so a repeat request can be served before the decision.
  */
-export function leadWords(h: unknown, file: string, session: boolean, data = ""): string {
-  return leadPrompt(h, data, file, leadRepeatSection(h, session));
+export function leadWords(
+  h: unknown,
+  file: string,
+  session: boolean,
+  data = "",
+  extra = "",
+): string {
+  return leadPrompt(h, data, file, leadRepeatSection(h, session) + extra);
 }
 
 /** What the lead's session needs from its Run: the files, and the executor of a repeat request. */
@@ -193,7 +131,8 @@ function readDecision(h: unknown, read: () => string, said: string): lead.Decisi
  * The session of one lead Run. `readResult` reads the decision file,
  * `readRequest` reads and removes the repeat request (undefined: none),
  * `resetDecision` removes a refused decision, `repeat` serves a valid
- * request (undefined: this Run offers none). `data` is the data folder.
+ * request (undefined: this Run offers none). `data` is the data folder;
+ * `extra` goes into the prompt (the earlier work a Run continues from).
  */
 export function leadSession(
   h: unknown,
@@ -203,6 +142,7 @@ export function leadSession(
   resetDecision: () => void,
   repeat: ((req: Parameters<typeof runRepeats>[1]) => Promise<string>) | undefined,
   data = "",
+  extra = "",
 ): LeadSession {
   let asked = 0;
   let kept: lead.Decision | undefined;
@@ -220,7 +160,7 @@ export function leadSession(
     }
   };
   return {
-    words: leadWords(h, file, repeat !== undefined, data),
+    words: leadWords(h, file, repeat !== undefined, data, extra),
     follow: repeat === undefined ? check : leadFollow(readRequest, repeat, check),
     result: (said) => kept ?? readDecision(h, readResult, said),
   };
@@ -237,50 +177,82 @@ export async function leadDecide(
   tree: string,
   data: string,
   scope: string,
-  repeat?: (req: Parameters<typeof runRepeats>[1]) => Promise<string>,
+  repeat?: Repeat,
 ): Promise<{ decision: lead.Decision }> {
+  const open = openDir(scope);
+  try {
+    const [ran, s] = await leadAgent(job, tree, data, scope, open, repeat);
+    return leadEnd(job, ran, s, open);
+  } finally {
+    closeDir(open);
+  }
+}
+
+/** The executor of a lead's repeat requests. */
+type Repeat = (req: Parameters<typeof runRepeats>[1]) => Promise<string>;
+
+/**
+ * Run the lead agent of `job` in `tree` with the data files in `data`, its
+ * scope `scope` pinned as `open`, and `extra` in its prompt: how it ended,
+ * and its session.
+ */
+async function leadAgent(
+  job: Job,
+  tree: string,
+  data: string,
+  scope: string,
+  open: Pinned,
+  repeat?: Repeat,
+  extra = "",
+): Promise<[Done, LeadSession]> {
   const h = job.handoff;
   const result = join(scope, LEAD_RESULT);
   const rerunFile = join(scope, RERUN);
-  const open = openDir(scope);
+  const s = leadSession(
+    h,
+    result,
+    () => readNamed(open, LEAD_RESULT, SHAPE_BYTES),
+    () => {
+      const text = readNamed(open, RERUN, REPEAT_REQUEST_BYTES);
+      rmSync(rerunFile, { force: true });
+      return text;
+    },
+    () => rmSync(result, { force: true }),
+    repeat,
+    data,
+    extra,
+  );
+  const [argv, stdin] = await withPrompt(job, s.words);
+  const more: [string, string][] = [
+    ["HMU_LEAD_RESULT", result],
+    ["HMU_RUN_DECISION", result],
+    ["HMU_LEAD_DATA", data],
+    [RERUN_ENV, rerunFile],
+  ];
+  const follow = job.continues(argv) ? s.follow : undefined;
+  return [await job.agent(argv, tree, stdin, runLimitMs(job.cfg, h), more, follow), s];
+}
+
+/**
+ * The end `{decision}` of lead Run `job` after its agent (`ran`, with session
+ * `s`; neither when the agent ran before this worker took the Run), read from
+ * its scope pinned as `open`. A refused result throws an Error with the public
+ * refusal (the raw result is kept here).
+ */
+function leadEnd(
+  job: Job,
+  ran: Done | undefined,
+  s: LeadSession | undefined,
+  open: Pinned,
+): { decision: lead.Decision } {
+  if (ran !== undefined && !ran.ok()) throw new Error(ran.why("the lead"));
+  const said = ran?.out ?? "";
   try {
-    const s = leadSession(
-      h,
-      result,
-      () => readNamed(open, LEAD_RESULT, SHAPE_BYTES),
-      () => {
-        const text = readNamed(open, RERUN, REPEAT_REQUEST_BYTES);
-        rmSync(rerunFile, { force: true });
-        return text;
-      },
-      () => rmSync(result, { force: true }),
-      repeat,
-      data,
-    );
-    const [argv, stdin] = await withPrompt(job, s.words);
-    const more: [string, string][] = [
-      ["HMU_LEAD_RESULT", result],
-      ["HMU_RUN_DECISION", result],
-      ["HMU_LEAD_DATA", data],
-      [RERUN_ENV, rerunFile],
-    ];
-    const ran = await job.agent(
-      argv,
-      tree,
-      stdin,
-      runLimitMs(job.cfg, h),
-      more,
-      job.continues(argv) ? s.follow : undefined,
-    );
-    if (!ran.ok()) throw new Error(ran.why("the lead"));
-    try {
-      return { decision: s.result(ran.out) };
-    } catch (e) {
-      if (e instanceof Refused) throw new Error(publicRefusal(job.j.state, job.id, e, e.raw));
-      throw e;
-    }
-  } finally {
-    closeDir(open);
+    const read = () => readNamed(open, LEAD_RESULT, SHAPE_BYTES);
+    return { decision: s !== undefined ? s.result(said) : readDecision(job.handoff, read, said) };
+  } catch (e) {
+    if (e instanceof Refused) throw new Error(publicRefusal(job.j.state, job.id, e, e.raw));
+    throw e;
   }
 }
 
@@ -314,31 +286,52 @@ export async function leadRun(job: Job): Promise<Record<string, unknown>> {
     str(h, "repo", "base"),
   ];
   const git = transport(job.cfg.git_env);
-  const m = await useStore(git, job.cfg, job.j.state, name);
-  const head = await git.base(m, url, branch);
-  const wanted = str(h, "repo", "base_sha");
-  const base = wanted === "" ? head : wanted;
-  if (base !== head && !(await git.contains(m, base, head)))
-    throw new Error("The base commit of the hand-off is not in the base branch.");
+  let m: string | undefined;
+  const store = async () => {
+    m ??= await useStore(git, job.cfg, job.j.state, name);
+    return m;
+  };
   const run = runDir(job.j.state, name, job.id);
-  // A copy an earlier attempt left read-only is made writable to be removed,
-  // after the scan found no error (a kept folder is not touched).
-  await job.restart(() => setReadOnly(join(run, "lead", "tree"), false));
-  mkdirSync(run, { recursive: true });
-  const repeat = await repeatOf(job, git, m);
-  const scope = await job.fresh("lead");
-  const tree = join(scope, "tree");
-  try {
-    // The lead reads the files; its folder is no repository, and it cannot write to it.
-    // The data files and the decision stay beside it, outside the read-only tree.
-    await git.copy(m, { dir: tree, index: indexPath(job.j.state, job.id, "lead") }, base);
-    setReadOnly(tree, true);
-    const data = join(scope, "data");
-    mkdirSync(data);
-    writeLeadData(h, data);
-    return await leadDecide(job, tree, data, scope, repeat);
-  } finally {
-    setReadOnly(tree, false);
-    await job.drop(scope);
-  }
+  let s: LeadSession | undefined;
+  // A handed-over or preserved Run goes on in its own scope: see runner-plan-work.ts.
+  return planWork(job, planLayout(h, "lead") as PlanLayout, {
+    start: async () => {
+      const at = await store();
+      const head = await git.base(at, url, branch);
+      const wanted = str(h, "repo", "base_sha");
+      const base = wanted === "" ? head : wanted;
+      if (base !== head && !(await git.contains(at, base, head)))
+        throw new Error("The base commit of the hand-off is not in the base branch.");
+      return base;
+    },
+    // A copy an earlier attempt left read-only is made writable to be removed,
+    // after the scan found no error (a kept folder is not touched).
+    restart: () => setReadOnly(join(run, "lead", "tree"), false),
+    prepare: async (scope, base) => {
+      // The lead reads the files; its folder is no repository, and it cannot write to it.
+      // The data files and the decision stay beside it, outside the read-only tree.
+      const tree = { dir: join(scope, "tree"), index: indexPath(job.j.state, job.id, "lead") };
+      await git.copy(await store(), tree, base);
+      mkdirSync(join(scope, "data"));
+      writeLeadData(h, join(scope, "data"));
+    },
+    agent: async (scope, extra, open) => {
+      const repeat = await repeatOf(job, git, await store());
+      const tree = join(scope, "tree");
+      setReadOnly(tree, true);
+      const [ran, session] = await leadAgent(
+        job,
+        tree,
+        join(scope, "data"),
+        scope,
+        open,
+        repeat,
+        extra,
+      );
+      s = session;
+      return ran;
+    },
+    finish: async (_scope, ran, _base, open) => leadEnd(job, ran, s, open),
+    after: (scope) => setReadOnly(join(scope, "tree"), false),
+  });
 }

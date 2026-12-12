@@ -22,6 +22,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Pass, Runner } from "./runner.ts";
 import { doRun } from "./runner-drive.ts";
+import { isPlanKept } from "./runner-plan-layout.ts";
 import { folderOfKept, isBuild, keepAsCarry } from "./runner-recover.ts";
 import { forget, renew } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
@@ -39,10 +40,12 @@ export { isBuild };
  * (a drain starts no agent), undefined when it is not such a Run.
  */
 export async function resumeKept(r: Runner, k: kept.Kept): Promise<Pass | "kept" | undefined> {
-  if (k.end !== null || !isBuild(k)) return undefined;
+  if (k.end !== null || !(isBuild(k) || isPlanKept(k))) return undefined;
   const folder = folderOfKept(r, k);
   // No agent folder: the Run's build ended and took its folder away; no work is saved in it.
-  if (!existsSync(join(folder, "agent")) || readResume(folder).kind === "missing") return undefined;
+  // A shape or lead Run keeps its work in its scope folder (runner-plan-work.ts).
+  const saved = isBuild(k) ? join(folder, "agent") : folder;
+  if (!existsSync(saved) || readResume(folder).kind === "missing") return undefined;
   if (r.stop.isSet) return "quit";
   const [id, name] = [kept.keptId(k), kept.keptName(k)];
   if (r.stop.isDraining) {

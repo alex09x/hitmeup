@@ -18,6 +18,7 @@
 import { heldCarry, releaseHeld } from "./carry-over.ts";
 import type { Pass, Runner } from "./runner.ts";
 import { doRun } from "./runner-drive.ts";
+import { isPlanKept } from "./runner-plan-layout.ts";
 import { forget, renew } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
@@ -41,7 +42,7 @@ export function releaseGone(r: Runner, k: kept.Kept): void {
  * starts no agent), undefined when it is not such a Run (it is settled).
  */
 export async function resumeHeld(r: Runner, k: kept.Kept): Promise<Pass | "kept" | undefined> {
-  if (k.end !== null || kept.runKind(k) !== "runs") return undefined;
+  if (k.end !== null || !(kept.runKind(k) === "runs" || isPlanKept(k))) return undefined;
   const id = kept.keptId(k);
   if (heldCarry(salvageRoot(r.env.configDir), k.handoff, id) === undefined) return undefined;
   if (r.stop.isSet) return "quit";

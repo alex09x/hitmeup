@@ -35,6 +35,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { type CarryKind, subjectOf, ticketOf } from "./carry-kind.ts";
 import { at } from "./json.ts";
 import { str } from "./runner-place.ts";
 import {
@@ -47,11 +48,11 @@ import {
   saveNote,
   takenBy,
 } from "./salvage.ts";
+import { writtenFiles } from "./saved-files.ts";
 import {
   changedPaths,
   checkManifest,
   emptyTree,
-  filesUnder,
   hasCommit,
   RESUME_FILE,
   type ResumeRecord,
@@ -74,14 +75,20 @@ export type Carry =
   | { mode: "reuse"; entry: Salvaged; record: ResumeRecord; skipAgent: boolean }
   | { mode: "carried"; entry: Salvaged; why: string };
 
-/** The subject of a build Run: its Ticket. */
-export const ticketOf = (h: unknown) => str(h, "ticket", "id") || str(h, "ticket", "name");
+export { ticketOf };
 
 /** The Run whose delivery a hand-off starts from, or null. */
 export const previousRun = (h: unknown) => str(at(h, "previous"), "run") || null;
 
+/** A build Run's saved folder: its checkout. */
+export const BUILD_KIND: CarryKind = {
+  foreign: (r) =>
+    r.tree !== BUILD_TREE ? "its resume record names no checkout of a build Run" : undefined,
+  done: (folder, r) => agentDone(folder, r),
+};
+
 /**
- * The carry-over of the Ticket of hand-off `h` (Run `runId` starting from
+ * The carry-over of the subject of hand-off `h` (Run `runId` starting from
  * `start`) in salvage folder `root`, taken: marked used before anything is
  * done with it. Undefined when there is none, or when the Ticket already has
  * a delivery from another Run (the carry-over stays, with a note).
@@ -93,9 +100,10 @@ export async function takeCarry(
   start: string,
   /** Why the saved folder cannot be this Run's folder though its record fits (a reason), or undefined. */
   blocked?: () => Promise<string | undefined>,
+  kind: CarryKind = BUILD_KIND,
 ): Promise<Carry | undefined> {
   const purpose = str(h, "run", "purpose") || "build";
-  const ticket = ticketOf(h);
+  const ticket = subjectOf(h);
   // The same Run asking again (it was interrupted) gets its own entry back first; no other Run does.
   const entry = takenBy(root, purpose, ticket, runId) ?? carryOverFor(root, purpose, ticket);
   if (entry?.note === undefined) return undefined;
@@ -120,15 +128,14 @@ export async function takeCarry(
   else if (read.kind === "unreadable") why = `its resume record is unreadable (${read.why})`;
   else if (read.kind === "unknown-format")
     why = `its resume record has an unknown format (${JSON.stringify(read.format)})`;
-  else if (read.record.tree !== BUILD_TREE)
-    why = "its resume record names no checkout of a build Run";
+  else if (kind.foreign(read.record) !== undefined) why = kind.foreign(read.record);
   else if (read.record.start_commit !== start)
     why = `the base moved: it started from ${read.record.start_commit}, this Run starts from ${start}`;
   else why = (await checkManifest(saved, read.record)) ?? (await blocked?.());
   const verb = again ? "taken again by" : "taken by";
   if (why === undefined && read.kind === "readable") {
     const r = read.record;
-    const skipAgent = agentDone(saved, r);
+    const skipAgent = kind.done(saved, r);
     addNote(
       entry,
       `${verb} Run ${runId}: a copy of its folder continues as the Run's folder; the saved folder stays here`,
@@ -153,7 +160,7 @@ export function agentDone(folder: string, record: ResumeRecord): boolean {
 /** The carry-over Run `runId` of hand-off `h` took and still holds in salvage folder `root`, or undefined. */
 export function heldCarry(root: string, h: unknown, runId: string): Salvaged | undefined {
   if (runId === "") return undefined;
-  return takenBy(root, str(h, "run", "purpose") || "build", ticketOf(h), runId);
+  return takenBy(root, str(h, "run", "purpose") || "build", subjectOf(h), runId);
 }
 
 /** Note on the carry-over Run `runId` of hand-off `h` holds that it is gone and never delivers; it stays used. */
@@ -206,8 +213,12 @@ export function reuseFolder(c: Carry & { mode: "reuse" }, run: string): void {
  * for the new agent's).
  */
 export function setAsideAgent(run: string): void {
-  const agent = join(run, "agent");
-  for (const name of ["tmp", "agent", "agent-output.jsonl"]) setAside(join(agent, name));
+  setAsideIn(join(run, "agent"));
+}
+
+/** What an earlier agent left of its own in scope folder `scope` (see setAsideAgent), set aside. */
+export function setAsideIn(scope: string): void {
+  for (const name of ["tmp", "agent", "agent-output.jsonl"]) setAside(join(scope, name));
 }
 
 /** The continue prompt: the report file and the saved files of the earlier agent. */
@@ -234,7 +245,8 @@ export function carriedPrompt(dir: string, why: string, saved: string[]): string
   return out + listing(saved);
 }
 
-function listing(paths: string[]): string {
+/** `paths` as prompt lines, the first LISTED of them one by one. */
+export function listing(paths: string[]): string {
   if (paths.length === 0) return "- (none)\n";
   let out = paths
     .slice(0, LISTED)
@@ -303,6 +315,8 @@ export async function fillCarried(dir: string, c: Carry): Promise<string[]> {
   let from = tree;
   let patch: Buffer = Buffer.alloc(0);
   let compared = false;
+  // Files the earlier agent deleted from a copy it could write in: named, as a patch would.
+  let removed: string[] = [];
   if (existsSync(join(tree, ".git"))) {
     try {
       const base = await savedBase(tree, c);
@@ -314,9 +328,19 @@ export async function fillCarried(dir: string, c: Carry): Promise<string[]> {
     }
   }
   if (paths === undefined) {
-    // No checkout to compare with: every file of the saved folder but its repositories.
+    // No checkout to compare with: every file of the saved folder but its repositories
+    // and the copy of the repository a planning Run only read; of a copy it may write in,
+    // what differs from the copy as made (its record names both).
     from = saved;
-    paths = filesUnder(saved).filter((p) => !p.split("/").includes(".git"));
+    const read = readResume(saved);
+    const r = read.kind === "readable" ? read.record : undefined;
+    const written = writtenFiles(
+      saved,
+      [RESUME_FILE, ...(r?.skip ?? [])],
+      r?.baselines ?? [],
+    ).filter((f) => !f.path.split("/").includes(".git"));
+    paths = written.filter((f) => f.sha256 !== null).map((f) => f.path);
+    removed = written.filter((f) => f.sha256 === null).map((f) => f.path);
   }
   // The patch first: a file that cannot be copied does not take it away.
   writeFileSync(join(dir, CARRIED_PATCH), patch);
@@ -338,6 +362,7 @@ export async function fillCarried(dir: string, c: Carry): Promise<string[]> {
       copied.push(`${p} (not copied: ${(e as Error).message}; it is in ${src})`);
     }
   }
+  for (const p of removed) copied.push(`${p} (deleted by the earlier agent)`);
   const report = join(saved, BUILD_REPORT);
   if (compared && existsSync(report)) {
     try {

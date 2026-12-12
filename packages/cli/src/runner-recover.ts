@@ -20,6 +20,7 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { subjectOf } from "./carry-kind.ts";
 import { agentDone, BUILD_REPORT, BUILD_TREE, previousRun, ticketOf } from "./carry-over.ts";
 import { stopGroup } from "./host-run.ts";
 import type { Runner } from "./runner.ts";
@@ -29,6 +30,7 @@ import type { Git } from "./runner-git.ts";
 import { type Envelope, type Handover, ours } from "./runner-handover.ts";
 import type { Job } from "./runner-job.ts";
 import { runDir, str } from "./runner-place.ts";
+import { isPlanKept, planLayout, planSave, scopesOf } from "./runner-plan-layout.ts";
 import { keepPreserved, keepsWork, Preserved } from "./runner-preserve.ts";
 import * as kept from "./runner-state.ts";
 import { type Salvaged, salvage, salvageRoot } from "./salvage.ts";
@@ -50,7 +52,7 @@ export interface Continue {
 export const folderOfKept = (r: Runner, k: kept.Kept): string =>
   runDir(r.state, str(k.handoff, "repo", "name"), kept.keptId(k));
 
-/** Move Run folder `folder` of Run `id` (hand-off `h`) untouched into salvage folder `root` as the carry-over of its Ticket. */
+/** Move Run folder `folder` of Run `id` (hand-off `h`) untouched into salvage folder `root` as the carry-over of its subject. */
 export function salvageRun(
   root: string,
   h: unknown,
@@ -62,7 +64,7 @@ export function salvageRun(
   return salvage(root, folder, {
     run_id: id,
     purpose: str(h, "run", "purpose") || "build",
-    subject: ticketOf(h),
+    subject: subjectOf(h),
     start_commit: start,
     reason,
     previous_run: previousRun(h),
@@ -137,6 +139,7 @@ export function isBuild(k: kept.Kept): boolean {
  * the saved checkout. Undefined when the Run has no agent folder to keep.
  */
 export async function carryLost(r: Runner, k: kept.Kept, why: string): Promise<string | undefined> {
+  if (isPlanKept(k)) return carryLostPlan(r, k, why);
   if (!isBuild(k)) return undefined;
   const folder = folderOfKept(r, k);
   // A Run whose agent folder was taken away at its build's end saved no work.
@@ -161,6 +164,31 @@ export async function carryLost(r: Runner, k: kept.Kept, why: string): Promise<s
   return keepAsCarry(r, k, why);
 }
 
+/**
+ * Keep the folder of planning Run `k` (shape, lead) as a carry-over because
+ * its claim is lost: a resume record of what it wrote is written first when
+ * there is none. Undefined when the Run has no scope folder left to keep.
+ */
+async function carryLostPlan(r: Runner, k: kept.Kept, why: string): Promise<string | undefined> {
+  const layout = planLayout(k.handoff);
+  const folder = folderOfKept(r, k);
+  const scope = layout === undefined ? undefined : scopesOf(folder, layout).at(-1);
+  // A Run whose scope went at its end saved no work.
+  if (layout === undefined || scope === undefined) return undefined;
+  if (readResume(folder).kind === "missing") {
+    const complete = k.end !== null && typeof k.end.failed !== "string";
+    try {
+      await writeResume(
+        folder,
+        planSave(k.handoff, layout, folder, scope, startOf(scope) ?? null, complete, why),
+      );
+    } catch (e) {
+      r.say(`run ${kept.keptId(k)}: no resume record written (${(e as Error).message})`);
+    }
+  }
+  return keepAsCarry(r, k, why);
+}
+
 /** The file of a build Run's agent folder that names the commit its checkout started from. */
 export const START_FILE = "start-commit";
 
@@ -178,7 +206,8 @@ export function noteStart(dir: string, commit: string): void {
 export function startOf(dir: string): string | undefined {
   try {
     const noted = readFileSync(join(dir, START_FILE), "utf8").trim();
-    return /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(noted) ? noted : undefined;
+    // A commit, or the question digest a coordinator job's folder notes (questionOf).
+    return /^([0-9a-f]{40}([0-9a-f]{24})?|question:[0-9a-f]{64})$/.test(noted) ? noted : undefined;
   } catch {
     return undefined;
   }

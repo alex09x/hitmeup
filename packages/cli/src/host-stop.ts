@@ -25,14 +25,22 @@
 // sends no end; a Queue pass leaves its claim and recovery refs for the next
 // pass to replay. It takes nothing new either. A signal is never a preserve:
 // SIGINT and SIGTERM stay the plain stop, which fails the Run.
+//
+// And a handover request (no Rust counterpart): a planning Run (shape, lead,
+// coordinator job) whose agent runs detached stops waiting for it and lets it
+// run on, named by its handover record; its kept record stays with no end, for
+// the next worker to adopt. A Run whose agent cannot be adopted (an ACP session
+// in the worker's pipes) is preserved instead. It takes nothing new either.
 
 export class Stop implements Disposable {
   #set = false;
   #draining = false;
   #preserving = false;
+  #handingOver = false;
   readonly #waiters = new Set<() => void>();
   readonly #drainWaiters = new Set<() => void>();
   readonly #preserveWaiters = new Set<() => void>();
+  readonly #handoverWaiters = new Set<() => void>();
   readonly #onSignal = () => this.trigger();
 
   /** Listen to SIGINT and SIGTERM from now on (`signals: false` in tests). */
@@ -77,7 +85,25 @@ export class Stop implements Disposable {
 
   /** Whether no new work may be taken: a drain or a preserve was asked for, or a stop arrived. */
   get noNewWork(): boolean {
-    return this.#draining || this.#set || this.#preserving;
+    return this.#draining || this.#set || this.#preserving || this.#handingOver;
+  }
+
+  /** Hand over what runs now (see above). Set once; again changes nothing. */
+  handOver(): void {
+    if (this.#handingOver) return;
+    this.#handingOver = true;
+    Stop.#wake(this.#handoverWaiters);
+  }
+
+  /** Whether a handover was asked for. */
+  get isHandingOver(): boolean {
+    return this.#handingOver;
+  }
+
+  /** Resolves when a handover was asked for, at once if it was. */
+  handingOver(): Promise<void> {
+    if (this.#handingOver) return Promise.resolve();
+    return new Promise((resolve) => this.#handoverWaiters.add(resolve));
   }
 
   /** Stop what runs now and keep it recoverable (see above). Set once; again changes nothing. */

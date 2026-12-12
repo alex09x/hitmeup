@@ -14,14 +14,16 @@
 // record of the saved-work layer is written into it: the start commit, the
 // head commit, the manifest of the changed and untracked files with content
 // hashes, the report file, and whether the agent had already ended its work.
-// No end is sent and the Run's kept record stays, with no end.
+// No end is sent and the Run's kept record stays, with no end. A shape Run, a
+// lead Run and a coordinator job keep the files they wrote the same way, with
+// no checkout (runner-plan-work.ts).
 
 import { BUILD_REPORT, BUILD_TREE, ticketOf } from "./carry-over.ts";
 import { at } from "./json.ts";
 import type { Runner } from "./runner.ts";
 import type { Job } from "./runner-job.ts";
 import * as kept from "./runner-state.ts";
-import { type ResumeRecord, writeResume } from "./saved-work.ts";
+import { type ResumeRecord, type SaveInput, writeResume } from "./saved-work.ts";
 
 /** Why a preserved Run's agent was stopped, and its build ended. */
 export const PRESERVED = "the Run was preserved: its agent was stopped and its work kept";
@@ -32,6 +34,28 @@ export class Preserved extends Error {
     super(PRESERVED);
   }
 }
+
+/** Why a Run whose agent was handed over (Stop.handOver) sends no end. */
+export const HANDED_OVER_RUN =
+  "the Run was handed over: its agent runs on detached, named by its handover record";
+
+/** Thrown inside a planning Run whose agent was handed over: nothing more is done in its folder. */
+export class HandedOver extends Error {
+  constructor() {
+    super(HANDED_OVER_RUN);
+  }
+}
+
+const released = new WeakSet<Job>();
+
+/** Note that the agent of `job` was handed over: the Run sends no end and keeps its folder as it is. */
+export function noteHandedOver(job: Job): HandedOver {
+  released.add(job);
+  return new HandedOver();
+}
+
+/** Whether the agent of `job` was handed over (see noteHandedOver). */
+export const handedOverJob = (job: Job): boolean => released.has(job);
 
 /** What a build Run had done when it was preserved. */
 export interface Progress {
@@ -73,21 +97,34 @@ export const savedOf = (job: Job): SaveOutcome | undefined => outcomes.get(job);
  * discarded.
  */
 export async function keepPreserved(job: Job, run: string, p: Progress): Promise<SaveOutcome> {
+  if (p.start === undefined) return keepSaved(job, run, "the Run had no checkout yet");
+  return keepSaved(job, run, {
+    run_id: job.id,
+    reason: PRESERVED,
+    purpose: String(at(at(job.handoff, "run"), "purpose") ?? "build"),
+    subject: ticketOf(job.handoff),
+    start_commit: p.start,
+    tree: BUILD_TREE,
+    report: BUILD_REPORT,
+    agent_complete: p.complete,
+  });
+}
+
+/**
+ * Keep the work of preserved Run `job` in its folder `run` with the resume
+ * record `input`, or with none when `input` says why none can be written. The
+ * folder is never removed: saved work is never discarded.
+ */
+export async function keepSaved(
+  job: Job,
+  run: string,
+  input: SaveInput | string,
+): Promise<SaveOutcome> {
   let out: SaveOutcome;
-  if (p.start === undefined) out = { failed: "the Run had no checkout yet" };
+  if (typeof input === "string") out = { failed: input };
   else
     try {
-      const record = await writeResume(run, {
-        run_id: job.id,
-        reason: PRESERVED,
-        purpose: String(at(at(job.handoff, "run"), "purpose") ?? "build"),
-        subject: ticketOf(job.handoff),
-        start_commit: p.start,
-        tree: BUILD_TREE,
-        report: BUILD_REPORT,
-        agent_complete: p.complete,
-      });
-      out = { record };
+      out = { record: await writeResume(run, input) };
     } catch (e) {
       out = { failed: (e as Error).message };
     }

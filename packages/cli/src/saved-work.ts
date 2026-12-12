@@ -17,30 +17,19 @@
 // unknown format, or unreadable. The manifest check tells whether a folder is
 // still the work the record describes.
 
-import { createHash } from "node:crypto";
-import {
-  copyFileSync,
-  existsSync,
-  lstatSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  readlinkSync,
-  rmSync,
-} from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import { files } from "@hitmeup/client";
 import { z } from "zod";
+import { filesUnder, hashed, hashOf, SavedFile, writtenFiles } from "./saved-files.ts";
+
+export { filesUnder, hashOf, SavedFile };
 
 /** The resume record's file in the Run's folder. */
 export const RESUME_FILE = "resume.json";
 /** The format of the records this version writes and reads. */
 export const RESUME_FORMAT = 1;
-
-/** One saved file: its path and the SHA-256 of its content (null: deleted). */
-export const SavedFile = z.object({ path: z.string().min(1), sha256: z.string().nullable() });
-export type SavedFile = z.infer<typeof SavedFile>;
 
 export const ResumeRecord = z.object({
   format: z.literal(RESUME_FORMAT),
@@ -61,6 +50,18 @@ export const ResumeRecord = z.object({
   report: SavedFile.nullable(),
   /** Whether the agent had already ended its work well when it was saved (absent: it had not). */
   agent_complete: z.boolean().optional(),
+  /**
+   * Folders of a purpose without a checkout, relative to the Run's folder,
+   * that the manifest leaves out: a copy of the repository the agent only reads.
+   */
+  skip: z.array(z.string()).optional(),
+  /**
+   * Folders of a purpose without a checkout, relative to the Run's folder, that
+   * the Run filled and its agent may write in (a copy of the repository): the
+   * manifest lists of them only what differs from the listing made when they
+   * were filled (baselineOf): a written, changed or deleted file.
+   */
+  baselines: z.array(z.string()).optional(),
 });
 export type ResumeRecord = z.infer<typeof ResumeRecord>;
 
@@ -135,21 +136,6 @@ export async function gitBytes(
 
 const nul = (s: string) => s.split("\0").filter((x) => x !== "");
 
-/** The SHA-256 of the file at `path` (a link: of its target); null when there is none. */
-export function hashOf(path: string): string | null {
-  let st: ReturnType<typeof lstatSync>;
-  try {
-    st = lstatSync(path);
-  } catch {
-    return null;
-  }
-  const h = createHash("sha256");
-  if (st.isSymbolicLink()) h.update(`link:${readlinkSync(path)}`);
-  else if (st.isFile()) h.update(readFileSync(path));
-  else return null;
-  return h.digest("hex");
-}
-
 /** The commit HEAD names in checkout `tree`; undefined when there is none. */
 export async function headOf(tree: string): Promise<string | undefined> {
   if (!existsSync(join(tree, ".git"))) return undefined;
@@ -189,33 +175,16 @@ export async function changedPaths(tree: string, start: string): Promise<string[
   return [...new Set([...changed, ...untracked])].sort();
 }
 
-/** Every file under `dir`, relative to it, but `skip` (relative names). */
-export function filesUnder(dir: string, skip: string[] = []): string[] {
-  const out: string[] = [];
-  const walk = (at: string) => {
-    for (const e of readdirSync(at, { withFileTypes: true })) {
-      const full = join(at, e.name);
-      const rel = relative(dir, full);
-      if (skip.includes(rel)) continue;
-      if (e.isDirectory()) walk(full);
-      else out.push(rel.split(sep).join("/"));
-    }
-  };
-  if (existsSync(dir)) walk(dir);
-  return out.sort();
-}
-
-const hashed = (root: string, paths: string[]): SavedFile[] =>
-  paths.map((path) => ({ path, sha256: hashOf(join(root, path)) }));
-
 /** The saved work as a manifest: HEAD and the changed and untracked files of the checkout, or every file the Run wrote. */
 export async function manifestOf(
   folder: string,
   tree: string | null,
   start: string | null,
+  skip: string[] = [],
+  baselines: string[] = [],
 ): Promise<{ head: string | null; files: SavedFile[] }> {
   if (tree === null)
-    return { head: null, files: hashed(folder, filesUnder(folder, [RESUME_FILE])) };
+    return { head: null, files: writtenFiles(folder, [RESUME_FILE, ...skip], baselines) };
   const dir = join(folder, tree);
   const head = await headOf(dir);
   if (head === undefined) throw new Error(`the checkout ${tree} has no HEAD`);
@@ -236,12 +205,16 @@ export interface SaveInput {
   report: string | null;
   /** The agent had already ended its work well. */
   agent_complete?: boolean;
+  /** Without a checkout: folders the manifest leaves out (see ResumeRecord.skip). */
+  skip?: string[];
+  /** Without a checkout: folders listed when filled (see ResumeRecord.baselines). */
+  baselines?: string[];
   at?: Date;
 }
 
 /** Write the resume record of the work in Run folder `folder`. */
 export async function writeResume(folder: string, input: SaveInput): Promise<ResumeRecord> {
-  const m = await manifestOf(folder, input.tree, input.start_commit);
+  const m = await manifestOf(folder, input.tree, input.start_commit, input.skip, input.baselines);
   const record: ResumeRecord = {
     format: RESUME_FORMAT,
     run_id: input.run_id,
@@ -258,6 +231,10 @@ export async function writeResume(folder: string, input: SaveInput): Promise<Res
         ? null
         : { path: input.report, sha256: hashOf(join(folder, input.report)) },
     ...(input.agent_complete !== undefined ? { agent_complete: input.agent_complete } : {}),
+    ...(input.skip !== undefined && input.skip.length > 0 ? { skip: input.skip } : {}),
+    ...(input.baselines !== undefined && input.baselines.length > 0
+      ? { baselines: input.baselines }
+      : {}),
   };
   files.save(folder, RESUME_FILE, JSON.stringify(record, null, 2));
   return record;
@@ -272,7 +249,7 @@ export async function checkManifest(
 ): Promise<string | undefined> {
   let now: { head: string | null; files: SavedFile[] };
   try {
-    now = await manifestOf(folder, record.tree, record.start_commit);
+    now = await manifestOf(folder, record.tree, record.start_commit, record.skip, record.baselines);
   } catch (e) {
     return (e as Error).message;
   }

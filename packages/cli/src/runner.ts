@@ -42,6 +42,8 @@ import {
 } from "./runner-config.ts";
 import { convertKept } from "./runner-convert.ts";
 import { coordinatePass } from "./runner-coordinate.ts";
+import { answerJob } from "./runner-coordinate-answer.ts";
+import { coordinateKept } from "./runner-coordinate-keep.ts";
 import { doRun } from "./runner-drive.ts";
 import { leadPass } from "./runner-lead-claim.ts";
 import { leadRouter } from "./runner-lead-route.ts";
@@ -153,8 +155,8 @@ export class Runner {
 
   async pass(): Promise<Pass> {
     noteWork(undefined);
-    // A preserve keeps every kept Run as it is: none is settled, nothing is claimed.
-    if (this.stop.isPreserving) return "quit";
+    // A preserve or a handover keeps every kept Run as it is: none is settled, nothing is claimed.
+    if (this.stop.isPreserving || this.stop.isHandingOver) return "quit";
     await signedIn(this.env, this.own);
     for (const k of kept.all(this.state)) {
       noteWork(kept.keptId(k) || undefined);
@@ -170,6 +172,11 @@ export class Runner {
       if (resumed === "kept") continue;
       if (resumed !== undefined) return resumed;
       await settle(this, k);
+    }
+    // A coordinator job an earlier worker handed over or preserved goes on the same way.
+    if (this.shape) {
+      const job = await coordinateKept(this, answerJob);
+      if (job !== undefined && job !== "kept") return job;
     }
     noteWork(undefined);
     const recoveryOnly = this.env.var("HMU_WORKER_RECOVER_ONLY") === "1";

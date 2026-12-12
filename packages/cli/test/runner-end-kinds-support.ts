@@ -273,7 +273,7 @@ export function coordinator(
     say: (l: string) => end.log?.(l),
     cfg: cfgFor(["sh", "-c", `cat > /dev/null; ${script}`], []),
     env: { now: () => Date.now(), var: () => undefined, sleep: async () => {}, configDir },
-    stop: { stopped: () => never },
+    stop: { stopped: () => never, preserved: () => never, handingOver: () => never },
     state,
     addr: "shop/coordinator",
   } as unknown as Runner;

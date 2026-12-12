@@ -22,6 +22,9 @@
 // A Run whose folder does not note the commit its checkout started from is not
 // adopted: its folder becomes a carry-over of the Ticket and the Run ends failed.
 // A preserved Run (resume record) is resumed instead (runner-resume.ts).
+// A shape Run and a lead Run are adopted the same way: their agent works in
+// their scope folder (`shape/`, `lead/`), and what follows the agent is their
+// own (runner-plan-work.ts); a coordinator job: runner-coordinate-keep.ts.
 
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -29,7 +32,8 @@ import type { Pass, Runner } from "./runner.ts";
 import { carryFailed } from "./runner-carry-failed.ts";
 import { doRun } from "./runner-drive.ts";
 import { type Handover, RECORD_FILE, readRecord } from "./runner-handover.ts";
-import { folderOfKept, keepAsCarry, startOf, stopAdopted } from "./runner-recover.ts";
+import { isPlanKept, planLayout, scopesOf } from "./runner-plan-layout.ts";
+import { carryLost, folderOfKept, keepAsCarry, startOf, stopAdopted } from "./runner-recover.ts";
 import { GONE, isBuild } from "./runner-resume.ts";
 import { forget, renew } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
@@ -42,13 +46,25 @@ import { readResume } from "./saved-work.ts";
  * current format for this Run and its own checkout; otherwise undefined.
  */
 export function handedOver(r: Runner, k: kept.Kept): Handover | undefined {
-  if (k.end !== null || !isBuild(k)) return undefined;
+  if (k.end !== null || !(isBuild(k) || isPlanKept(k))) return undefined;
   const folder = folderOfKept(r, k);
-  const tree = join(folder, "agent", "tree");
-  if (!existsSync(tree) || readResume(folder).kind !== "missing") return undefined;
-  const rec = readRecord(join(folder, "agent", "agent", RECORD_FILE));
-  if (rec === undefined || rec.run !== kept.keptId(k)) return undefined;
-  return resolve(rec.cwd) === resolve(tree) ? rec : undefined;
+  if (readResume(folder).kind !== "missing") return undefined;
+  for (const scope of agentScopes(folder, k)) {
+    const tree = join(scope, "tree");
+    const rec = readRecord(join(scope, "agent", RECORD_FILE));
+    if (rec === undefined || rec.run !== kept.keptId(k) || !existsSync(tree)) continue;
+    if (resolve(rec.cwd) === resolve(tree)) return rec;
+  }
+  return undefined;
+}
+
+/**
+ * The folders of kept Run `k` (its Run folder `folder`) where its agent runs:
+ * a build Run's `agent`, a planning Run's scope folders, the last made first.
+ */
+export function agentScopes(folder: string, k: kept.Kept): string[] {
+  const layout = isPlanKept(k) ? planLayout(k.handoff) : undefined;
+  return layout === undefined ? [join(folder, "agent")] : scopesOf(folder, layout).reverse();
 }
 
 /**
@@ -74,11 +90,16 @@ export async function adoptKept(r: Runner, k: kept.Kept): Promise<Pass | "kept" 
     // Its delivery never comes: the agent stops, and its work is kept for the next Run of the Ticket.
     r.say(`run ${id} of ${name}: gone; nothing is sent`);
     await stopAdopted(rec);
-    keepAsCarry(r, k, GONE);
+    // A planning Run's stopped agent leaves the files it wrote: their manifest is
+    // written first, so the next Run of the subject on the same base continues in them.
+    if (isPlanKept(k)) await carryLost(r, k, GONE);
+    else keepAsCarry(r, k, GONE);
     await forget(r, k);
     return "ran";
   }
-  if (startOf(join(folderOfKept(r, k), "agent")) === undefined) return carryUnnoted(r, k, rec);
+  // A planning Run's start is read again when its folder notes none: its copy is only read.
+  if (isBuild(k) && startOf(join(folderOfKept(r, k), "agent")) === undefined)
+    return carryUnnoted(r, k, rec);
   r.say(`run ${id} of ${name}: handed over earlier; its agent is adopted in its folder`);
   return doRun(r, k, new Watch(asked, r.lease(k.handoff)), false, rec);
 }

@@ -24,8 +24,10 @@ import { GONE, releaseGone } from "./runner-carry.ts";
 import type { Handover } from "./runner-handover.ts";
 import { Job } from "./runner-job.ts";
 import { catalogRouter } from "./runner-lead-route.ts";
-import { endedWork, PRESERVED, preservedLine } from "./runner-preserve.ts";
+import { isPlanKept } from "./runner-plan-layout.ts";
+import { endedWork, handedOverJob, PRESERVED, preservedLine } from "./runner-preserve.ts";
 import { carryLost, keepAsCarry, stopAdopted } from "./runner-recover.ts";
+import { goneAfterRelease, renewReleased } from "./runner-release-gone.ts";
 import { missingNote } from "./runner-rules.ts";
 import { resolveRulesFor } from "./runner-rules-source.ts";
 import { endOptions, forget, renew, settle } from "./runner-settle.ts";
@@ -188,7 +190,12 @@ export async function doRun(
     const built = build(job).then((r) => ({ kind: "built" as const, r }));
     type Out =
       | { kind: "built"; r: Awaited<ReturnType<typeof build>> }
-      | { kind: "quit" | "gone" | "unconfirmed" | "preserve" };
+      | { kind: "quit" | "gone" | "unconfirmed" | "preserve" }
+      | { kind: "handover" };
+    // A handover is for a planning Run (shape, lead): its agent runs detached and is let go.
+    const handover = isPlanKept(k)
+      ? r.stop.handingOver().then(() => "handover" as const)
+      : new Promise<never>(() => {});
     // The local deadline: none for an adopted agent, which a server that gives no answer never stops.
     const late = <T>(v: T): Promise<T> =>
       adopted !== undefined
@@ -201,6 +208,7 @@ export async function doRun(
         built,
         r.stop.stopped().then(() => ({ kind: "quit" as const })),
         r.stop.preserved().then(() => ({ kind: "preserve" as const })),
+        handover.then((kind) => ({ kind })),
         late({ kind: "unconfirmed" as const }),
         r.env.sleep(watch.every).then(() => ({ kind: "tick" as const })),
       ]);
@@ -216,6 +224,7 @@ export async function doRun(
         ),
         r.stop.stopped().then(() => "quit" as const),
         r.stop.preserved().then(() => "preserve" as const),
+        handover,
         late("late" as const),
       ]);
       // Said once each time the server stops taking an adopted Run's renewals.
@@ -232,11 +241,41 @@ export async function doRun(
       else if (renewed === "no") out = { kind: "gone" };
       else if (renewed === "quit") out = { kind: "quit" };
       else if (renewed === "preserve") out = { kind: "preserve" };
+      else if (renewed === "handover") out = { kind: "handover" };
       else if (renewed === "late") out = { kind: "unconfirmed" };
     }
+    if (out.kind === "handover") {
+      // An agent in the worker's pipes (an ACP session) cannot be adopted: it is preserved.
+      if (job.continues(chosen.argv)) out = { kind: "preserve" };
+      else {
+        job.release();
+        const done = await built.catch(() => undefined);
+        if (handedOverJob(job)) {
+          await Promise.race([post.close(), Bun.sleep(10_000)]);
+          // Renewed just before this worker lets it go: the next one has a whole lease to adopt it.
+          const last = await renewReleased(r, k);
+          if (last === "gone") {
+            // Nobody may deliver it now: its agent stops, and its work is kept for the next Run.
+            r.say(
+              `run ${id} of ${name}: gone as it was handed over; its agent is stopped and nothing is sent`,
+            );
+            await goneAfterRelease(r, k);
+            return "quit";
+          }
+          r.say(
+            `run ${id} of ${name}: handed over; its agent runs on in its folder and the record is kept for the next worker${last === "unanswered" ? " (the last renewal got no answer; the next worker renews it first)" : ""}`,
+          );
+          return "quit";
+        }
+        // The Run ended its work before the handover: that end is delivered.
+        out = done ?? { kind: "quit" };
+      }
+    }
     // A Run that goes on in its own folder (handed over, or preserved) and whose claim is
-    // lost keeps its work like a preserve does: its agent is stopped cleanly, nothing is dropped.
-    const inPlace = adopted !== undefined || resumed;
+    // lost keeps its work like a preserve does: its agent is stopped cleanly, nothing is
+    // dropped. So does every planning Run (shape, lead): a fresh one, or one that works on
+    // a carry-over it took, keeps what its agent wrote for the next Run of its subject.
+    const inPlace = adopted !== undefined || resumed || isPlanKept(k);
     if (out.kind === "preserve" || (out.kind === "gone" && inPlace)) preserving = true;
     if (out.kind !== "built") {
       // Whatever the Run runs ends now, with its process group.

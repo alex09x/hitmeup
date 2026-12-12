@@ -21,7 +21,10 @@
 // FIXTURE_ACP_HOLD (a shell command) is run with sh in the session folder
 // after index.html is written, and the turn then never ends: the agent works,
 // then holds. FIXTURE_ACP_TERM names a file that gets a line on each SIGTERM,
-// which the fixture then ignores (only a KILL ends it).
+// which the fixture then ignores (only a KILL ends it). FIXTURE_ACP_PROMPT_FILE
+// names a file that gets the whole prompt; FIXTURE_ACP_DO (a shell command) is
+// run with sh in the session folder after index.html is written, and the turn
+// goes on.
 
 import { spawnSync } from "node:child_process";
 import { appendFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -173,6 +176,10 @@ for (let next = await input.next(); !next.done; next = await input.next()) {
     });
     writeFileSync(page, "<h1>web</h1>\n");
     update("s1", { sessionUpdate: "tool_call_update", toolCallId: "t2", status: "completed" });
+    const promptFile = process.env.FIXTURE_ACP_PROMPT_FILE;
+    if (promptFile !== undefined) writeFileSync(promptFile, prompt);
+    const work = process.env.FIXTURE_ACP_DO;
+    if (work !== undefined) spawnSync("sh", ["-c", work], { cwd, stdio: "ignore" });
     const hold = process.env.FIXTURE_ACP_HOLD;
     if (hold !== undefined) {
       // Its output never reaches the session's channel; what it starts stays in the group.

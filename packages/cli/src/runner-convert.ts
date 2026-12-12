@@ -19,14 +19,16 @@
 // unreadable envelope signals nothing and deletes nothing: the folder moves
 // untouched to the salvage folder as a carry-over of the Ticket and the Run
 // ends failed with a text naming it; the next build Run of the Ticket takes it.
-// So a format change never needs a drain.
+// So a format change never needs a drain. A planning Run (shape, lead) whose
+// record is of this format but names another Run or folder is not trusted
+// either: its folder moves untouched the same way.
 
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { BUILD_REPORT, BUILD_TREE, ticketOf } from "./carry-over.ts";
 import { stopGroup } from "./host-run.ts";
 import type { Pass, Runner } from "./runner.ts";
-import { NO_START } from "./runner-adopt.ts";
+import { agentScopes, NO_START } from "./runner-adopt.ts";
 import { carryFailed } from "./runner-carry-failed.ts";
 import { doRun } from "./runner-drive.ts";
 import {
@@ -38,6 +40,7 @@ import {
   readRecord,
 } from "./runner-handover.ts";
 import { str } from "./runner-place.ts";
+import { isPlanKept, planLayout, planSave } from "./runner-plan-layout.ts";
 import { folderOfKept, keepAsCarry, startOf } from "./runner-recover.ts";
 import { GONE, isBuild } from "./runner-resume.ts";
 import { forget, renew } from "./runner-settle.ts";
@@ -58,16 +61,30 @@ export const CONVERTED =
 /** Why a Run whose handover record has no readable envelope is not continued. */
 export const NO_ENVELOPE = "its handover record has no readable envelope";
 
+/** Why a planning Run whose handover record names another Run or folder is not continued. */
+export const MISMATCH = "its handover record names another Run or folder";
+
 /**
- * The record file of kept build Run `k` with no end and no resume record whose
- * handover record this code cannot read as a whole; undefined for any other Run.
+ * The record file of kept Run `k` with no end and no resume record whose
+ * handover record this code cannot read as a whole; for a planning Run also one
+ * of this format that adoption did not take, because it names another Run or
+ * another folder (`mismatch`: not trusted). Undefined for any other Run.
  */
-export function unknownRecord(r: Runner, k: kept.Kept): string | undefined {
-  if (k.end !== null || !isBuild(k)) return undefined;
+export function unknownRecord(
+  r: Runner,
+  k: kept.Kept,
+): { file: string; mismatch: boolean } | undefined {
+  if (k.end !== null || !(isBuild(k) || isPlanKept(k))) return undefined;
   const folder = folderOfKept(r, k);
-  const file = join(folder, "agent", "agent", RECORD_FILE);
-  if (!existsSync(file) || readResume(folder).kind !== "missing") return undefined;
-  return readRecord(file) === undefined ? file : undefined;
+  if (readResume(folder).kind !== "missing") return undefined;
+  for (const scope of agentScopes(folder, k)) {
+    const file = join(scope, "agent", RECORD_FILE);
+    if (!existsSync(file)) continue;
+    if (readRecord(file) === undefined) return { file, mismatch: false };
+    // A record adoption took never comes here: this one is not the Run's own.
+    return isPlanKept(k) ? { file, mismatch: true } : undefined;
+  }
+  return undefined;
 }
 
 /**
@@ -76,8 +93,9 @@ export function unknownRecord(r: Runner, k: kept.Kept): string | undefined {
  * nothing), undefined when it is not such a Run.
  */
 export async function convertKept(r: Runner, k: kept.Kept): Promise<Pass | "kept" | undefined> {
-  const file = unknownRecord(r, k);
-  if (file === undefined) return undefined;
+  const found = unknownRecord(r, k);
+  if (found === undefined) return undefined;
+  const { file } = found;
   if (r.stop.isSet) return "quit";
   const [id, name] = [kept.keptId(k), kept.keptName(k)];
   if (r.stop.isDraining) {
@@ -91,9 +109,18 @@ export async function convertKept(r: Runner, k: kept.Kept): Promise<Pass | "kept
   // the pass fails, and the record, the agent and the folder stay.
   const renewed = await Promise.race([renew(r, k), r.stop.stopped().then(() => "stop" as const)]);
   if (renewed === "stop") return "quit";
-  const found = readEnvelope(file);
+  // A record of this format that is not the Run's own: nothing is signalled, nothing is
+  // written into the folder; it moves untouched to the salvage folder.
+  if (found.mismatch) {
+    if (renewed) return carryFailed(r, k, MISMATCH);
+    r.say(`run ${id} of ${name}: gone; nothing is sent`);
+    keepAsCarry(r, k, GONE);
+    await forget(r, k);
+    return "ran";
+  }
+  const read = readEnvelope(file);
   // A record that names another Run is not trusted to name this Run's agent.
-  const env = found !== undefined && found.run === id ? found : undefined;
+  const env = read !== undefined && read.run === id ? read : undefined;
   const seen = env === undefined ? undefined : probe.inspect(env.pid);
   // A lookup that failed says nothing about the agent: it may be alive and writing
   // in the folder. Nothing is signalled, no second agent starts, the folder is not
@@ -115,19 +142,34 @@ export async function convertKept(r: Runner, k: kept.Kept): Promise<Pass | "kept
   if (env === undefined || seen === undefined) return carryFailed(r, k, NO_ENVELOPE);
   await stopAgent(r, env, seen);
   const folder = folderOfKept(r, k);
-  const start = startOf(join(folder, "agent"));
-  if (start === undefined) return carryFailed(r, k, NO_START);
+  const layout = planLayout(k.handoff);
+  const start = startOf(dirname(dirname(file)));
+  // A planning Run reads its copy only: its start is read again when its folder notes none.
+  if (start === undefined && layout === undefined) return carryFailed(r, k, NO_START);
   try {
-    await writeResume(folder, {
-      run_id: id,
-      reason: CONVERTED,
-      purpose: str(k.handoff, "run", "purpose") || "build",
-      subject: ticketOf(k.handoff),
-      start_commit: start,
-      tree: BUILD_TREE,
-      report: BUILD_REPORT,
-      agent_complete: false,
-    });
+    await writeResume(
+      folder,
+      layout !== undefined
+        ? planSave(
+            k.handoff,
+            layout,
+            folder,
+            dirname(dirname(file)),
+            start ?? null,
+            false,
+            CONVERTED,
+          )
+        : {
+            run_id: id,
+            reason: CONVERTED,
+            purpose: str(k.handoff, "run", "purpose") || "build",
+            subject: ticketOf(k.handoff),
+            start_commit: start ?? null,
+            tree: BUILD_TREE,
+            report: BUILD_REPORT,
+            agent_complete: false,
+          },
+    );
   } catch (e) {
     return carryFailed(r, k, `its work could not be saved (${(e as Error).message})`);
   }
