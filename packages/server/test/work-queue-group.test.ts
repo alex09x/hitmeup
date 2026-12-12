@@ -36,9 +36,7 @@ async function footer(t: Team): Promise<string> {
   await ok(reqMove(t, t.alex, code, "building"));
   const body = { title: "Write the footer", criteria: ["it shows"], profile: "web" };
   await ok(post(t, t.alex, `/requests/${code}/tickets`, body));
-  const path = `/requests/${code}/tickets/1`;
-  const ticketRev = (await get(t, t.alex, path)).rev;
-  await ok(post(t, t.alex, `${path}/move`, { to: "ready", if_rev: ticketRev }));
+  // A Ticket with no blockers is Ready already.
   return code;
 }
 

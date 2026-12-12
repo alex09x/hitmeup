@@ -32,7 +32,7 @@ async function stand() {
   const one = (await ok(claim(t, b, "build-1", list))).run as Json;
   await ok(end(t, b, one, "end-1", 0));
   await ticket(t, { title: "Second", criteria: ["it opens"], profile: "web" });
-  await ok(go(t, t.alex, 2, "ready"));
+  // A Ticket with no blockers is Ready already.
   const two = (await ok(claim(t, b, "build-2", list))).run as Json;
   await ok(end(t, b, two, "end-2", 0));
   const db = getProjectDb(t.srv.state.projects, t.pid);

@@ -106,7 +106,7 @@ async function accept(f: Fixture, url: string): Promise<void> {
   await site(t);
   await building(t);
   await ticket(t, { title: "Write the page", criteria: ["it opens"], profile: "web" });
-  await ok(go(t, t.alex, 1, "ready"));
+  // A Ticket with no blockers is Ready already.
   const p = (await get(t, t.alex, "/profiles/web")) as Json;
   const list = [{ repo: "web", url, base: "main", profile: p.name, rev: p.rev, sha256: p.sha256 }];
   const h = await ok(claim(t, f.builder, "build-1", list));

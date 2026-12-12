@@ -14,7 +14,7 @@
 // test runner asked of anyone.
 
 import { expect, test } from "bun:test";
-import { get, go, post, send } from "./board.ts";
+import { get, post, send } from "./board.ts";
 import { observed, queueDevice, step } from "./queue.ts";
 import { finish, reviewSetup, verdict } from "./review.ts";
 import { allowed, claim, endBody } from "./runs.ts";
@@ -33,7 +33,7 @@ test("c1: a Ticket of a profile with no checks goes through builder, reviewer an
       profile: "bare",
     }),
   );
-  await ok(go(t, t.alex, 2, "ready"));
+  // A Ticket with no blockers is Ready already.
   const list = allowed(bare);
   // The builder: no check, no test scope in the result.
   const h = await ok(claim(t, builder, "build", list));

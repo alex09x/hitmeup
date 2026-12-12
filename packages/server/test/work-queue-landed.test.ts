@@ -41,7 +41,10 @@ async function acceptedResolution(t: Team, diff: string | null): Promise<void> {
       { id: "preserve_base", outcome: "cannot_check" },
     ];
     await ok(post(t, rev, finish(h), v));
-  } else expect([ended.ticket_state, ended.waits]).toEqual(["review", "person"]);
+  } else {
+    // The lead comes before a person; alex's acceptance below is the person step.
+    expect([ended.ticket_state, ended.waits]).toEqual(["review", "lead"]);
+  }
   expect((await ticket1(t)).state).toBe("review");
   expect((await ok(go(t, t.alex, 1, "accepted"))).state).toBe("accepted");
 }
@@ -97,5 +100,6 @@ test("a candidate the base holds is Done without an intent and releases a depend
   expect((await ok(step(t, lander, q, "contained", contained))).state).toBe("done");
   const done = await ticket1(t);
   expect([done.state, done.queue ?? null]).toEqual(["done", null]);
-  expect((await ok(go(t, t.alex, 2, "ready"))).state).toBe("ready");
+  // The blocker is Done: the dependent is Ready at once.
+  expect((await get(t, t.alex, "/requests/site/tickets/2")).state).toBe("ready");
 });

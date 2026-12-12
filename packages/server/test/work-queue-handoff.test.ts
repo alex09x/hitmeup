@@ -13,10 +13,10 @@
 // the issue number and URL (no Rust counterpart).
 
 import { expect, test } from "bun:test";
-import { building, go, post, reqMove, send, site, ticket } from "./board.ts";
+import { building, post, reqMove, send, site, ticket } from "./board.ts";
 import { accepted, queueDevice, take } from "./queue.ts";
 import { build, finish as endOf, family, reviewer, verdict } from "./review.ts";
-import { allowed, runner, runnerDevice, tokenOf, webProfile } from "./runs.ts";
+import { allowed, claim, end, runner, runnerDevice, tokenOf, webProfile } from "./runs.ts";
 import { ask, coordinator, finish, report } from "./shape.ts";
 import { type Json, ok, team } from "./team.ts";
 
@@ -31,8 +31,11 @@ test("the hand-off of the second of three Tickets names its Request and place", 
   await ticket(t, { ...base, title: "First change" });
   await ticket(t, { ...base, title: "Second change", text: "Add the footer." });
   await ticket(t, { ...base, title: "Third change" });
-  await ok(go(t, t.alex, 2, "ready"));
+  // Tickets with no blockers are Ready already, and a claim takes them in order:
+  // the first is built and sent to Review, so the second is the one accepted.
   const [b] = await runner(t, "builder", 1);
+  const first = await ok(claim(t, b, "build-1", list));
+  await ok(end(t, b, first.run as Json, "end-1", 0));
   await accepted(t, 2, b, list);
   const a = await queueDevice(t, "lander", 2);
   const got = await entry(take(t, a, "take"));
