@@ -25,13 +25,17 @@ import { newMachine, saveMachine } from "../src/worker-state.ts";
 
 setDefaultTimeout(60_000);
 
-type Body = { draining?: { holds: { lane: string; project?: string; id?: string }[] } };
+type Body = {
+  seq?: number;
+  draining?: { holds: { lane: string; project?: string; id?: string }[] };
+};
 
 /** A server that signs in, has no grants, and keeps the reports and every path asked. */
 function serve() {
   const reports: Body[] = [];
   const paths: string[] = [];
-  const state = { hang: false };
+  const state: { hang: boolean; gate?: Promise<void> } = { hang: false };
+  const kept: { seq?: number; body?: Body } = {};
   const server = Bun.serve({
     port: 0,
     fetch: async (req) => {
@@ -43,14 +47,26 @@ function serve() {
       if (path.endsWith("/grants")) return Response.json({ items: [] });
       if (path.endsWith("/report")) {
         if (state.hang) return new Promise<Response>(() => {});
-        reports.push((await req.json()) as Body);
+        const body = (await req.json()) as Body;
+        // A request that reaches the server late: the first draining one waits for the gate.
+        if (state.gate !== undefined && body.draining !== undefined) {
+          const gate = state.gate;
+          delete state.gate;
+          await gate;
+        }
+        reports.push(body);
+        // The server's fence: only a report above the stored seq is kept.
+        if (body.seq !== undefined && body.seq > (kept.seq ?? -1)) {
+          kept.body = body;
+          kept.seq = body.seq;
+        }
         return Response.json({});
       }
       if (path.includes("agent-checks")) return Response.json({ check: null });
       return Response.json({ error: { code: "x", message: "no" } }, { status: 404 });
     },
   });
-  return { server, reports, paths, state };
+  return { server, reports, paths, state, kept };
 }
 
 function setup(port: number) {
@@ -180,6 +196,39 @@ test("c4: a server that never answers does not hold the exit beyond the bound, a
     const said = w.out.join("");
     expect(said.split("\n").filter((l) => l.startsWith("draining ended:"))).toHaveLength(1);
     expect(said).toContain("draining: 0 Runs in flight");
+  } finally {
+    await w.end();
+  }
+});
+
+test("a draining report that reaches the server after the final one cannot restore the hold: the reports carry a rising seq", async () => {
+  const w = await start({ intervalMs: 60_000, timeoutMs: 3000 });
+  try {
+    let open: () => void = () => {};
+    w.state.gate = new Promise<void>((r) => {
+      open = r;
+    });
+    const release = hold(w.lanes, "shop/releaser\u00000", "group-releases shop G1");
+    requestDrain(w.config);
+    await until("the drain line", () => w.out.join("").includes("draining:"));
+    // The holds report is on its way and held up; the lane ends, the final report is made.
+    release();
+    await until("the final report", () => w.reports.some((r) => r.seq !== undefined));
+    const last = w.reports[w.reports.length - 1] as Body;
+    expect(last.draining).toBeUndefined();
+    // Now the old request is processed, after the final one.
+    open();
+    await Promise.race([w.done, Bun.sleep(8000)]);
+    await until("the late report", () => w.reports.some((r) => r.draining !== undefined));
+    // The reports of the pass have no seq; every drain report has one.
+    const seqs = w.reports
+      .filter((r) => r.draining !== undefined || r === last)
+      .map((r) => r.seq as number);
+    const late = w.reports.find((r) => r.draining !== undefined) as Body;
+    expect((late.seq as number) < (last.seq as number)).toBe(true);
+    expect(seqs.every((n) => Number.isInteger(n) && n > 0)).toBe(true);
+    expect(w.kept.body?.draining).toBeUndefined();
+    expect(w.kept.body?.seq).toBe(last.seq as number);
   } finally {
     await w.end();
   }

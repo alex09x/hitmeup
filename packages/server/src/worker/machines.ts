@@ -171,8 +171,10 @@ export async function report(c: Context, st: AppState): Promise<Response> {
   const req = parsed.data;
   const now = stNow(st);
   const before = worker(st.db, who.worker_id)?.report ?? null;
-  if (!reportWorker(st.db, who.worker_id, who.account_id, who.token_hash, req, now))
-    throw ApiError.authInvalid();
+  const kept = reportWorker(st.db, who.worker_id, who.account_id, who.token_hash, req, now);
+  if (kept === false) throw ApiError.authInvalid();
+  // A drain report older than the stored one: answered normally, changes nothing.
+  if (kept === "stale") return c.body(null, 204);
   // What the machine does changed: each project it serves is told, so an open Team page reads it again.
   if (JSON.stringify(before) !== JSON.stringify(req)) {
     for (const p of listProjects(st.db)) {

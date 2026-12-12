@@ -12,7 +12,9 @@
 // this resends the last full machine report with `draining.holds` (the lanes
 // still running), so the Board shows which lane holds the deploy. Best effort:
 // its own session, a short bound per request, no retry, and it never changes
-// the drain's result or output. It claims, installs and starts nothing.
+// the drain's result or output. It claims, installs and starts nothing. Each
+// report carries a rising `seq` and the server keeps only the highest, so the
+// order holds even when a request reaches the server late.
 
 import type { Client } from "@hitmeup/client";
 import type { DrainHold } from "@hitmeup/proto";
@@ -95,6 +97,13 @@ export function drainReporter(
   let timer: ReturnType<typeof setInterval> | undefined;
   let session: [Client, string] | undefined;
   const inflight = new Set<Promise<void>>();
+  // Rising in the order the reports are made, and above the clock so that a
+  // restarted worker's reports follow those of the process it replaces.
+  let seq = 0;
+  const next = (): number => {
+    seq = Math.max(seq + 1, Date.now());
+    return seq;
+  };
 
   const send = (body: Record<string, unknown>): void => {
     const work = (async () => {
@@ -120,6 +129,9 @@ export function drainReporter(
     const body: Record<string, unknown> = { ...full };
     delete body.draining;
     if (draining) body.draining = { holds };
+    // The server keeps only the report with the highest `seq`, so a request
+    // that is delayed on its way cannot restore a hold the final one cleared.
+    body.seq = next();
     send(body);
     return true;
   };

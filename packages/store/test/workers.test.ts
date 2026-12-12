@@ -103,4 +103,29 @@ describe("machines", () => {
     const bad = { ...report(), slot: 2 } as unknown as ReturnType<typeof report>;
     expect(thrown(() => reportWorker(db, w.id, "A1", h(9), bad, 62)).kind).toBe("invalid");
   });
+
+  test("a report with a seq is kept only above the stored one: a delayed drain report cannot undo a newer one", () => {
+    const { db, w } = enrolled();
+    workerChallenge(db, w.id, h(1), "n1", 100, 10);
+    openWorkerSession(db, w.id, h(1), h(9), 500, 50);
+    const holds = { holds: [{ lane: "group-releases", project: "shop", id: "G1" }] };
+    const at = (seq: number | undefined, draining?: typeof holds) =>
+      WorkerReport.parse({ ...report(), ...(seq === undefined ? {} : { seq }), draining });
+    // The pass report has no seq; the first drain report replaces it.
+    expect(reportWorker(db, w.id, "A1", h(9), at(undefined), 60)).toBe(true);
+    expect(reportWorker(db, w.id, "A1", h(9), at(1), 61)).toBe(true);
+    // The final report (no draining) comes first, the older holds report later.
+    expect(reportWorker(db, w.id, "A1", h(9), at(3), 62)).toBe(true);
+    expect(reportWorker(db, w.id, "A1", h(9), at(2, holds), 63)).toBe("stale");
+    expect(reportWorker(db, w.id, "A1", h(9), at(3, holds), 64)).toBe("stale");
+    expect(worker(db, w.id)?.report?.draining).toBeUndefined();
+    expect(worker(db, w.id)?.last_seen_at).toBe(62);
+    // A stale report of a wrong owner or session is still refused, not hidden as stale.
+    expect(reportWorker(db, w.id, "A2", h(9), at(2), 65)).toBe(false);
+    expect(reportWorker(db, w.id, "A1", h(8), at(2), 65)).toBe(false);
+    // A later one is kept, and a report without a seq always is.
+    expect(reportWorker(db, w.id, "A1", h(9), at(4, holds), 66)).toBe(true);
+    expect(worker(db, w.id)?.report?.draining).toEqual(holds);
+    expect(reportWorker(db, w.id, "A1", h(9), at(undefined), 67)).toBe(true);
+  });
 });

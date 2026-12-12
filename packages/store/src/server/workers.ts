@@ -213,7 +213,9 @@ export function resolveWorkerSession(
 
 /**
  * Publish validated metadata with an atomic session and ownership check. It
- * is stored as the Rust server writes it (`reportToWire`).
+ * is stored as the Rust server writes it (`reportToWire`). A report with a
+ * `seq` is kept only when the stored report has none or a lower one (the
+ * fence of the drain reports); an older one is dropped and gives `"stale"`.
  */
 export function reportWorker(
   db: ServerDb,
@@ -222,19 +224,24 @@ export function reportWorker(
   hash: Hash,
   report: WorkerReport,
   now: number,
-): boolean {
+): boolean | "stale" {
   const checked = WorkerReport.safeParse(report);
   if (!checked.success) throw new StoreError({ kind: "invalid", message: "worker report" });
   const json = JSON.stringify(reportToWire(checked.data));
-  return write(
-    db,
-    (c) =>
-      c
-        .query(
-          `UPDATE workers SET report=?4,last_seen_at=?5 WHERE id=?1 AND account_id=?2
+  const seq = checked.data.seq ?? null;
+  const owned = `WHERE id=?1 AND account_id=?2
             AND revoked_at IS NULL AND EXISTS(SELECT 1 FROM accounts WHERE id=?2 AND disabled_at IS NULL)
-            AND EXISTS(SELECT 1 FROM worker_sessions WHERE token_hash=?3 AND worker_id=?1 AND expires_at>?5)`,
-        )
-        .run(id, account, hash, json, now).changes === 1,
-  );
+            AND EXISTS(SELECT 1 FROM worker_sessions WHERE token_hash=?3 AND worker_id=?1 AND expires_at>?5)`;
+  return write(db, (c) => {
+    const changed = c
+      .query(
+        `UPDATE workers SET report=?4,last_seen_at=?5 ${owned}
+            AND (?6 IS NULL OR report IS NULL OR COALESCE(json_extract(report,'$.seq'),-1)<?6)`,
+      )
+      .run(id, account, hash, json, now, seq).changes;
+    if (changed === 1) return true;
+    if (seq === null) return false;
+    const kept = c.query(`SELECT 1 AS x FROM workers ${owned}`).get(id, account, hash, json, now);
+    return kept === null ? false : "stale";
+  });
 }

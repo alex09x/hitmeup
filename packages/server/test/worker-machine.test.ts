@@ -61,6 +61,27 @@ test("a report with unavailable roles is stored, and one without is still accept
   expect(after?.report?.unavailable).toBeUndefined();
 });
 
+test("a drain report older than the stored one is answered 204 and changes nothing", async () => {
+  const s = testServer();
+  const [human] = login(s, "owner");
+  const k = key(9);
+  const id = await enrollMachine(s, human, k);
+  const token = await machineSession(s, id, k);
+  const put = (body: unknown) => request(s, "PUT", "/v1/worker/report", token, body);
+  const holds = { holds: [{ lane: "group-releases", project: "shop", id: "G1" }] };
+  expect((await put({ ...report(), seq: 5 })).status).toBe(204);
+  expect((await put({ ...report(), seq: 4, draining: holds })).status).toBe(204);
+  expect(worker(s.db, id)?.report?.draining).toBeUndefined();
+  expect(worker(s.db, id)?.report?.seq).toBe(5);
+  expect((await put({ ...report(), seq: 6, draining: holds })).status).toBe(204);
+  expect(worker(s.db, id)?.report?.draining).toEqual(holds);
+  // A bad seq is refused like any bad report; a dead session is still 401.
+  expect((await put({ ...report(), seq: -1 })).status).toBe(400);
+  expect((await request(s, "PUT", "/v1/worker/report", "", { ...report(), seq: 1 })).status).toBe(
+    401,
+  );
+});
+
 test("enrollment, reports and credential separation", async () => {
   const s = testServer();
   const [human, owner] = login(s, "owner");

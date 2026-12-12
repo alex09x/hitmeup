@@ -261,6 +261,12 @@ export const WorkerReport = z.strictObject({
   missing: z.array(Missing).max(8).optional(),
   /** Set while the worker drains for a deploy; absent otherwise. */
   draining: Draining.optional(),
+  /**
+   * The order of the drain reports of one worker: the server keeps a report
+   * only when its `seq` is above the stored one's, so a delayed older report
+   * cannot undo a newer one. Absent on the reports of a pass.
+   */
+  seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
 });
 
 export type DrainHold = z.infer<typeof DrainHold>;
