@@ -17,11 +17,13 @@
 
 import type { Limit, LimitRecipe } from "@hitmeup/proto";
 import { limitKey } from "./limit-key.ts";
-import { codexPrograms, FLOOR } from "./route-config.ts";
+import { codexPrograms, FLOOR, loadPace } from "./route-config.ts";
 import { overall, verdict } from "./route-limits-roles.ts";
+import { paceOf } from "./route-pace.ts";
 import {
   CODEX_READ_MS,
   codex,
+  history,
   readAt,
   type Seen,
   save,
@@ -29,6 +31,7 @@ import {
   tool as toolOf,
 } from "./route-quota.ts";
 import { CLAUDE_READ_MS, claudeProbe } from "./route-quota-claude.ts";
+import { share } from "./route-runs.ts";
 import { active, type Cached } from "./worker-catalog.ts";
 import { type Adapter, readAcp } from "./worker-limits-acp.ts";
 import { allRecipes, type Policy, type Trust } from "./worker-policy.ts";
@@ -63,6 +66,8 @@ export function limits(
   recipes: LimitRecipe[],
   now: number,
 ): Limit[] {
+  const windowHours = loadPace(config).window_hours;
+  const shares = share(config, now);
   return tools.map((tool) => {
     const week = stored(config, tool, now);
     const left = week?.weekly_left;
@@ -89,6 +94,16 @@ export function limits(
     if (week?.resets_at !== undefined && week.resets_at !== null) l.resets_at = week.resets_at;
     const read = readAt(config, tool);
     if (read !== undefined) l.read_at = Math.floor(read / 1000);
+    // Signed and unclamped: below -1 when the rate would use more than a week.
+    const pace = paceOf(history(config, tool), now, windowHours);
+    if (pace !== undefined) {
+      l.spend_rate = pace.rate;
+      l.forecast = pace.forecast;
+    }
+    const allShare = shares.all[tool];
+    if (allShare !== undefined) l.run_share = allShare;
+    const bfShare = shares.build_fix[tool];
+    if (bfShare !== undefined) l.build_fix_share = bfShare;
     return l;
   });
 }
