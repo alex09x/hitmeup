@@ -20,8 +20,8 @@
 // each count one failed attempt; after GROUP_MERGE_ATTEMPTS the merge is
 // `failed` and the group waits for the lead with a note that says what to do
 // by hand. The same conflict reported again changes nothing. A report of the
-// branch 0 behind its base resets the state (request-groups-branch.ts).
-
+// branch 0 behind its base resets the state (request-groups-branch.ts). A merging
+// group with its sync wanted is served too; its landing sends it to full_test.
 import type { Database } from "bun:sqlite";
 import {
   GROUP_MERGE_ATTEMPTS,
@@ -42,6 +42,7 @@ import type {
   ReadyMerge,
   WantedMerge,
 } from "./request-groups-merge-types.ts";
+import { REFUSAL_COLS, type RefusalRow, syncedTx } from "./request-groups-refusal.ts";
 
 export type * from "./request-groups-merge-types.ts";
 
@@ -67,8 +68,10 @@ interface Row {
 
 const COLS = `id, code, merge_state, merge_attempts, merge_claim, merge_fence, merge_lease_until,
   merge_branch, merge_base, merge_paths, merge_result`;
-
 const MADE = "branch IS NOT NULL AND branch_made_at IS NOT NULL";
+
+/** A group a merge Run may serve: working, or merging with its sync wanted. */
+const OPEN = "(state='working' OR (state='merging' AND sync_state='wanted'))";
 
 const rowTx = (c: Database, where: string, key: string): Row | null =>
   c.query<Row, [string]>(`SELECT ${COLS} FROM request_groups WHERE ${where}`).get(key);
@@ -153,7 +156,7 @@ export function syncConflict(
 ): MergeApplied | null {
   return write(db, (c) =>
     immediate(c, (tx) => {
-      const g = rowTx(tx, `code=?1 COLLATE NOCASE AND state='working' AND ${MADE}`, code);
+      const g = rowTx(tx, `code=?1 COLLATE NOCASE AND ${OPEN} AND ${MADE}`, code);
       const bound = g === null ? null : groupRepoTx(tx, g.id);
       if (g === null || bound === null || bound.toLowerCase() !== repo.toLowerCase()) return null;
       const state = mergeWantedTx(tx, g.id, conflict, now(db));
@@ -251,7 +254,7 @@ export function wantedMerges(db: ProjectDb): { jobs: WantedMerge[]; failed: stri
     c
       .query<Row, []>(
         `SELECT ${COLS} FROM request_groups
-          WHERE merge_state='wanted' AND state='working' AND ${MADE} ORDER BY seq`,
+          WHERE merge_state='wanted' AND ${OPEN} AND ${MADE} ORDER BY seq`,
       )
       .all()
       .flatMap((g) => wantedOf(c, g) ?? []),
@@ -372,6 +375,12 @@ export function mergeLanding(
         `UPDATE request_groups SET merge_state=?2, merge_claim=NULL, merge_lease_until=NULL,
                 merge_result=NULL, merge_at=?3 WHERE id=?1`,
       ).run(g.id, state, at);
+      // A merging group whose sync the Run served goes through the CI on the new branch head.
+      const sql = `SELECT id, code, state, review_head, merged_at, ${REFUSAL_COLS}
+        FROM request_groups WHERE id=?1 AND sync_state='wanted'`;
+      const row =
+        landing.status === "landed" ? tx.query<RefusalRow, [string]>(sql).get(g.id) : null;
+      if (row !== null) syncedTx(tx, row, kept.head_sha, at);
       return { applied: true, state, failed: [] };
     }),
   );
