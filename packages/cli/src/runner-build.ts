@@ -24,7 +24,14 @@
 import { lstatSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { delegation, type review } from "@hitmeup/proto";
-import { CARRIED, carried, continuePrompt, reuseFolder, takeCarry } from "./carry-over.ts";
+import {
+  CARRIED,
+  carried,
+  continuePrompt,
+  reuseFolder,
+  setAsideAgent,
+  takeCarry,
+} from "./carry-over.ts";
 import { at } from "./json.ts";
 import { testScope } from "./runner-check-scope.ts";
 import {
@@ -36,6 +43,7 @@ import {
   resultEnd,
 } from "./runner-comments.ts";
 import {
+  type Conflict,
   conflict,
   evidence,
   exportFix,
@@ -66,6 +74,7 @@ import { planReviewRun } from "./runner-plan-review.ts";
 import { keepPreserved, keepsWork, Preserved, type Progress } from "./runner-preserve.ts";
 import { conflictPrompt, handoffPrompt } from "./runner-prompt.ts";
 import { reviewRun, shapeRun } from "./runner-purpose.ts";
+import { recoverFolder } from "./runner-recover.ts";
 import { closeDir, openDir, readReport } from "./runner-report.ts";
 import { reportWithRules } from "./runner-rules.ts";
 import { readAsk } from "./runner-run-ask.ts";
@@ -188,8 +197,8 @@ async function work(
   const fix = at(at(h, "run"), "purpose") === "fix";
   // A fix whose candidate no longer merges with the base gets git's conflicted
   // merge as its folder (and the conflict evidence): the saved folder cannot be it.
+  const probe = `${indexPath(state, id, "carry-probe")}.merge-output`;
   const conflicting = async () => {
-    const probe = `${indexPath(state, id, "carry-probe")}.merge-output`;
     mkdirSync(dirname(probe), { recursive: true });
     try {
       const found = await conflict(git, m, baseSha, start, probe);
@@ -200,39 +209,54 @@ async function work(
       rmSync(probe, { force: true });
     }
   };
+  // A preserved Run goes on in its own folder: checked against its resume record first,
+  // and moved to the salvage folder, untouched, when it cannot continue.
+  const resumed = job.j.resumed === true ? await recoverFolder(job, run, start) : undefined;
   const carry =
-    job.j.salvage === undefined
+    resumed !== undefined || job.j.salvage === undefined
       ? undefined
       : await takeCarry(job.j.salvage, h, id, start, fix ? conflicting : undefined);
   const reuse = carry?.mode === "reuse" ? carry : undefined;
+  // A saved folder, a carry-over's or the Run's own, continues: no fresh checkout.
+  const again = resumed ?? reuse;
   // What a preserve keeps: the folder, with a resume record of how far the Run got.
   const progress: Progress = { complete: false };
-  await job.restart();
   let agentDir: string;
-  if (reuse !== undefined) {
-    reuseFolder(reuse, run);
+  if (resumed !== undefined) {
+    setAsideAgent(run);
     agentDir = join(run, "agent");
   } else {
-    mkdirSync(run, { recursive: true });
-    agentDir = await job.fresh("agent");
+    await job.restart();
+    if (reuse !== undefined) {
+      reuseFolder(reuse, run);
+      agentDir = join(run, "agent");
+    } else {
+      mkdirSync(run, { recursive: true });
+      agentDir = await job.fresh("agent");
+    }
   }
   let conflictListing: string | undefined;
   try {
     const ws = { dir: join(agentDir, "tree"), index: indexPath(state, id, "ws") };
-    // The saved folder is the checkout already: nothing is exported over it.
-    const c =
-      reuse !== undefined
-        ? undefined
-        : await exportFix(git, m, ws, [baseSha, start], fix, (name) => indexPath(state, id, name));
+    // The saved folder is the checkout already: nothing is exported over it. A fix of
+    // the Run's own folder still has its conflict, which its result is merged by.
+    let c: Conflict | undefined;
+    if (resumed !== undefined) {
+      mkdirSync(dirname(probe), { recursive: true });
+      c = fix ? await conflict(git, m, baseSha, start, probe) : undefined;
+    } else if (reuse === undefined) {
+      c = await exportFix(git, m, ws, [baseSha, start], fix, (name) => indexPath(state, id, name));
+    }
     conflictListing = c?.listing;
     const conflicts = evidence(h, c, baseSha);
     let startMessage: string | undefined;
     let startCommit: string | undefined;
     try {
-      if (reuse !== undefined) {
+      if (again !== undefined) {
         mkdirSync(dirname(ws.index), { recursive: true });
-        startCommit = reuse.record.start_commit ?? undefined;
-        startMessage = await git.plain(ws.dir, ["show", "-s", "--format=%B", start, "--"]);
+        startCommit = again.record.start_commit ?? undefined;
+        const from = startCommit ?? start;
+        startMessage = await git.plain(ws.dir, ["show", "-s", "--format=%B", from, "--"]);
       } else {
         await git.scratch(ws.dir);
         startMessage = await headMessage(git, ws.dir);
@@ -260,12 +284,13 @@ async function work(
       more += await preservePrompt(git, m, conflicts === null ? null : structuredClone(conflicts));
       if (builder(h))
         more += promptAt(h, "the JSON array file named by HMU_COMMENT_ANSWERS", agentDir);
-      if (reuse !== undefined) more += continuePrompt(said, reuse.record);
+      if (again !== undefined) more += continuePrompt(said, again.record);
       else if (carry !== undefined) more += await carried(join(agentDir, CARRIED), carry);
       const prompt = handoffPrompt(job.j.addr, h, said, more);
-      // A carry-over whose commit and report exist is delivered without starting the agent again.
+      // A saved folder whose agent is past its work (its commit and report exist) is delivered
+      // without starting the agent again.
       let ran: Done | undefined;
-      if (reuse?.skipAgent !== true) {
+      if (again?.skipAgent !== true) {
         if (job.preserving) throw new Preserved();
         const [argv, stdin] = await withPrompt(job, prompt);
         ran = await job.agent(argv, ws.dir, stdin, runLimitMs(job.cfg, h), commentEnv(h, said));

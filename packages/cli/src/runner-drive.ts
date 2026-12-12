@@ -24,6 +24,7 @@ import { releaseGone } from "./runner-carry.ts";
 import { Job } from "./runner-job.ts";
 import { catalogRouter } from "./runner-lead-route.ts";
 import { endedWork, PRESERVED, preservedLine } from "./runner-preserve.ts";
+import { keepAsCarry } from "./runner-recover.ts";
 import { missingNote } from "./runner-rules.ts";
 import { resolveRulesFor } from "./runner-rules-source.ts";
 import { endOptions, forget, renew, settle } from "./runner-settle.ts";
@@ -87,7 +88,8 @@ function poster(r: Runner, k: kept.Kept, route: unknown) {
   };
 }
 
-export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass> {
+/** Do kept Run `k`; `resumed`: it was preserved, and goes on in its own folder. */
+export async function doRun(r: Runner, k: kept.Kept, watch: Watch, resumed = false): Promise<Pass> {
   const name = kept.keptName(k);
   const id = kept.keptId(k);
   // A preserve asked before the Run began: its record stays, with no end, and nothing starts.
@@ -98,6 +100,8 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
   const denied = handoffDenied(r.cfg, k.handoff);
   if (denied !== undefined) {
     r.say(`run ${id} of ${name}: ${denied}`);
+    // The work a preserved Run saved is not discarded with its end.
+    if (resumed) keepAsCarry(r, k, denied);
     k.end = { failed: denied };
     kept.keep(r.state, k);
     await settle(r, k);
@@ -111,6 +115,7 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
   } catch (e) {
     if (!(e instanceof RefusedError)) throw e;
     r.say(`run ${id} of ${name}: ${e.refused.said}`);
+    if (resumed) keepAsCarry(r, k, e.refused.said);
     // No stronger agent: the Ticket does not wait for one, a person decides.
     k.end = {
       failed: e.refused.stronger
@@ -158,6 +163,7 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
       // The scopes the Run discards while it runs end the way its folder does at its end.
       end: endOptions(r),
       salvage: salvageRoot(r.env.configDir),
+      ...(resumed ? { resumed: true } : {}),
     });
     const built = build(job).then((r) => ({ kind: "built" as const, r }));
     type Out =

@@ -80,6 +80,8 @@ export interface JobInit {
   end?: EndCommandOptions;
   /** The salvage folder of the worker state, whose carry-over of its Ticket a build Run takes. */
   salvage?: string;
+  /** The Run was preserved earlier and goes on in its own folder (its resume record, not a fresh start). */
+  resumed?: boolean;
 }
 
 /**

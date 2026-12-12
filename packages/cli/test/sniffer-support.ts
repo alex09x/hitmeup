@@ -20,7 +20,15 @@ export function sniffer(server: string) {
     .replace(/\/$/, "")
     .split(":");
   const sent: Buffer[] = [];
-  type Side = { up?: Socket<unknown>; queued: Uint8Array[]; i: number; held?: boolean };
+  type Side = {
+    up?: Socket<unknown>;
+    queued: Uint8Array[];
+    i: number;
+    held?: boolean;
+    refused?: boolean;
+  };
+  // Requests whose first line has this in it are answered with a 503 here and never reach the server.
+  let refusing: string | undefined;
   // A request held back (and what follows it on its connection) until `release`.
   const gate: { path: string | undefined; conns: Socket<Side>[] } = {
     path: undefined,
@@ -59,7 +67,17 @@ export function sniffer(server: string) {
       data(c, b) {
         const i = c.data.i;
         sent[i] = Buffer.concat([sent[i] ?? Buffer.alloc(0), Buffer.from(b)]);
+        if (c.data.refused === true) return;
         const first = Buffer.from(b).toString("latin1").split("\r\n")[0] ?? "";
+        if (refusing !== undefined && first.includes(refusing)) {
+          const body = JSON.stringify({ error: { code: "unavailable", message: "refused" } });
+          c.data.refused = true;
+          c.write(
+            `HTTP/1.1 503 Service Unavailable\r\ncontent-type: application/json\r\ncontent-length: ${body.length}\r\nconnection: close\r\n\r\n${body}`,
+          );
+          c.end();
+          return;
+        }
         if (gate.path !== undefined && c.data.held !== true && first.includes(gate.path)) {
           gate.path = undefined;
           c.data.held = true;
@@ -97,6 +115,10 @@ export function sniffer(server: string) {
     /** Hold back the next request whose first line has `path` in it. */
     hold: (path: string) => {
       gate.path = path;
+    },
+    /** Answer every request whose first line has `path` in it with a 503 (undefined: let them through). */
+    refuse: (path: string | undefined) => {
+      refusing = path;
     },
     /** Whether a request is held back now. */
     holding: () => gate.conns.length > 0,

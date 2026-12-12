@@ -53,6 +53,7 @@ import {
   emptyTree,
   filesUnder,
   hasCommit,
+  RESUME_FILE,
   type ResumeRecord,
   readResume,
   savedPatch,
@@ -127,10 +128,7 @@ export async function takeCarry(
   const verb = again ? "taken again by" : "taken by";
   if (why === undefined && read.kind === "readable") {
     const r = read.record;
-    // The agent had ended its work, or its commit and report exist: only the delivery is left.
-    const committed = r.head_commit !== null && r.head_commit !== r.start_commit;
-    const skipAgent =
-      r.agent_complete === true || (committed && existsSync(join(saved, BUILD_REPORT)));
+    const skipAgent = agentDone(saved, r);
     addNote(
       entry,
       `${verb} Run ${runId}: a copy of its folder continues as the Run's folder; the saved folder stays here`,
@@ -140,6 +138,16 @@ export async function takeCarry(
   const text = why ?? "the saved folder cannot be trusted";
   addNote(entry, `${verb} Run ${runId}: a fresh checkout gets the saved work (${text})`);
   return { mode: "carried", entry, why: text };
+}
+
+/**
+ * Whether the agent of the saved Run `record` (its folder `folder`) is past its
+ * work: it had ended it, or its commit and its report exist. Only the delivery
+ * is left then.
+ */
+export function agentDone(folder: string, record: ResumeRecord): boolean {
+  const committed = record.head_commit !== null && record.head_commit !== record.start_commit;
+  return record.agent_complete === true || (committed && existsSync(join(folder, BUILD_REPORT)));
 }
 
 /** The carry-over Run `runId` of hand-off `h` took and still holds in salvage folder `root`, or undefined. */
@@ -186,9 +194,18 @@ export function reuseFolder(c: Carry & { mode: "reuse" }, run: string): void {
     preserveTimestamps: true,
     verbatimSymlinks: true,
   });
-  // What the earlier agent left of its own is kept beside what the new agent gets:
-  // its temporary folder, its output, and its detached-agent state (the exit file
-  // of an agent that ended must not be taken for the new agent's).
+  // The saved folder's resume record describes its own save, not this Run's folder.
+  rmSync(join(run, RESUME_FILE), { force: true });
+  setAsideAgent(run);
+}
+
+/**
+ * What the earlier agent left of its own in Run folder `run` is kept beside
+ * what the new agent gets: its temporary folder, its output, and its
+ * detached-agent state (the exit file of an agent that ended must not be taken
+ * for the new agent's).
+ */
+export function setAsideAgent(run: string): void {
   const agent = join(run, "agent");
   for (const name of ["tmp", "agent", "agent-output.jsonl"]) setAside(join(agent, name));
 }
