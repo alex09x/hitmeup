@@ -68,10 +68,16 @@ export function transferGroupTx(
     source.id,
     target.id,
   );
+  c.query(
+    `UPDATE request_groups AS target SET pending_reopen_refusal=
+            COALESCE(target.pending_reopen_refusal || ' ', '') || source.pending_reopen_refusal
+       FROM request_groups AS source
+      WHERE source.id=?1 AND target.id=?2 AND source.pending_reopen_refusal IS NOT NULL`,
+  ).run(source.id, target.id);
   touchTx(c, target.id, at);
   const note = `${MERGED_INTO}${target.code}.`;
   c.query(
-    `UPDATE request_groups SET state='done', end_note=?3, wait_reason=NULL, ${REFUSAL_CLEARED},
+    `UPDATE request_groups SET state='done', end_note=?3, wait_reason=NULL, pending_reopen_refusal=NULL, ${REFUSAL_CLEARED},
             rev=rev+1, updated_at=?2 WHERE id=?1`,
   ).run(source.id, at, note);
   const facts = {

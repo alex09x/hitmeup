@@ -117,8 +117,9 @@ const doneTx = finishTx;
 
 /**
  * Move the groups whose turn has come: a working group whose Requests are all
- * done (one at least) and whose fixes have all landed goes to its review; a
- * merged group with no issue left to close is done. How many changed.
+ * done (one at least) and whose fixes have all landed goes to its review or
+ * hands capped findings to a person. A merged group with no issue left to close
+ * is done. How many changed.
  */
 export function sweepEnds(db: ProjectDb): number {
   return write(db, (c) =>
@@ -145,8 +146,10 @@ export function sweepEnds(db: ProjectDb): number {
           .get(id);
         if (s === null || s.open > 0 || s.done === 0 || s.fixes > 0) continue;
         tx.query(
-          `UPDATE request_groups SET state='group_review', review_head=NULL, review_diff=NULL,
-                  review_files=NULL, review_passed_at=NULL, ci_green_at=NULL, end_note=NULL,
+          `UPDATE request_groups SET
+                  state=CASE WHEN pending_reopen_refusal IS NULL THEN 'group_review' ELSE 'waiting_for_person' END,
+                  review_head=NULL, review_diff=NULL, review_files=NULL, review_passed_at=NULL,
+                  ci_green_at=NULL, end_note=pending_reopen_refusal, pending_reopen_refusal=NULL,
                   wait_reason=NULL, ${REFUSAL_CLEARED}, refusals_same=0, refusal_reason=NULL, refusal_head=NULL, refusal_base=NULL, refusal_seen_base=NULL,
                   sync_state='idle', sync_old_head=NULL, sync_base=NULL,
                   rev=rev+1, updated_at=?2 WHERE id=?1`,

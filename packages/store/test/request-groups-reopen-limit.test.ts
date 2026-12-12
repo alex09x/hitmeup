@@ -1,0 +1,246 @@
+/*
+ * hitmeup — Messenger and delivery system for agents
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://hitmeup.sh
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+// Group review may reopen one done Ticket at most `group_reopens_max` times:
+// each reopening raises the Ticket's count, and at the limit the next return
+// leaves the Ticket done and the group waits for a person with a note that
+// names the limit and the count. A return by the group's CI reopens the Ticket
+// with a new cycle as well, but it is never counted and never refused.
+
+import { expect, test } from "bun:test";
+import type { groups } from "@hitmeup/proto";
+import { write } from "../src/conn.ts";
+import { groupTx, requestGroup } from "../src/project/request-groups.ts";
+import { transferGroupTx } from "../src/project/request-groups-consolidation.ts";
+import { endJobs, endReport, reviewVerdict, sweepEnds } from "../src/project/request-groups-end.ts";
+import { createGroupsTx } from "../src/project/request-groups-write.ts";
+import { workLog, workTicketById } from "../src/project/work.ts";
+import { type Board, newBoard } from "./board-support.ts";
+
+const H1 = "a".repeat(40);
+const PR = { kind: "pr", head: H1, number: 7, url: "https://example.test/pull/7" } as const;
+
+/** Requests r1 and r2 with a Ticket each (T1, T2) in the working group g1; `max` is group_reopens_max. */
+function stand(max?: number): Board {
+  const b = newBoard();
+  for (const n of [1, 2]) {
+    const r = b.building(`R${n}`, `r${n}`);
+    b.ticket(`T${n}`, r.id);
+  }
+  write(b.db, (c) => {
+    c.run("UPDATE work_dispatch SET state='retired', ended_at=1");
+    c.run(
+      "INSERT INTO work_repos(name, url, base, set_by, set_at) VALUES ('web', 'u', 'main', 'A', 1)",
+    );
+    c.run("UPDATE work_requests SET issue_number=10+CAST(substr(code,2) AS INTEGER)");
+    createGroupsTx(c, null, [{ requests: ["r1", "r2"], reason: "Together." }], "A", 50);
+    c.run(
+      "UPDATE request_groups SET state='working', branch='hmu/group/g1', branch_made_at=1 WHERE code='g1'",
+    );
+    if (max !== undefined)
+      c.run(
+        "INSERT INTO settings(key, value, updated_at, updated_by) VALUES ('group_reopens_max',?1,1,'A')",
+        [String(max)],
+      );
+  });
+  return b;
+}
+
+/** Every Ticket and Request lands (again), with old-cycle counters on T2 and a stale note. */
+const landAll = (b: Board) =>
+  write(b.db, (c) => {
+    c.run("UPDATE work_tickets SET state='done'");
+    c.run(
+      `UPDATE work_tickets SET lead_rounds=2, failed_runs=1, review_returns=1, failed_reviews=1,
+              escalated=1, note='The lead used 2 of 2 rounds; a person decides.' WHERE id='T2'`,
+    );
+    c.run("UPDATE work_requests SET state='done'");
+  });
+
+const report = (b: Board, r: groups.EndReport) => endReport(b.db, "web", "g1", r, "A");
+const diff = (b: Board) =>
+  report(b, {
+    kind: "diff",
+    head: H1,
+    diff: "diff --git a/b.txt b/b.txt\n",
+    tickets: [
+      { ticket: "r1#1", files: ["a.txt"] },
+      { ticket: "r2#1", files: ["b.txt"] },
+    ],
+  });
+
+/** The group lands, is reviewed, and the review finds a problem in T2's file. */
+function reviewReturns(b: Board) {
+  landAll(b);
+  sweepEnds(b.db);
+  diff(b);
+  return reviewVerdict(
+    b.db,
+    "g1",
+    { head: H1, pass: false, findings: [{ file: "b.txt", why: "The footer ignores the header." }] },
+    "A",
+  );
+}
+
+const reopens = (b: Board, id: string) =>
+  write(
+    b.db,
+    (c) =>
+      c
+        .query<{ n: number }, [string]>("SELECT group_reopens AS n FROM work_tickets WHERE id=?1")
+        .get(id)?.n,
+  );
+const cycle = (b: Board, id: string) =>
+  write(b.db, (c) =>
+    c
+      .query<Record<string, number>, [string]>(
+        `SELECT lead_rounds, failed_runs, review_returns, failed_reviews, escalated
+           FROM work_tickets WHERE id=?1`,
+      )
+      .get(id),
+  );
+const RESET = {
+  lead_rounds: 0,
+  failed_runs: 0,
+  review_returns: 0,
+  failed_reviews: 0,
+  escalated: 0,
+};
+
+test("c7: the last allowed group-review reopening works and raises the count; the next is refused for a person", () => {
+  const b = stand(2);
+  for (const n of [1, 2]) {
+    expect(reviewReturns(b)).toEqual({ applied: true, state: "working" });
+    expect(workTicketById(b.db, "T2")?.state).toBe("ready");
+    expect(reopens(b, "T2")).toBe(n);
+    expect(cycle(b, "T2")).toEqual(RESET);
+  }
+  // The count is at the limit (2 of 2): the third return leaves T2 done.
+  const third = reviewReturns(b);
+  expect(third.state).toBe("waiting_for_person");
+  expect(workTicketById(b.db, "T2")?.state).toBe("done");
+  expect(reopens(b, "T2")).toBe(2);
+  const g = requestGroup(b.db, "g1");
+  expect(g?.state).toBe("waiting_for_person");
+  expect(g?.end_note).toContain("r2#1");
+  expect(g?.end_note).toContain("2 of 2");
+  expect(g?.end_note).toContain("group_reopens_max");
+  expect(g?.end_note).toContain("a person decides");
+  expect(g?.end_note).toContain("The footer ignores the header.");
+  // No reopening happened: no third send-back in the journal, no third fix of it, none open.
+  expect(workLog(b.db, "T2").filter((e) => e.op === "group_fix")).toHaveLength(2);
+  const fixes = write(b.db, (c) =>
+    c
+      .query<{ n: number; open: number }, []>(
+        `SELECT count(*) AS n, count(*) FILTER (WHERE landed_at IS NULL) AS open
+           FROM request_group_fixes WHERE ticket_id='T2'`,
+      )
+      .get(),
+  );
+  expect(fixes).toEqual({ n: 2, open: 0 });
+});
+
+test("a mixed group review hands capped findings to a person after the other fix lands", () => {
+  const b = stand(1);
+  expect(reviewReturns(b).state).toBe("working");
+  landAll(b);
+  sweepEnds(b.db);
+  diff(b);
+  expect(
+    reviewVerdict(
+      b.db,
+      "g1",
+      {
+        head: H1,
+        pass: false,
+        findings: [
+          { file: "b.txt", why: "The footer still ignores the header." },
+          { file: "a.txt", why: "The title is missing." },
+        ],
+      },
+      "A",
+    ),
+  ).toEqual({ applied: true, state: "working" });
+  expect(workTicketById(b.db, "T1")?.state).toBe("ready");
+  expect(reopens(b, "T1")).toBe(1);
+  expect(workTicketById(b.db, "T2")?.state).toBe("done");
+  expect(reopens(b, "T2")).toBe(1);
+  sweepEnds(b.db);
+  expect(requestGroup(b.db, "g1")?.state).toBe("working");
+
+  landAll(b);
+  sweepEnds(b.db);
+  const group = requestGroup(b.db, "g1");
+  expect(group?.state).toBe("waiting_for_person");
+  expect(group?.end_note).toContain("r2#1");
+  expect(group?.end_note).toContain("1 of 1");
+  expect(group?.end_note).toContain("group_reopens_max");
+  expect(group?.end_note).toContain("The footer still ignores the header.");
+  expect(endJobs(b.db, "web")).toEqual([]);
+  sweepEnds(b.db);
+  expect(requestGroup(b.db, "g1")).toEqual(group);
+});
+
+test("the default limit is 3 group-review reopenings", () => {
+  const b = stand();
+  for (const n of [1, 2, 3]) {
+    reviewReturns(b);
+    expect(reopens(b, "T2")).toBe(n);
+  }
+  expect(reviewReturns(b).state).toBe("waiting_for_person");
+  expect(requestGroup(b.db, "g1")?.end_note).toContain("3 of 3");
+});
+
+test("consolidation carries pending review refusals from both groups to the person", () => {
+  const b = stand();
+  b.building("R3", "r3");
+  write(b.db, (c) => {
+    createGroupsTx(c, null, [{ requests: ["r3"], reason: "Separate." }], "A", 51);
+    c.run("UPDATE request_groups SET pending_reopen_refusal='r2#1 used 3 of 3.' WHERE code='g1'");
+    c.run("UPDATE request_groups SET pending_reopen_refusal='r3#1 used 3 of 3.' WHERE code='g2'");
+    const target = groupTx(c, "g1");
+    const source = groupTx(c, "g2");
+    if (target === null || source === null) throw new Error("missing group");
+    transferGroupTx(c, source, target, "A", 52);
+  });
+  landAll(b);
+  sweepEnds(b.db);
+  expect(requestGroup(b.db, "g1")).toMatchObject({
+    state: "waiting_for_person",
+    end_note: "r2#1 used 3 of 3. r3#1 used 3 of 3.",
+  });
+});
+
+test("c4/c5: a group-CI return at the limit still reopens with a new cycle and leaves the count", () => {
+  const b = stand(1);
+  write(b.db, (c) => c.run("UPDATE work_tickets SET group_reopens=1 WHERE id='T2'"));
+  landAll(b);
+  sweepEnds(b.db);
+  diff(b);
+  reviewVerdict(b.db, "g1", { head: H1, pass: true, findings: [] }, "A");
+  report(b, PR);
+  const red = report(b, {
+    kind: "ci_red",
+    head: H1,
+    why: "GitHub check failed: test",
+    files: ["b.txt"],
+  });
+  expect(red).toEqual({ applied: true, state: "working" });
+  const t2 = workTicketById(b.db, "T2");
+  expect(t2).toMatchObject({ state: "ready", purpose: "fix" });
+  expect(t2?.note).not.toContain("The lead used 2 of 2 rounds");
+  expect(cycle(b, "T2")).toEqual(RESET);
+  expect(reopens(b, "T2")).toBe(1);
+  const entry = workLog(b.db, "T2")
+    .filter((e) => e.op === "group_fix")
+    .at(-1);
+  expect([entry?.from_state, entry?.to_state]).toEqual(["done", "ready"]);
+  expect(entry?.note).toContain("lead_rounds 2, failed_runs 1, review_returns 1");
+});

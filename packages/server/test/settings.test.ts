@@ -62,6 +62,7 @@ test("a project without overrides reports every documented default from the glob
     ["deploy_rule", null, "global"],
     ["main_check", null, "global"],
     ["lead_rounds_max", 2, "global"],
+    ["group_reopens_max", 3, "global"],
     ["lead_model", "", "global"],
     ["queue_batch_max", 4, "global"],
     ["release_train_hours", 6, "global"],
@@ -216,6 +217,9 @@ test("wrong types and values out of range are invalid requests", async () => {
     ["grouping", 1],
     ["ticket_test_scope", "most"],
     [ESC, 11],
+    ["group_reopens_max", 0],
+    ["group_reopens_max", 11],
+    ["group_reopens_max", 2.5],
     ["run_limit_reviewer_s", 0.5],
     ["run_limit_reviewer_s", null],
   ] as const) {
@@ -231,6 +235,29 @@ test("wrong types and values out of range are invalid requests", async () => {
   await expectError(await resetGlobal(t, t.alex, "colour"), 404, "address.not_found");
   expect((await rows(t, t.alex)).items?.every((r) => r.source === "global")).toBe(true);
   expect((await globals(t, t.alex)).items?.every((r) => r.set === false)).toBe(true);
+});
+
+test("group_reopens_max: 3 by default, a project value from 1 to 10 round-trips", async () => {
+  const t = await team();
+  expect(row(await rows(t, t.alex), "group_reopens_max")).toEqual({
+    key: "group_reopens_max",
+    value: 3,
+    source: "global",
+    global: 3,
+  });
+  for (const v of [1, 10]) {
+    const set = await ok(setOwn(t, t.alex, "group_reopens_max", v));
+    expect(row(set, "group_reopens_max")).toMatchObject({ value: v, source: "project" });
+  }
+  const g = await ok(setGlobal(t, t.alex, "group_reopens_max", 4));
+  expect(row(g, "group_reopens_max")).toEqual({
+    key: "group_reopens_max",
+    value: 4,
+    default: 3,
+    set: true,
+  });
+  const back = await ok(resetOwn(t, t.alex, "group_reopens_max"));
+  expect(row(back, "group_reopens_max")).toMatchObject({ value: 4, source: "global" });
 });
 
 test("only the server's owner writes globals; only project owners and admins write overrides", async () => {

@@ -47,6 +47,7 @@ const ABOUT: Record<string, {label: string; unit?: string; choices?: string[]; h
   deploy_rule: {label: "Deploy rule", help: "JSON. How the worker deploys this project by itself: deploy (argv array, no shell), trigger (landing, group_release or schedule), schedule_minutes, repo, migrations_check, healthcheck, rollback, quiet_threshold, quiet_limit_s, quiet_hold_last_s. Commands may use {commit}, {repo} and {project}. Empty: no rule."},
   main_check: {label: "Main check", help: "The full check the stand runs on the head of the base branch: command (one argument per line, no shell), the check profile, least minutes between runs, time limit, whether it also runs where GitHub CI exists, and the repository when the project binds several. Reset: no check."},
   lead_rounds_max: {label: "Lead rounds per Ticket"},
+  group_reopens_max: {label: "Group review reopenings per Ticket", help: "1 to 10. How many times group review may reopen one done Ticket; at the limit a person decides. Reopenings by the group's CI are not counted."},
   lead_model: {label: "Lead agent model", help: "Empty: the strongest model of the machine's catalog."},
   queue_batch_max: {label: "Most Tickets landed in one batch", help: "1 to 10. 1: no batches, the Queue lands one Ticket at a time."},
   release_train_hours: {label: "Release train: hours since the last release", unit: "hours", help: "At least 1. The merged groups that wait are released when this many hours have passed since the last release."},

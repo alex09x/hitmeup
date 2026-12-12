@@ -18,6 +18,7 @@ import { settings } from "@hitmeup/proto";
 import { read, write } from "../src/conn.ts";
 import { createProject, type ProjectDb } from "../src/project/index.ts";
 import { insertPrincipal } from "../src/project/principals.ts";
+import { groupReopensMaxTx } from "../src/project/request-groups-fix.ts";
 import {
   bindGlobals,
   effectivePlanApprovalTx,
@@ -111,6 +112,7 @@ test("the built-in defaults are the documented ones", () => {
     deploy_rule: null,
     main_check: null,
     lead_rounds_max: 2,
+    group_reopens_max: 3,
     lead_model: "",
     queue_batch_max: 4,
     release_train_hours: 6,
@@ -227,6 +229,34 @@ test("ci_watch_interval_s is 300 s by default, a project may override it, 60 s i
   expect(settings.check("ci_watch_interval_s", 60).ok).toBe(true);
   expect(settings.check("ci_watch_interval_s", 59).ok).toBe(false);
   expect(settings.check("ci_watch_interval_s", 86_401).ok).toBe(false);
+});
+
+test("group_reopens_max is 1 to 10 and 3 by default; a project override is the effective limit", () => {
+  expect(settings.GROUP_REOPENS_LIMITS).toEqual({ min: 1, max: 10, default: 3 });
+  for (const v of [1, 10]) expect(settings.check("group_reopens_max", v).ok).toBe(true);
+  for (const v of [0, 11, 2.5, "3", true]) {
+    const r = settings.check("group_reopens_max", v);
+    expect(r.ok === false && r.why.startsWith("`group_reopens_max`: ")).toBe(true);
+  }
+  const db = project(server());
+  const eff = () => read(db, (c) => groupReopensMaxTx(c));
+  expect(eff()).toBe(3);
+  expect(rowOf(db, "group_reopens_max")).toEqual({
+    key: "group_reopens_max",
+    value: 3,
+    source: "global",
+    global: 3,
+  });
+  setProjectSetting(db, "group_reopens_max", 5, "A");
+  expect(eff()).toBe(5);
+  expect(rowOf(db, "group_reopens_max")).toMatchObject({ value: 5, source: "project" });
+  for (const v of [0, 11])
+    expect(thrown(() => setProjectSetting(db, "group_reopens_max", v, "A")).detail.kind).toBe(
+      "invalid",
+    );
+  expect(eff()).toBe(5);
+  resetProjectSetting(db, "group_reopens_max", "A");
+  expect(eff()).toBe(3);
 });
 
 test("a project without overrides has every global default, from the global layer", () => {

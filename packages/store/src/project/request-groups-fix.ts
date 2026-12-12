@@ -17,15 +17,17 @@
 // The Ticket is reopened as a fix (the way a refused landing reopens it), its
 // Request goes back to Building, and the group is in work again; it takes its
 // end steps up again when every fix has landed (request-groups-end.ts).
+// The reopening begins a new cycle of the Ticket (work-reopen.ts). Group
+// review may reopen one Ticket at most `group_reopens_max` times; past that
+// the Ticket stays done and a person decides. The CI's returns are not counted.
 
 import type { Database } from "bun:sqlite";
 import type { groups } from "@hitmeup/proto";
 import { read } from "../conn.ts";
 import type { ProjectDb } from "./index.ts";
 import { landingPathsTx } from "./review-landed.ts";
-import { changedTx, logTx, requestTx } from "./work.ts";
-import { askStateTx } from "./work-ask-answer.ts";
-import { openTx, retireTx } from "./work-dispatch.ts";
+import { effectiveTx } from "./settings.ts";
+import { reopenDoneTx } from "./work-reopen.ts";
 
 /** One thing wrong: in `file` when it is about a file. */
 export interface Problem {
@@ -39,6 +41,8 @@ interface TicketRow {
   state: string;
   rev: number;
   name: string;
+  /** How many times group review reopened it. */
+  group_reopens: number;
 }
 
 const NAME = `r.code || '#' || t.n`;
@@ -47,7 +51,8 @@ const NAME = `r.code || '#' || t.n`;
 export const ticketNamed = (c: Database, name: string): TicketRow | null =>
   c
     .query<TicketRow, [string]>(
-      `SELECT t.id AS id, t.request_id AS request_id, t.state AS state, t.rev AS rev, ${NAME} AS name
+      `SELECT t.id AS id, t.request_id AS request_id, t.state AS state, t.rev AS rev, ${NAME} AS name,
+              t.group_reopens AS group_reopens
          FROM work_tickets t JOIN work_requests r ON r.id=t.request_id
         WHERE ${NAME} = ?1 COLLATE NOCASE`,
     )
@@ -100,32 +105,12 @@ function lastDone(c: Database, groupId: string): string | null {
   );
 }
 
-/** Reopen the done Ticket `t` as a fix with `note`; its Request goes back to Building. */
-function reopenTx(c: Database, t: TicketRow, note: string, actor: string, at: number): void {
-  if (t.state !== "done") return;
-  const r = requestTx(c, t.request_id);
-  if (r === null) return;
-  c.query(
-    `UPDATE work_tickets SET state='ready', waits=NULL, rev=rev+1, updated_at=?2,
-            fix_source_id=COALESCE(accepted_candidate_id, candidate_id),
-            accepted_candidate_id=NULL, candidate_id=NULL, purpose='fix', note=?3, failed_runs=0
-      WHERE id=?1`,
-  ).run(t.id, at, note);
-  retireTx(c, t.id, at);
-  openTx(c, t.id, t.rev + 1, "fix", at);
-  logTx(c, "ticket", t.id, t.rev + 1, "group_fix", actor, ["done", "ready"], note, null, at);
-  changedTx(c, "ticket", t.id, r.chat_id, "ready", t.rev + 1, at);
-  if (r.state === "done") {
-    c.query("UPDATE work_requests SET state='building', rev=rev+1, updated_at=?2 WHERE id=?1").run(
-      r.id,
-      at,
-    );
-    const body = `Ticket ${t.name} is sent back: ${note}`;
-    logTx(c, "request", r.id, r.rev + 1, "group_fix", actor, ["done", "building"], body, null, at);
-    changedTx(c, "request", r.id, r.chat_id, "building", r.rev + 1, at);
-    askStateTx(c, r.id, "building", at);
-  }
-}
+/** The most group-review reopenings of one Ticket in the project of `c` (`group_reopens_max`). */
+export const groupReopensMaxTx = (c: Database): number => effectiveTx(c, "group_reopens_max");
+
+/** Why group review may not reopen Ticket `name` again: it used `count` of `max` reopenings. */
+export const reopenLimitText = (name: string, count: number, max: number, why: string): string =>
+  `The group review found problems in ${name} again, but group review has reopened it ${count} of ${max} times (group_reopens_max is ${max}): it stays done and a person decides. Found: ${why.slice(0, 500)}`;
 
 /**
  * Send `problems` of group `group` (found by `source` on `head`) back to the
@@ -157,9 +142,17 @@ export function sendBackTx(
   }
   const sent: string[] = [];
   const unattributed: string[] = [];
+  // Tickets group review may not reopen any more (group_reopens_max): they stay done.
+  const refused: string[] = [];
+  const max = groupReopensMaxTx(c);
   for (const [name, { why, attributed }] of byTicket) {
     const t = ticketNamed(c, name);
     if (t === null) continue;
+    // Only group review counts against the limit; the CI's returns always reopen.
+    if (source === "review" && t.state === "done" && t.group_reopens >= max) {
+      refused.push(reopenLimitText(t.name, t.group_reopens, max, why.join(" | ")));
+      continue;
+    }
     const label = source === "review" ? "The group review" : "The CI of the group's PR";
     const note = `${label} of group ${group.code} found: ${why.join(" | ")}`.slice(0, 2_000);
     // The files the Ticket's landing touched, as the Queue read them: kept only when they are
@@ -184,18 +177,25 @@ export function sendBackTx(
       files === null ? null : JSON.stringify(files.paths),
       files?.head ?? null,
     );
-    reopenTx(c, t, note, actor, at);
+    const old = reopenDoneTx(c, t.id, { reason: note, op: "group_fix", actor, at });
+    if (old !== null && source === "review") {
+      c.query("UPDATE work_tickets SET group_reopens=group_reopens+1 WHERE id=?1").run(t.id);
+    }
     sent.push(t.name);
     if (!attributed) unattributed.push(t.name);
   }
+  const refusal = refused.length === 0 ? null : refused.join(" ");
   if (sent.length === 0) {
-    // Nothing to send it to (no Ticket is done in the group): a person decides.
+    // Nothing to send it to (no Ticket is done in the group, or group review may
+    // not reopen any of them again): a person decides.
     c.query(
-      `UPDATE request_groups SET state='waiting_for_person', end_note=?2, rev=rev+1, updated_at=?3
+      `UPDATE request_groups SET state='waiting_for_person', end_note=?2,
+              wait_reason=NULL, pending_reopen_refusal=NULL, rev=rev+1, updated_at=?3
         WHERE id=?1`,
     ).run(
       group.id,
-      `The ${source === "review" ? "group review" : "CI"} found problems, but no Ticket of the group can take them. A person decides.`,
+      refusal ??
+        `The ${source === "review" ? "group review" : "CI"} found problems, but no Ticket of the group can take them. A person decides.`,
       at,
     );
     return [];
@@ -207,7 +207,7 @@ export function sendBackTx(
   c.query(
     `UPDATE request_groups SET state='working', review_head=NULL, review_diff=NULL,
             review_files=NULL, review_passed_at=NULL, ci_green_at=NULL, end_note=?2,
-            rev=rev+1, updated_at=?3 WHERE id=?1`,
-  ).run(group.id, told, at);
+            pending_reopen_refusal=?3, rev=rev+1, updated_at=?4 WHERE id=?1`,
+  ).run(group.id, refusal === null ? told : `${told} ${refusal}`, refusal, at);
   return sent;
 }

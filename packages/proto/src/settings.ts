@@ -37,6 +37,9 @@ export const AGENT_TOOL_HINTS_MAX = 4_000;
 /** The limits of `lead_rounds_max`. */
 export const LEAD_ROUNDS_LIMITS = { min: 1, max: 10, default: 2 } as const;
 
+/** The limits of `group_reopens_max`. */
+export const GROUP_REOPENS_LIMITS = { min: 1, max: 10, default: 3 } as const;
+
 /** The limits of `queue_batch_max` (1: no batches). */
 export const QUEUE_BATCH_LIMITS = { min: 1, max: 10, default: 4 } as const;
 
@@ -122,6 +125,16 @@ export const SCHEMAS = {
     .min(LEAD_ROUNDS_LIMITS.min)
     .max(LEAD_ROUNDS_LIMITS.max)
     .default(LEAD_ROUNDS_LIMITS.default),
+  /**
+   * How many times group review may reopen one done Ticket (1 to 10; 3). Only
+   * group-review reopenings count; a reopening by the group's CI does not.
+   */
+  group_reopens_max: z
+    .number()
+    .int()
+    .min(GROUP_REOPENS_LIMITS.min)
+    .max(GROUP_REOPENS_LIMITS.max)
+    .default(GROUP_REOPENS_LIMITS.default),
   /** The model of the lead agent (empty: the strongest model, by the stronger-agent rule). */
   lead_model: z
     .string()

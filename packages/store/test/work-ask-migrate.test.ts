@@ -73,11 +73,12 @@ test("a project of v81 migrates to the ask tables without loss", () => {
           if (t === "work_requests") for (const k of LATER) delete r[k];
           // Columns later versions added to work_tickets, each with a default:
           // escalated in b44c8da7 (v105), lead_rounds in 19759d83 (v115),
-          // review_returns in 0d99bcea (v119).
+          // review_returns in 0d99bcea (v119), group_reopens in v138.
           if (t === "work_tickets") {
             delete r.escalated;
             delete r.lead_rounds;
             delete r.review_returns;
+            delete r.group_reopens;
           }
           return r;
         }),

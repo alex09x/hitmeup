@@ -90,11 +90,15 @@ export function liveLeadOf(c: Database, ticket: string): LeadRun | null {
     .get(ticket);
 }
 
-/** The newest lead Run of Ticket `ticket`, if one. */
+/** The newest lead Run in the Ticket's current cycle, if one. */
 export function latestLeadOf(c: Database, ticket: string): LeadRun | null {
   return c
     .query<LeadRun, [string]>(
-      `SELECT ${COLUMNS} FROM work_lead_runs WHERE ticket_id=?1 ORDER BY round DESC, created_at DESC LIMIT 1`,
+      `SELECT ${COLUMNS} FROM work_lead_runs WHERE ticket_id=?1
+         AND ticket_rev >= COALESCE((SELECT rev FROM work_log
+           WHERE item_kind='ticket' AND item_id=?1 AND from_state='done' AND to_state='ready'
+           ORDER BY seq DESC LIMIT 1), 0)
+         ORDER BY ticket_rev DESC, round DESC, created_at DESC LIMIT 1`,
     )
     .get(ticket);
 }

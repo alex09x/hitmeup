@@ -74,10 +74,12 @@ test("a project of v105 migrates with its data intact, priority normal, and an e
           // priority: added by 0f52c0c4 (v106), the migration under test.
           if (t === "work_requests") delete r.priority;
           // Later migrations add these columns with a default: lead_rounds in
-          // 19759d83 (v115), review_returns in 0d99bcea (v119).
+          // 19759d83 (v115), review_returns in 0d99bcea (v119), group_reopens
+          // in v138.
           if (t === "work_tickets") {
             delete r.lead_rounds;
             delete r.review_returns;
+            delete r.group_reopens;
           }
           return r;
         }),
