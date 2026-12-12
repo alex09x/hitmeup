@@ -24,6 +24,12 @@ export const GROUP_MERGE_ATTEMPTS = 2;
 /** The longest reason of a failed Run or a refused landing, in characters. */
 export const GROUP_MERGE_REASON_MAX = 2000;
 
+/** Time a continuously reported refusal stands before the lead is notified. */
+export const GROUP_MERGE_REFUSAL_LEAD_DELAY_MS = 20 * 60 * 1000;
+
+/** Time without a refusal report before the reason is withdrawn. */
+export const GROUP_MERGE_REFUSAL_EXPIRY_MS = 5 * 60 * 1000;
+
 const text = (max: number) => z.string().min(1).max(max);
 const sha = z
   .string()
@@ -113,6 +119,13 @@ export const GroupMergeResult = z.discriminatedUnion("status", [
   }),
 ]);
 export type GroupMergeResult = z.infer<typeof GroupMergeResult>;
+
+/** A worker's reason for not taking the current merge attempt. */
+export const GroupMergeRefused = z.strictObject({
+  attempt: z.number().int().min(1).max(GROUP_MERGE_ATTEMPTS),
+  reason,
+});
+export type GroupMergeRefused = z.infer<typeof GroupMergeRefused>;
 
 /** A finished merge the Queue lists to land. */
 export const GroupMergeReady = z.strictObject({

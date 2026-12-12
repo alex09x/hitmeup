@@ -14,10 +14,14 @@ import { describe, expect, test } from "bun:test";
 import {
   GROUP_CONFLICT_PATHS_MAX,
   GROUP_MERGE_ATTEMPTS,
+  GROUP_MERGE_REASON_MAX,
+  GROUP_MERGE_REFUSAL_EXPIRY_MS,
+  GROUP_MERGE_REFUSAL_LEAD_DELAY_MS,
   GroupMergeClaim,
   GroupMergeJob,
   GroupMergeLanding,
   GroupMergeReady,
+  GroupMergeRefused,
   GroupMergeResult,
   GroupSyncConflict,
   groupMergeRunRef,
@@ -51,6 +55,20 @@ const ok = {
 };
 
 describe("group merge wire shapes", () => {
+  test("validates refusal reports and exposes their timing", () => {
+    expect(GROUP_MERGE_REFUSAL_LEAD_DELAY_MS).toBe(20 * 60 * 1000);
+    expect(GROUP_MERGE_REFUSAL_EXPIRY_MS).toBe(5 * 60 * 1000);
+    expect(GroupMergeRefused.parse({ attempt: 1, reason: "no suitable slot" })).toEqual({
+      attempt: 1,
+      reason: "no suitable slot",
+    });
+    expect(GroupMergeRefused.safeParse({ attempt: 1, reason: "" }).success).toBe(false);
+    expect(
+      GroupMergeRefused.safeParse({ attempt: 1, reason: "x".repeat(GROUP_MERGE_REASON_MAX + 1) })
+        .success,
+    ).toBe(false);
+    expect(GroupMergeRefused.safeParse({ reason: "no suitable slot" }).success).toBe(false);
+  });
   test("attempts constant and run ref", () => {
     expect(GROUP_MERGE_ATTEMPTS).toBe(2);
     expect(groupMergeRunRef("G1", "01ABC")).toBe("refs/heads/hmu/merge-g1/01abc");
