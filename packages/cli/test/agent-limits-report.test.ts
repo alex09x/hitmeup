@@ -17,6 +17,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, AgentLimitsReport, commandDigest } from "@hitmeup/proto";
+import { spend, state, switchOff } from "../src/agent-budget.ts";
+import { CREDIT_REASON, KEY_REASON } from "../src/agent-credit.ts";
 import { BURNS_OUT_POINTS, buildLimitsReport, subscription } from "../src/agent-limits-report.ts";
 import { RefusedError } from "../src/route.ts";
 import { catalogBlocked, chooseRun } from "../src/route-catalog.ts";
@@ -67,6 +69,32 @@ const week = (config: string, tool: string, left: number, at: number, resets = R
   save(config, tool, { weekly_left: left, resets_at: resets, at });
 
 describe("c1: the report from a config dir", () => {
+  test("reports API key budget, spend, expiry and refusals", () => {
+    const key = { keychain: "test", budget_usd: 100, expires_at: RESET };
+    const api = agent("api", "anthropic", 0, { api_key: key });
+    const { config, c } = machine([api, claude]);
+    spend(config, "api", 20, NOW - H);
+    const b = state(config, "api", key, NOW);
+    expect(buildLimitsReport(config, c, NOW).agents.api?.key_budget).toEqual({
+      budget_usd: 100,
+      spent_usd: 20,
+      left_usd: 80,
+      rate_usd_per_hour: b.rate,
+      bonus_until: RESET,
+      state: "working",
+    });
+    expect(buildLimitsReport(config, c, NOW).agents.claude?.key_budget).toBeUndefined();
+    switchOff(config, "api", CREDIT_REASON, NOW);
+    let entry = buildLimitsReport(config, c, NOW).agents.api;
+    expect(entry?.key_budget?.off_reason).toBe("credit_ended");
+    expect(entry?.key_budget?.state).toBe("off");
+    expect(entry?.held?.reason).toBe("budget");
+    const other = machine([api]);
+    switchOff(other.config, "api", KEY_REASON, NOW);
+    entry = buildLimitsReport(other.config, other.c, NOW).agents.api;
+    expect(entry?.key_budget?.off_reason).toBe("bad_key");
+    expect(entry?.key_budget?.state).toBe("off");
+  });
   test("weekly_left, resets_at, pace, forecast and floor in percent; Runs by role and project", async () => {
     const { config, c } = machine([claude, codex]);
     week(config, "claude", 0.62, NOW - 4 * H);

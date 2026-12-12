@@ -14,7 +14,6 @@
 // the Run journal (route-runs.ts) and the choice's own floor refusal
 // (route-floor.ts). The stores hold shares 0..1; the report carries percent
 // 0..100 rounded to one decimal, so clock drift alone makes no new report.
-// No dollar budget here: agents by API key are filled by a later Ticket.
 
 import {
   type AgentLimits,
@@ -29,6 +28,8 @@ import {
   type Runs24h,
   type Subscription,
 } from "@hitmeup/proto";
+import { state as budgetState, closed } from "./agent-budget.ts";
+import { CREDIT_REASON, KEY_REASON } from "./agent-credit.ts";
 import { limitKey } from "./limit-key.ts";
 import { loadPace } from "./route-config.ts";
 import { floorHold, floorOf } from "./route-floor.ts";
@@ -120,7 +121,31 @@ export function buildLimitsReport(config: string, c: Cached, now: number): Agent
     const entry: AgentLimits = { runs_24h: runsOf(runs.get(a.name)) };
     const sub = subscription(config, a, now);
     if (sub !== undefined) entry.subscription = sub;
-    const held = open.has(a.name) ? heldOf(config, a, now) : undefined;
+    if (a.api_key !== undefined) {
+      const b = budgetState(config, a.name, a.api_key, now);
+      let reason: "bad_key" | "credit_ended" | undefined;
+      if (b.off?.reason === KEY_REASON) reason = "bad_key";
+      else if (b.off?.reason === CREDIT_REASON || b.left <= 0) reason = "credit_ended";
+      entry.key_budget = {
+        budget_usd: b.budget,
+        spent_usd: b.spent,
+        left_usd: Math.max(0, b.left),
+        rate_usd_per_hour: b.rate,
+        ...(b.expires_at === null ? {} : { bonus_until: b.expires_at }),
+        ...(reason === undefined ? { state: "working" } : { state: "off", off_reason: reason }),
+      };
+    }
+    const budgetHold = a.api_key === undefined ? undefined : closed(config, a, now);
+    let held: Held | undefined;
+    if (open.has(a.name)) {
+      held =
+        budgetHold === undefined
+          ? heldOf(config, a, now)
+          : {
+              reason: "budget",
+              text: [...budgetHold.replace(/\s+/g, " ").trim()].slice(0, LIMITS_TEXT_MAX).join(""),
+            };
+    }
     if (held !== undefined) entry.held = held;
     agents[a.name] = entry;
   }
