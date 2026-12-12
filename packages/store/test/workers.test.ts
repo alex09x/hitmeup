@@ -128,4 +128,22 @@ describe("machines", () => {
     expect(worker(db, w.id)?.report?.draining).toEqual(holds);
     expect(reportWorker(db, w.id, "A1", h(9), at(undefined), 67)).toBe(true);
   });
+
+  test("a report without a seq keeps the stored fence: a late older request stays stale", () => {
+    const { db, w } = enrolled();
+    workerChallenge(db, w.id, h(1), "n1", 100, 10);
+    openWorkerSession(db, w.id, h(1), h(9), 500, 50);
+    const holds = { holds: [{ lane: "group-releases", project: "shop", id: "G1" }] };
+    const at = (seq: number | undefined, draining?: typeof holds) =>
+      WorkerReport.parse({ ...report(), ...(seq === undefined ? {} : { seq }), draining });
+    expect(reportWorker(db, w.id, "A1", h(9), at(3), 60)).toBe(true);
+    // A restarted worker sends a normal pass report: it replaces the report, not the fence.
+    expect(reportWorker(db, w.id, "A1", h(9), at(undefined), 61)).toBe(true);
+    expect(worker(db, w.id)?.report?.seq).toBe(3);
+    expect(worker(db, w.id)?.report?.draining).toBeUndefined();
+    expect(reportWorker(db, w.id, "A1", h(9), at(2, holds), 62)).toBe("stale");
+    expect(worker(db, w.id)?.report?.draining).toBeUndefined();
+    expect(reportWorker(db, w.id, "A1", h(9), at(4, holds), 63)).toBe(true);
+    expect(worker(db, w.id)?.report?.draining).toEqual(holds);
+  });
 });

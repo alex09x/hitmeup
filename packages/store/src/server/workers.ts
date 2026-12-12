@@ -216,6 +216,8 @@ export function resolveWorkerSession(
  * is stored as the Rust server writes it (`reportToWire`). A report with a
  * `seq` is kept only when the stored report has none or a lower one (the
  * fence of the drain reports); an older one is dropped and gives `"stale"`.
+ * A report without a `seq` is always kept, but it carries the stored `seq`
+ * over, so the fence survives it and a late older request stays stale.
  */
 export function reportWorker(
   db: ServerDb,
@@ -235,7 +237,10 @@ export function reportWorker(
   return write(db, (c) => {
     const changed = c
       .query(
-        `UPDATE workers SET report=?4,last_seen_at=?5 ${owned}
+        `UPDATE workers SET report=CASE
+              WHEN ?6 IS NULL AND json_extract(report,'$.seq') IS NOT NULL
+              THEN json_set(?4,'$.seq',json_extract(report,'$.seq')) ELSE ?4 END,
+            last_seen_at=?5 ${owned}
             AND (?6 IS NULL OR report IS NULL OR COALESCE(json_extract(report,'$.seq'),-1)<?6)`,
       )
       .run(id, account, hash, json, now, seq).changes;
