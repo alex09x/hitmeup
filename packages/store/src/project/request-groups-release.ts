@@ -24,12 +24,13 @@
 // answers; a report of an older claim changes nothing.
 
 import type { Database } from "bun:sqlite";
-import { groups } from "@hitmeup/proto";
+import type { groups } from "@hitmeup/proto";
 import { read, write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
 import { groupTx, type RequestGroup } from "./request-groups.ts";
+import { INTERRUPTED_NOTE, interruptedTx, mergeSteps } from "./request-groups-release-interrupt.ts";
 import { releaseRepoTx } from "./request-groups-release-tag.ts";
 import { effectiveTx, projectSettings } from "./settings.ts";
 import { atRev } from "./work.ts";
@@ -170,9 +171,12 @@ export interface ReleaseApplied {
 
 /**
  * A release Run claims group `code`: exactly one Run holds a group at a time,
- * so a second claim (another machine, a repeated pass) changes nothing.
+ * so a second claim (another machine, a repeated pass) changes nothing. A claim
+ * that names its `attempt` (the job's) applies only when that is still the
+ * next one (`release_attempts + 1`): an interrupted report may have consumed it.
+ * A claim without an attempt is not fenced.
  */
-export function claimRelease(db: ProjectDb, code: string): ReleaseApplied {
+export function claimRelease(db: ProjectDb, code: string, attempt?: number): ReleaseApplied {
   expireReleases(db);
   const at = now(db);
   return write(db, (c) =>
@@ -187,25 +191,17 @@ export function claimRelease(db: ProjectDb, code: string): ReleaseApplied {
         if (now_ === null) throw new StoreError({ kind: "not_found" });
         return { applied: false, state: now_.state };
       }
+      if (attempt !== undefined && attempt !== g.release_attempts + 1)
+        return { applied: false, state: "releasing" };
+      // The note of an interruption is spent once the next Run holds the group.
       tx.query(
         `UPDATE request_groups SET release_started_at=?2, release_attempts=release_attempts+1,
+                end_note=CASE WHEN end_note=?3 THEN NULL ELSE end_note END,
                 rev=rev+1, updated_at=?2 WHERE id=?1`,
-      ).run(g.id, at);
+      ).run(g.id, at, INTERRUPTED_NOTE);
       return { applied: true, state: "releasing", job: jobOf(tx, g) };
     }),
   );
-}
-
-/** The recorded steps with the new ones whose names are not recorded yet. */
-function mergeSteps(old: groups.ReleaseStep[], added: groups.ReleaseStep[]): groups.ReleaseStep[] {
-  const out = [...old];
-  const seen = new Set(old.map((s) => s.name.toLowerCase()));
-  for (const s of added) {
-    if (seen.has(s.name.toLowerCase())) continue;
-    seen.add(s.name.toLowerCase());
-    out.push(s);
-  }
-  return out.slice(0, groups.MAX_RELEASE_STEPS);
 }
 
 const names = (steps: groups.ReleaseStep[]) => steps.map((s) => s.name).join(", ");
@@ -230,6 +226,7 @@ export function releaseReport(
         )
         .get(code);
       if (g === null) throw new StoreError({ kind: "not_found" });
+      if (report.interrupted === true) return interruptedTx(tx, g, report, at);
       // Only the Run that holds the claim reports: a report of an older claim changes nothing.
       if (g.state !== "releasing" || g.held === null || g.release_attempts !== report.attempt)
         return { applied: false, state: g.state };

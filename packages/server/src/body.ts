@@ -75,7 +75,29 @@ export async function jsonBody<S extends z.ZodType>(
   if (!isJson(c.req.header("content-type") ?? null)) {
     throw invalid("Expected request with `Content-Type: application/json`");
   }
+  return parseJson(await bodyBytes(c, max), schema);
+}
+
+/**
+ * An optional JSON body: no bytes at all (whatever the content type) is `whenEmpty`,
+ * which the schema still checks; any bytes are read once, bounded by `max` as they
+ * arrive, and must be JSON that the schema accepts.
+ */
+export async function optionalJsonBody<S extends z.ZodType>(
+  c: Context,
+  schema: S,
+  whenEmpty: unknown,
+  max: number = DEFAULT_LIMITS.envelopeBytes,
+): Promise<z.infer<S>> {
   const bytes = await bodyBytes(c, max);
+  if (bytes.length === 0) return schema.parse(whenEmpty);
+  if (!isJson(c.req.header("content-type") ?? null)) {
+    throw invalid("Expected request with `Content-Type: application/json`");
+  }
+  return parseJson(bytes, schema);
+}
+
+function parseJson<S extends z.ZodType>(bytes: Uint8Array, schema: S): z.infer<S> {
   let value: unknown;
   try {
     value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));

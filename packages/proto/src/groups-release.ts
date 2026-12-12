@@ -38,9 +38,23 @@ export const ReleaseReport = z
     why: z.string().trim().min(1).max(2_000).optional(),
     /** The tag the release made: the CI watcher reads the workflow runs of this tag. */
     tag: z.string().trim().min(1).max(200).optional(),
+    /**
+     * The Run was cut off (a worker restart), not failed: ok is false, no reason is needed,
+     * and the group stays `releasing` for the next Run.
+     */
+    interrupted: z.boolean().optional(),
   })
-  .refine((r) => r.ok || r.why !== undefined, { message: "A failed release gives its reason." });
+  .refine((r) => r.interrupted !== true || !r.ok, {
+    message: "An interrupted release is not a success.",
+  })
+  .refine((r) => r.ok || r.interrupted === true || r.why !== undefined, {
+    message: "A failed release gives its reason.",
+  });
 export type ReleaseReport = z.infer<typeof ReleaseReport>;
+
+/** The body of a claim of a release: the attempt the claim wants (the job's `attempt`); none is the unfenced claim. */
+export const ReleaseClaim = z.strictObject({ attempt: z.number().int().positive().optional() });
+export type ReleaseClaim = z.infer<typeof ReleaseClaim>;
 
 /** What the CI watcher reports about the release workflow run on a tag. */
 export const ReleaseTagReport = z

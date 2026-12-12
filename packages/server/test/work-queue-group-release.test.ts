@@ -172,3 +172,57 @@ test("c4: with the setting off the group ends as merged, with no job, whatever t
   expect(g.released_at).toBeNull();
   expect(g.merged_at).not.toBeNull();
 });
+
+test("c6: an interrupted report before the delayed claim fences it; the next claim and success need no person", async () => {
+  const s = await stand(RULES);
+  await s.send({ kind: "issue_closed", number: 41 });
+  const [job] = await s.jobs();
+  expect(job?.attempt).toBe(1);
+  const interrupted = { attempt: 1, ok: false, interrupted: true, steps: [{ name: "tag" }] };
+  expect(await ok(s.rel("release", interrupted))).toMatchObject({
+    applied: true,
+    state: "releasing",
+  });
+  // The delayed claim of the consumed attempt is refused.
+  expect(await ok(s.rel("release/start", { attempt: 1 }))).toMatchObject({ applied: false });
+  const [again, ...more] = await s.jobs();
+  expect(more).toEqual([]);
+  expect(again).toMatchObject({ attempt: 2, steps: [{ name: "tag", detail: "" }] });
+  expect((await ok(s.rel("release/start", { attempt: 2 }))).applied).toBe(true);
+  const done = await ok(s.rel("release", { attempt: 2, ok: true, steps: [{ name: "rollout" }] }));
+  expect(done).toMatchObject({ applied: true, state: "done" });
+  // A repeat of the interrupted report changes nothing.
+  expect(await ok(s.rel("release", interrupted))).toMatchObject({ applied: false, state: "done" });
+});
+
+test("c7: a claim with no body and with {} is the unfenced claim", async () => {
+  const a = await stand(RULES);
+  await a.send({ kind: "issue_closed", number: 41 });
+  const none = (srv: typeof a.t.srv, machine: string) =>
+    call(srv, "POST", "/v1/worker/projects/shop/groups/g1/release/start", machine);
+  const machine = await sessionOf(a.t.srv, await machineOf(a.t.srv, a.t.alex, 71));
+  expect((await ok(none(a.t.srv, machine))).applied).toBe(true);
+  expect((await ok(none(a.t.srv, machine))).applied).toBe(false);
+  const b = await stand(RULES);
+  await b.send({ kind: "issue_closed", number: 41 });
+  expect((await ok(b.rel("release/start", {}))).applied).toBe(true);
+  // An unknown key or a zero attempt in the claim is refused.
+  const c = await stand(RULES);
+  await c.send({ kind: "issue_closed", number: 41 });
+  expect((await c.rel("release/start", { attempt: 0 })).status).toBe(400);
+  expect((await c.rel("release/start", { extra: 1 })).status).toBe(400);
+});
+
+test("c7: the claim authorizes before it reads the body, and the body stays bounded", async () => {
+  const a = await stand(RULES);
+  await a.send({ kind: "issue_closed", number: 41 });
+  const big = { attempt: 1, pad: "x".repeat(600 * 1024) };
+  const path = "/v1/worker/projects/shop/groups/g1/release/start";
+  // No valid worker token: refused as unauthorized, whatever the body is.
+  const nobody = await call(a.t.srv, "POST", path, "not-a-token", big);
+  expect(nobody.status).toBe(401);
+  // The machine itself, over the envelope limit: refused, nothing claimed.
+  const machine = await sessionOf(a.t.srv, await machineOf(a.t.srv, a.t.alex, 71));
+  expect((await call(a.t.srv, "POST", path, machine, big)).status).toBe(413);
+  expect((await a.jobs()).length).toBe(1);
+});

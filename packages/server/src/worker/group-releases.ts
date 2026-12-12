@@ -19,7 +19,10 @@
 //   claims the group for its Run (`applied: false` when a Run holds it);
 // - `POST /v1/worker/projects/{p}/groups/{code}/release` `{ok, steps, why?}`:
 //   the Run's report. Success ends the group as released; failure leaves it
-//   waiting for a person with the reason; the steps are kept either way.
+//   waiting for a person with the reason; the steps are kept either way. An
+//   `interrupted` report (a worker drain cut the Run off) keeps the group
+//   releasing and free for the next Run. The claim may name its `attempt`
+//   (`{attempt}`): it applies only while that attempt is the next one.
 
 import { ApiError, groups } from "@hitmeup/proto";
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
@@ -32,7 +35,7 @@ import { releaseTagReport } from "@hitmeup/store/src/project/request-groups-rele
 import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
 import { listMemberships } from "@hitmeup/store/src/server/projects.ts";
 import type { Context } from "hono";
-import { jsonBody } from "../body.ts";
+import { jsonBody, optionalJsonBody } from "../body.ts";
 import { notify } from "../hub.ts";
 import { isAdmin, resolveMember } from "../projects.ts";
 import type { AppState } from "../state.ts";
@@ -76,9 +79,12 @@ export function jobs(c: Context, st: AppState): Response {
 }
 
 /** `POST /v1/worker/projects/{p}/groups/{code}/release/start`. */
-export function start(c: Context, st: AppState): Response {
+export async function start(c: Context, st: AppState): Promise<Response> {
+  // Authorize first; then the optional body is read once, bounded as it arrives:
+  // none (or `{}`) is the unfenced claim, `{attempt}` is fenced.
   const ip = adminOf(c, st);
-  const done = claimRelease(ip.db, c.req.param("code") ?? "");
+  const req: groups.ReleaseClaim = await optionalJsonBody(c, groups.ReleaseClaim, {});
+  const done = claimRelease(ip.db, c.req.param("code") ?? "", req.attempt);
   if (done.applied) notify(st.hub, ip.project.id);
   return c.json(done);
 }
@@ -98,8 +104,8 @@ export async function tagReport(c: Context, st: AppState): Promise<Response> {
 
 /** `POST /v1/worker/projects/{p}/groups/{code}/release`. */
 export async function report(c: Context, st: AppState): Promise<Response> {
-  const req = await jsonBody(c, groups.ReleaseReport);
   const ip = adminOf(c, st);
+  const req = await jsonBody(c, groups.ReleaseReport);
   const done = releaseReport(ip.db, c.req.param("code") ?? "", req);
   if (done.applied) notify(st.hub, ip.project.id);
   return c.json(done);

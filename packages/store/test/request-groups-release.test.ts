@@ -209,3 +209,107 @@ test("the setting is read when the group ends, not the rules text", () => {
   close(b);
   expect(state(b)).toBe("releasing");
 });
+
+const INT = (attempt: number, steps: string[] = []): groups.ReleaseReport => ({
+  attempt,
+  ok: false,
+  interrupted: true,
+  steps: steps.map((name) => ({ name, detail: "" })),
+});
+const row = (b: Board) => requestGroup(b.db, "g1");
+const releasing = (): Board => {
+  const b = merged(RELEASE);
+  close(b);
+  return b;
+};
+
+test("c2: an interrupted report of the held claim frees it; the next claim continues with the steps", () => {
+  const b = releasing();
+  claimRelease(b.db, "g1", 1);
+  expect(releaseReport(b.db, "g1", INT(1, ["version bump"]))).toEqual({
+    applied: true,
+    state: "releasing",
+  });
+  const g = row(b);
+  expect(g?.state).toBe("releasing");
+  expect(g?.release_failed_at).toBeNull();
+  expect(g?.released_at).toBeNull();
+  expect(g?.end_note).toContain("worker restart interrupted");
+  expect(g?.release_steps.map((s) => s.name)).toEqual(["version bump"]);
+  const [job] = releaseJobs(b.db);
+  expect(job).toMatchObject({ attempt: 2, steps: [{ name: "version bump", detail: "" }] });
+  const next = claimRelease(b.db, "g1", 2);
+  expect(next).toMatchObject({ applied: true, job: { attempt: 2 } });
+  expect(row(b)?.end_note).toBeNull();
+  expect(releaseReport(b.db, "g1", ok(["rollout"], 2)).state).toBe("done");
+});
+
+test("c3: an interrupted report before the delayed claim consumes the attempt and fences the claim", () => {
+  const b = releasing();
+  expect(releaseJobs(b.db)[0]?.attempt).toBe(1);
+  expect(releaseReport(b.db, "g1", INT(1, ["tag"]))).toEqual({ applied: true, state: "releasing" });
+  expect(row(b)?.end_note).toContain("worker restart interrupted");
+  // The delayed claim for the consumed attempt is refused and changes nothing.
+  const rev = row(b)?.rev ?? -1;
+  expect(claimRelease(b.db, "g1", 1)).toEqual({ applied: false, state: "releasing" });
+  expect(row(b)?.rev).toBe(rev);
+  const [job] = releaseJobs(b.db);
+  expect(job).toMatchObject({ attempt: 2, steps: [{ name: "tag", detail: "" }] });
+  expect(claimRelease(b.db, "g1", 2)).toMatchObject({ applied: true, job: { attempt: 2 } });
+  expect(row(b)?.end_note).toBeNull();
+});
+
+test("c4: a claim first and then the interrupted report frees it; a claim with no attempt is unfenced", () => {
+  const b = releasing();
+  expect(claimRelease(b.db, "g1", 1).applied).toBe(true);
+  expect(releaseReport(b.db, "g1", INT(1)).applied).toBe(true);
+  expect(releaseJobs(b.db)[0]?.attempt).toBe(2);
+  expect(claimRelease(b.db, "g1", 2).applied).toBe(true);
+  const c = releasing();
+  expect(claimRelease(c.db, "g1").applied).toBe(true);
+  expect(releaseReport(c.db, "g1", INT(1)).applied).toBe(true);
+  expect(claimRelease(c.db, "g1")).toMatchObject({ applied: true, job: { attempt: 2 } });
+  // A claim naming an attempt further ahead is refused too.
+  const d = releasing();
+  expect(claimRelease(d.db, "g1", 2).applied).toBe(false);
+  expect(releaseJobs(d.db)[0]?.attempt).toBe(1);
+});
+
+test("c5: an interrupted report of another attempt, a repeat, or a group not releasing changes nothing", () => {
+  const b = releasing();
+  claimRelease(b.db, "g1", 1);
+  releaseReport(b.db, "g1", INT(1));
+  claimRelease(b.db, "g1", 2);
+  // Older attempt (held claim 2), further ahead.
+  for (const n of [1, 3, 4]) {
+    expect(releaseReport(b.db, "g1", INT(n, ["x"])).applied).toBe(false);
+  }
+  expect(row(b)?.release_steps).toEqual([]);
+  expect(releaseReport(b.db, "g1", INT(2)).applied).toBe(true);
+  // Repeat of the one already applied.
+  const rev = row(b)?.rev ?? -1;
+  expect(releaseReport(b.db, "g1", INT(2)).applied).toBe(false);
+  expect(row(b)?.rev).toBe(rev);
+  // Free with release_attempts 2: attempt 3 is the next; 2 and 4 are not.
+  expect(releaseReport(b.db, "g1", INT(4)).applied).toBe(false);
+  expect(releaseJobs(b.db)[0]?.attempt).toBe(3);
+  // A repeat of a consumed attempt does not consume more.
+  const c = releasing();
+  expect(releaseReport(c.db, "g1", INT(1)).applied).toBe(true);
+  expect(releaseReport(c.db, "g1", INT(1)).applied).toBe(false);
+  expect(releaseJobs(c.db)[0]?.attempt).toBe(2);
+  // A done group.
+  claimRelease(c.db, "g1", 2);
+  releaseReport(c.db, "g1", ok([], 2));
+  expect(releaseReport(c.db, "g1", INT(3))).toEqual({ applied: false, state: "done" });
+  // A group waiting for a person.
+  const d = releasing();
+  claimRelease(d.db, "g1", 1);
+  releaseReport(d.db, "g1", { attempt: 1, ok: false, steps: [], why: "no" });
+  expect(releaseReport(d.db, "g1", INT(1))).toEqual({
+    applied: false,
+    state: "waiting_for_person",
+  });
+  expect(releaseReport(d.db, "g1", INT(2)).applied).toBe(false);
+  expect(row(d)?.release_failed_at).not.toBeNull();
+});
