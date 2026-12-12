@@ -99,7 +99,7 @@ function grouped(paths: string[]): string {
  * in a scratch checkout of `now` (so it needs no `merge-tree --write-tree`, any git will do).
  * The files with their markers are taken as a tree in the store; undefined when they merge cleanly.
  */
-async function plainConflict(
+export async function plainConflict(
   git: Git,
   m: string,
   [now, taken]: [string, string],
@@ -147,6 +147,35 @@ async function plainConflict(
   }
 }
 
+/**
+ * The agent's folder for conflict `c`: git's conflicted merge as `ws`, with
+ * `base` and `candidate` checked out beside it and the conflicted paths in
+ * `conflicted-paths.txt` (the layout the conflict prompt describes).
+ */
+export async function conflictFolder(
+  git: Git,
+  m: string,
+  ws: Tree,
+  agentDir: string,
+  c: Conflict,
+  [base, candidate]: [string, string],
+  indexOf: (name: string) => string,
+): Promise<void> {
+  await git.export(m, ws, c.tree);
+  for (const [name, sha] of [
+    ["base", base],
+    ["candidate", candidate],
+  ] as const) {
+    const dir = join(agentDir, name);
+    rmSync(dir, { recursive: true, force: true });
+    const idx = indexOf(name);
+    await git.export(m, { dir, index: idx }, sha);
+    rmSync(idx, { force: true });
+  }
+  await git.scratch(ws.dir);
+  writePaths(c, join(agentDir, "conflicted-paths.txt"));
+}
+
 /** The sentence goes first, so the report's length limit clips the agent's words, not it. */
 function say(report: { words?: string }, text: string): void {
   report.words =
@@ -182,19 +211,7 @@ export async function resolveInRun(a: MergeInput): Promise<string> {
   // and its output): each start of the agent makes these anew.
   for (const name of ["tmp", "agent", "agent-output.jsonl"])
     rmSync(join(agentDir, name), { recursive: true, force: true });
-  await git.export(m, ws, c.tree);
-  for (const [name, sha] of [
-    ["base", now],
-    ["candidate", taken],
-  ] as const) {
-    const dir = join(agentDir, name);
-    rmSync(dir, { recursive: true, force: true });
-    const idx = indexPath(state, id, name);
-    await git.export(m, { dir, index: idx }, sha);
-    rmSync(idx, { force: true });
-  }
-  await git.scratch(ws.dir);
-  writePaths(c, join(agentDir, "conflicted-paths.txt"));
+  await conflictFolder(git, m, ws, agentDir, c, [now, taken], (name) => indexPath(state, id, name));
   const seen = evidence(a.job.handoff, c, now);
   const more = conflictPrompt(now, taken) + (await preservePrompt(git, m, seen));
   const prompt = handoffPrompt(job.j.addr, job.handoff, a.said, more);

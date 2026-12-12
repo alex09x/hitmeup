@@ -35,6 +35,7 @@ import { deploysDue, runDeploys } from "./worker-deploy.ts";
 import { clearLeftovers, drainRequestOf, snapshotter } from "./worker-drain.ts";
 import { clearDry, heldBack, noteDry, positionOf } from "./worker-dry.ts";
 import { beginFullWait } from "./worker-full-drain.ts";
+import { groupMergesDue, runGroupMerges } from "./worker-group-merge.ts";
 import { groupReleasesDue, runGroupReleases } from "./worker-group-release-run.ts";
 import { groupReviewsDue, runGroupReviews } from "./worker-group-review-run.ts";
 import { groupersDue, runGroupers } from "./worker-grouper-run.ts";
@@ -246,6 +247,13 @@ export async function pass(
     lanes.spawn("group-releases\0", undefined, async () => {
       const n = await runGroupReleases(c, config, env.var, stop, (l) => env.out(`${l}\n`));
       if (n > 0) env.out(`released ${n} groups\n`);
+    });
+  }
+  // The group branches the base does not merge into: one merge Run each, its agent chosen as for a build.
+  if (!stop.noNewWork && !lanes.busy.has("group-merges\0") && groupMergesDue(config, Date.now())) {
+    lanes.spawn("group-merges\0", undefined, async () => {
+      const n = await runGroupMerges(c, config, env.var, stop, (l) => env.out(`${l}\n`));
+      if (n > 0) env.out(`merged the base into ${n} group branches\n`);
     });
   }
   // The deploys the projects' rules made due: each waits for the quiet window, runs and is

@@ -13,8 +13,8 @@
 // The first pass opens lanes that find no work; the next passes open none for
 // that role while its ready position holds. A changed position (a new Request
 // wakes the planner, so the team's wake stamp changes) or 60 s on the worker
-// clock open lanes again. The reason is said once, with the server's why when
-// there is one.
+// clock open lanes again. The reason is said once per role, with the server's
+// why when there is one.
 
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import type { Env } from "../src/index.ts";
@@ -113,7 +113,16 @@ test("a role whose claims find no work gets no new lane until its position chang
   expect(afterPause).toBeGreaterThan(afterChange);
   for (let i = 0; i < 3; i++) await once();
   expect(claims).toBe(afterPause);
-  // One line per distinct reason, not one per lane or per pass.
-  expect(taken().filter((l) => l.includes("held by group g1"))).toHaveLength(1);
-  expect(taken().filter((l) => l.includes("the last claim found no work"))).toHaveLength(1);
+  // One line per distinct reason and role, not one per lane or per pass. The builder is not
+  // the only role held back here: the planner's draft of "two" waits for its plan review, so
+  // the reviewer's lanes find no work as well, and each role says its reason once.
+  const lines = (text: string) => taken().filter((l) => l.includes(text)).length;
+  const reasons = ["held by group g1", "the last claim found no work"];
+  const said1 = reasons.map(lines);
+  for (const n of said1) {
+    expect(n).toBeGreaterThanOrEqual(1);
+    expect(n).toBeLessThanOrEqual(lanes.roles.size);
+  }
+  for (let i = 0; i < 3; i++) await once();
+  expect(reasons.map(lines)).toEqual(said1);
 });
