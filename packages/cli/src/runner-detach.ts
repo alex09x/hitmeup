@@ -27,7 +27,7 @@ import {
 } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import type { activity } from "@hitmeup/proto";
-import { childEnv, killGroup } from "./host-run.ts";
+import { childEnv, killGroup, stopGroup } from "./host-run.ts";
 import { Done, type Exec } from "./runner-exec.ts";
 import { FORMAT, type Handover, inspect, ours, writeRecord } from "./runner-handover.ts";
 
@@ -69,6 +69,8 @@ export interface Ending {
   cancel: Promise<string>;
   /** Stop waiting; the agent runs on. */
   release: Promise<void>;
+  /** Whether a cancel stops the group cleanly (TERM, then KILL) and waits for it: a preserve. */
+  gentle?: () => boolean;
 }
 
 function startable(program: string, cwd: string, env: Record<string, string>): boolean {
@@ -240,16 +242,20 @@ export function watch(rec: Handover, ending: Ending): Promise<Done> {
     let timer: ReturnType<typeof setInterval> | undefined;
     let checked = 0;
     let same = true;
-    const finish = (d: Done, kill: boolean) => {
+    const finish = (d: Done, kill: boolean, gentle = false) => {
       if (settled) return;
       settled = true;
       clearInterval(timer);
-      if (kill && ours(rec)) killGroup(rec.pgid);
+      if (kill && ours(rec)) {
+        // A preserve: TERM, then KILL, and the Done only once the group is gone.
+        if (gentle) return void stopGroup(rec.pgid).then(() => resolveDone(d));
+        killGroup(rec.pgid);
+      }
       resolveDone(d);
     };
-    const ended = (code: number | undefined) => {
+    const ended = (code: number | undefined, gentle = false) => {
       const out = rec.kind === "none" ? readText(rec.files.stdout, max) : "";
-      finish(new Done(code, out, readText(rec.files.stderr, max), undefined, secs()), true);
+      finish(new Done(code, out, readText(rec.files.stderr, max), undefined, secs()), true, gentle);
     };
     const alive = (): boolean => {
       try {
@@ -274,12 +280,12 @@ export function watch(rec: Handover, ending: Ending): Promise<Done> {
     const tooMuch = () => stopped(`${program} wrote more than ${max} bytes and was stopped`);
     const big = [rec.files.stderr, ...(rec.kind === "none" ? [rec.files.stdout] : [])];
     // Every read of the exit file goes through these checks, the late one too.
-    const settle = (code: number | undefined) => {
+    const settle = (code: number | undefined, gentle = false) => {
       // Over the output limit counts whether or not the agent has ended since.
-      if (big.some((f) => sizeOf(f) > max)) return finish(tooMuch(), true);
+      if (big.some((f) => sizeOf(f) > max)) return finish(tooMuch(), true, gentle);
       // An agent that ended after its deadline did not end in time, whoever was waiting.
-      if (modified(rec.files.exit) > rec.deadline) return finish(late(), true);
-      ended(code);
+      if (modified(rec.files.exit) > rec.deadline) return finish(late(), true, gentle);
+      ended(code, gentle);
     };
     const poll = () => {
       if (settled) return;
@@ -293,7 +299,13 @@ export function watch(rec: Handover, ending: Ending): Promise<Done> {
       if (last !== "none") return settle(last);
       finish(new Done(undefined, "", readText(rec.files.stderr, max), undefined, secs()), true);
     };
-    ending.cancel.then((why) => finish(stopped(why), true));
+    ending.cancel.then((why) => {
+      const gentle = ending.gentle?.() === true;
+      // A preserve that finds the agent already ended (between two polls) takes its exit, under the usual rules.
+      const code = gentle && !settled ? exitOf(rec.files.exit) : "none";
+      if (code !== "none") return settle(code, true);
+      finish(stopped(why), true, gentle);
+    });
     ending.release.then(() => finish(stopped(HANDED_OVER), false));
     timer = setInterval(poll, POLL_MS);
     poll();

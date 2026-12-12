@@ -74,6 +74,8 @@ export interface JobInit {
   catalog?: boolean;
   /** What ends the Run from outside (a lost claim, a stop). */
   cancel: Promise<string>;
+  /** Whether that end is a preserve: the agent is stopped cleanly and the Run's work kept. */
+  preserving?: () => boolean;
   /** The end-of-run setting and the Run log, for the scopes discarded while the Run runs. */
   end?: EndCommandOptions;
   /** The salvage folder of the worker state, whose carry-over of its Ticket a build Run takes. */
@@ -269,7 +271,17 @@ export class Job {
   }
 
   #wait(rec: Handover): Promise<Done> {
-    return watch(rec, { cancel: this.j.cancel, release: this.#released });
+    const gentle = this.j.preserving;
+    return watch(rec, {
+      cancel: this.j.cancel,
+      release: this.#released,
+      ...(gentle ? { gentle } : {}),
+    });
+  }
+
+  /** Whether the Run is being preserved (see JobInit.preserving). */
+  get preserving(): boolean {
+    return this.j.preserving?.() === true;
   }
 
   /** Run `wait` while the agent's output file at `path` feeds the activity list and the weekly limit. */
@@ -383,7 +395,7 @@ export class Job {
     }, EVERY_MS);
     let done: Done;
     try {
-      done = await runAcp(program, set, s, timeoutMs, this.j.cancel);
+      done = await runAcp(program, set, s, timeoutMs, this.j.cancel, this.j.preserving);
     } finally {
       clearInterval(tick);
     }

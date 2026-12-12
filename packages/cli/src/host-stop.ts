@@ -18,12 +18,21 @@
 // Runner's claim, the Host's take of an answer, the Queue's claim); a Run, an
 // answer or a check already begun, its lease keeper, its publishing and its
 // settling look at the stop alone, so a drain never cuts anything.
+//
+// Beside both there is a preserve request (no Rust counterpart): stop what
+// runs now, but keep it recoverable. A build Run stops its agent's process
+// group (TERM, then KILL), keeps its folder, writes its resume record and
+// sends no end; a Queue pass leaves its claim and recovery refs for the next
+// pass to replay. It takes nothing new either. A signal is never a preserve:
+// SIGINT and SIGTERM stay the plain stop, which fails the Run.
 
 export class Stop implements Disposable {
   #set = false;
   #draining = false;
+  #preserving = false;
   readonly #waiters = new Set<() => void>();
   readonly #drainWaiters = new Set<() => void>();
+  readonly #preserveWaiters = new Set<() => void>();
   readonly #onSignal = () => this.trigger();
 
   /** Listen to SIGINT and SIGTERM from now on (`signals: false` in tests). */
@@ -66,9 +75,42 @@ export class Stop implements Disposable {
     return this.#draining;
   }
 
-  /** Whether no new work may be taken: a drain was asked for, or a stop arrived. */
+  /** Whether no new work may be taken: a drain or a preserve was asked for, or a stop arrived. */
   get noNewWork(): boolean {
-    return this.#draining || this.#set;
+    return this.#draining || this.#set || this.#preserving;
+  }
+
+  /** Stop what runs now and keep it recoverable (see above). Set once; again changes nothing. */
+  preserve(): void {
+    if (this.#preserving) return;
+    this.#preserving = true;
+    Stop.#wake(this.#preserveWaiters);
+  }
+
+  /** Whether a preserve was asked for. */
+  get isPreserving(): boolean {
+    return this.#preserving;
+  }
+
+  /** Resolves when a preserve was asked for, at once if it was. */
+  preserved(): Promise<void> {
+    if (this.#preserving) return Promise.resolve();
+    return new Promise((resolve) => this.#preserveWaiters.add(resolve));
+  }
+
+  /** Whether the work begun must end now: a stop arrived or a preserve was asked for. */
+  get isHalted(): boolean {
+    return this.#set || this.#preserving;
+  }
+
+  /** Resolves when a stop arrived or a preserve was asked for: what came first. */
+  halted(): Promise<"stop" | "preserve"> {
+    if (this.#set) return Promise.resolve("stop");
+    if (this.#preserving) return Promise.resolve("preserve");
+    return Promise.race([
+      this.stopped().then(() => "stop" as const),
+      this.preserved().then(() => "preserve" as const),
+    ]);
   }
 
   /** Resolves when a drain was asked for, at once if it was. */

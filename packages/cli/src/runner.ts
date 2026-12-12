@@ -149,6 +149,8 @@ export class Runner {
 
   async pass(): Promise<Pass> {
     noteWork(undefined);
+    // A preserve keeps every kept Run as it is: none is settled, nothing is claimed.
+    if (this.stop.isPreserving) return "quit";
     await signedIn(this.env, this.own);
     for (const k of kept.all(this.state)) {
       noteWork(kept.keptId(k) || undefined);

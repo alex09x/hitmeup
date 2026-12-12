@@ -23,6 +23,7 @@ import { build, handoffDenied } from "./runner-build.ts";
 import { releaseGone } from "./runner-carry.ts";
 import { Job } from "./runner-job.ts";
 import { catalogRouter } from "./runner-lead-route.ts";
+import { endedWork, PRESERVED, preservedLine } from "./runner-preserve.ts";
 import { missingNote } from "./runner-rules.ts";
 import { resolveRulesFor } from "./runner-rules-source.ts";
 import { endOptions, forget, renew, settle } from "./runner-settle.ts";
@@ -89,6 +90,11 @@ function poster(r: Runner, k: kept.Kept, route: unknown) {
 export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass> {
   const name = kept.keptName(k);
   const id = kept.keptId(k);
+  // A preserve asked before the Run began: its record stays, with no end, and nothing starts.
+  if (r.stop.isPreserving) {
+    r.say(`run ${id} of ${name}: preserved before it began; the record is kept`);
+    return "quit";
+  }
   const denied = handoffDenied(r.cfg, k.handoff);
   if (denied !== undefined) {
     r.say(`run ${id} of ${name}: ${denied}`);
@@ -126,6 +132,8 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
     const ended = new Promise<string>((res) => {
       cancel = res;
     });
+    // Set before the cancel: the agent is then stopped cleanly and the Run's work kept.
+    let preserving = false;
     const managed = r.env.var("HMU_WORKER_RECOVER_ONLY") !== undefined;
     const handoff = await resolveRulesFor(cfg, r.env.configDir, k.handoff);
     const missing = missingNote(handoff);
@@ -143,6 +151,7 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
       ...(chosen.want ? { want: chosen.want } : {}),
       ...(chosen.limit ? { limit: chosen.limit } : {}),
       cancel: ended,
+      preserving: () => preserving,
       ...(chosen.still ? { still: chosen.still } : {}),
       ...(chosen.after ? { after: chosen.after } : {}),
       ...(chosen.agent !== undefined ? { catalog: true } : {}),
@@ -153,12 +162,13 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
     const built = build(job).then((r) => ({ kind: "built" as const, r }));
     type Out =
       | { kind: "built"; r: Awaited<ReturnType<typeof build>> }
-      | { kind: "quit" | "gone" | "unconfirmed" };
+      | { kind: "quit" | "gone" | "unconfirmed" | "preserve" };
     let out: Out | undefined;
     while (out === undefined) {
       const step = await Promise.race([
         built,
         r.stop.stopped().then(() => ({ kind: "quit" as const })),
+        r.stop.preserved().then(() => ({ kind: "preserve" as const })),
         Bun.sleep(Math.max(watch.deadline - performance.now(), 0)).then(() => ({
           kind: "unconfirmed" as const,
         })),
@@ -175,30 +185,41 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
           () => "word" as const,
         ),
         r.stop.stopped().then(() => "quit" as const),
+        r.stop.preserved().then(() => "preserve" as const),
         Bun.sleep(Math.max(watch.deadline - performance.now(), 0)).then(() => "late" as const),
       ]);
       if (renewed === "yes") watch.confirmed(asked);
       else if (renewed === "no") out = { kind: "gone" };
       else if (renewed === "quit") out = { kind: "quit" };
+      else if (renewed === "preserve") out = { kind: "preserve" };
       else if (renewed === "late") out = { kind: "unconfirmed" };
     }
+    if (out.kind === "preserve") preserving = true;
     if (out.kind !== "built") {
       // Whatever the Run runs ends now, with its process group.
-      cancel(
-        out.kind === "quit"
-          ? "the Runner was stopped during the Run"
-          : "its claim could not be renewed in time",
-      );
-      await built.catch(() => {});
+      const why = {
+        quit: "the Runner was stopped during the Run",
+        preserve: PRESERVED,
+        gone: "its claim could not be renewed in time",
+        unconfirmed: "its claim could not be renewed in time",
+      };
+      cancel(why[out.kind]);
+      const done = await built.catch(() => undefined);
+      // The build ended its work before the preserve came (its folder went): that end is delivered.
+      if (out.kind === "preserve" && done !== undefined && endedWork(job)) out = done;
     }
     // What the agent did last goes before the end, unless the server is away.
     const closing = post.close();
     const refused =
-      out.kind === "built" || out.kind === "quit"
+      out.kind === "built" || out.kind === "quit" || out.kind === "preserve"
         ? await Promise.race([closing, Bun.sleep(10_000).then(() => undefined)])
         : undefined;
     if (refused !== undefined)
       r.say(`run ${id}: the activity list was not fully taken (${refused}); the Run goes on`);
+    if (out.kind === "preserve") {
+      preservedLine(r, k, job);
+      return "quit";
+    }
     if (out.kind === "gone") {
       // A Run that never delivers leaves the carry-over it took used; the reason goes in its salvage note.
       releaseGone(r, k);

@@ -18,11 +18,19 @@
 // session/prompt write over 64 KB of stderr lines like "[session/create]
 // sessionId=s1 phase=register" and then answer with that JSON-RPC error and
 // exit (stderr closes); with FIXTURE_ACP_KEEP_OPEN set it stays up instead.
+// FIXTURE_ACP_HOLD (a shell command) is run with sh in the session folder
+// after index.html is written, and the turn then never ends: the agent works,
+// then holds. FIXTURE_ACP_TERM names a file that gets a line on each SIGTERM,
+// which the fixture then ignores (only a KILL ends it).
 
+import { spawnSync } from "node:child_process";
 import { appendFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 type Json = Record<string, unknown>;
+
+const termFile = process.env.FIXTURE_ACP_TERM;
+if (termFile !== undefined) process.on("SIGTERM", () => appendFileSync(termFile, "TERM\n"));
 
 const log = process.env.FIXTURE_ACP_LOG;
 let cwd = ".";
@@ -165,6 +173,12 @@ for (let next = await input.next(); !next.done; next = await input.next()) {
     });
     writeFileSync(page, "<h1>web</h1>\n");
     update("s1", { sessionUpdate: "tool_call_update", toolCallId: "t2", status: "completed" });
+    const hold = process.env.FIXTURE_ACP_HOLD;
+    if (hold !== undefined) {
+      // Its output never reaches the session's channel; what it starts stays in the group.
+      spawnSync("sh", ["-c", hold], { cwd, stdio: "ignore" });
+      await new Promise(() => setInterval(() => {}, 60_000));
+    }
     update("s1", {
       sessionUpdate: "tool_call",
       toolCallId: "t3",

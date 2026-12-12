@@ -9,19 +9,21 @@
  */
 
 // The edges of the detached agent: an agent that ends between two looks of a
-// waiter, a record that cannot be written, and the check before a group is
-// signalled (runner-detach.ts, runner-handover.ts).
+// waiter, a record that cannot be written, the check before a group is
+// signalled, and a preserve that finds the agent already ended
+// (runner-detach.ts, runner-handover.ts).
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { killGroup } from "../src/host-run.ts";
-import { launch } from "../src/runner-detach.ts";
+import { launch, watch } from "../src/runner-detach.ts";
 import {
   agentDir,
   type Envelope,
+  type Handover,
   inspect,
   ours,
   processStart,
@@ -146,5 +148,68 @@ describe("the check before a group is signalled", () => {
     await new Promise((r) => short.on("exit", r));
     await until("the pid to be gone", () => inspect(pid).kind === "gone");
     expect(ours(envelope(pid, "any"))).toBe(true);
+  });
+});
+
+describe("a preserve of a detached agent", () => {
+  /** Launch `script` detached; the record that names it. */
+  function started(script: string, timeoutMs = 20_000): Handover {
+    const dir = gateDir();
+    const got = launch(
+      { argv: sh(script), cwd: dir, timeoutMs, maxOutput: 1000 },
+      { run: "R1", kind: "none", dir: join(dir, "agent"), stdout: join(dir, "agent", "o") },
+    );
+    if (!("format" in got)) throw new Error(`not started: ${got.stopped}`);
+    groups.push(got.pgid);
+    return got;
+  }
+  /** Wait, without letting the waiter poll, until the agent of `rec` has written its status. */
+  function endedUnseen(rec: Handover): void {
+    const t = Date.now();
+    for (;;) {
+      try {
+        if (readFileSync(rec.files.exit, "utf8").trim() !== "") return;
+      } catch {
+        // Not written yet.
+      }
+      if (Date.now() - t > 20_000) throw new Error("the agent never ended");
+      Bun.sleepSync(5);
+    }
+  }
+
+  test("that comes after the agent ended and before the waiter looked takes its exit", async () => {
+    const gate = join(gateDir(), "go");
+    const rec = started(`while [ ! -e '${gate}' ]; do sleep 0.02; done; echo done; exit 0`);
+    let cancel: (why: string) => void = () => {};
+    const done = watch(rec, {
+      cancel: new Promise<string>((r) => {
+        cancel = r;
+      }),
+      release: new Promise<void>(() => {}),
+      gentle: () => true,
+    });
+    // The waiter's timer cannot run while this waits: the preserve comes before its next look.
+    writeFileSync(gate, "");
+    endedUnseen(rec);
+    cancel("preserved");
+    const d = await done;
+    expect([d.exit, d.stopped, d.out]).toEqual([0, undefined, "done\n"]);
+    expect(d.ok()).toBe(true);
+  });
+
+  test("of an agent still at work stops it", async () => {
+    const rec = started("sleep 60");
+    let cancel: (why: string) => void = () => {};
+    const done = watch(rec, {
+      cancel: new Promise<string>((r) => {
+        cancel = r;
+      }),
+      release: new Promise<void>(() => {}),
+      gentle: () => true,
+    });
+    cancel("preserved");
+    const d = await done;
+    expect(d.stopped).toBe("preserved");
+    expect(d.ok()).toBe(false);
   });
 });

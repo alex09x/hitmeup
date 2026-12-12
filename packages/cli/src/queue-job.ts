@@ -25,6 +25,7 @@ import { groupBranch, requireBranch, syncBranch, syncConflictWhy } from "./queue
 import { samePatch } from "./queue-patch.ts";
 import { renumberAtLanding, renumberNote } from "./queue-renumber-git.ts";
 import { queueRulesFor } from "./queue-rules.ts";
+import { stagedMerge, stagedTree } from "./queue-staged.ts";
 import { finishWork, type Landing, startWork } from "./queue-work.ts";
 import { loadRouting } from "./route-config.ts";
 import { notAllowed } from "./runner-build.ts";
@@ -43,7 +44,7 @@ import {
   withLandingNote,
 } from "./runner-git-author.ts";
 import { landingRemote } from "./runner-git-folder.ts";
-import { commonHistory, delta, queueMerge, updateBase } from "./runner-git-merge.ts";
+import { commonHistory, delta, updateBase } from "./runner-git-merge.ts";
 import { Job } from "./runner-job.ts";
 import { indexPath, runDir } from "./runner-place.ts";
 import { missingNote } from "./runner-rules.ts";
@@ -236,10 +237,16 @@ async function land(c: Landing): Promise<Obj> {
         why: "The new base has an unrelated history. A person decides how to proceed.",
       };
     }
-    let merged = await git_(queueMerge(git, m, old, head, join(w, "merge"), message));
+    // A landing an earlier pass staged and never reported is taken as it is: no second merge.
+    const prior = staging(q, "");
+    let merged = await git_(stagedMerge(git, m, prior, old, head, join(w, "merge"), message));
     if (merged === undefined) {
       // Only colliding new migrations and the migration list: the Queue moves them itself.
-      const moved = await git_(renumberAtLanding(git, m, old, head, message, join(w, "renumber")));
+      const moved = await git_(
+        renumberAtLanding(git, m, old, head, message, join(w, "renumber"), (tree) =>
+          stagedTree(git, m, prior, old, message, tree),
+        ),
+      );
       if (moved === undefined) {
         return {
           action: "red",

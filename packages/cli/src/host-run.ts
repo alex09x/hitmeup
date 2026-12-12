@@ -29,6 +29,36 @@ export function killGroup(pgid: number | undefined): void {
   }
 }
 
+/** How long a group stopped cleanly has after TERM before it is killed (ms). */
+export const TERM_GRACE_MS = 3000;
+
+/**
+ * Stop process group `pgid` cleanly: TERM to the whole group, then KILL to
+ * what is left of it after `graceMs`. Resolves when no process of the group
+ * is left (or the system no longer lets it be signalled).
+ */
+export async function stopGroup(pgid: number | undefined, graceMs = TERM_GRACE_MS): Promise<void> {
+  if (pgid === undefined || pgid <= 1) return;
+  const alive = () => {
+    try {
+      process.kill(-pgid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  try {
+    process.kill(-pgid, "SIGTERM");
+  } catch {
+    return;
+  }
+  const until = Date.now() + graceMs;
+  while (alive() && Date.now() < until) await Bun.sleep(25);
+  if (!alive()) return;
+  killGroup(pgid);
+  for (let i = 0; i < 80 && alive(); i++) await Bun.sleep(25);
+}
+
 /** The user's environment without hitmeup's own `HMU_*` inputs: the parent supplies its own hand-off. */
 export function childEnv(): Record<string, string> {
   const out: Record<string, string> = {};

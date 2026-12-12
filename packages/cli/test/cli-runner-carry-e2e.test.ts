@@ -15,83 +15,17 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Socket } from "bun";
 import { EXIT_OK } from "../src/index.ts";
 import { listSalvaged, salvageRoot } from "../src/salvage.ts";
 import { carryOver, git, savedRun } from "./carry-over-support.ts";
 import { Harness } from "./harness.ts";
 import { ok } from "./hosting.ts";
 import { agent, pass, point, shop, state, ticket } from "./runner-support.ts";
+import { sniffer } from "./sniffer-support.ts";
 
 setDefaultTimeout(90_000);
 
 type Json = Record<string, unknown>;
-
-/** A forwarder to `server` that keeps every request a client sends: [method, path, body]. */
-function sniffer(server: string) {
-  const [host, port] = server
-    .replace(/^http:\/\//, "")
-    .replace(/\/$/, "")
-    .split(":");
-  const sent: Buffer[] = [];
-  type Side = { up?: Socket<unknown>; queued: Uint8Array[]; i: number };
-  const listener = Bun.listen<Side>({
-    hostname: "127.0.0.1",
-    port: 0,
-    socket: {
-      open(c) {
-        c.data = { queued: [], i: sent.push(Buffer.alloc(0)) - 1 };
-        Bun.connect({
-          hostname: host ?? "127.0.0.1",
-          port: Number(port),
-          socket: {
-            open(up) {
-              c.data.up = up;
-              for (const b of c.data.queued.splice(0)) up.write(b);
-            },
-            data(_, b) {
-              c.write(b);
-            },
-            close() {
-              c.end();
-            },
-            error() {
-              c.end();
-            },
-          },
-        }).catch(() => c.end());
-      },
-      data(c, b) {
-        const i = c.data.i;
-        sent[i] = Buffer.concat([sent[i] ?? Buffer.alloc(0), Buffer.from(b)]);
-        if (c.data.up === undefined) c.data.queued.push(new Uint8Array(b));
-        else c.data.up.write(b);
-      },
-      close(c) {
-        c.data.up?.end();
-      },
-    },
-  });
-  const requests = (): [string, string, string][] => {
-    const out: [string, string, string][] = [];
-    for (const conn of sent) {
-      let rest = conn;
-      for (;;) {
-        const end = rest.indexOf("\r\n\r\n");
-        if (end < 0) break;
-        const head = rest.subarray(0, end).toString("latin1").split("\r\n");
-        const [method, path] = (head[0] ?? "").split(" ");
-        const len = Number(
-          head.find((l) => l.toLowerCase().startsWith("content-length:"))?.split(":")[1] ?? 0,
-        );
-        out.push([method ?? "", path ?? "", rest.subarray(end + 4, end + 4 + len).toString()]);
-        rest = rest.subarray(end + 4 + len);
-      }
-    }
-    return out;
-  };
-  return { url: `http://127.0.0.1:${listener.port}`, requests, stop: () => listener.stop(true) };
-}
 
 test("the next Run of the Ticket delivers the carry-over with its own end key and fence, once", async () => {
   const h = await Harness.start();

@@ -33,6 +33,9 @@ export interface Renumbered {
   renames: MigrationRename[];
 }
 
+/** The commit already made with the landing tree `tree`, if there is one. */
+export type Reuse = (tree: string) => Promise<string | undefined>;
+
 /** The Queue's log line: databases and numbers only, so no name of the repository is in it. */
 export const renumberNote = (renames: readonly MigrationRename[]): string =>
   `migration renumbered at landing: ${renames
@@ -58,6 +61,7 @@ async function tryRenumber(
   head: string,
   message: string,
   scratch: string,
+  reuse: Reuse,
 ): Promise<Renumbered | undefined> {
   mkdirSync(scratch, { recursive: true });
   // Git before 2.38 has no `merge-tree --write-tree` and cannot name conflicts: red as before.
@@ -140,7 +144,10 @@ async function tryRenumber(
     `${listed.mode},${written},${MIGRATION_LAYOUT.indexPath}`,
   ]);
   const tree = await git.at(m, fin, ["write-tree"]);
-  const commit = await git.ok(m, ["commit-tree", tree, "-p", old, "-p", head, "-m", message]);
+  // A landing an earlier pass staged with this very tree is taken as it is: no second merge commit.
+  const commit =
+    (await reuse(tree)) ??
+    (await git.ok(m, ["commit-tree", tree, "-p", old, "-p", head, "-m", message]));
   return { commit, renames: plan.renames };
 }
 
@@ -148,7 +155,8 @@ async function tryRenumber(
  * The landing commit of `head` on `old` with the candidate's new migrations
  * renumbered, when the merge conflicts only on colliding new migrations and
  * the migration list; undefined for any other conflict (and when git cannot
- * name the conflicted paths), which stays red as before.
+ * name the conflicted paths), which stays red as before. A commit `reuse`
+ * names for the landing tree is the landing commit; no new one is written.
  */
 export async function renumberAtLanding(
   git: Git,
@@ -157,9 +165,10 @@ export async function renumberAtLanding(
   head: string,
   message: string,
   scratch: string,
+  reuse: Reuse = async () => undefined,
 ): Promise<Renumbered | undefined> {
   try {
-    return await tryRenumber(git, m, old, head, message, scratch);
+    return await tryRenumber(git, m, old, head, message, scratch, reuse);
   } catch (e) {
     if (e instanceof IndexRewriteError) return undefined;
     throw e;

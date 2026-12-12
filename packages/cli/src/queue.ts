@@ -31,9 +31,10 @@ import { checkBinding, cleanRecovery, observation, readJson } from "./queue-clea
 import { runEnd } from "./queue-end-io.ts";
 import { folderNote, landingMode } from "./queue-folder.ts";
 import { landGreen, withTicket } from "./queue-green.ts";
-import { config, noWord, prepareRuled, reconcile, staging } from "./queue-job.ts";
+import { config, noWord, reconcile, staging } from "./queue-job.ts";
 import { landBranch, landPerson } from "./queue-person.ts";
 import { forChecks, queuePolicyPath, readQueuePolicy } from "./queue-policy.ts";
+import { preparedUnderLease, settled } from "./queue-prepare.ts";
 import { newTally, pruneClosed, pruneGithub, tallyLine } from "./queue-prune.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { runGone } from "./runner-settle.ts";
@@ -65,10 +66,12 @@ class QueueWorker {
   async run(once: boolean): Promise<void> {
     const st = { resigned: false };
     let down: number | undefined;
-    while (!this.stop.isSet) {
+    while (!this.stop.isHalted) {
       let delay: number;
       try {
         const work = await this.pass();
+        // A preserve leaves the claim and the recovery refs as they are: nothing is cleaned.
+        if (this.stop.isPreserving) return this.say("stopped: the Queue's claim is kept");
         await this.prune();
         if (once) return;
         // Nothing more is taken under a drain: the pass that took nothing ends the Queue.
@@ -165,11 +168,8 @@ class QueueWorker {
 
   /** Renew the entry's lease, unless the Queue is stopped first; whether it stopped. */
   async #renew(q: Obj): Promise<boolean> {
-    const r = await Promise.race([
-      this.step(q, { action: "renew" }),
-      this.stop.stopped().then(() => "stop" as const),
-    ]);
-    if (r === "stop") return true;
+    const r = await Promise.race([this.step(q, { action: "renew" }), this.stop.halted()]);
+    if (r === "stop" || r === "preserve") return true;
     // The server sent the entry back to waiting: the base turned red. Nothing is pushed.
     if (r.phase !== "waiting") return false;
     this.say(`${name(q)}: not landing, the base branch is red; the entry waits`);
@@ -219,7 +219,7 @@ class QueueWorker {
 
   /** Delete the Run branches of closed Requests; it never fails a pass, and a branch that stays is tried again in the next one. */
   async prune(): Promise<void> {
-    if (this.stop.isSet || this.env.var("HMU_WORKER_RECOVER_ONLY") === "1") return;
+    if (this.stop.isHalted || this.env.var("HMU_WORKER_RECOVER_ONLY") === "1") return;
     try {
       await pruneClosed({
         cfg: this.cfg,
@@ -255,6 +255,8 @@ class QueueWorker {
   }
 
   async pass(): Promise<boolean> {
+    // A preserve sends nothing, cleans nothing and claims nothing: the next pass replays.
+    if (this.stop.isPreserving) return false;
     await signedIn(this.env, this.own);
     if (await this.finishObservation()) return true;
     await this.cleanRecoveryRefs();
@@ -305,58 +307,11 @@ class QueueWorker {
     const leaseMs = at(q, "lease_ms");
     if (typeof leaseMs !== "number") throw config("Queue lease is missing.");
     const watch = new Watch(begun, leaseMs);
-    let cancel: (why: string) => void = () => {};
-    const cut = new Promise<string>((r) => {
-      cancel = r;
-    });
     const landing: Obj = { ...q };
     if (q.phase === "checking") {
-      const said = (t: string) => this.say(`${name(q)}: ${t}`);
-      const prepared = prepareRuled(
-        this.state,
-        this.cfg,
-        this.addr,
-        q,
-        cut,
-        said,
-        this.env.configDir,
-      ).then((v) => ({ done: v }));
-      let body: Obj | undefined;
-      while (body === undefined) {
-        const r = await Promise.race([
-          prepared,
-          this.stop.stopped().then(() => "stop" as const),
-          Bun.sleep(Math.max(watch.deadline - performance.now(), 0)).then(() => "late" as const),
-          this.env.sleep(watch.every).then(() => "tick" as const),
-        ]);
-        if (r === "stop") {
-          cancel("the Queue was stopped");
-          return false;
-        }
-        if (r === "late") {
-          cancel("The check lease could not be confirmed.");
-          throw noWord("The check lease could not be confirmed.");
-        }
-        if (r === "tick") {
-          const asked = performance.now();
-          const renewed = await Promise.race([
-            this.step(q, { action: "renew" }).then(() => "ok" as const),
-            this.stop.stopped().then(() => "stop" as const),
-            Bun.sleep(Math.max(watch.deadline - performance.now(), 0)).then(() => "late" as const),
-          ]);
-          if (renewed === "stop") {
-            cancel("the Queue was stopped");
-            return false;
-          }
-          if (renewed === "late") {
-            cancel("The check lease could not be confirmed.");
-            throw noWord("The check lease could not be confirmed.");
-          }
-          watch.confirmed(asked);
-          continue;
-        }
-        body = r.done;
-      }
+      const body = await preparedUnderLease(this, q, watch, name(q));
+      // Stopped: nothing is sent, and the claim and any recovery ref stay for the next pass.
+      if (body === undefined || this.stop.isPreserving) return false;
       const answer = await this.step(q, body);
       if (typeof body.checked_by === "string")
         this.say(`${name(q)}: checked by Run ${body.checked_by}; its checks are not run again`);
@@ -384,10 +339,12 @@ class QueueWorker {
     );
     const result = await Promise.race([
       publish,
-      this.stop.stopped().then(() => "stop" as const),
+      this.stop.halted(),
       Bun.sleep(Math.max(watch.deadline - performance.now(), 0)).then(() => "late" as const),
     ]);
-    if (result === "stop") return false;
+    // A preserve (also one that came as Git answered) lets a git update begun end, sends nothing: the next pass reads the remote.
+    if (result === "preserve") await settled(publish);
+    if (result === "stop" || result === "preserve" || this.stop.isPreserving) return false;
     let evidence: Obj;
     if (result !== "late" && result.ok) evidence = result.v;
     else {
@@ -406,7 +363,7 @@ class QueueWorker {
     return this.settle(q, evidence);
   }
 
-  /** A landing through GitHub: on green checks, by a person's merge, or on the Ticket's branch alone. */
+  /** A landing through GitHub (by green checks, a person's merge, or the Ticket's branch); a preserve reports nothing. */
   async github(q: Obj, entry: Obj, mode: LandingMode): Promise<boolean> {
     const landing = withTicket(this.state, entry);
     const lands = { pr_green: landGreen, pr_person: landPerson, branch: landBranch };
@@ -420,9 +377,9 @@ class QueueWorker {
       renew: () => this.#renew(q),
       report: (body) => this.step(q, body),
       flaky: (body) => this.#post(`${this.root}/flaky`, body),
-      stopped: this.stop.stopped(),
+      stopped: this.stop.halted().then(() => {}),
     });
-    if (out === undefined) return false;
+    if (out === undefined || this.stop.isPreserving) return false;
     if (out.action === "github_merged" || out.action === "github_branch") {
       this.keepObservation(landing, out);
       return this.finishObservation();

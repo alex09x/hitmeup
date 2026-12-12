@@ -127,9 +127,10 @@ export async function takeCarry(
   const verb = again ? "taken again by" : "taken by";
   if (why === undefined && read.kind === "readable") {
     const r = read.record;
-    // The commit and the report already exist: the work is done, only its delivery is left.
+    // The agent had ended its work, or its commit and report exist: only the delivery is left.
     const committed = r.head_commit !== null && r.head_commit !== r.start_commit;
-    const skipAgent = committed && existsSync(join(saved, BUILD_REPORT));
+    const skipAgent =
+      r.agent_complete === true || (committed && existsSync(join(saved, BUILD_REPORT)));
     addNote(
       entry,
       `${verb} Run ${runId}: a copy of its folder continues as the Run's folder; the saved folder stays here`,

@@ -63,6 +63,7 @@ import { runLimitMs } from "./runner-limit.ts";
 import { indexPath, runDir } from "./runner-place.ts";
 import { planLeadRun } from "./runner-plan-lead.ts";
 import { planReviewRun } from "./runner-plan-review.ts";
+import { keepPreserved, keepsWork, Preserved, type Progress } from "./runner-preserve.ts";
 import { conflictPrompt, handoffPrompt } from "./runner-prompt.ts";
 import { reviewRun, shapeRun } from "./runner-purpose.ts";
 import { closeDir, openDir, readReport } from "./runner-report.ts";
@@ -204,6 +205,8 @@ async function work(
       ? undefined
       : await takeCarry(job.j.salvage, h, id, start, fix ? conflicting : undefined);
   const reuse = carry?.mode === "reuse" ? carry : undefined;
+  // What a preserve keeps: the folder, with a resume record of how far the Run got.
+  const progress: Progress = { complete: false };
   await job.restart();
   let agentDir: string;
   if (reuse !== undefined) {
@@ -238,6 +241,7 @@ async function work(
     } catch (e) {
       throw new Error(`no copy of the base: ${(e as Error).message}`);
     }
+    progress.start = startCommit ?? start;
     const pinnedDir = openDir(agentDir);
     try {
       const said = join(agentDir, "report.md");
@@ -262,9 +266,12 @@ async function work(
       // A carry-over whose commit and report exist is delivered without starting the agent again.
       let ran: Done | undefined;
       if (reuse?.skipAgent !== true) {
+        if (job.preserving) throw new Preserved();
         const [argv, stdin] = await withPrompt(job, prompt);
         ran = await job.agent(argv, ws.dir, stdin, runLimitMs(job.cfg, h), commentEnv(h, said));
       }
+      progress.complete = ran === undefined || ran.ok();
+      if (job.preserving) throw new Preserved();
       // Its own words: the file it was asked to write, else what it said last.
       let words: string | undefined;
       try {
@@ -308,7 +315,7 @@ async function work(
       } catch (e) {
         throw new Error(`its work could not be taken: ${(e as Error).message}`);
       }
-      await job.drop(agentDir);
+      // The agent's folder stays until the Run's work ends (a preserve during the checks keeps it).
       if (marked) return [unchangedEnd(h, taken !== undefined), undefined];
       if (taken === undefined) throw new Error("the agent changed nothing");
       // The base as it is now: a result is checked on top of it.
@@ -353,7 +360,10 @@ async function work(
       closeDir(pinnedDir);
     }
   } finally {
-    await job.drop(agentDir);
+    // A preserved Run keeps its folder whole, with its resume record; any other Run's goes.
+    // Decided here, once: a preserve that comes later finds the Run's end made and delivers it.
+    if (keepsWork(job)) await keepPreserved(job, run, progress);
+    else await job.drop(agentDir);
     if (conflictListing !== undefined) rmSync(conflictListing, { force: true });
   }
 }

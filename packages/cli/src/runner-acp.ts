@@ -16,7 +16,7 @@
 // is refused and shown; nothing is granted silently.
 
 import { spawn } from "node:child_process";
-import { childEnv, killGroup } from "./host-run.ts";
+import { childEnv, killGroup, stopGroup } from "./host-run.ts";
 import {
   claudeErrorWeek,
   claudeWeek,
@@ -274,6 +274,8 @@ export function runAcp(
   s: Session,
   limitMs: number,
   cancel: Promise<string>,
+  /** Whether a cancel stops the group cleanly (TERM, then KILL) and waits for it: a preserve. */
+  gentle?: () => boolean,
 ): Promise<Done> {
   const started = performance.now();
   const secs = () => (performance.now() - started) / 1000;
@@ -309,7 +311,13 @@ export function runAcp(
     child.on("error", (e) => finish(stopped(`cannot start ${program}: ${e.message}`)));
     child.stdin.on("error", () => {});
     const stderr = collectStderr(child.stderr);
-    cancel.then((why) => finish(stopped(why)));
+    // A gentle cancel ends only once the whole group is gone; the session's own end waits for it.
+    let halting = false;
+    cancel.then((why) => {
+      if (gentle?.() !== true) return finish(stopped(why));
+      halting = true;
+      void stopGroup(child.pid).then(() => finish(stopped(why)));
+    });
     const peer = new Peer(
       (line) => child.stdin.write(`${line}\n`),
       (method, params) => {
@@ -351,6 +359,7 @@ export function runAcp(
     // seconds at most) and build Done from what it wrote. finish() kills the
     // group again; that is harmless.
     const ending = (build: () => Done) => {
+      if (halting) return;
       killGroup(child.pid);
       return stderr.settled(STDERR_WAIT_MS).then(() => finish(build()));
     };

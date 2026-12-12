@@ -59,6 +59,8 @@ export const ResumeRecord = z.object({
   files: z.array(SavedFile),
   /** The report file, relative to the Run's folder. */
   report: SavedFile.nullable(),
+  /** Whether the agent had already ended its work well when it was saved (absent: it had not). */
+  agent_complete: z.boolean().optional(),
 });
 export type ResumeRecord = z.infer<typeof ResumeRecord>;
 
@@ -232,6 +234,8 @@ export interface SaveInput {
   tree: string | null;
   /** The report file relative to the Run's folder, or null. */
   report: string | null;
+  /** The agent had already ended its work well. */
+  agent_complete?: boolean;
   at?: Date;
 }
 
@@ -253,6 +257,7 @@ export async function writeResume(folder: string, input: SaveInput): Promise<Res
       input.report === null
         ? null
         : { path: input.report, sha256: hashOf(join(folder, input.report)) },
+    ...(input.agent_complete !== undefined ? { agent_complete: input.agent_complete } : {}),
   };
   files.save(folder, RESUME_FILE, JSON.stringify(record, null, 2));
   return record;
