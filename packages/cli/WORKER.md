@@ -293,4 +293,4 @@ A copy of the saved folder is used, so the entry in the salvage folder stays who
 
 `hmu worker status` lists `carry_overs` (entries not yet taken) and `salvaged` (every entry, with its note) in its JSON. `hmu worker status --text` prints the same as lines of text.
 
-At present only a build Run takes carry-overs. The drain that writes them comes later.
+Build, shape, lead, coordinator, Ticket review, plan review and question review Runs take carry-overs. The subject is the Ticket for a build, lead or Ticket review Run, the Request for a shape, plan review or question review Run, and the question for a coordinator job. A plan review and a question review of the same Request keep separate carry-overs (purposes `plan_review` and `question_review`). A Ticket review starts from the commit it checks out. A plan or question review starts from a digest of the draft or question round it reviews. For these purposes the saved work is the files the Run wrote in its scope folder: the verdict, decision or answer file and the reviewer's notes. A checkout the review only reads is left out, because the start recreates it. The drain that writes carry-overs comes later.

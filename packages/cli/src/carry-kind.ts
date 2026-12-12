@@ -8,13 +8,26 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// What a carry-over is kept for and what it holds: the subject of a Run (the
-// Ticket of a build and of a lead Run, the Request of a shape Run, the question
-// of a coordinator job), and the kind of saved folder a Run continues in (a
-// build Run's checkout, or the files a planning Run wrote).
+// What a carry-over is kept for and what it holds: the purpose and the subject
+// of a Run (the Ticket of a build, a lead Run and a Ticket review, the Request
+// of a shape Run, a plan review and a question review, the question of a
+// coordinator job), and the kind of saved folder a Run continues in (a build
+// Run's checkout, or the files a planning or review Run wrote).
 
 import { str } from "./runner-place.ts";
 import type { ResumeRecord } from "./saved-work.ts";
+
+/**
+ * The purpose a Run's carry-over is kept for: the hand-off's, with a plan
+ * review of a question round told apart from a plan review of a draft
+ * (`question_review`), since their saved results differ.
+ */
+export function purposeOf(h: unknown): string {
+  const purpose = str(h, "run", "purpose") || "build";
+  return purpose === "plan_review" && str(h, "run", "input") === "questions"
+    ? "question_review"
+    : purpose;
+}
 
 /** The subject of a build Run: its Ticket. */
 export const ticketOf = (h: unknown) => str(h, "ticket", "id") || str(h, "ticket", "name");

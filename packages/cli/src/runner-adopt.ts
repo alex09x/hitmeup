@@ -22,9 +22,11 @@
 // A Run whose folder does not note the commit its checkout started from is not
 // adopted: its folder becomes a carry-over of the Ticket and the Run ends failed.
 // A preserved Run (resume record) is resumed instead (runner-resume.ts).
-// A shape Run and a lead Run are adopted the same way: their agent works in
-// their scope folder (`shape/`, `lead/`), and what follows the agent is their
-// own (runner-plan-work.ts); a coordinator job: runner-coordinate-keep.ts.
+// A shape Run, a lead Run and a review Run (Ticket review, plan review, question
+// review) are adopted the same way: their agent works in their scope folder
+// (`shape/`, `lead/`, `review/`, `plan-review/`, `question-review/`), and what
+// follows the agent is their own (runner-plan-work.ts); a coordinator job:
+// runner-coordinate-keep.ts.
 
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";

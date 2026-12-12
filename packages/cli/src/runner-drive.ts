@@ -192,7 +192,8 @@ export async function doRun(
       | { kind: "built"; r: Awaited<ReturnType<typeof build>> }
       | { kind: "quit" | "gone" | "unconfirmed" | "preserve" }
       | { kind: "handover" };
-    // A handover is for a planning Run (shape, lead): its agent runs detached and is let go.
+    // A handover is for a planning or review Run (shape, lead, Ticket review, plan review,
+    // question review): its agent runs detached and is let go.
     const handover = isPlanKept(k)
       ? r.stop.handingOver().then(() => "handover" as const)
       : new Promise<never>(() => {});
@@ -273,8 +274,9 @@ export async function doRun(
     }
     // A Run that goes on in its own folder (handed over, or preserved) and whose claim is
     // lost keeps its work like a preserve does: its agent is stopped cleanly, nothing is
-    // dropped. So does every planning Run (shape, lead): a fresh one, or one that works on
-    // a carry-over it took, keeps what its agent wrote for the next Run of its subject.
+    // dropped. So does every planning or review Run (shape, lead, Ticket review, plan review,
+    // question review): a fresh one, or one that works on a carry-over it took, keeps what
+    // its agent wrote for the next Run of its purpose and subject.
     const inPlace = adopted !== undefined || resumed || isPlanKept(k);
     if (out.kind === "preserve" || (out.kind === "gone" && inPlace)) preserving = true;
     if (out.kind !== "built") {

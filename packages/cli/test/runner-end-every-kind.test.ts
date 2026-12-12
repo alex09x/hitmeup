@@ -61,9 +61,10 @@ type Case = {
 const cases: Case[] = [
   { kind: "build", run: buildKind, ok: true, copies: ["agent/tree", "check-0/tree"], early: true },
   { kind: "build", run: buildKind, ok: false, copies: ["agent/tree"], early: true },
-  { kind: "review", run: reviewKind, ok: true, copies: ["review/tree"], early: true },
+  // A review Run and a shape Run keep their scope until their end is settled (a gone
+  // answer makes it a carry-over).
+  { kind: "review", run: reviewKind, ok: true, copies: ["review/tree"], early: false },
   { kind: "review", run: reviewKind, ok: false, copies: ["review/tree"], early: false },
-  // A shape Run keeps its scope until its end is settled (a gone answer makes it a carry-over).
   { kind: "shape", run: shapeKind, ok: true, copies: ["shape/tree"], early: false },
   { kind: "shape", run: shapeKind, ok: false, copies: ["shape/tree"], early: false },
   {

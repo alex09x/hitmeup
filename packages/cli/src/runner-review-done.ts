@@ -14,29 +14,12 @@
 // the evidence against the head of main (M), which the Runner fetched at the
 // start. The end carries M as base and head; the store settles it (it moves
 // the candidate to M when M is newer), and the Queue's confirm is the final
-// guard against a stale head.
+// guard against a stale head. The Run itself is runner-review-run.ts.
 
-import { mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
-import { review } from "@hitmeup/proto";
 import { at } from "./json.ts";
-import { askPrompt } from "./runner-ask.ts";
-import { transport } from "./runner-git-author.ts";
 import { toolHintsSection } from "./runner-hints.ts";
-import type { Job } from "./runner-job.ts";
-import { runLimitMs } from "./runner-limit.ts";
-import { indexPath, runDir } from "./runner-place.ts";
-import { closeDir, openDir, readNamed } from "./runner-report.ts";
-import {
-  criterionIds,
-  VERDICT,
-  verdictFollow,
-  verdictTail,
-  verdictTaken,
-} from "./runner-review.ts";
+import { verdictTail } from "./runner-review.ts";
 import { hasRules, rulesSection, runRulesLast } from "./runner-rules.ts";
-import { notAllowed, startBranch, str, withPrompt } from "./runner-start.ts";
-import { useStore } from "./runner-store.ts";
 
 /** The evidence of an already-done candidate in hand-off `h`; undefined for an ordinary candidate. */
 export function alreadyDoneOf(h: unknown): string | undefined {
@@ -74,54 +57,4 @@ export function alreadyDonePrompt(
     more +
     runRulesLast(h)
   );
-}
-
-/** A review Run of an already-done candidate: the verdict on the evidence, checked on the head of main. */
-export async function alreadyDoneReview(job: Job): Promise<review.ReviewEnd> {
-  const h = job.handoff;
-  const denied = notAllowed(job.cfg, h);
-  if (denied !== undefined) throw new Error(denied);
-  const id = str(h, "candidate", "id");
-  const [repo, url] = [str(h, "repo", "name"), str(h, "repo", "url")];
-  if (id === "" || repo === "" || url === "") throw new Error("The review hand-off is incomplete");
-  const git = transport(job.cfg.git_env);
-  const m = await useStore(git, job.cfg, job.j.state, repo);
-  // M: the head of main now, fetched at the start. The candidate's own head only says where
-  // the claim was made; the verdict is bound to M.
-  const main = await git.base(m, url, startBranch(h));
-  mkdirSync(runDir(job.j.state, repo, job.id), { recursive: true });
-  await job.restart();
-  const scope = await job.fresh("review");
-  const dir = join(scope, "tree");
-  await git.export(m, { dir, index: indexPath(job.j.state, job.id, "review") }, main);
-  await git.scratch(dir);
-  const open = openDir(scope);
-  try {
-    const file = join(scope, VERDICT);
-    const ids = criterionIds(h);
-    const max = 8 * review.VERDICT_BYTES;
-    const fix = verdictFollow(
-      h,
-      ids,
-      (said) => verdictTaken(() => readNamed(open, VERDICT, max), said, max),
-      () => rmSync(file, { force: true }),
-    );
-    const words = alreadyDonePrompt(h, file, main, ids, askPrompt(h));
-    const [argv, stdin] = await withPrompt(job, words);
-    const follow = job.continues(argv) ? fix.follow : undefined;
-    const done = await job.agent(
-      argv,
-      dir,
-      stdin,
-      runLimitMs(job.cfg, h),
-      [["HMU_RUN_VERDICT", file]],
-      follow,
-    );
-    if (!done.ok()) throw new Error(done.why("the reviewer"));
-    const verdict = fix.result(done.out);
-    await job.drop(scope);
-    return { candidate: id, base_sha: main, head_sha: main, verdict };
-  } finally {
-    closeDir(open);
-  }
 }

@@ -22,15 +22,18 @@
 // Beside both there is a preserve request (no Rust counterpart): stop what
 // runs now, but keep it recoverable. A build Run stops its agent's process
 // group (TERM, then KILL), keeps its folder, writes its resume record and
-// sends no end; a Queue pass leaves its claim and recovery refs for the next
-// pass to replay. It takes nothing new either. A signal is never a preserve:
-// SIGINT and SIGTERM stay the plain stop, which fails the Run.
+// sends no end; so do a planning Run (shape, lead, coordinator job) and a
+// review Run (Ticket review, plan review, question review) with the files they
+// wrote; a Queue pass leaves its claim and recovery refs for the next pass to
+// replay. It takes nothing new either. A signal is never a preserve: SIGINT
+// and SIGTERM stay the plain stop, which fails the Run.
 //
 // And a handover request (no Rust counterpart): a planning Run (shape, lead,
-// coordinator job) whose agent runs detached stops waiting for it and lets it
-// run on, named by its handover record; its kept record stays with no end, for
-// the next worker to adopt. A Run whose agent cannot be adopted (an ACP session
-// in the worker's pipes) is preserved instead. It takes nothing new either.
+// coordinator job) or a review Run (Ticket review, plan review, question
+// review) whose agent runs detached stops waiting for it and lets it run on,
+// named by its handover record; its kept record stays with no end, for the next
+// worker to adopt. A Run whose agent cannot be adopted (an ACP session in the
+// worker's pipes) is preserved instead. It takes nothing new either.
 
 export class Stop implements Disposable {
   #set = false;

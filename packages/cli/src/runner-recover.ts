@@ -20,7 +20,7 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { subjectOf } from "./carry-kind.ts";
+import { purposeOf, subjectOf } from "./carry-kind.ts";
 import { agentDone, BUILD_REPORT, BUILD_TREE, previousRun, ticketOf } from "./carry-over.ts";
 import { stopGroup } from "./host-run.ts";
 import type { Runner } from "./runner.ts";
@@ -63,7 +63,7 @@ export function salvageRun(
 ): Salvaged {
   return salvage(root, folder, {
     run_id: id,
-    purpose: str(h, "run", "purpose") || "build",
+    purpose: purposeOf(h),
     subject: subjectOf(h),
     start_commit: start,
     reason,
@@ -206,8 +206,11 @@ export function noteStart(dir: string, commit: string): void {
 export function startOf(dir: string): string | undefined {
   try {
     const noted = readFileSync(join(dir, START_FILE), "utf8").trim();
-    // A commit, or the question digest a coordinator job's folder notes (questionOf).
-    return /^([0-9a-f]{40}([0-9a-f]{24})?|question:[0-9a-f]{64})$/.test(noted) ? noted : undefined;
+    // A commit, or the digest a coordinator job's (questionOf) or a plan or question
+    // review's (reviewedOf) folder notes.
+    return /^([0-9a-f]{40}([0-9a-f]{24})?|(question|review):[0-9a-f]{64})$/.test(noted)
+      ? noted
+      : undefined;
   } catch {
     return undefined;
   }

@@ -48,6 +48,8 @@ export const keptFence = (k: Kept) =>
   typeof run(k).fence === "number" ? (run(k).fence as number) : 0;
 export const isShape = (k: Kept) => run(k).purpose === "shape";
 export const isPlanReview = (k: Kept) => run(k).purpose === "plan_review";
+/** Whether the Run of `k` is a Ticket review: the reviewer's verdict on a candidate. */
+export const isReview = (k: Kept) => run(k).purpose === "review";
 /** Whether the Run of `k` is a lead Run: one decision on a Ticket that reviews could not settle. */
 export const isLead = (k: Kept) => run(k).purpose === "lead";
 /** Whether the Run of `k` is the lead round of a plan the reviews could not settle. */

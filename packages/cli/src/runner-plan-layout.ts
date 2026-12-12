@@ -8,28 +8,46 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The planning purposes that run an agent through Job.agent and have no build
-// checkout (no Rust counterpart): a shape Run, a lead Run and a coordinator
-// job. Each works in one scope folder of its Run folder (`shape/`, `lead/`,
-// `coordinate/`): the copy of the repository it reads (`tree/`; a coordinator
-// job's is an empty folder it works in), its data files and its result file.
+// The planning and review purposes that run an agent through Job.agent and have
+// no build checkout (no Rust counterpart): a shape Run, a lead Run, a
+// coordinator job, a Ticket review, a plan review and a question review. Each
+// works in one scope folder of its Run folder (`shape/`, `lead/`, `coordinate/`,
+// `review/`, `plan-review/`, `question-review/`): the copy of the repository it
+// reads (`tree/`; a coordinator job's and a plan or question review's is an
+// empty folder it works in), its data files and its result file.
 // What is saved of it is what it wrote: the resume record names the result file
 // and lists every file of the Run folder with its hash, but the copy of the
 // repository, which the start gives again; of a copy the agent may write in (a
-// shape Run's), the files that differ from the copy as it was made are listed
-// too, against the listing of it made then. The start is the context
-// the claim gave: the base commit the plan reads, or, for a coordinator job, a
-// digest of its question, its Ticket, its Request and its thread.
+// shape Run's, a Ticket review's scratch checkout), the files that differ from
+// the copy as it was made are listed too, against the listing of it made then.
+// Whether a result file is whole is read as the Run's end reads it: from the
+// pinned scope, a regular file with one name, never through a link. The start is the context
+// the claim gave: the base commit the plan reads, the commit a Ticket review
+// checks out, or, for a coordinator job, a digest of its question, its Ticket,
+// its Request and its thread (for a plan or question review: of the draft or
+// the question round it reviews).
 
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
-import { SHAPE_BYTES } from "@hitmeup/proto";
+import { review, SHAPE_BYTES } from "@hitmeup/proto";
 import { type CarryKind, subjectOf } from "./carry-kind.ts";
 import { listing } from "./carry-over.ts";
 import { at } from "./json.ts";
 import { LEAD_RESULT, parseDecision } from "./runner-lead-decision.ts";
 import { str } from "./runner-place.ts";
+import { closeDir, openDir, readNamed } from "./runner-report.ts";
+import { criterionIds, readVerdict, VERDICT } from "./runner-review.ts";
+import { keptVerdict } from "./runner-review-kept.ts";
+import {
+  PLAN_REVIEW_RESULT,
+  parsePlanReview,
+  parseQuestionReview,
+  QUESTION_REVIEW_RESULT,
+  questionsOf,
+  RESULT_BYTES as REVIEW_BYTES,
+  readsQuestions,
+} from "./runner-review-results.ts";
 import { parseResult, RESULT_BYTES } from "./runner-shape.ts";
 import * as kept from "./runner-state.ts";
 import { writeBaseline } from "./saved-files.ts";
@@ -37,7 +55,7 @@ import { checkManifest, type ResumeRead, type ResumeRecord, type SaveInput } fro
 
 /** Where a planning purpose works in its Run folder, and how its Run starts and ends there. */
 export interface PlanLayout {
-  purpose: "shape" | "lead" | "coordinate";
+  purpose: "shape" | "lead" | "coordinate" | "review" | "plan_review" | "question_review";
   /** The scope folder's name (a later one of the same Run is `<scope>-2`). */
   scope: string;
   /** The result file's name in the scope. */
@@ -61,10 +79,18 @@ export interface PlanLayout {
 export const REPLY = "reply.txt";
 export const REPLY_BYTES = 64 * 1024;
 
-/** The text of file `path`, at most `max` bytes; throws when it is larger or missing. */
-function bounded(path: string, max: number): string {
-  if (statSync(path).size > max) throw new Error(`${basename(path)} is larger than ${max} bytes`);
-  return readFileSync(path, "utf8");
+/**
+ * The text of file `name` of scope folder `scope`, read as the Run's end reads
+ * it (runner-report.ts): a regular file with one name, never through a link, at
+ * most `max` bytes. Throws for anything else (a link, a pipe, a missing file).
+ */
+function bounded(scope: string, name: string, max: number): string {
+  const open = openDir(scope);
+  try {
+    return readNamed(open, name, max);
+  } finally {
+    closeDir(open);
+  }
 }
 
 /** Whether `f` returns without throwing. */
@@ -88,7 +114,7 @@ export function planLayout(h: unknown, purpose = str(h, "run", "purpose")): Plan
       tree: "copy",
       restart: true,
       noun: "the Request",
-      complete: (s) => holds(() => parseResult(h, bounded(join(s, "shape.json"), RESULT_BYTES))),
+      complete: (s) => holds(() => parseResult(h, bounded(s, "shape.json", RESULT_BYTES))),
     };
   if (purpose === "lead")
     return {
@@ -99,7 +125,7 @@ export function planLayout(h: unknown, purpose = str(h, "run", "purpose")): Plan
       tree: "read",
       restart: true,
       noun: "the Ticket",
-      complete: (s) => holds(() => parseDecision(h, bounded(join(s, LEAD_RESULT), SHAPE_BYTES))),
+      complete: (s) => holds(() => parseDecision(h, bounded(s, LEAD_RESULT, SHAPE_BYTES))),
     };
   if (purpose === "coordinate")
     return {
@@ -113,16 +139,78 @@ export function planLayout(h: unknown, purpose = str(h, "run", "purpose")): Plan
       // only the Coordinator's own good end (the record's agent_complete) does.
       complete: () => false,
     };
-  return undefined;
+  return reviewLayout(h, purpose);
 }
 
-/** Whether kept Run `k` is a planning Run that keeps its work (a shape Run or a lead Run). */
-export const isPlanKept = (k: kept.Kept): boolean => kept.isShape(k) || kept.isLead(k);
+/** The layout of the review Run of hand-off `h` (of `purpose`); undefined for any other purpose. */
+function reviewLayout(h: unknown, purpose: string): PlanLayout | undefined {
+  if (purpose === "review")
+    return {
+      purpose,
+      scope: "review",
+      output: VERDICT,
+      // A scratch checkout of the candidate (or of main) the reviewer may write in: what it
+      // changes there is saved work, told from the listing made when the checkout was made.
+      tree: "copy",
+      restart: true,
+      noun: "the Ticket",
+      // The reviewer's verdict file, or the verdict an earlier end of the Run kept beside the scope.
+      complete: (s) =>
+        holds(() =>
+          readVerdict(h, bounded(s, VERDICT, 8 * review.VERDICT_BYTES), criterionIds(h)),
+        ) || keptVerdict(h, s) !== undefined,
+    };
+  if (purpose !== "plan_review") return undefined;
+  // A plan review reads a draft, a question review a question round: their results differ.
+  if (readsQuestions(h))
+    return {
+      purpose: "question_review",
+      scope: "question-review",
+      output: QUESTION_REVIEW_RESULT,
+      tree: "work",
+      restart: true,
+      noun: "the Request",
+      complete: (s) =>
+        holds(() =>
+          parseQuestionReview(bounded(s, QUESTION_REVIEW_RESULT, REVIEW_BYTES), questionsOf(h)),
+        ),
+    };
+  return {
+    purpose,
+    scope: "plan-review",
+    output: PLAN_REVIEW_RESULT,
+    tree: "work",
+    restart: true,
+    noun: "the Request",
+    complete: (s) => holds(() => parsePlanReview(bounded(s, PLAN_REVIEW_RESULT, REVIEW_BYTES))),
+  };
+}
+
+/**
+ * Whether kept Run `k` is a Run that keeps its work in a scope folder: a shape
+ * Run, a lead Run, a Ticket review, a plan review or a question review.
+ */
+export const isPlanKept = (k: kept.Kept): boolean =>
+  kept.isShape(k) || kept.isLead(k) || kept.isPlanReview(k) || kept.isReview(k);
+
+/** A digest of the parts `what` of what a Run works on, as its start: `<prefix>:<sha256>`. */
+const digestOf = (prefix: string, what: unknown[]): string =>
+  `${prefix}:${createHash("sha256").update(JSON.stringify(what)).digest("hex")}`;
 
 /** The start of a coordinator job of claim `h`: a digest of what it answers. */
 export function questionOf(h: unknown): string {
-  const what = ["question", "ticket", "request", "thread"].map((k) => at(h, k) ?? null);
-  return `question:${createHash("sha256").update(JSON.stringify(what)).digest("hex")}`;
+  return digestOf(
+    "question",
+    ["question", "ticket", "request", "thread"].map((k) => at(h, k) ?? null),
+  );
+}
+
+/** The start of a plan or question review of hand-off `h`: a digest of the draft or round it reviews. */
+export function reviewedOf(h: unknown): string {
+  const run = at(h, "run");
+  const round = ["round", "input", "spec_rev"].map((k) => at(run, k) ?? null);
+  const draft = ["request", "shape", "feedback", "decisions"].map((k) => at(h, k) ?? null);
+  return digestOf("review", [...round, ...draft]);
 }
 
 /** Whether `name` is the name of a scope of `layout`: `shape`, `shape-2`, and so on. */

@@ -35,7 +35,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { type CarryKind, subjectOf, ticketOf } from "./carry-kind.ts";
+import { copiesPatch, savedBase } from "./carried-patch.ts";
+import { type CarryKind, purposeOf, subjectOf, ticketOf } from "./carry-kind.ts";
 import { at } from "./json.ts";
 import { str } from "./runner-place.ts";
 import {
@@ -52,8 +53,6 @@ import { writtenFiles } from "./saved-files.ts";
 import {
   changedPaths,
   checkManifest,
-  emptyTree,
-  hasCommit,
   RESUME_FILE,
   type ResumeRecord,
   readResume,
@@ -102,7 +101,7 @@ export async function takeCarry(
   blocked?: () => Promise<string | undefined>,
   kind: CarryKind = BUILD_KIND,
 ): Promise<Carry | undefined> {
-  const purpose = str(h, "run", "purpose") || "build";
+  const purpose = purposeOf(h);
   const ticket = subjectOf(h);
   // The same Run asking again (it was interrupted) gets its own entry back first; no other Run does.
   const entry = takenBy(root, purpose, ticket, runId) ?? carryOverFor(root, purpose, ticket);
@@ -160,7 +159,7 @@ export function agentDone(folder: string, record: ResumeRecord): boolean {
 /** The carry-over Run `runId` of hand-off `h` took and still holds in salvage folder `root`, or undefined. */
 export function heldCarry(root: string, h: unknown, runId: string): Salvaged | undefined {
   if (runId === "") return undefined;
-  return takenBy(root, str(h, "run", "purpose") || "build", subjectOf(h), runId);
+  return takenBy(root, purposeOf(h), subjectOf(h), runId);
 }
 
 /** Note on the carry-over Run `runId` of hand-off `h` holds that it is gone and never delivers; it stays used. */
@@ -271,24 +270,6 @@ export async function carried(dir: string, c: Carry): Promise<string> {
   }
 }
 
-/**
- * The commit the saved changes are taken against: the salvage note's start
- * commit (written by whoever saved the folder, not by the record that may be
- * wrong); only a note without one leaves it to the record's. When that commit
- * is not in the checkout, the empty tree, so that every file of the checkout
- * is saved work and none is left out: a record whose start differs from the
- * note's is never the base, even when the note's cannot be found.
- */
-async function savedBase(tree: string, c: Carry): Promise<string> {
-  let sha = c.entry.note?.start_commit ?? null;
-  if (sha === null) {
-    const read = readResume(join(c.entry.dir, FOLDER));
-    if (read.kind === "readable") sha = read.record.start_commit;
-  }
-  if (sha !== null && (await hasCommit(tree, sha))) return sha;
-  return emptyTree(tree);
-}
-
 /** Copy the entry `from` to `to` as it is: a link stays a link (dangling or to a folder), a file keeps its bytes. */
 function copyEntry(from: string, to: string): void {
   const st = lstatSync(from);
@@ -319,7 +300,7 @@ export async function fillCarried(dir: string, c: Carry): Promise<string[]> {
   let removed: string[] = [];
   if (existsSync(join(tree, ".git"))) {
     try {
-      const base = await savedBase(tree, c);
+      const base = await savedBase(tree, c.entry);
       paths = await changedPaths(tree, base);
       patch = await savedPatch(tree, base);
       compared = true;
@@ -330,7 +311,7 @@ export async function fillCarried(dir: string, c: Carry): Promise<string[]> {
   if (paths === undefined) {
     // No checkout to compare with: every file of the saved folder but its repositories
     // and the copy of the repository a planning Run only read; of a copy it may write in,
-    // what differs from the copy as made (its record names both).
+    // what differs from the copy as made (its record names both), and its changes in the patch.
     from = saved;
     const read = readResume(saved);
     const r = read.kind === "readable" ? read.record : undefined;
@@ -341,6 +322,7 @@ export async function fillCarried(dir: string, c: Carry): Promise<string[]> {
     ).filter((f) => !f.path.split("/").includes(".git"));
     paths = written.filter((f) => f.sha256 !== null).map((f) => f.path);
     removed = written.filter((f) => f.sha256 === null).map((f) => f.path);
+    patch = await copiesPatch(saved, r?.baselines ?? [], c.entry);
   }
   // The patch first: a file that cannot be copied does not take it away.
   writeFileSync(join(dir, CARRIED_PATCH), patch);

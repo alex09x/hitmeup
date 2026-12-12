@@ -8,7 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// A planning Run (shape, lead) whose agent this worker has just let go for a
+// A planning or review Run (shape, lead, Ticket review, plan review, question review) whose agent this worker has just let go for a
 // handover (no Rust counterpart): the claim is renewed once more so that the
 // next worker has a whole lease to adopt it. When the server answers that the
 // Run is gone, nobody may deliver it: the released agent is stopped (only if
