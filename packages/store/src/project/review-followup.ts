@@ -14,6 +14,7 @@ import type { ProjectDb } from "./index.ts";
 import { writeTx } from "./messages.ts";
 import { changedTx, logTx, type Post, requestTx } from "./work.ts";
 import { inbound } from "./work-delegate.ts";
+import { openTx } from "./work-dispatch.ts";
 import { insertRequestTx } from "./work-requests.ts";
 
 interface Origin {
@@ -83,11 +84,14 @@ export function followUpTx(
     return;
   }
 
+  // Tickets start only in Building: a follow-up written in Shaping waits in
+  // Backlog and is readied when the Request goes to Building.
+  const state = r.state === "building" ? "ready" : "backlog";
   const seq = writeTx(db, c, post.msg, [], post.recipients, post.limits);
   c.query(
     `INSERT INTO work_tickets(id, request_id, n, title, text, criteria, profile, state,
                     thread_id, created_by, created_at, updated_at, created_seq)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'backlog', ?1, ?8, ?9, ?9, ?10)`,
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?11, ?1, ?8, ?9, ?9, ?10)`,
   ).run(
     id,
     r.id,
@@ -101,12 +105,19 @@ export function followUpTx(
     actor,
     at,
     seq,
+    state,
   );
+  c.query("UPDATE work_review_followups SET ticket_id=?3 WHERE source=?1 AND observation=?2").run(
+    origin.key,
+    observation,
+    id,
+  );
+  if (state === "ready") openTx(c, id, 1, "build", at);
   c.query(
     "UPDATE work_requests SET next_ticket=next_ticket+1, rev=rev+1, updated_at=?2 WHERE id=?1",
   ).run(r.id, at);
-  logTx(c, "ticket", id, 1, "created", actor, [null, "backlog"], text, id, at);
-  changedTx(c, "ticket", id, r.chat_id, "backlog", 1, at);
+  logTx(c, "ticket", id, 1, "created", actor, [null, state], text, id, at);
+  changedTx(c, "ticket", id, r.chat_id, state, 1, at);
   logTx(c, "request", r.id, r.rev + 1, "ticket", actor, [r.state, r.state], title, null, at);
   changedTx(c, "request", r.id, r.chat_id, r.state, r.rev + 1, at);
 }

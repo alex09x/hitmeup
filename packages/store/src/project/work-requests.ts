@@ -28,6 +28,7 @@ import { lookup, type Once, type OpRecord, record } from "../ops.ts";
 import { immediate } from "../tx.ts";
 import type { ProjectDb } from "./index.ts";
 import { writeTx } from "./messages.ts";
+import { readyFollowUpsTx } from "./review-followup-ready.ts";
 import {
   atRev,
   type By,
@@ -308,6 +309,7 @@ export function moveRequestTx(
     if (r.spec === null)
       throw rule("Write the spec first: a Request is built from an accepted spec.");
     acceptPlan(db, tx, r, by, lines.post);
+    readyFollowUpsTx(tx, r.id, by.actor, by.now);
   } else if (to === "done") {
     const open = tx
       .query<{ name: string }, [string, string]>(

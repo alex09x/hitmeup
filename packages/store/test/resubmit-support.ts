@@ -128,10 +128,16 @@ export function resubmitWorld() {
       route: null,
     }),
     /** Claim as a Runner does: the Ticket moves, and the Run is live. */
-    claim(purpose: "build" | "fix" | "review", who: Who, candidate: string | null = null): Run {
+    claim(
+      purpose: "build" | "fix" | "review",
+      who: Who,
+      candidate: string | null = null,
+      ticket = "T1",
+    ): Run {
       n += 1;
       const id = `RUN${n}`;
-      const t = w.ticket();
+      const t = workTicketById(db, ticket);
+      if (t === null) throw new Error("no ticket");
       const to = purpose === "review" ? "review" : "running";
       sql((c) => {
         c.query(

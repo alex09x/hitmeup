@@ -193,7 +193,7 @@ test("the revised candidate can pass with a nonblocking observation", async () =
   expect((await ok(post(t, rev, finish(h), v))).ticket_state).toBe("accepted");
   expect((await ok(post(t, rev, finish(h), v))).ticket_state).toBe("accepted");
   const followup = await get(t, t.alex, "/requests/site/tickets/2");
-  expect(followup.state).toBe("backlog");
+  expect(followup.state).toBe("ready");
 });
 
 test("an admin sets the fix rounds within the escalation limits", async () => {

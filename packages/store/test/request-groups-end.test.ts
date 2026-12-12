@@ -173,6 +173,31 @@ test("a nonblocking observation leaves Done Tickets alone and the group can open
   ).toEqual([{ text: "Review of group g1\n\na.txt: Consider a clearer example." }]);
 });
 
+test("c3: an observation on a Request in Building gives a Ready follow-up with a build intent", () => {
+  const b = stand();
+  landAll(b);
+  sweepEnds(b.db);
+  report(b, {
+    kind: "diff",
+    head: H1,
+    diff: "diff --git a/b.txt b/b.txt\n",
+    tickets: [{ ticket: "r2#1", files: ["b.txt"] }],
+  });
+  write(b.db, (c) => c.run("UPDATE work_requests SET state='building' WHERE code='r2'"));
+  const answer = { observations: [{ file: "b.txt", why: "Consider a clearer footer." }] };
+  expect(verdict(b, answer).applied).toBe(true);
+  const rows = write(b.db, (c) =>
+    c
+      .query(
+        `SELECT t.state AS state, t.request_id AS request,
+                (SELECT count(*) FROM work_dispatch d WHERE d.ticket_id=t.id AND d.state='open' AND d.purpose='build') AS intents
+           FROM work_tickets t WHERE t.title LIKE 'Follow up on %'`,
+      )
+      .all(),
+  );
+  expect(rows).toEqual([{ state: "ready", request: "R2", intents: 1 }]);
+});
+
 test("an issue is closed only after the merge, and only the Queue of the repository reports", () => {
   const b = stand();
   toCi(b);
