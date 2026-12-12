@@ -141,8 +141,12 @@ export function workerCommands(root: Command, env: Env, context: () => Context):
     )
     .option("--no-wait", "only leave the request and return")
     .option("--timeout <seconds>", "give up waiting after this long; the worker keeps draining")
-    .action((o: { wait: boolean; timeout?: string }) =>
-      workerDrain(env, { wait: o.wait, timeout: o.timeout }),
+    .option(
+      "--full",
+      "first wait for the Runs in flight, up to the worker's drain_timeout_minutes, while reviews and the Queue go on; then hand over the rest",
+    )
+    .action((o: { wait: boolean; timeout?: string; full?: boolean }) =>
+      workerDrain(env, { wait: o.wait, timeout: o.timeout, full: o.full === true }),
     );
   worker
     .command("prune")

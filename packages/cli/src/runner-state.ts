@@ -102,6 +102,8 @@ function claimBody(
   name: string,
   make: Make,
   replay: boolean,
+  /** Whether the body carries an `allowed` list (a plan review's or plan lead's has none). */
+  listed = true,
 ): Record<string, unknown> {
   files.createDir(state);
   const path = join(state, name);
@@ -123,9 +125,10 @@ function claimBody(
     }
     if (typeof v.key !== "string" || v.key === "")
       throw new Error(`${path}: the claim key is missing`);
-    if (replay && Array.isArray(v.allowed)) return v;
+    // A whole body is replayed as it was; a file of an unlisted kind is whole beyond its key.
+    if (replay && (listed ? Array.isArray(v.allowed) : Object.keys(v).length > 1)) return v;
     // A pre-v59 file kept just the key.
-    if (!Array.isArray(v.allowed) && Object.keys(v).length !== 1) {
+    if (listed && !Array.isArray(v.allowed) && Object.keys(v).length !== 1) {
       throw new Error(`${path}: the claim inputs are damaged`);
     }
     key = v.key;
@@ -139,10 +142,11 @@ function claimBody(
 export const asking = (state: string, make: Make) => claimBody(state, ASKING, make, true);
 export const shapeAsking = (state: string, make: Make) =>
   claimBody(state, SHAPE_ASKING, make, true);
-export const planAsking = (state: string, make: Make) => claimBody(state, PLAN_ASKING, make, true);
+export const planAsking = (state: string, make: Make) =>
+  claimBody(state, PLAN_ASKING, make, true, false);
 export const leadAsking = (state: string, make: Make) => claimBody(state, LEAD_ASKING, make, true);
 export const planLeadAsking = (state: string, make: Make) =>
-  claimBody(state, PLAN_LEAD_ASKING, make, true);
+  claimBody(state, PLAN_LEAD_ASKING, make, true, false);
 /** Queue claims keep the key and take policy from this invocation. */
 export const queueAsking = (state: string, make: Make) => claimBody(state, ASKING, make, false);
 

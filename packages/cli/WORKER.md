@@ -155,6 +155,7 @@ For every Run of every role (plan, build, review, chat) the worker asks Jev (Typ
   "worktrees": "/Volumes/disk/hitmeup",
   "worktrees_keep_days": 7,
   "queue_prune_minutes": 30,
+  "drain_timeout_minutes": 10,
   "free_space_floor_gb": 10,
   "codex": "/opt/homebrew/bin/codex",
   "rules_command": ["kb", "get"],
@@ -182,6 +183,7 @@ The worker runs plan, build and review Runs side by side, in one project and acr
 - `"worktrees": "/Volumes/disk/hitmeup"` puts every repository's one clone and every Run's checkouts on that folder's disk: `<folder>/<project>/<repo>/clone` and `<folder>/<project>/<repo>/runs/<run-id>`. The clone is shared by all roles, lanes and the Queue. A Run's checkouts (the agent's, each check's, a review's) are git worktrees of it, made with `git worktree add` and removed with `git worktree remove` when the Run is settled; so all a Run builds is on that disk. A plan's copy stays a plain folder with no repository. When the folder is not there (its disk is not mounted), the worker claims nothing and says why; the free-space floor reads that folder's volume. Without the parameter the clone and the Runs stay under the worker's state, one clone for each role.
 - Once a day the worker sweeps that folder: a Run folder not changed for `worktrees_keep_days` (default 7; a Run that never settled, a worker stopped in the middle) goes with its worktrees, and each clone drops leftover fetch refs, prunes worktree records and runs `git gc` for objects older than those days.
 - The Queue role of each granted project cleans up by itself: at the worker's first pass and then every `queue_prune_minutes` (default 30, 1..1440; a value outside it is a config error) it runs a prune-only pass in its slot, which deletes the `hmu/<ticket>/<run>` branches of closed Requests and reports them cleaned. The pass claims no queue entry. It is skipped while the role's Queue lane is running (that pass prunes itself) and while the worker drains; a failure is printed and tried again at the next interval, and never fails the worker.
+- `drain_timeout_minutes` (default 10, 1..1440; a value outside it is a config error) is the longest a `hmu worker drain --full` waits for the Runs in flight before it hands over the rest (see [Full drain](#full-drain---full)).
 - The Team shows each machine as "3 of 10 agents working".
 
 ## See what the agent of a Run does
@@ -252,11 +254,12 @@ The service definitions restart the worker after any exit: the launchd agent has
 hmu worker drain                  # wait until the worker is gone
 hmu worker drain --timeout 600    # give up waiting after 600 seconds
 hmu worker drain --no-wait        # leave the request and return
+hmu worker drain --full           # first wait for the Runs, up to drain_timeout_minutes
 ```
 
 ### What a drain does
 
-A drain is a handover of everything: nothing waits for an agent. From the drain request on, the worker claims nothing of any kind: no new Run, no replay of a claim it made earlier, no Queue pass, no review, no chat answer, no connection check or project intake. It starts no new lane and no new agent. What is in flight at that moment is handled at once:
+A drain (the default, without `--full`; see [Full drain](#full-drain---full) for the waiting one) is a handover of everything: nothing waits for an agent. From the drain request on, the worker claims nothing of any kind: no new Run, no replay of a claim it made earlier, no Queue pass, no review, no chat answer, no connection check or project intake. It starts no new lane and no new agent. What is in flight at that moment is handled at once:
 
 - **A Run whose agent runs detached** (the agents of the stream-json and plain drivers: `claude -p --output-format stream-json`, `codex --json`, any other program) is **handed over**: the worker stops waiting for its agent, which runs on in the Run's folder with its input, output, error and exit status in files there. The Run's kept record stays, with no end, and its handover record names the agent. The worker renews the Run's claim one last time and ends the lane without an end. This holds for every purpose: build, shape, lead, coordinator job, Ticket review, plan review and question review.
 - **A Run whose agent cannot be adopted** (an ACP session, which lives in the worker's pipes) is **preserved**: its agent's process group is stopped, its folder stays as the agent left it (the checkout, the report and every file it wrote), a resume record with the manifest of the saved work is written, and no end is sent.
@@ -277,7 +280,7 @@ The new worker finds each kept Run in its state folder and renews its claim firs
 - By default the command waits. It prints one line per Run the worker handled, as it happens: `handed over: RUN (role agent)`, `preserved: RUN (role agent)` or `stopped: ... (role agent)` (a Queue pass names its Ticket, a chat answer `answer MESSAGE`, a coordinator job `coordinator job MESSAGE`). It prints `still running: ...` (each lane with its role, agent address, and Run or Ticket) whenever that changes, then `the worker has ended` and exits 0. The worker keeps what it did with each Run in `drained.json` of its state folder after it exits, so the command prints every Run even when the worker was gone before it looked. It also ends with 0 when a new worker (another pid) has already taken the old one's place.
 - `--timeout SECONDS` (a number above 0) stops the waiting after that time, prints what is still running and exits 6. The worker keeps draining; nothing is killed.
 - `--no-wait` only leaves the request and returns 0.
-- A second `hmu worker drain` while a drain is on changes nothing and says the worker is already draining.
+- A second `hmu worker drain` while a drain is on changes nothing and says the worker is already draining (except that a plain one ends the wait of a `--full` drain).
 
 Exit codes of `hmu worker drain`:
 
@@ -292,7 +295,27 @@ During a drain the worker log (`worker.log`, or the terminal of a worker you sta
 
 A drain is not a stop. SIGTERM and SIGINT keep their meaning: the worker stops at once and stops the process groups of its agents, and the Runs it stopped end failed. Stopping the service with launchd or systemd sends SIGTERM, and launchd kills the worker after `ExitTimeOut` (30 seconds), so it is not a way to update without losing work. Use `hmu worker drain`.
 
-There is no waiting mode yet: `hmu worker drain --full`, which waits for the Runs up to a limit of the worker's settings, comes with that limit and its scheduling rules, never before.
+### Full drain: `--full`
+
+```sh
+hmu worker drain --full                # wait for the Runs, up to drain_timeout_minutes
+hmu worker drain --full --timeout 300  # the command's own wait still gives up after 300 s (exit 6)
+```
+
+`hmu worker drain --full` first waits for the Runs in flight, but only up to the worker's own limit, `drain_timeout_minutes` in `routing.json` (minutes, an integer; default 10, 1..1440; a value outside that range is a config error). The limit is read when the worker notices the request.
+
+During the wait the work is split by role, in one place (`shortRole` in `worker-lane-drain.ts`):
+
+- **Short work goes on.** The review role (Ticket review, plan review and question review Runs, including the replay of a review claim made before the request) and the Queue role (Queue passes) claim as always, with plain claims, and finish their work (a lane that kept a claim from before the request replays it as a plain claim, not in recovery mode): a Ticket that waits for review gets its review Run and its verdict while a build still runs, and a ready candidate is landed.
+- **Long work claims nothing.** The build role (build Runs), the shape role (shape, lead, plan lead and coordinator jobs) and the chat role (chat answers) claim nothing of any kind, not even the replay of a claim made earlier, and start no agent; a kept Run of theirs is left for the next worker. The Run or answer such a lane does when the request comes runs to its end and is delivered as usual, never handed over during the wait. A long Run whose agent has not started yet when the wait begins (the answer to a claim sent just before the request, or a Run still making its checkout) starts none: it is kept for the next worker as a drain keeps it, listed as `preserved`, not waited for, and its claim is renewed as usual until the worker drains (a coordinator job too). Such a lane runs no agent, so it takes no agent place: the reviews and the Queue can use that place during the wait.
+- The worker's own lanes (connection checks, intakes, issue polls, CI and main checks, group runs, deploys, the Queue's prune-only pass) start nothing new.
+
+The wait ends in one of two ways, and then the worker drains exactly as the default drain does (see [What a drain does](#what-a-drain-does)): it claims nothing of any kind, hands over, preserves or stops every lane still in flight, and exits. The claims close the moment the wait is over: a review or Queue lane that reaches its claim then (after signing in, say) sends none, and no new lane starts, even before the worker's next look ends the wait.
+
+- **No long lane is left** to wait for. Short work never prolongs the wait: a review or a Queue pass still running then is handed over, preserved or stopped like any other lane, and the worker exits within seconds. The log says `drain wait over: no long Run is left to wait for`.
+- **The limit is reached.** No claim of any kind starts from then on, every remaining lane (long or short) is handed over, preserved or stopped, and the worker logs exactly one line, `drain limit reached: M minutes (drain_timeout_minutes) passed; N Runs still in flight are handed over, preserved or stopped and the worker exits`, and exits.
+
+While the wait lasts, the worker log has `draining (--full): N Runs in flight; the worker waits for its long Runs up to M minutes, reviews and the Queue go on, nothing long is claimed`, `hmu worker status` shows `"draining": true`, and `hmu worker drain` lists every lane as running, the reviews and Queue passes too (`still running: build shop/builder RUN; review shop/reviewer RUN`). The command prints the limit line when the worker reaches it, and exits 0 once the worker has ended. Its `--timeout` keeps its meaning: the command stops waiting and exits 6, and the worker keeps draining. A plain `hmu worker drain` during the wait turns it into the default drain at once; a `--full` one during a drain changes nothing.
 
 Restarting the service from `drain` (so that one command ends the old worker and starts the new one) belongs to the separate `service` request and is not done here. Today the service restarts the worker only because it restarts it after any exit.
 

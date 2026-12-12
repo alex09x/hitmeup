@@ -67,14 +67,19 @@ export async function until(
 export const linesOf = (path: string): string[] =>
   existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : [];
 
-/** A worker of `h` run in this process with its own output, until it returns. */
-export function worker(h: Harness, stop = new Stop(false)) {
+/**
+ * A worker of `h` run in this process with its own output, until it returns;
+ * `ahead` moves its own clock (not the server's) forward by that many ms.
+ */
+export function worker(h: Harness, stop = new Stop(false), ahead?: { ms: number }) {
   const said: string[] = [];
+  const base = h.env(h.vars);
   const env: Env = {
-    ...h.env(h.vars),
+    ...base,
     out: (s) => said.push(s),
     err: (s) => said.push(s),
     sleep: (ms) => Bun.sleep(Math.min(ms, 200)),
+    ...(ahead === undefined ? {} : { now: () => base.now() + ahead.ms }),
   };
   let ended = false;
   const done = runWorker(env, false, false, stop).finally(() => {
@@ -83,13 +88,17 @@ export function worker(h: Harness, stop = new Stop(false)) {
   return { done, stop, said: () => said.join(""), ended: () => ended };
 }
 
-/** Leave a drain request for the running worker, as `hmu worker drain` does; the time it was made. */
-export function requestDrain(h: Harness): number {
+/** Leave a drain request for the running worker, as `hmu worker drain [--full]` does; the time it was made. */
+export function requestDrain(h: Harness, full = false): number {
   const at = Date.now();
   persist(
     h.configDir(),
     REQUEST_FILE,
-    JSON.stringify({ pid: process.pid, requested: new Date(at).toISOString() }),
+    JSON.stringify({
+      pid: process.pid,
+      requested: new Date(at).toISOString(),
+      ...(full ? { full: true } : {}),
+    }),
   );
   return at;
 }

@@ -36,7 +36,12 @@ import { lockWorker, persist, prepare, protectedPath, stateDir } from "./worker-
 export const REQUEST_FILE = "drain.json";
 export const STATUS_FILE = "status.json";
 
-export const DrainRequest = z.object({ pid: z.number().int().nullable(), requested: z.string() });
+export const DrainRequest = z.object({
+  pid: z.number().int().nullable(),
+  requested: z.string(),
+  /** `--full`: wait for the long Runs up to `drain_timeout_minutes` first (worker-full-drain.ts). */
+  full: z.boolean().optional(),
+});
 export type DrainRequest = z.infer<typeof DrainRequest>;
 
 export const LaneInfo = z.object({
@@ -66,6 +71,8 @@ export const Status = z.object({
   lanes: z.array(LaneInfo),
   /** What the drain did with each Run so far (an older worker's snapshot has none). */
   runs: z.array(DrainedRun).optional(),
+  /** The line the worker logged when a `--full` drain reached its limit. */
+  limit: z.string().optional(),
 });
 export type Status = z.infer<typeof Status>;
 
@@ -76,7 +83,12 @@ export type Status = z.infer<typeof Status>;
  * of the request the worker drained on; the next drain writes it anew.
  */
 export const DRAINED_FILE = "drained.json";
-const DrainedFile = z.object({ requested: z.string(), runs: z.array(DrainedRun) });
+const DrainedFile = z.object({
+  requested: z.string(),
+  runs: z.array(DrainedRun),
+  limit: z.string().optional(),
+});
+type DrainedFile = z.infer<typeof DrainedFile>;
 
 const exists = (p: string): boolean => {
   try {
@@ -227,14 +239,14 @@ export const drainRequestOf = (config: string, since: Date): DrainRequest | unde
 
 /**
  * The Runs the drain asked at `requested` handed over, preserved or stopped,
- * as the worker kept them in `drained.json`; undefined when it kept none for
- * that request (an older worker, or the file of another drain).
+ * and its limit line, as the worker kept them in `drained.json`; undefined
+ * when it kept none for that request (an older worker, or another drain's).
  */
-export function drainedRuns(config: string, requested: Date): DrainedRun[] | undefined {
+export function drainedOf(config: string, requested: Date): DrainedFile | undefined {
   try {
     const f = load(config, DRAINED_FILE, DrainedFile);
     if (f === undefined || Date.parse(f.requested) !== requested.getTime()) return undefined;
-    return f.runs;
+    return f;
   } catch {
     return undefined;
   }
@@ -242,16 +254,18 @@ export function drainedRuns(config: string, requested: Date): DrainedRun[] | und
 
 export type Asked =
   | { state: "none" }
-  | { state: "asked"; pid: number | undefined; already: boolean; requested: Date };
+  | { state: "asked"; pid: number | undefined; already: boolean; requested: Date; full?: true };
 
 /**
- * Ask the running worker to drain. A request is `already` there only when it
- * was made at or after the `started` of the snapshot read now; with no
- * snapshot, or an older request, it is written again with the time `now`.
- * `requested` is the time of the request in force. The pid (when the snapshot
- * has one) is for messages. No worker (free lock): "none".
+ * Ask the running worker to drain (`full`: `--full`). A request is `already`
+ * there only when it was made at or after the `started` of the snapshot read
+ * now; with no snapshot, or an older request, it is written again with the
+ * time `now`. A plain request made during a `--full` wait turns it into the
+ * plain drain (same time). `requested` is the time of the request in force,
+ * `full` whether it is a `--full` one. The pid (when the snapshot has one) is
+ * for messages. No worker (free lock): "none".
  */
-export function requestDrain(config: string, given?: Date): Asked {
+export function requestDrain(config: string, given?: Date, full = false): Asked {
   return guarded(config, (): Asked => {
     // Read inside the guard, where the lock holder is chosen: the request can
     // never carry a time from before a worker that started while it waited for
@@ -263,14 +277,16 @@ export function requestDrain(config: string, given?: Date): Asked {
     const had =
       seen.status === undefined ? undefined : requestFor(config, new Date(seen.status.started));
     if (had !== undefined) {
-      return { state: "asked", pid, already: true, requested: new Date(madeAt(had)) };
+      // A plain request during a `--full` wait makes the request in force a plain one.
+      if (had.full === true && !full)
+        persist(config, REQUEST_FILE, JSON.stringify({ ...had, full: false }));
+      const waits = had.full === true && full ? { full: true as const } : {};
+      return { state: "asked", pid, already: true, requested: new Date(madeAt(had)), ...waits };
     }
-    persist(
-      config,
-      REQUEST_FILE,
-      JSON.stringify({ pid: pid ?? null, requested: now.toISOString() } satisfies DrainRequest),
-    );
-    return { state: "asked", pid, already: false, requested: now };
+    const waits = full ? { full: true as const } : {};
+    const r: DrainRequest = { pid: pid ?? null, requested: now.toISOString(), ...waits };
+    persist(config, REQUEST_FILE, JSON.stringify(r));
+    return { state: "asked", pid, already: false, requested: now, ...waits };
   });
 }
 
@@ -330,10 +346,14 @@ export interface Snapshotted {
   /** The role of each `<project>/<agent>` address that has lanes. */
   readonly roles: ReadonlyMap<string, string>;
   readonly draining: boolean;
+  /** Whether a `--full` drain's wait is on (shown as draining too). */
+  readonly waiting: boolean;
   /** The time of the drain request the worker acts on, once it drains. */
   readonly request: string | undefined;
   /** What the drain did with each Run so far. */
   readonly runs: readonly DrainedRun[];
+  /** The line said when a `--full` drain reached its limit. */
+  readonly limit: string | undefined;
 }
 
 /**
@@ -350,19 +370,21 @@ export function snapshotter(
   let failed = false;
   return () => {
     try {
+      const limit = lanes.limit === undefined ? {} : { limit: lanes.limit };
       writeStatus(config, {
         pid: process.pid,
-        draining: lanes.draining,
+        draining: lanes.draining || lanes.waiting,
         started: started.toISOString(),
         lanes: laneList(lanes.busy.keys(), lanes.named, (a) => lanes.roles.get(a)),
         runs: [...lanes.runs],
+        ...limit,
       });
       // Kept past the worker's exit: the drain command says each Run of a worker gone already.
       if (lanes.request !== undefined)
         persist(
           config,
           DRAINED_FILE,
-          JSON.stringify({ requested: lanes.request, runs: lanes.runs }),
+          JSON.stringify({ requested: lanes.request, runs: lanes.runs, ...limit }),
         );
       failed = false;
     } catch (e) {

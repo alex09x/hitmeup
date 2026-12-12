@@ -8,7 +8,8 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The worker loop under a drain: a lane in progress, the drain request
+// The worker loop under the default drain (no `--full`; the waiting one is
+// full-drain-loop.test.ts): a lane in progress, the drain request
 // arrives, nothing new is started (no pass: no connection check, no intake),
 // the lane (a stand-in that takes its time to hand over) ends and its result
 // is recorded, runWorker returns after one line at the start and one at the
@@ -125,6 +126,8 @@ test("drain: the lane in progress ends, nothing new starts, the worker returns",
     const before = hits.checks;
     expect(lines(t.out, "draining:")).toHaveLength(1);
     expect(lines(t.out, "draining:")[0]).toContain("1 Runs in flight are handed over");
+    // A plain request does not wait: no `--full` wait begins.
+    expect(t.out.join("")).not.toContain("draining (--full)");
     // c1: the lane is still running; no new check was taken after the drain.
     expect(lanes.empty).toBe(false);
     expect(result).toBeUndefined();

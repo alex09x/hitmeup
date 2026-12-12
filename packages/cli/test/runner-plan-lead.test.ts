@@ -16,6 +16,7 @@ import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClientError } from "@hitmeup/client";
+import { Stop } from "../src/host-stop.ts";
 import type { Runner } from "../src/runner.ts";
 import { build, handoffDenied } from "../src/runner-build.ts";
 import { RunnerConfig } from "../src/runner-config.ts";
@@ -238,6 +239,8 @@ function coordinator(answer: (path: string) => unknown) {
     project: "/v1/projects/P1",
     state,
     cfg: RunnerConfig.parse({ agent_id: "A1" }),
+    // Not stopped, not drained: the claim goes.
+    stop: new Stop(false),
     say: () => {},
     take: async () => "ran" as const,
   } as unknown as Runner;

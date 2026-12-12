@@ -32,13 +32,14 @@ import { CI_CHECK_MS, ciRepos, watchCi } from "./worker-ci.ts";
 import { deploysDue, runDeploys } from "./worker-deploy.ts";
 import { clearLeftovers, drainRequestOf, snapshotter } from "./worker-drain.ts";
 import { clearDry, heldBack, noteDry, positionOf } from "./worker-dry.ts";
+import { beginFullWait } from "./worker-full-drain.ts";
 import { groupReleasesDue, runGroupReleases } from "./worker-group-release-run.ts";
 import { groupReviewsDue, runGroupReviews } from "./worker-group-review-run.ts";
 import { groupersDue, runGroupers } from "./worker-grouper-run.ts";
 import { address, InstallSlot, journals, pendingLanes } from "./worker-install.ts";
 import { serveIntakes } from "./worker-intake.ts";
 import { ISSUES_CHECK_MS, issueRepos, pollIssues } from "./worker-issues.ts";
-import { spawnRoleLane } from "./worker-lane-drain.ts";
+import { shortRole, spawnRoleLane } from "./worker-lane-drain.ts";
 import { Lanes } from "./worker-lane-set.ts";
 import { Managed, runningOf, SWEEP_EVERY_MS, seated, sweep, Wake } from "./worker-lanes-util.ts";
 import { addWaits, limitWaits } from "./worker-limit-wait.ts";
@@ -59,9 +60,13 @@ export { Lanes };
 const UNCATALOGUED =
   "this machine has no agent catalog yet, and its Runs start only agents of it: add one in Settings → Agents, or let the next pass of `hmu worker run` bring the recipes' providers into it";
 
-/** Whether one more lane that launches a catalog agent fits: under the total, and under the agents' free places. */
+/**
+ * Whether one more lane that launches a catalog agent fits: under the total, and under the
+ * agents' free places. A lane that only keeps the claim of a Run with no agent (a `--full`
+ * drain's wait let it go before its agent started) takes no place.
+ */
 function catalogRoom(config: string, c: Cached, p: Policy, limits: Limits, lanes: Lanes): boolean {
-  const n = lanes.agentLanes();
+  const n = lanes.agentPlaces();
   if (n >= limits.max) return false;
   let agents: ReturnType<typeof eligible>;
   try {
@@ -184,7 +189,7 @@ export async function pass(
   if (gone()) return 0;
   const [grants, hints, stamps] = latest;
   // The connection checks the owner asked for, beside the lanes.
-  if (!stop.isDraining && !lanes.busy.has("checks\0")) {
+  if (!stop.noNewWork && !lanes.busy.has("checks\0")) {
     lanes.spawn("checks\0", undefined, async () => {
       // A drain stops it at its next take and before its next probe.
       const n = await serveChecks(c, config, stop);
@@ -193,7 +198,7 @@ export async function pass(
   }
   // A new project's intakes the owner asked for, beside them. The drain stops the lane as a
   // stop does: no intake is taken after it, and the one taken is ended and handed back.
-  if (!stop.isDraining && !lanes.busy.has("intakes\0")) {
+  if (!stop.noNewWork && !lanes.busy.has("intakes\0")) {
     lanes.spawn("intakes\0", undefined, async () => {
       const [own, unlink] = laneStop(stop, "stop");
       try {
@@ -205,7 +210,7 @@ export async function pass(
     });
   }
   // The batches of issues that wait for grouping: the grouper agent decides them.
-  if (!stop.isDraining && !lanes.busy.has("groupers\0") && groupersDue(config, Date.now())) {
+  if (!stop.noNewWork && !lanes.busy.has("groupers\0") && groupersDue(config, Date.now())) {
     lanes.spawn("groupers\0", undefined, async () => {
       const n = await runGroupers(c, config, env.var, stop, (l) => env.out(`${l}\n`));
       if (n > 0) env.out(`grouped ${n} batches of issues\n`);
@@ -213,7 +218,7 @@ export async function pass(
   }
   // The groups whose whole diff the Queue has read: the reviewer agent judges each.
   if (
-    !stop.isDraining &&
+    !stop.noNewWork &&
     !lanes.busy.has("group-reviews\0") &&
     groupReviewsDue(config, Date.now())
   ) {
@@ -224,7 +229,7 @@ export async function pass(
   }
   // The merged groups whose project rules define a release: one release Run each.
   if (
-    !stop.isDraining &&
+    !stop.noNewWork &&
     !lanes.busy.has("group-releases\0") &&
     groupReleasesDue(config, Date.now())
   ) {
@@ -235,7 +240,7 @@ export async function pass(
   }
   // The deploys the projects' rules made due: each waits for the quiet window, runs and is
   // reported. It is no agent Run and is not counted as one; a drain starts none.
-  if (!stop.isDraining && !lanes.busy.has("deploys\0") && deploysDue(config, Date.now())) {
+  if (!stop.noNewWork && !lanes.busy.has("deploys\0") && deploysDue(config, Date.now())) {
     lanes.spawn("deploys\0", undefined, async () => {
       const n = await runDeploys(c, config, stop, (l) => env.out(`${l}\n`), lanes);
       if (n > 0) env.out(`ran ${n} deploys\n`);
@@ -244,7 +249,7 @@ export async function pass(
   // The issues of linked repositories whose intake is on: each is read when its
   // project's poll interval has passed (the interval is read afresh each time).
   if (
-    !stop.isDraining &&
+    !stop.noNewWork &&
     !lanes.busy.has("issues\0") &&
     (lanes.issuesRead === undefined || Date.now() - lanes.issuesRead >= ISSUES_CHECK_MS)
   ) {
@@ -257,7 +262,7 @@ export async function pass(
   // The CI watcher: the workflow runs of each repository's base branch are read at its
   // project's interval and reported. It is no agent role and starts no Run.
   if (
-    !stop.isDraining &&
+    !stop.noNewWork &&
     !lanes.busy.has("ci-watch\0") &&
     (lanes.ciAt === undefined || Date.now() >= lanes.ciAt)
   ) {
@@ -281,7 +286,7 @@ export async function pass(
   // The stand's main check: a new head of a base branch is checked in a fresh copy
   // (worker-main-check.ts), at the project's least interval. No agent role, no Run.
   if (
-    !stop.isDraining &&
+    !stop.noNewWork &&
     !lanes.busy.has("main-check\0") &&
     (lanes.mainAt === undefined || Date.now() >= lanes.mainAt)
   ) {
@@ -406,6 +411,14 @@ export async function pass(
   };
   // A drain starts no lane at all, not even one that would replay a claim already made.
   const draining = stop.isDraining;
+  // During a `--full` drain's wait only the short roles (reviews, the Queue) start lanes,
+  // and only while it lasts: looked at as each lane starts, after the awaits above, so a
+  // pass that resumes once the last long lane ended (or at the limit) starts none.
+  const held = (s: InstallSlot) => stop.isHeld && (!shortRole(s.role.role) || stop.closed);
+  // The short roles claim as always during that wait: a lane with a claim made earlier
+  // replays it with a plain claim, not in recovery mode (HMU_WORKER_RECOVER_ONLY,
+  // `replay_only`), as it would outside a drain once recovered.
+  const recover = !stop.isHeld;
   const say = (l: string) => env.out(`${l}\n`);
   const room = () =>
     !draining && managed !== undefined && catalogRoom(config, managed, p, limits, lanes);
@@ -417,22 +430,22 @@ export async function pass(
   const idleOf = (s: InstallSlot) => (k: number) => !lanes.busy.has(`${address(s)}\0${k}`);
   for (const s of jobs) {
     lanes.roles.set(address(s), s.role.role);
-    if (draining) continue;
+    if (draining || held(s)) continue;
     const pending = pendingLanes(config, s);
     pendings.set(s, pending);
     const idle = idleOf(s);
     if (s.role.role === "queue") {
       queues.push(s);
-      if (idle(0) && pending.length > 0) start(s, 0, true, "*");
+      if (idle(0) && pending.length > 0) start(s, 0, recover, "*");
     } else if (s.role.role === "chat") {
-      if (idle(0) && pending.length > 0) start(s, 0, true, "*");
+      if (idle(0) && pending.length > 0) start(s, 0, recover, "*");
     } else {
-      for (const k of pending.filter(idle)) start(s, k, true, "*");
+      for (const k of pending.filter(idle)) start(s, k, recover, "*");
     }
   }
   // The same gates for every role that starts a new line, queue and chat included.
   const open = (s: InstallSlot) =>
-    !draining && blocked === undefined && !lanes.holdNew && !waits.has(s.role.role);
+    !draining && !held(s) && blocked === undefined && !lanes.holdNew && !waits.has(s.role.role);
   for (const s of jobs) {
     const ready = hints.has(s.role.device_id);
     const pending = pendings.get(s) ?? [];
@@ -452,7 +465,7 @@ export async function pass(
         candidates.push({ next: one, start: (k) => start(s, k, false, "*", position) });
       continue;
     }
-    if (!ready || blocked !== undefined || draining || lanes.holdNew) continue;
+    if (!ready || blocked !== undefined || draining || held(s) || lanes.holdNew) continue;
     if (waits.has(s.role.role)) continue;
     const wait = managed === undefined ? `${UNCATALOGUED}; no work is taken` : undefined;
     if (lanes.floors.get(address(s)) !== wait) {
@@ -476,7 +489,7 @@ export async function pass(
   // finds no work ends at once, and no role takes all the places while another has none.
   rounds(candidates, room);
   // A Queue role that started no lane still cleans the Run branches of closed Requests.
-  if (!draining) for (const s of queues) if (idleOf(s)(0)) prune(s);
+  if (!draining && !stop.isHeld) for (const s of queues) if (idleOf(s)(0)) prune(s);
   if (started > 0) {
     await c
       .call("PUT", "/v1/worker/report", {
@@ -549,13 +562,16 @@ export async function runWorker(
   // The drain request (drain.json, made at or after `since`): looked at about
   // every second and before each pass. It sets the Stop's drain, which wakes the
   // wait and makes each lane hand over, preserve or stop what it runs (laneStop).
+  // A `--full` one first holds the long lanes and waits (worker-full-drain.ts).
+  let fullCheck: (() => void) | undefined;
   const watch = () => {
     if (stop.isDraining) return;
     try {
       const asked = drainRequestOf(env.configDir, since);
       if (asked === undefined) return;
       lanes.request = asked.requested;
-      stop.drain();
+      if (asked.full === true) fullCheck ??= beginFullWait(env, stop, lanes);
+      else stop.drain();
     } catch {
       // An unreadable request is not a request; the next look tries again.
     }
@@ -563,6 +579,7 @@ export async function runWorker(
   // One line when draining starts (with the Runs in flight), one when it ends.
   const noticed = () => {
     watch();
+    fullCheck?.();
     if (!stop.isDraining || lanes.draining) return;
     lanes.draining = true;
     env.out(

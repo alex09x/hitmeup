@@ -17,6 +17,13 @@
 // `preserved: RUN ...`, `stopped: ...`). The request and the snapshot are
 // files (worker-drain.ts); a worker is running when it holds the lock.
 // Nothing here signals or kills.
+//
+// `--full` first waits for the Runs in flight, up to the worker's own
+// `drain_timeout_minutes` (worker-full-drain.ts): reviews and the Queue go on
+// meanwhile and are listed as running, nothing long is claimed. When the limit
+// is reached the worker hands over the rest and says so in one line, which
+// the command prints too; it exits 0 once the worker has ended. `--timeout`
+// is the command's own wait either way (exit 6, the worker keeps draining).
 
 import { type Env, EXIT_DRAIN_TIMEOUT, EXIT_NO_WORKER, EXIT_USAGE } from "./env.ts";
 import { Failure } from "./failure.ts";
@@ -24,7 +31,7 @@ import {
   askedWorkerEnded,
   type DrainedRun,
   drainedLine,
-  drainedRuns,
+  drainedOf,
   inspect,
   type LaneInfo,
   requestDrain,
@@ -35,6 +42,8 @@ export interface DrainOptions {
   wait: boolean;
   /** `--timeout` in seconds, as typed. */
   timeout?: string | undefined;
+  /** `--full`: wait for the Runs in flight, up to the worker's `drain_timeout_minutes`. */
+  full?: boolean | undefined;
 }
 
 const POLL_MS = 500;
@@ -89,17 +98,28 @@ export async function workerDrain(env: Env, o: DrainOptions, at?: Date): Promise
   const limit = seconds(o.timeout);
   const deadline = limit === undefined ? undefined : env.now() + limit * 1000;
   // The request is written at once while the lock is held, snapshot or not.
-  const r = requestDrain(env.configDir, at);
+  const r = requestDrain(env.configDir, at, o.full === true);
   if (r.state === "none") throw noWorker();
   const who = r.pid === undefined ? "the worker" : `the worker (pid ${r.pid})`;
-  env.out(
-    r.already
-      ? `${who} is already draining\n`
-      : `drain requested: ${who} claims nothing more, hands over or preserves its Runs and exits\n`,
-  );
+  if (r.already) env.out(`${who} is already draining\n`);
+  else if (r.full)
+    env.out(
+      `drain requested (--full): ${who} waits for its Runs up to its drain_timeout_minutes while reviews and the Queue go on, then hands over or preserves the rest and exits\n`,
+    );
+  else
+    env.out(
+      `drain requested: ${who} claims nothing more, hands over or preserves its Runs and exits\n`,
+    );
   if (!o.wait) return;
   const said = new Set<string>();
   let shown: string | undefined;
+  // The worker's line about the limit of a `--full` drain, printed once.
+  let limitSaid = false;
+  const sayLimit = (line: string | undefined) => {
+    if (line === undefined || limitSaid) return;
+    limitSaid = true;
+    env.out(`${line}\n`);
+  };
   for (;;) {
     const seen = inspect(env.configDir);
     // Gone (the lock is free), or a later worker started after the request.
@@ -107,12 +127,15 @@ export async function workerDrain(env: Env, o: DrainOptions, at?: Date): Promise
     // worker asked (it is starting, or an older snapshot is not yet replaced).
     if (askedWorkerEnded(seen, r.requested)) {
       // The Runs it handed over before it went, as it kept them past its exit.
-      say(env, drainedRuns(env.configDir, r.requested), said);
+      const kept = drainedOf(env.configDir, r.requested);
+      say(env, kept?.runs, said);
+      sayLimit(kept?.limit);
       env.out("the worker has ended\n");
       return;
     }
     const status = seen.running ? seen.status : undefined;
     say(env, status?.runs, said);
+    sayLimit(status?.limit);
     const left = running(status?.lanes ?? []);
     if (left !== shown) {
       env.out(`still running: ${left}\n`);

@@ -23,6 +23,7 @@ import { build, handoffDenied } from "./runner-build.ts";
 import { GONE, releaseGone } from "./runner-carry.ts";
 import { withGitCancel } from "./runner-git-cancel.ts";
 import type { Handover } from "./runner-handover.ts";
+import { heldBeforeStart, holdLease, keepHeld } from "./runner-hold.ts";
 import { Job } from "./runner-job.ts";
 import { catalogRouter } from "./runner-lead-route.ts";
 import { isPlanKept } from "./runner-plan-layout.ts";
@@ -127,6 +128,9 @@ export async function doRun(
     noteDrained("preserved", id);
     return "quit";
   }
+  // A `--full` drain's wait (a hold) met before the Run began, as the answer of a claim sent
+  // just before it: no long agent starts, and the Run is kept for the next worker.
+  if (heldBeforeStart(r, adopted !== undefined, false)) return keepHeld(r, k, watch, !resumed);
   const denied = handoffDenied(r.cfg, k.handoff);
   if (denied !== undefined) {
     r.say(`run ${id} of ${name}: ${denied}`);
@@ -192,7 +196,9 @@ export async function doRun(
       ...(chosen.want ? { want: chosen.want } : {}),
       ...(chosen.limit ? { limit: chosen.limit } : {}),
       cancel: ended,
-      preserving: () => preserving,
+      // A hold that comes while the Run makes its checkout or its prompt: its agent does not start.
+      preserving: (): boolean =>
+        preserving || heldBeforeStart(r, adopted !== undefined, job.launched),
       ...(chosen.still ? { still: chosen.still } : {}),
       ...(chosen.after ? { after: chosen.after } : {}),
       ...(chosen.agent !== undefined ? { catalog: true } : {}),
@@ -308,6 +314,10 @@ export async function doRun(
         else out = done ?? { kind: "quit" };
       }
     }
+    // A hold met it before its agent started: its build caught that as a preserve.
+    if (out.kind === "built" && heldBeforeStart(r, adopted !== undefined, job.launched)) {
+      if (!endedWork(job)) out = { kind: "preserve" };
+    }
     // A Run that goes on in its own folder (handed over, or preserved) and whose claim is
     // lost keeps its work like a preserve does: its agent is stopped cleanly, nothing is
     // dropped. So does every planning or review Run (shape, lead, Ticket review, plan review,
@@ -347,7 +357,8 @@ export async function doRun(
       if (fresh && (saved === undefined || !("record" in saved))) kept.markRestart(r.state, k);
       preservedLine(r, k, job);
       noteDrained("preserved", id);
-      return "quit";
+      // Kept by a hold: its claim is renewed until the worker drains (runner-hold.ts).
+      return r.stop.isHeld ? holdLease(r, k, watch) : "quit";
     }
     if (out.kind === "gone") {
       // A Run that never delivers leaves the carry-over it took used; the reason goes in its salvage note.

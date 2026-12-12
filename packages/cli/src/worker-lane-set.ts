@@ -15,6 +15,7 @@ import type { Failure } from "./failure.ts";
 import type { Unsent } from "./worker-deploy-report.ts";
 import type { DrainedRun } from "./worker-drain.ts";
 import type { Dry } from "./worker-dry.ts";
+import { shortRole } from "./worker-lane-drain.ts";
 import type { Drained } from "./worker-lanes.ts";
 
 /** The lanes that run now. */
@@ -27,10 +28,21 @@ export class Lanes {
   readonly roles = new Map<string, string>();
   /** Whether the worker is draining: it claims nothing and hands over, preserves or stops what runs. */
   draining = false;
+  /** Whether a `--full` drain's wait is on: only the short roles claim (worker-full-drain.ts). */
+  waiting = false;
+  /** The line said when a `--full` drain reached its limit. */
+  limit: string | undefined;
   /** The time of the drain request the worker acts on (ISO), once it drains on one. */
   request: string | undefined;
   /** What the drain did with each Run in flight, in order (see `drained`). */
   readonly runs: DrainedRun[] = [];
+  /**
+   * The lanes (`addr\0lane`) whose Run the drain dealt with while the lane goes
+   * on: during a `--full` drain's wait, a long Run let go before its agent
+   * started, whose claim the lane keeps renewed (runner-hold.ts). No agent runs
+   * in it: it is no long work to wait for and takes no agent place.
+   */
+  readonly settled = new Set<string>();
   /** Whether new Runs are held back (a deploy's quiet window). Unlike a drain, the worker goes on and unsettled work is recovered. */
   holdNew = false;
   /** The deploy rules (project, digest of the argv set) already said not to be approved on this machine. */
@@ -79,6 +91,7 @@ export class Lanes {
       .finally(() => {
         this.busy.delete(key);
         this.named.delete(key);
+        this.settled.delete(key);
         this.#tasks.delete(p);
         this.changed();
         this.#wakeup();
@@ -100,6 +113,7 @@ export class Lanes {
    * was recorded already.
    */
   drained(key: string, outcome: Drained, id: string): DrainedRun | undefined {
+    if (this.busy.has(key)) this.settled.add(key);
     if (this.runs.some((r) => r.id === id)) return undefined;
     const address = key.split("\0")[0] ?? "";
     const run = { outcome, id, role: this.roles.get(address) ?? "agent", address };
@@ -126,6 +140,31 @@ export class Lanes {
   /** Agent lanes now, in all. */
   agentLanes(): number {
     return [...this.busy.values()].filter((t) => t !== undefined).length;
+  }
+
+  /**
+   * The agent lanes that take an agent place: less the settled ones, whose Run
+   * the drain let go before its agent started and whose claim the lane only
+   * keeps renewed. What the worker's room is counted from (the agent catalog).
+   */
+  agentPlaces(): number {
+    let n = 0;
+    for (const [key, tool] of this.busy) if (tool !== undefined && !this.settled.has(key)) n += 1;
+    return n;
+  }
+
+  /**
+   * The role lanes (`addr\0lane`) whose role does long work (shortRole), which a
+   * `--full` drain waits for; not a settled one (one the wait let go before its
+   * agent started, whose lease the lane keeps).
+   */
+  longLanes(): string[] {
+    return [...this.busy.keys()].filter((key) => {
+      const [address = "", lane = ""] = key.split("\0");
+      // The worker's own lanes (`name\0`) are no role's: the drain itself ends them.
+      if (lane === "" || shortRole(this.roles.get(address))) return false;
+      return !this.settled.has(key);
+    });
   }
 
   /** The Run lanes now (shape, build, review): the agent lanes less the chat answers. */

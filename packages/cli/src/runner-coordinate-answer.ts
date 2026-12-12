@@ -37,6 +37,7 @@ import {
   messageOf,
   renewJob,
 } from "./runner-coordinate-keep.ts";
+import { heldBeforeStart, holdOver } from "./runner-hold.ts";
 import { Job } from "./runner-job.ts";
 import { runLimitMs } from "./runner-limit.ts";
 import { discard, indexPath } from "./runner-place.ts";
@@ -94,6 +95,11 @@ export async function answerJob(
   let preserving = false;
   let gone = false;
   let stop: (why: string) => void = () => {};
+  // Resolves when a renewal hears that the job is gone (it ends the hold of a kept job).
+  let lost: () => void = () => {};
+  const goneNow = new Promise<void>((res) => {
+    lost = res;
+  });
   const cancel = new Promise<string>((res) => {
     stop = res;
   });
@@ -108,6 +114,7 @@ export async function answerJob(
         gone = true;
         preserving = true;
         stop(JOB_GONE);
+        lost();
       },
       (e) => r.say(`coordinator job ${message}: renew failed: ${(e as Error).message}`),
     );
@@ -167,7 +174,10 @@ export async function answerJob(
       argv: chosen.argv,
       managed: r.env.var("HMU_WORKER_RECOVER_ONLY") !== undefined,
       cancel,
-      preserving: () => preserving,
+      // A `--full` drain's wait (a hold) met before its Coordinator started: none starts, and
+      // the job is preserved with its claim kept for the next worker (runner-hold.ts).
+      preserving: (): boolean =>
+        preserving || heldBeforeStart(r, how.adopted !== undefined, job.launched),
       salvage: salvageRoot(r.env.configDir),
       ...(how.resumed === true ? { resumed: true } : {}),
       ...(how.adopted !== undefined ? { adopted: how.adopted } : {}),
@@ -259,6 +269,12 @@ export async function answerJob(
           : `its folder stays${s !== undefined && "failed" in s ? `, with no resume record (${s.failed})` : ""}`;
       r.say(`coordinator job ${message}: preserved; ${kept}; the claim is kept and no end is sent`);
       noteDrained("preserved", `coordinator job ${message}`);
+      // Kept by a `--full` drain's wait (runner-hold.ts): the renewal above goes on until the
+      // worker drains, so the claim is still this one's when the next worker takes the job.
+      if (r.stop.isHeld) {
+        await Promise.race([holdOver(r), goneNow]);
+        if (gone) r.say(`coordinator job ${message}: gone while it was kept; nothing is sent`);
+      }
       return true;
     }
     if ("failed" in outcome) {

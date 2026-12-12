@@ -41,6 +41,16 @@
 // (a Runner lane: build, shape, lead, coordinator job, Ticket review, plan
 // review, question review), preserves (a Queue lane: its pass stops and leaves
 // its claim) or stops (a chat answer) what it runs.
+//
+// And a hold (no Rust counterpart), for `hmu worker drain --full`: the long
+// lanes (build, shape, lead, coordinator, chat) claim nothing, not even the
+// replay of a claim already made, and keep a kept Run for the next worker,
+// while the Run or answer they do now runs to its end. The worker's Stop is
+// held for the wait (worker-full-drain.ts); a long lane's Stop follows it
+// (laneStop), a short lane's (reviews, the Queue) does not. A long Run the
+// hold met before its agent started starts none (runner-hold.ts). When the
+// wait is over (its limit, or no long lane left) every claim is closed at once,
+// in every lane, before the worker drains (closeWhen).
 
 /** What a lane does with its work when the worker drains: see laneStop. */
 export type LaneDrain = "handover" | "preserve" | "stop";
@@ -50,7 +60,10 @@ export class Stop implements Disposable {
   #draining = false;
   #preserving = false;
   #handingOver = false;
+  #held = false;
+  #closes: () => boolean = () => false;
   readonly #waiters = new Set<() => void>();
+  readonly #holdWaiters = new Set<() => void>();
   readonly #drainWaiters = new Set<() => void>();
   readonly #preserveWaiters = new Set<() => void>();
   readonly #handoverWaiters = new Set<() => void>();
@@ -98,17 +111,61 @@ export class Stop implements Disposable {
 
   /** Whether no new work may be taken: a drain or a preserve was asked for, or a stop arrived. */
   get noNewWork(): boolean {
-    return this.#draining || this.#set || this.#preserving || this.#handingOver;
+    return (
+      this.#draining ||
+      this.#set ||
+      this.#preserving ||
+      this.#handingOver ||
+      this.#held ||
+      this.closed
+    );
   }
 
   /**
    * Whether no claim of any kind may be sent, not even the replay of one already
-   * made: a stop arrived, or a preserve or a handover was asked for. Looked at
-   * just before each claim request, so a drain that came while the pass waited
-   * (to sign in, for the server) still sends none.
+   * made: a stop arrived, a preserve, a handover or a hold was asked for, or
+   * the claims were closed (closeWhen). Looked at just before each claim
+   * request, so a drain that came while the pass waited (to sign in, for the
+   * server) still sends none.
    */
   get claimsNothing(): boolean {
-    return this.#set || this.#preserving || this.#handingOver;
+    return this.#set || this.#preserving || this.#handingOver || this.#held || this.closed;
+  }
+
+  /**
+   * Close every claim once `closed` says so, looked at on each claim (a
+   * `--full` drain's wait: its limit came, or no long lane is left), so a lane
+   * that reaches its claim then sends none, before the worker drains.
+   */
+  closeWhen(closed: () => boolean): void {
+    this.#closes = closed;
+  }
+
+  /** Whether the claims are closed (closeWhen). */
+  get closed(): boolean {
+    return this.#closes();
+  }
+
+  /** Claim nothing from now on, not even a replay; what runs goes on (see above). Set once. */
+  hold(): void {
+    if (this.#held) return;
+    this.#held = true;
+    Stop.#wake(this.#holdWaiters);
+  }
+
+  /** Whether a hold was asked for. */
+  get isHeld(): boolean {
+    return this.#held;
+  }
+
+  /** Call `f` when a hold is asked for (at once if it was); how to stop waiting for it. */
+  onHold(f: () => void): () => void {
+    if (this.#held) {
+      f();
+      return () => {};
+    }
+    this.#holdWaiters.add(f);
+    return () => this.#holdWaiters.delete(f);
   }
 
   /** Hand over what runs now (see above). Set once; again changes nothing. */
@@ -232,11 +289,21 @@ export async function untilDrain<T>(p: Promise<T>, stop: Stop): Promise<T | type
  * stop of the worker (SIGINT, SIGTERM) stops the lane at once; the worker's
  * drain drains the lane, so it takes nothing new, and then, by `how`, hands
  * over its Run, preserves its pass or stops its work, so nothing is waited
- * for. The second value unlinks it from `parent` once the lane ended.
+ * for. A `long` lane also follows the worker's hold (a `--full` drain's
+ * wait): it drains and claims nothing, not even a replay, while its work goes
+ * on. Every lane's claims close when the worker's do (closeWhen). The second
+ * value unlinks it from `parent` once the lane ended.
  */
-export function laneStop(parent: Stop, how: LaneDrain): [Stop, () => void] {
+export function laneStop(parent: Stop, how: LaneDrain, long = false): [Stop, () => void] {
   const lane = new Stop(false);
+  lane.closeWhen(() => parent.closed);
   const offStop = parent.onStop(() => lane.trigger());
+  const offHold = long
+    ? parent.onHold(() => {
+        lane.drain();
+        lane.hold();
+      })
+    : () => {};
   const offDrain = parent.onDrain(() => {
     lane.drain();
     if (how === "handover") lane.handOver();
@@ -247,6 +314,7 @@ export function laneStop(parent: Stop, how: LaneDrain): [Stop, () => void] {
     lane,
     () => {
       offStop();
+      offHold();
       offDrain();
     },
   ];

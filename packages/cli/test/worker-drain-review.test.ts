@@ -9,10 +9,12 @@
  */
 
 // A rollout while a Ticket review runs (a stream-json agent of the catalog),
-// another Ticket waits for its review and a third is Ready to build: the drain
-// hands the review over instead of waiting for it, the worker makes no claim
-// call of any kind after the request and starts no agent, and a second worker
-// adopts the review and delivers its verdict with the kept end key.
+// another Ticket waits for its review and a third is Ready to build: the
+// default drain (no `--full`) hands the review over instead of waiting for it,
+// the worker makes no claim call of any kind after the request and starts no
+// agent, and a second worker adopts the review and delivers its verdict with
+// the kept end key. Under `--full` reviews go on claiming during the wait
+// (full-drain-wait-e2e.test.ts).
 
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -54,7 +56,7 @@ afterEach(() => {
 const state = async (h: Harness, ticket: string) =>
   String((await show(h, "shop", "ticket", ticket)).state);
 
-test("a Ticket review in flight is handed over, nothing is claimed after the drain request, and a second worker delivers its verdict", async () => {
+test("default drain: a Ticket review in flight is handed over, nothing is claimed after the drain request, and a second worker delivers its verdict", async () => {
   const h = await Harness.start();
   const origin = await setup(h, { stream: true });
   await team(h, "shop", origin, true);

@@ -43,6 +43,8 @@ export function sniffer(server: string) {
   let refusing: string | undefined;
   // Requests whose first line has this in it get no answer: their connection is closed (no server).
   let cutting: string | undefined;
+  // Requests whose first line has a key of this in it are answered here with its JSON body.
+  const answering = new Map<string, unknown>();
   // A request held back (and what follows it on its connection) until `release`.
   const gate: { path: string | undefined; conns: Socket<Side>[] } = {
     path: undefined,
@@ -109,6 +111,16 @@ export function sniffer(server: string) {
           c.end();
           return;
         }
+        const own = [...answering].find(([path]) => first.includes(path));
+        if (own !== undefined) {
+          const body = Buffer.from(JSON.stringify(own[1]));
+          c.data.refused = true;
+          c.write(
+            `HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: ${body.length}\r\nconnection: close\r\n\r\n${body}`,
+          );
+          c.end();
+          return;
+        }
         if (gate.path !== undefined && c.data.held !== true && first.includes(gate.path)) {
           gate.path = undefined;
           c.data.held = true;
@@ -152,6 +164,10 @@ export function sniffer(server: string) {
     /** Answer every request whose first line has `path` in it with a 503 (undefined: let them through). */
     refuse: (path: string | undefined) => {
       refusing = path;
+    },
+    /** Answer every request whose first line has `path` in it with `body` (JSON) here, never reaching the server. */
+    answer: (path: string, body: unknown) => {
+      answering.set(path, body);
     },
     /** Close every request whose first line has `path` in it unanswered, as a server that cannot be reached (undefined: let them through). */
     cut: (path: string | undefined) => {
