@@ -65,7 +65,7 @@ test("a group working without its branch: builder and reviewer idle, the Queue w
   const b = stand();
   ready(b, ALL, "r1", "T1");
   // A second Ticket of the Request with a review intent, so the reviewer has one to be held.
-  b.ticket("T1b", "R1");
+  b.ticket("T1b", "R1", ["T1"]); // waits in Backlog: no build intent of its own
   write(b.db, (c) =>
     c.run(
       "INSERT INTO work_dispatch(id, ticket_id, ticket_rev, purpose, state, created_at) VALUES ('T1b:r','T1b',1,'review','open',1)",

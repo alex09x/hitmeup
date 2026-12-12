@@ -177,10 +177,12 @@ test("one action on the board counts once against the sender's rate", () => {
     const [at, id] = b.tick();
     const p = lineIn(ALL, id, t.thread_id, at);
     p.limits.sender_rate = rate;
-    return workMoveTicket(b.db, t.id, t.rev, move({ to: "ready" }), b.by(at), p);
+    return workMoveTicket(b.db, t.id, t.rev, move({ to: "running", holder: "A" }), b.by(at), p);
   };
+  // A Ticket made in a building Request is Ready at once.
+  expect(t.state).toBe("ready");
   // Five count.
   expect(thrown(() => go(5)).detail.kind).toBe("rate_limited");
   // And only five.
-  expect(go(6).state).toBe("ready");
+  expect(go(6).state).toBe("running");
 });

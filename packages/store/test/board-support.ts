@@ -203,6 +203,8 @@ export function newBoard() {
     },
     /** Ticket `t` moved as `m` says. */
     goAs(t: Ticket, m: TicketMove): Ticket {
+      // A Ticket made in a building Request is Ready already.
+      if (m.to === "ready" && t.state === "ready" && t.waits === null) return t;
       const [now, line] = b.tick();
       return workMoveTicket(
         db,

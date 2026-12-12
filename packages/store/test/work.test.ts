@@ -84,7 +84,7 @@ test("a request is built only from a spec and done only with no open ticket", ()
   const built = r;
   expect(thrown(() => b.spec(built, "x")).detail.kind).toBe("work_rule");
   const t = b.ticket("T1", "site");
-  expect([t.n, t.state, t.code]).toEqual([1, "backlog", "site"]);
+  expect([t.n, t.state, t.code]).toEqual([1, "ready", "site"]);
   const now = workRequest(b.db, "site");
   if (now === null) throw new Error("no request");
   expect(now.next_ticket).toBe(2);

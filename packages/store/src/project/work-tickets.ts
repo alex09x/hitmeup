@@ -143,12 +143,22 @@ export function workNewTicket(
           `Tickets are written while the Request is in Shaping or Building; it is in ${r.state}.`,
         );
       }
+      // In Building, a Ticket with no open blocker starts at once.
+      const open =
+        tx
+          .query<{ n: number }, [string]>(
+            `SELECT COUNT(*) AS n FROM work_tickets
+              WHERE state<>'done' AND id IN (SELECT value FROM json_each(?1))`,
+          )
+          .get(JSON.stringify(t.blocked_by))?.n ?? 0;
+      const ready = r.state === "building" && open === 0;
+      const state = ready ? "ready" : "backlog";
       const seq = writeTx(db, tx, post.msg, [], post.recipients, post.limits);
       writeTx(db, tx, parent.msg, [], parent.recipients, parent.limits);
       tx.query(
         `INSERT INTO work_tickets(id, request_id, n, title, text, criteria, profile, state,
                    thread_id, created_by, created_at, updated_at, created_seq)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,'backlog',?8,?9,?10,?10,?11)`,
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?12,?8,?9,?10,?10,?11)`,
       ).run(
         t.id,
         r.id,
@@ -161,24 +171,15 @@ export function workNewTicket(
         by.actor,
         by.now,
         seq,
+        state,
       );
       setBlocksTx(tx, t.id, r.chat_id, t.blocked_by);
+      if (ready) openTx(tx, t.id, 1, "build", by.now);
       tx.query(
         "UPDATE work_requests SET next_ticket=next_ticket+1, rev=rev+1, updated_at=?2 WHERE id=?1",
       ).run(r.id, by.now);
-      logTx(
-        tx,
-        "ticket",
-        t.id,
-        1,
-        "created",
-        by.actor,
-        [null, "backlog"],
-        null,
-        post.msg.id,
-        by.now,
-      );
-      changedTx(tx, "ticket", t.id, r.chat_id, "backlog", 1, by.now);
+      logTx(tx, "ticket", t.id, 1, "created", by.actor, [null, state], null, post.msg.id, by.now);
+      changedTx(tx, "ticket", t.id, r.chat_id, state, 1, by.now);
       // The Request changed too: its journal and its thread say so.
       const name = `${r.code}#${t.n}`;
       logTx(

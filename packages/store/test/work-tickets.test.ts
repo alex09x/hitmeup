@@ -97,6 +97,22 @@ test("a ticket is ready only in a building request with its blockers done", () =
   expect(workBlockers(b.db, "T1")).toEqual([]);
 });
 
+test("a new ticket is ready at once in a building request with no open blocker", () => {
+  const b = newBoard();
+  b.moved(b.request("R2", "shape"), "shaping");
+  // Shaping: stays in Backlog, no intent.
+  const shaped = b.ticket("S1", "shape");
+  expect(shaped.state).toBe("backlog");
+  b.building("R1", "site");
+  const t1 = b.ticket("T1", "site");
+  expect(t1.state).toBe("ready");
+  expect(intents(b)).toEqual([["T1", t1.rev, "build"]]);
+  // A blocker that is not Done keeps it in Backlog.
+  const t2 = b.ticket("T2", "site", ["T1"]);
+  expect(t2.state).toBe("backlog");
+  expect(intents(b).map((i) => i[0])).toEqual(["T1"]);
+});
+
 test("a ticket goes by hand to accepted and back for a fix", () => {
   const b = newBoard();
   b.building("R1", "site");
@@ -173,7 +189,7 @@ test("a ticket waits only inside its group, and a seat that ended stops a change
   expect(thrown(() => b.go(t1, "cancelled")).detail.kind).toBe("forbidden");
   expect(thrown(() => b.requestIn("G1", "R3", "late")).detail.kind).toBe("forbidden");
   expect(eventsAfter(b.db, seq, 10)).toEqual([]);
-  expect(workTicket(b.db, "R1", 1)?.state).toBe("backlog");
+  expect(workTicket(b.db, "R1", 1)?.state).toBe("ready"); // PROD_CODE_MANUAL_RENAME=1
 });
 
 test("a seat that began again does not reach back in a from_join group", () => {

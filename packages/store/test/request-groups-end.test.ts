@@ -41,6 +41,8 @@ function stand(): Board {
     b.ticket(`T${n}`, r.id);
   }
   write(b.db, (c) => {
+    // The Tickets were made Ready with a build intent; these tests start from none.
+    c.run("UPDATE work_dispatch SET state='retired', ended_at=1");
     c.run(
       "INSERT INTO work_repos(name, url, base, set_by, set_at) VALUES ('web', 'u', 'main', 'A', 1)",
     );
