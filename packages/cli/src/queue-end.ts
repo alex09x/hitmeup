@@ -19,13 +19,16 @@
 //   merge         merge the PR into the base once (a PR that is merged is not
 //                 merged again; with the landing mode of a person, the person
 //                 merges and the Queue only reads it), report the merge;
-//   close_issues  close each GitHub issue of the group, report each.
+//   close_issues  close each GitHub issue of the group, report each;
+//   delete_branch the group ended with all Requests cancelled and no PR: delete
+//                 its branch (a group branch only, never the base), report it.
 // The server holds where the group stands, so a Queue that stopped between
 // two steps does the same step again after a restart and changes nothing.
 
 import { groups } from "@hitmeup/proto";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
+import { deleteGroupBranch } from "./queue-end-delete.ts";
 
 type Obj = Record<string, unknown>;
 
@@ -38,6 +41,8 @@ export interface EndGit {
   /** The paths changed between `old` and `head`. */
   files(old: string, head: string): Promise<string[]>;
   oversizedAtBase?(base: string, head: string): Promise<string[]>;
+  /** Delete the branch in the Queue's store and on the remote; fine when it is already gone. */
+  deleteBranch?(branch: string): Promise<void>;
 }
 
 /** GitHub, as the end of a group needs it. */
@@ -77,7 +82,7 @@ export interface EndIo {
   say(text: string): void;
 }
 
-interface Job {
+export interface Job {
   code: string;
   branch: string;
   action: string;
@@ -156,7 +161,7 @@ function whole(text: string): string {
   return text;
 }
 
-async function report(io: EndIo, j: Job, body: Obj): Promise<void> {
+export async function report(io: EndIo, j: Job, body: Obj): Promise<void> {
   await io.call(`/groups/${encodeURIComponent(j.code)}/report`, { repo: io.repo, report: body });
 }
 
@@ -339,6 +344,7 @@ export async function endGroups(
         ci: () => checks(io, j, base),
         merge: () => merge(io, j, base),
         close_issues: () => closeIssues(io, j),
+        delete_branch: () => deleteGroupBranch(io, j, base),
       };
       if (await steps[j.action]?.()) done++;
     } catch (e) {

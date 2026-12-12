@@ -19,8 +19,10 @@ import { type Github, github } from "./github.ts";
 import { groupGithub } from "./github-group.ts";
 import { type EndGit, type EndGithub, type EndIo, endGroups } from "./queue-end.ts";
 import { git_ } from "./queue-job.ts";
+import { remove } from "./queue-prune.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { transport } from "./runner-git-author.ts";
+import { landingRemote } from "./runner-git-folder.ts";
 import { reviewBase } from "./runner-review-base.ts";
 import { oversizedAtBase } from "./runner-review-context.ts";
 import { useStore } from "./runner-store.ts";
@@ -71,6 +73,10 @@ export async function runEnd(o: EndWorker): Promise<number> {
       closeIssue: extra.closeIssue,
     };
     const reads: EndGit = {
+      deleteBranch: async (branch) => {
+        const remote = await git_(landingRemote(git, m, binding.url));
+        await remove(git, m, remote, branch);
+      },
       heads: async (branch) => ({
         base: await git_(git.base(m, binding.url, binding.base)),
         head: await git_(git.base(m, binding.url, branch)),

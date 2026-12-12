@@ -91,7 +91,12 @@ export function pruneGithub(
 }
 
 /** Delete `branch` in the store and, if it is there, on the remote; whether it was anywhere. */
-async function remove(git: Git, store: string, remote: string, branch: string): Promise<boolean> {
+export async function remove(
+  git: Git,
+  store: string,
+  remote: string,
+  branch: string,
+): Promise<boolean> {
   const ref = `refs/heads/${branch}`;
   let was = false;
   if ((await git.remote(store, store, ref)) !== undefined) {
