@@ -14,7 +14,7 @@ import type { ProjectDb } from "./index.ts";
 import { writeTx } from "./messages.ts";
 import { changedTx, logTx, type Post, requestTx } from "./work.ts";
 import { inbound } from "./work-delegate.ts";
-import { openTx } from "./work-dispatch.ts";
+import { openTx, retireTx } from "./work-dispatch.ts";
 import { insertRequestTx } from "./work-requests.ts";
 
 interface Origin {
@@ -81,6 +81,51 @@ export function followUpTx(
     let code = `rev${id.slice(-9).toLowerCase()}`;
     while (requestTx(c, code) !== null) code = `rev${ulid().slice(-9).toLowerCase()}`;
     insertRequestTx(db, c, { id, code, title, text, chat_id: post.msg.chat_id }, by, post);
+    return;
+  }
+
+  // One open follow-up Ticket per Request: while one is still in Backlog or
+  // Ready, a new observation is appended to its text.
+  const open = c
+    .query<{ id: string; rev: number; text: string; state: string }, [string]>(
+      `SELECT t.id, t.rev, t.text, t.state
+         FROM work_review_followups f JOIN work_tickets t ON t.id=f.ticket_id
+        WHERE t.request_id=?1 AND t.state IN ('backlog','ready')
+        ORDER BY t.created_seq LIMIT 1`,
+    )
+    .get(r.id);
+  if (open !== null) {
+    c.query("UPDATE work_review_followups SET ticket_id=?3 WHERE source=?1 AND observation=?2").run(
+      origin.key,
+      observation,
+      open.id,
+    );
+    c.query("UPDATE work_tickets SET text=?2, rev=rev+1, updated_at=?3 WHERE id=?1").run(
+      open.id,
+      `${open.text}\n\n${text}`,
+      at,
+    );
+    // A Ready Ticket's intent names the revision it hands out.
+    if (open.state === "ready") {
+      retireTx(c, open.id, at);
+      openTx(c, open.id, open.rev + 1, "build", at);
+    }
+    c.query("UPDATE work_requests SET rev=rev+1, updated_at=?2 WHERE id=?1").run(r.id, at);
+    logTx(
+      c,
+      "ticket",
+      open.id,
+      open.rev + 1,
+      "edited",
+      actor,
+      [open.state, open.state],
+      null,
+      open.id,
+      at,
+    );
+    changedTx(c, "ticket", open.id, r.chat_id, open.state, open.rev + 1, at);
+    logTx(c, "request", r.id, r.rev + 1, "ticket", actor, [r.state, r.state], title, null, at);
+    changedTx(c, "request", r.id, r.chat_id, r.state, r.rev + 1, at);
     return;
   }
 
