@@ -61,6 +61,13 @@ import {
 import { stopOfRequest, stopOfTicket } from "./work-board-stop.ts";
 import { markNoProfile, noProfileWait, profileNames } from "./work-no-profile.ts";
 
+/** A group in merging for longer than this is marked stuck on the board. */
+export const GROUP_STUCK_MS = 60 * 60 * 1000;
+
+/** True for a group in merging for more than one hour; false for any other state. */
+export const groupStuck = (g: { state: string; merging_since: number | null }, now: number) =>
+  g.state === "merging" && g.merging_since !== null && now - g.merging_since > GROUP_STUCK_MS;
+
 /** The command prefix that names the project: its name has no character a shell reads. */
 const hmuOf = (ip: InProject) => `hmu -p ${ip.project.name}`;
 
@@ -127,7 +134,14 @@ export function board(c: Context, st: AppState): Response {
     const items = g.requests.filter((i) => seen.has(i.request_id));
     return items.length === 0
       ? []
-      : [{ ...g, requests: items, chain: chainView(ip.db, "group", g.id) }];
+      : [
+          {
+            ...g,
+            requests: items,
+            stuck: groupStuck(g, now),
+            chain: chainView(ip.db, "group", g.id),
+          },
+        ];
   });
   b.groups_need_approval = projectSettings(ip.db).groups_need_approval;
   b.may_manage_groups = isAdmin(ip.me);

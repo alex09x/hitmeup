@@ -214,7 +214,8 @@ test("a revision with resolved findings is accepted and its minor observation op
   expect(followups).toEqual([
     {
       request_id: "R1",
-      state: "ready",
+      // The source Ticket is accepted but has not landed, so the follow-up waits in Backlog.
+      state: "backlog",
       text: "Review of R-1#1\n\nmain.ts:8 Consider a more descriptive local name",
     },
   ]);

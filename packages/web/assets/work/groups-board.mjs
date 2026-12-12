@@ -94,6 +94,12 @@ function card(g,ctx,data,manage){
     p.dataset.behind=String(g.behind);
     node.append(p);
   }
+  if(g.stuck===true){
+    const p=el("p","note group__stuck","Stuck: in merging for more than an hour"+
+      (g.refusals_total?" ("+g.refusals_total+" refused"+(g.refusal_reason?", last: "+g.refusal_reason:"")+")":""));
+    p.dataset.stuck="true";
+    node.append(p);
+  }
   const merging=mergeText(g);
   if(merging){
     const p=el("p","note group__merge",merging);
