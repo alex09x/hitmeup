@@ -28,7 +28,7 @@ import {
   thread,
   ticket,
 } from "./board.ts";
-import { allowed, claim, ready, runner } from "./runs.ts";
+import { allowed, claim, ready, runner, webProfile } from "./runs.ts";
 import { expectError } from "./support.ts";
 import { call, type Json, ok, type Team, team } from "./team.ts";
 
@@ -73,6 +73,7 @@ test("only who reads the group sees an item, and the table says who moves it", a
     "scope.forbidden",
   );
   await ok(send(t, "PUT", lead, "/requests/site/spec", spec));
+  await webProfile(t);
   const tk = await ok(post(t, lead, "/requests/site/tickets", { title: "Write the page" }));
   expect(tk.name).toBe("site#1");
   expect(
@@ -98,9 +99,11 @@ test("a ticket waits for its blockers and a message moves nothing", async () => 
   const t = await team();
   await site(t);
   await building(t);
+  await webProfile(t);
   await ticket(t, { title: "Tokens" });
   let second = await ticket(t, { title: "Cards", blocked_by: ["site#1"] });
-  expect(second.blocked_by).toEqual([{ name: "site#1", state: "backlog" }]);
+  // site#1 has no blocker: Ready at once.
+  expect(second.blocked_by).toEqual([{ name: "site#1", state: "ready" }]);
   expect(
     message(await expectError(await go(t, t.alex, 2, "ready"), 409, "work.blocked")),
   ).toContain("site#1");

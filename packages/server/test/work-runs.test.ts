@@ -88,7 +88,8 @@ test("a runner claims a ready ticket and its green result goes to review", async
   expect(
     last.endsWith("Its agent says: Wrote index.html and styles.css. @bob look at the h1."),
   ).toBe(true);
-  expect(lines.length).toBe(4);
+  // The title, the claim and the review: a Ticket made Ready at once has no Backlog → Ready line.
+  expect(lines.length).toBe(3);
   // Who sees the Ticket sees its Run; who does not, does not.
   expect((await get(t, t.bob, `/runs/${id}`)).head_sha).toBe("b".repeat(40));
   await expectError(

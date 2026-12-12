@@ -18,7 +18,7 @@ import {
   queueOwnLanding,
 } from "@hitmeup/store/src/project/queue-landing.ts";
 import { getProjectDb } from "../src/projects.ts";
-import { get, go, post, send, ticket } from "./board.ts";
+import { get, post, send, ticket } from "./board.ts";
 import { intent, observed, queueDevice, step, take } from "./queue.ts";
 import { allowed, claim, end, ready, runner } from "./runs.ts";
 import { expectError } from "./support.ts";
@@ -127,8 +127,8 @@ test("accepting a Ticket with a landing mode stores it on its queue entry; witho
     });
   };
   await ok(accept(1, { landing: "branch" }));
+  // Made in a building Request with no blocker: Ready at once.
   await ticket(t, { title: "Second change", criteria: ["it opens"], profile: "web" });
-  await ok(go(t, t.alex, 2, "ready"));
   await ok(accept(2, {}));
   const lander = await queueDevice(t, "lander", 2);
   const db = getProjectDb(t.srv.state.projects, t.pid);

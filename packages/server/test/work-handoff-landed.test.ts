@@ -99,7 +99,9 @@ test("the fix of a review verdict has a previous result without landed", async (
 test("the fix of an escalation has a previous result without landed", async () => {
   const t = await team();
   const [list, builder, rev] = await reviewSetup(t);
-  for (const n of [0, 1, 2, 3]) {
+  // reviewconv#1: the failed review at the limit (the third by default) waits
+  // for a decision; the person's return then escalates to the stronger agent.
+  for (const n of [0, 1, 2]) {
     await build(t, builder, list, `b${n}`, `e${n}`);
     const h = await ok(claim(t, rev, `r${n}`, list));
     await ok(post(t, rev, finish(h), verdict(h, `v${n}`, "not_met")));

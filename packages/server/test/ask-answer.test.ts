@@ -15,6 +15,7 @@
 
 import { expect, test } from "bun:test";
 import { exec, get, inboxCode, linkedPair, passes, post, sendAsk, T1 } from "./ask-fed.ts";
+import { webProfile } from "./runs.ts";
 import { call, type Json, ok, type Team } from "./team.ts";
 
 const SHA = "d".repeat(40);
@@ -25,8 +26,9 @@ async function move(b: Team, code: string, to: string, note?: string): Promise<v
   await ok(post(b, b.alex, `/requests/${code}/move`, { to, if_rev: rev, note }));
 }
 
-/** B's Request `code` is shaped and built: it has a spec. */
+/** B's Request `code` is shaped and built: it has a spec; B has its only check profile `web`. */
 async function toBuilding(b: Team, code: string): Promise<void> {
+  await webProfile(b);
   await move(b, code, "shaping");
   const rev = (await get(b, b.alex, `/requests/${code}`)).rev;
   await ok(

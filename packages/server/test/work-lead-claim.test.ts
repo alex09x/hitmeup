@@ -73,7 +73,8 @@ test("the claim hands over the whole history of the Ticket", async () => {
   expect(runs[1]?.candidate).toBe(tk.candidate);
   const verdicts = (runs[1]?.verdict as Json).criteria as Json[];
   expect(verdicts.map((c) => [c.id, c.outcome])).toEqual([["c1", "cannot_check"]]);
-  expect((h.tickets as Json[]).map((x) => [x.name, x.state])).toEqual([["site#2", "backlog"]]);
+  // Made in a building Request with no blocker, site#2 is Ready at once.
+  expect((h.tickets as Json[]).map((x) => [x.name, x.state])).toEqual([["site#2", "ready"]]);
   expect(h.earlier).toEqual([]);
   expect((h.repo as Json).name).toBe("web");
   expect((h.repo as Json).base).toBe("main");

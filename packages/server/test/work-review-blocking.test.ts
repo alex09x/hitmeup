@@ -42,7 +42,8 @@ test("all criteria met with only nonblocking findings accepts and collects them 
   // A replay of the same end answers as the first and adds nothing.
   expect((await ok(post(t, rev, finish(h), v))).ticket_state).toBe("accepted");
   const f = await followUp(t);
-  expect(f.state).toBe("ready");
+  // followblock#1: the follow-up waits in Backlog until site#1 lands.
+  expect(f.state).toBe("backlog");
   const text = String(f.text);
   for (const finding of [RACE, TIP]) {
     const line = `${finding.path}:${finding.line} ${finding.text}`;

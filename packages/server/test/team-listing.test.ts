@@ -12,7 +12,7 @@
 
 import { expect, test } from "bun:test";
 import { code, enroll, key } from "./agent.ts";
-import { get, go, post, send, ticket } from "./board.ts";
+import { get, post, send, ticket } from "./board.ts";
 import { allowed, claim, end, ready, runner, tokenOf, webProfile } from "./runs.ts";
 import { type Json, ok, team } from "./team.ts";
 
@@ -29,8 +29,8 @@ test("a visible active assignment survives a newer finished run", async () => {
   expect(seatOf(restricted, "builder", "builder").key).not.toBe(k);
   expect(JSON.stringify(before)).not.toContain(device);
   const first = await ok(claim(t, builder, "first", allowed(profile)));
+  // Made in a building Request with no blocker: Ready at once.
   await ticket(t, { title: "Second", criteria: ["works"], profile: "web" });
-  await ok(go(t, t.alex, 2, "ready"));
   const second = await ok(claim(t, builder, "second", allowed(profile)));
   expect((first.run as Json).id).not.toBe((second.run as Json).id);
   await ok(end(t, builder, second.run as Json, "end-second", 0));

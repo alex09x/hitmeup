@@ -20,7 +20,17 @@ import { getProjectDb } from "../src/projects.ts";
 import { code, enroll, key } from "./agent.ts";
 import { BASE, get, go, post, reqMove, send, thread } from "./board.ts";
 import { accept, fedTeam, invite } from "./fed-support.ts";
-import { allowed, claim, end, ready, renew, runner, runnerDevice, tokenOf } from "./runs.ts";
+import {
+  allowed,
+  claim,
+  end,
+  ready,
+  renew,
+  runner,
+  runnerDevice,
+  tokenOf,
+  webProfile,
+} from "./runs.ts";
 import { expectError } from "./support.ts";
 import { call, type Json, ok, type Team, team } from "./team.ts";
 import { connect, recv, silent, subscribe } from "./ws.ts";
@@ -42,6 +52,7 @@ async function built(t: Team, chat: string, c: string) {
 test("who joined later does not see what was on the board before", async () => {
   const t = await team();
   await ok(post(t, t.alex, "/groups", { name: "fj", history: "from_join", members: ["@bob"] }));
+  await webProfile(t);
   await built(t, "#fj", "old");
   await ok(post(t, t.alex, "/requests/old/tickets", { title: "Secret step" }));
   // carol gets a seat now: nothing of `old` is there for her.

@@ -15,6 +15,7 @@
 
 import { expect, test } from "bun:test";
 import { building, post, reqMove, send, site } from "./board.ts";
+import { webProfile } from "./runs.ts";
 import { call, type Json, ok, type Team, team } from "./team.ts";
 
 const chat = async (t: Team, who: string, name: string) =>
@@ -26,6 +27,7 @@ const items = (page: Json) => page.items as Json[];
 
 test("history floors hide roots and parent requests", async () => {
   const t = await team();
+  await webProfile(t);
   await ok(post(t, t.alex, "/groups", { name: "fj", history: "from_join", members: ["@bob"] }));
   const root = String(
     ((await t.sent(t.alex, { chat: "#fj", body: "old root" })).message as Json).id,

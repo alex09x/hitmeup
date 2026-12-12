@@ -15,6 +15,7 @@
 import { expect, test } from "bun:test";
 import { TEXT_MAX } from "@hitmeup/proto";
 import { BASE, building, get, go, post, site, thread, ticket } from "./board.ts";
+import { webProfile } from "./runs.ts";
 import { expectError } from "./support.ts";
 import { call, type Json, ok, team } from "./team.ts";
 
@@ -27,6 +28,7 @@ test("a Request goes through the board by hand, and every change is a line", asy
     "hmu -p shop request move site shaping",
   );
   await building(t);
+  await webProfile(t);
   const r2 = await get(t, t.alex, "/requests/site");
   expect([r2.state, r2.accepted_spec_rev]).toEqual(["building", 1]);
   expect(await thread(t, t.bob, r2.thread_id)).toEqual([
@@ -39,9 +41,9 @@ test("a Request goes through the board by hand, and every change is a line", asy
     title: "Write the page",
     criteria: ["index.html opens", "it has one h1"],
   });
-  expect([tk.name, tk.state]).toEqual(["site#1", "backlog"]);
+  // A Ticket made in a building Request with no blocker is Ready at once.
+  expect([tk.name, tk.state]).toEqual(["site#1", "ready"]);
   expect((tk.criteria as Json[])[1]).toEqual({ id: "c2", text: "it has one h1" });
-  await ok(go(t, t.alex, 1, "ready"));
   expect((await ok(go(t, t.carol, 1, "running"))).holder).toBe("carol");
   const rev = await ok(go(t, t.carol, 1, "review"));
   expect([rev.waits, rev.holder]).toEqual(["person", null]);
@@ -60,7 +62,6 @@ test("a Request goes through the board by hand, and every change is a line", asy
   expect((await get(t, t.alex, "/waiting")).items).toEqual([]);
   expect(await thread(t, t.bob, done.thread_id)).toEqual([
     "Ticket site#1: Write the page",
-    "site#1: Backlog → Ready.",
     "site#1: Ready → Running, held by @carol.",
     "site#1: Running → Review.",
     "site#1: Review → Ready for a fix. The h1 is missing.",
@@ -70,8 +71,8 @@ test("a Request goes through the board by hand, and every change is a line", asy
   ]);
   const log = done.log as Json[];
   // 370b1210: the person's return with a note adds a count_restarted line.
-  expect(log.length).toBe(9);
-  expect((log[4] as Json).note).toBe("The h1 is missing.");
+  expect(log.length).toBe(8);
+  expect((log[3] as Json).note).toBe("The h1 is missing.");
   // The board has it all.
   const b = await get(t, t.bob, "/board");
   expect((((b.requests as Json[])[0] as Json).tickets as Json[])[0]?.name).toBe("site#1");
@@ -126,8 +127,8 @@ test("a long note on a return is kept whole", async () => {
   const t = await team();
   await site(t);
   await building(t);
+  await webProfile(t);
   await ticket(t, { title: "Write the page", criteria: ["index.html opens"] });
-  await ok(go(t, t.alex, 1, "ready"));
   await ok(go(t, t.carol, 1, "running"));
   const rev = await ok(go(t, t.carol, 1, "review"));
   const note = "Keep the footer and say why. ".repeat(60).trimEnd();
@@ -143,6 +144,7 @@ test("a long criterion is kept, and only more than a text is refused", async () 
   const t = await team();
   await site(t);
   await building(t);
+  await webProfile(t);
   const long = "The page names its reader and says why. ".repeat(30).trimEnd();
   const tk = await ticket(t, { title: "Write the page", criteria: [long] });
   expect(((tk.criteria as Json[])[0] as Json).text).toBe(long);

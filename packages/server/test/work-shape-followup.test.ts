@@ -124,6 +124,7 @@ test("a manual shaping move is claimable and a long question is kept", async () 
 
 test("a blocker ended by its request or by supersede leaves a line across requests", async () => {
   const t = await team();
+  await webProfile(t);
   for (const op of ["cancelled", "superseded"]) {
     const from = op === "cancelled" ? "first" : "second";
     const to = op === "cancelled" ? "needsfirst" : "needssecond";
@@ -137,9 +138,10 @@ test("a blocker ended by its request or by supersede leaves a line across reques
       send(t, "PUT", t.alex, `/requests/${to}/spec`, { if_rev: readyRequest.rev, spec: "A spec." }),
     );
     await ok(reqMove(t, t.alex, to, "building"));
-    const created = await ok(post(t, t.alex, `/requests/${to}/tickets`, { title: "Dependent" }));
+    // Made in a building Request with no blocker: Ready at once.
+    const ready = await ok(post(t, t.alex, `/requests/${to}/tickets`, { title: "Dependent" }));
+    expect(ready.state).toBe("ready");
     const path = `/requests/${to}/tickets/1`;
-    const ready = await ok(post(t, t.alex, `${path}/move`, { to: "ready", if_rev: created.rev }));
     const note = "Keep the current release note.";
     const backlog = await ok(
       post(t, t.alex, `${path}/move`, { to: "backlog", if_rev: ready.rev, note }),

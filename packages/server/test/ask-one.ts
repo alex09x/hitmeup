@@ -99,7 +99,5 @@ export async function readyInB(b: Team, code: string): Promise<void> {
       profile: "web",
     }),
   );
-  const t1 = `${base}/tickets/1`;
-  const tr = (await ok(call(b.srv, "GET", t1, b.alex))).rev;
-  await ok(call(b.srv, "POST", `${t1}/move`, b.alex, { to: "ready", if_rev: tr }));
+  // A Ticket made in a building Request with no blocker is Ready at once.
 }
