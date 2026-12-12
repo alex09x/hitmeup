@@ -11,7 +11,7 @@
 // The planner prompt tells the Coordinator to plan for parallel builds.
 
 import { expect, test } from "bun:test";
-import { shapePrompt } from "../src/runner-shape.ts";
+import { shapePrompt, TICKET_SIZE_RULE } from "../src/runner-shape.ts";
 
 test("shape planning asks for parallel builds and blocked_by only for real code dependencies", () => {
   const p = shapePrompt("data.json", "result.json", '"builder"');
@@ -31,4 +31,13 @@ test("shape planning keeps its forms and the twelve-Ticket limit", () => {
   expect(p).toContain('"kind":"questions"');
   expect(p).toContain('"kind":"draft"');
   expect(p).toContain("land independently in main");
+});
+
+test("shape planning says sequential parts are one Ticket", () => {
+  const p = shapePrompt("data.json", "result.json", '"builder"');
+  expect(p).toContain(TICKET_SIZE_RULE);
+  expect(p).toContain("one complete change that one agent makes in one pass");
+  expect(p).toContain("the second is blocked_by the first and nothing runs in parallel");
+  expect(p).toContain("are one Ticket");
+  expect(p).toContain("about 800-1000 changed lines without tests");
 });

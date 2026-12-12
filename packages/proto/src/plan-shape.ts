@@ -67,3 +67,10 @@ export function planShapeLine(plan: unknown): string | null {
     ? null
     : `starts at once: ${s.startsAtOnce} of ${s.total}; longest chain: ${s.longestChain}`;
 }
+
+/** An advisory hint to merge, when the longest chain is long relative to the plan; null otherwise. Never blocks a plan. */
+export function planChainHint(plan: unknown): string | null {
+  const s = planShapeOf(plan);
+  if (s === null || s.longestChain < 3 || s.longestChain * 2 <= s.total) return null;
+  return `hint: the longest chain is ${s.longestChain} of ${s.total} Tickets; parts that run one after another with nothing beside them may be one Ticket (advisory only)`;
+}

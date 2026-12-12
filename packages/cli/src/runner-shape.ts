@@ -54,6 +54,10 @@ export function approved(cfg: RunnerConfig, h: unknown): void {
   if (!same) throw new Error("The approved profiles differ from the Coordinator's local policy.");
 }
 
+/** The Ticket-size rule of the planner: wording only, not measured by code. */
+export const TICKET_SIZE_RULE =
+  "Ticket size: one Ticket is one complete change that one agent makes in one pass. Do not split work by criteria, by layer (store / server / cli) or by step when the parts run one after another. Two parts where the second is blocked_by the first and nothing runs in parallel beside them are one Ticket. Split only when parts can really be built at the same time, or when one part is too big for one pass (about 800-1000 changed lines without tests).\n";
+
 /** The prompt of a shape Run: the Request's data file, the result file, the forms. */
 export function shapePrompt(
   data: string,
@@ -73,6 +77,7 @@ export function shapePrompt(
     "Plan each Ticket so it can land independently in main and all project tests pass after it lands. Put any regression test that fails before a fix in the same Ticket as that fix. Do not make Tickets solely to add a test or perform verification. This applies to every project, regardless of release or deployment rules.\n" +
     "Plan for parallel builds: divide the work so that as many Tickets as possible can be built at the same time, in different files and modules. When Tickets share an interface or a type, put it into its own small first Ticket and let the independent consumers follow it. Set blocked_by only when a Ticket really uses code that another Ticket adds. An order that is merely more logical, or a dependency 'just in case', is not a reason for blocked_by.\n" +
     "Put any remaining unknowns in assumptions. Make at most twelve Tickets. Make each criterion one condition a reviewer can check, in a sentence or two. Do not make the text of a commit message a criterion when it can be written as an acceptance note in the Ticket text; the Queue and the reviewer can add such text to the commit body at landing. A criterion never asks for something to be in the report; a test criterion names the test files or the behaviour, and the Runner's check on the build node is its evidence. Do not write a criterion that all existing tests of the project pass: the full suite is run by CI or at the end of the group. A criterion may name concrete test files or a behaviour; the Runner's check runs the named files and the tests next to the changed code. When a criterion is about a flaky or unstable test, write it in the checkable form 'test X passes N times in a row, one at a time', where X is a named test file or test and N is at most 10; the reviewer asks the Runner for exactly such a run. Use a title of at most 120 characters, the exact listed profile names, and use plan entry numbers starting at 1 for dependencies. Do not include commands, addresses, or profile contents. Then stop.\n";
+  p += TICKET_SIZE_RULE;
   if (canAnswer && mustPlan) {
     p +=
       "This Request came from another project, and its conversation stopped at the round limit: the other project ordered the work. " +
