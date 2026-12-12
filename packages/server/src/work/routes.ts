@@ -30,6 +30,7 @@ import * as clean from "../routes/work-queue-clean.ts";
 import * as flaky from "../routes/work-queue-flaky.ts";
 import * as groupEnd from "../routes/work-queue-groups.ts";
 import * as merges from "../routes/work-queue-merges.ts";
+import * as queueStats from "../routes/work-queue-stats.ts";
 import * as repoLink from "../routes/work-repo-link.ts";
 import * as requests from "../routes/work-requests.ts";
 import * as rules from "../routes/work-rules.ts";
@@ -97,6 +98,7 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("POST", `${p}/queue/branches/:code/made`, queue.branchDone);
   on("POST", `${p}/queue/branches/:code/behind`, queue.branchBehindRoute);
   on("POST", `${p}/queue/branches/:code/conflict`, merges.conflictRoute);
+  on("GET", `${p}/queue/stats`, queueStats.statsRoute);
   on("POST", `${p}/queue/merges`, merges.readyRoute);
   on("POST", `${p}/queue/merges/:code/landing`, merges.landingRoute);
   on("GET", "/worker/group-merge-jobs", groupMerges.jobs);

@@ -19,6 +19,7 @@ import { fail } from "./failure.ts";
 import type { Context } from "./program.ts";
 import type { Scoped } from "./program-messages.ts";
 import { serveQueue } from "./queue.ts";
+import { queueStats } from "./queue-stats-cmd.ts";
 import { settleCommands } from "./request-settle.ts";
 import { rulesCommands } from "./rules-cmd.ts";
 import { serveRunner } from "./runner.ts";
@@ -400,6 +401,12 @@ export function workCommands(root: Command, env: Env, run: Scoped, context: () =
         w.queueEnroll(env, s, agent, o.device, o.repo),
       ),
     );
+  queue
+    .command("stats")
+    .description("Tickets the Queue landed in the last hours: per hour, batch and single")
+    .option("--hours <n>", "the window in hours, 1 to 720 (default 24)", int)
+    .option("--repo <repo>", "only this repository")
+    .action(run((s, o: { hours?: number; repo?: string }) => queueStats(env, s, o.hours, o.repo)));
   queue
     .command("withdraw <ticket>")
     .description("take a Ticket out before a landing intent is recorded")
