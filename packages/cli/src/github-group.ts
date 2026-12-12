@@ -33,13 +33,42 @@ interface RunJson {
 
 const BAD = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure"]);
 const NOTE_MAX = 6_000;
+const DETAIL_MAX = 1_900;
+
+/** Why GitHub refused a merge: behind its base, a conflict, or anything else. */
+export type RefusalReason = "behind" | "conflict" | "other";
+
+/** GitHub answered a merge with a refusal; the Queue reports it (merge_refused) instead of dropping it. */
+export class MergeRefused extends GithubError {
+  constructor(
+    message: string,
+    status: number,
+    readonly reason: RefusalReason,
+    readonly detail: string,
+  ) {
+    super(message, status);
+    this.name = "MergeRefused";
+  }
+}
+
+/** The kind of a refusal, from the PR's merge state and the words GitHub gave. */
+export function classifyRefusal(
+  state: { mergeable_state?: string; mergeable?: boolean | null },
+  message: string,
+): RefusalReason {
+  const s = (state.mergeable_state ?? "").toLowerCase();
+  if (s === "behind" || /required status check/i.test(message)) return "behind";
+  if (s === "dirty" || state.mergeable === false || /conflict/i.test(message)) return "conflict";
+  return "other";
+}
 
 export function groupGithub(g: Github, repo: string) {
   return {
     /**
      * Merge PR `number` into its base by a merge commit; the merge commit's
      * SHA. A PR that is merged already answers with its own merge commit, and
-     * a PR that cannot be merged now (conflicts, a head that moved) is an error.
+     * a PR that cannot be merged now is a MergeRefused with its reason (behind
+     * its base, conflict, other); a failing GitHub is a plain error.
      */
     async mergePull(number: number, title: string, head: string): Promise<string> {
       // `sha` makes GitHub refuse (409) when the head is no longer the reviewed one.
@@ -47,14 +76,45 @@ export function groupGithub(g: Github, repo: string) {
         "PUT",
         `/repos/${repo}/pulls/${number}/merge`,
         { merge_method: "merge", commit_title: title.slice(0, 200), sha: head },
-        [405, 409],
+        [405, 409, 422],
       );
       const merged = (r.json as MergedJson | null)?.sha;
       if (r.status === 200 && typeof merged === "string") return merged;
       const now = await g.request("GET", `/repos/${repo}/pulls/${number}`);
-      const p = now.json as MergedJson | null;
+      const p = now.json as (MergedJson & { mergeable_state?: string; mergeable?: boolean }) | null;
       if (p?.merged === true && typeof p.merge_commit_sha === "string") return p.merge_commit_sha;
-      throw new GithubError(`GitHub did not merge PR #${number} (status ${r.status}).`, r.status);
+      const said = (r.json as { message?: string } | null)?.message ?? "";
+      const reason = classifyRefusal(p ?? {}, said);
+      const detail = (said || `status ${r.status}`).slice(0, DETAIL_MAX);
+      throw new MergeRefused(
+        `GitHub did not merge PR #${number} (status ${r.status}, ${reason}): ${detail}`,
+        r.status,
+        reason,
+        detail,
+      );
+    },
+
+    /**
+     * Bring the PR's head branch up to date with its base (GitHub merges the base
+     * in, asynchronously: 202). "conflict": 422, the base does not merge cleanly;
+     * "moved": the head is no longer `expected`. Anything else is an error.
+     */
+    async updateBranch(
+      number: number,
+      expected: string,
+    ): Promise<{ result: "accepted" | "conflict" | "moved"; detail: string }> {
+      const r = await g.request(
+        "PUT",
+        `/repos/${repo}/pulls/${number}/update-branch`,
+        { expected_head_sha: expected },
+        [422],
+      );
+      const said = (r.json as { message?: string } | null)?.message ?? "";
+      const detail = said.slice(0, DETAIL_MAX);
+      if (r.status !== 422) return { result: "accepted", detail };
+      if (/expected head sha|head branch was modified/i.test(said))
+        return { result: "moved", detail };
+      return { result: "conflict", detail };
     },
 
     /** The head commit of PR `number`, which is merged: the commit that was merged. */

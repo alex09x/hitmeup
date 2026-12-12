@@ -19,6 +19,8 @@
 //   merge         merge the PR into the base once (a PR that is merged is not
 //                 merged again; with the landing mode of a person, the person
 //                 merges and the Queue only reads it), report the merge;
+//             (a refusal is reported as merge_refused with its reason);
+//   sync          bring a PR that is behind its base up to date (queue-end-sync.ts);
 //   close_issues  close each GitHub issue of the group, report each;
 //   delete_branch the group ended with all Requests cancelled and no PR: delete
 //                 its branch (a group branch only, never the base), report it.
@@ -29,6 +31,7 @@ import { groups } from "@hitmeup/proto";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
 import { deleteGroupBranch } from "./queue-end-delete.ts";
+import { reportRefusal, syncStep } from "./queue-end-sync.ts";
 
 type Obj = Record<string, unknown>;
 
@@ -43,6 +46,8 @@ export interface EndGit {
   oversizedAtBase?(base: string, head: string): Promise<string[]>;
   /** Delete the branch in the Queue's store and on the remote; fine when it is already gone. */
   deleteBranch?(branch: string): Promise<void>;
+  /** The paths on which `head` and `base` conflict. */
+  conflicts?(base: string, head: string): Promise<string[]>;
 }
 
 /** GitHub, as the end of a group needs it. */
@@ -65,6 +70,11 @@ export interface EndGithub {
   pullState(number: number): Promise<{ state: "open" | "merged" | "closed"; base: string }>;
   /** Merge only if the PR's head is still `sha`, the head that was reviewed and tested. */
   mergePull(number: number, title: string, sha: string): Promise<string>;
+  /** Ask GitHub to merge the base into the PR's branch (asynchronous), only while its head is `expected`. */
+  updateBranch(
+    number: number,
+    expected: string,
+  ): Promise<{ result: "accepted" | "conflict" | "moved"; detail: string }>;
   /** The head commit of a PR that is merged: what was merged. */
   mergedHead(number: number): Promise<string>;
   /** The merge commit of a PR that is merged. */
@@ -87,6 +97,8 @@ export interface Job {
   branch: string;
   action: string;
   head: string | null;
+  /** The head and base the group had when it was found behind (a sync step). */
+  sync: { old_head: string; base_sha: string } | null;
   pr_number: number | null;
   landed: { ticket: string; old: string; head: string }[];
   requests: { code: string; title: string; issue_number: number | null }[];
@@ -108,6 +120,14 @@ function jobOf(raw: unknown): Job {
     branch: str(at(raw, "branch"), "branch"),
     action: str(at(raw, "action"), "action"),
     head: typeof head === "string" ? head : null,
+    sync:
+      typeof at(at(raw, "sync"), "old_head") === "string" &&
+      typeof at(at(raw, "sync"), "base_sha") === "string"
+        ? {
+            old_head: at(at(raw, "sync"), "old_head") as string,
+            base_sha: at(at(raw, "sync"), "base_sha") as string,
+          }
+        : null,
     pr_number: typeof pr === "number" ? pr : null,
     landed: list("landed").map((l) => ({
       ticket: str(at(l, "ticket"), "ticket"),
@@ -302,7 +322,13 @@ async function merge(io: EndIo, j: Job, base: string): Promise<boolean> {
       );
       return false;
     }
-    sha = await io.github.mergePull(j.pr_number, pullTitle(j), j.head);
+    try {
+      sha = await io.github.mergePull(j.pr_number, pullTitle(j), j.head);
+    } catch (e) {
+      // A refusal is reported with its reason, not only thrown; anything else still throws.
+      if (await reportRefusal(io, j, (b) => report(io, j, b), e)) return true;
+      throw e;
+    }
   }
   await report(io, j, { kind: "merged", sha });
   io.say(`${j.code}: merged into the base at ${sha.slice(0, 12)}`);
@@ -343,6 +369,7 @@ export async function endGroups(
         pr: async () => (await openPr(io, j, base), true),
         ci: () => checks(io, j, base),
         merge: () => merge(io, j, base),
+        sync: () => syncStep(io, j, (b) => report(io, j, b)),
         close_issues: () => closeIssues(io, j),
         delete_branch: () => deleteGroupBranch(io, j, base),
       };

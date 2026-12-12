@@ -13,6 +13,9 @@
 // repository, after the branch and the base are fetched; GitHub is the
 // repository's link in the Queue's policy, with the machine's login.
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { parseGitHubRepo } from "@hitmeup/proto";
 import type { Env } from "./env.ts";
 import { type Github, github } from "./github.ts";
@@ -21,6 +24,7 @@ import { type EndGit, type EndGithub, type EndIo, endGroups } from "./queue-end.
 import { git_ } from "./queue-job.ts";
 import { remove } from "./queue-prune.ts";
 import type { RunnerConfig } from "./runner-config.ts";
+import { conflict } from "./runner-conflict.ts";
 import { transport } from "./runner-git-author.ts";
 import { landingRemote } from "./runner-git-folder.ts";
 import { reviewBase } from "./runner-review-base.ts";
@@ -68,6 +72,7 @@ export async function runEnd(o: EndWorker): Promise<number> {
       failureNotes: extra.failureNotes,
       pullState: (n) => client.pullState(n),
       mergePull: extra.mergePull,
+      updateBranch: extra.updateBranch,
       mergedHead: extra.mergedHead,
       mergedSha: extra.mergedSha,
       closeIssue: extra.closeIssue,
@@ -85,6 +90,14 @@ export async function runEnd(o: EndWorker): Promise<number> {
       diff: (base, head) => git.ok(m, [...DIFF, `${base}...${head}`]),
       files: async (old, head) =>
         (await git.ok(m, [...DIFF, "--name-only", "-z", old, head])).split("\0").filter(Boolean),
+      conflicts: async (base, head) => {
+        const out = join(mkdtempSync(join(tmpdir(), "hmu-sync-")), "conflict.raw");
+        try {
+          return (await conflict(git, m, base, head, out))?.paths ?? [];
+        } finally {
+          rmSync(dirname(out), { recursive: true, force: true });
+        }
+      },
       oversizedAtBase: async (base, head) => {
         const from = await reviewBase(git, m, base, head);
         const paths = await reads.files(from, head);

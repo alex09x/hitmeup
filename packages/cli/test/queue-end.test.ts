@@ -112,6 +112,7 @@ function stand(job: Obj): Stand {
       state.merged = true;
       return MERGE;
     },
+    updateBranch: async () => ({ result: "accepted", detail: "" }),
     mergedHead: async () => state.mergedHead,
     mergedSha: async () => MERGE,
     closeIssue: async (n) => {
