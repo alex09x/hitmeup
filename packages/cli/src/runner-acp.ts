@@ -24,6 +24,7 @@ import {
   type Seen,
   snapshotWeek,
 } from "./route-quota.ts";
+import { quotaErrorWeek } from "./route-quota-limit.ts";
 import type { Feed } from "./run-activity.ts";
 import { acpFailure } from "./runner-acp-error.ts";
 import { collectStderr, STDERR_WAIT_MS } from "./runner-acp-stderr.ts";
@@ -255,6 +256,13 @@ async function session(peer: Peer, s: Session): Promise<Ended> {
     // A turn refused for a limit carries the week in its error.
     const w = claudeErrorWeek(o(e).data, now());
     if (w !== undefined && !s.week.standard) s.claude.seen = w;
+    // The quota code (-32003) says it is exhausted until its resetsAt.
+    const x = quotaErrorWeek(e, now());
+    if (x !== undefined) {
+      s.week.seen = x;
+      s.week.standard = true;
+      delete s.claude.seen;
+    }
     throw e;
   }
 }
