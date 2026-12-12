@@ -28,6 +28,7 @@ import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
 import { makeBranches } from "./queue-branches.ts";
 import { checkBinding, cleanRecovery, observation, readJson } from "./queue-cleanup.ts";
+import { confirmUnderLease, isAlreadyDone } from "./queue-confirm.ts";
 import { runEnd } from "./queue-end-io.ts";
 import { folderNote, landingMode } from "./queue-folder.ts";
 import { landGreen, withTicket } from "./queue-green.ts";
@@ -307,6 +308,12 @@ class QueueWorker {
     const leaseMs = at(q, "lease_ms");
     if (typeof leaseMs !== "number") throw config("Queue lease is missing.");
     const watch = new Watch(begun, leaseMs);
+    // An already-done candidate has no commit: under this claim main is fetched and compared
+    // with its head; no branch, merge, push or PR. Ordinary candidates never come here.
+    if (isAlreadyDone(q)) {
+      const end = await confirmUnderLease(this, q, watch);
+      return end === undefined || this.stop.isPreserving ? false : this.settle(q, end);
+    }
     const landing: Obj = { ...q };
     if (q.phase === "checking") {
       const body = await preparedUnderLease(this, q, watch, name(q));
