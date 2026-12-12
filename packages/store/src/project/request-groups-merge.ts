@@ -21,7 +21,9 @@
 // `failed` and the group waits for the lead with a note that says what to do
 // by hand. The same conflict reported again changes nothing. A report of the
 // branch 0 behind its base resets the state (request-groups-branch.ts). A merging
-// group with its sync wanted is served too; its landing sends it to full_test.
+// group with its sync wanted is served too; its landing sends it to full_test. A
+// group that waits only because the lane does not take its merge is served as
+// well (request-groups-merge-refused.ts); a claim, a result and a reset clear that reason.
 import type { Database } from "bun:sqlite";
 import {
   GROUP_MERGE_ATTEMPTS,
@@ -33,6 +35,7 @@ import { read, write } from "../conn.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
 import { groupRepoTx } from "./request-groups-branch.ts";
+import { CONFLICT_NOTE, manualText } from "./request-groups-merge-manual.ts";
 import type {
   MergeApplied,
   MergeClaim,
@@ -43,11 +46,10 @@ import type {
   WantedMerge,
 } from "./request-groups-merge-types.ts";
 import { REFUSAL_COLS, type RefusalRow, syncedTx } from "./request-groups-refusal.ts";
+import { clearRefusalTx, mergingOr, withdrawRefusalsTx, workingOr } from "./request-groups-wait.ts";
 
+export { CONFLICT_NOTE, MANUAL_MAX, manualText } from "./request-groups-merge-manual.ts";
 export type * from "./request-groups-merge-types.ts";
-
-/** The note a Ticket gets while it waits on a group-branch conflict; only such waits end with the sync. */
-export const CONFLICT_NOTE = "Waits for the lead on the group branch: ";
 
 /** How long after its lease a claimed merge Run that said nothing counts as failed (ms). */
 export const MERGE_GRACE_MS = 10 * 60 * 1000;
@@ -68,50 +70,19 @@ interface Row {
 
 const COLS = `id, code, merge_state, merge_attempts, merge_claim, merge_fence, merge_lease_until,
   merge_branch, merge_base, merge_paths, merge_result`;
-const MADE = "branch IS NOT NULL AND branch_made_at IS NOT NULL";
+export const MADE = "branch IS NOT NULL AND branch_made_at IS NOT NULL";
 
-/** A group a merge Run may serve: working, or merging with its sync wanted. */
-const OPEN = "(state='working' OR (state='merging' AND sync_state='wanted'))";
+/**
+ * A group a merge Run may serve: working, or merging with its sync wanted;
+ * either one also while it waits only on its merge reason.
+ */
+export const OPEN = `(${workingOr("request_groups")}
+  OR (${mergingOr("request_groups")} AND sync_state='wanted'))`;
 
 const rowTx = (c: Database, where: string, key: string): Row | null =>
   c.query<Row, [string]>(`SELECT ${COLS} FROM request_groups WHERE ${where}`).get(key);
 
 const pathsOf = (g: Row): string[] => JSON.parse(g.merge_paths) as string[];
-
-/** A Ticket's note holds 1,000 characters; the manual text fits it whole after CONFLICT_NOTE. */
-export const MANUAL_MAX = 1_000 - CONFLICT_NOTE.length;
-
-/** A branch name of at most 255 characters (the wire's limit), so the steps always fit. */
-const clip = (name: string) => (name.length > 255 ? `${name.slice(0, 254)}…` : name);
-
-/** The conflicting paths that fit in `room` characters: whole paths, then how many more. */
-function pathList(paths: string[], room: number): string {
-  const more = (k: number) => (paths.length > k ? ` and ${paths.length - k} more.` : ".");
-  for (let k = paths.length; k > 0; k--) {
-    const text = `${paths.slice(0, k).join(", ")}${more(k)}`;
-    if (text.length <= room) return text;
-  }
-  const first = paths[0];
-  if (first === undefined) return "not named by git.";
-  // Not even one whole path fits: the first one, cut.
-  return `${first.slice(0, Math.max(0, room - more(1).length - 1))}…${more(1)}`;
-}
-
-/**
- * What a person (the lead) does by hand once the merge Run failed twice: the
- * steps first, then as many conflicting paths as fit. One text for the
- * waiting Tickets' note (after CONFLICT_NOTE) and the group's card, at most
- * MANUAL_MAX characters, so neither surface cuts it.
- */
-export function manualText(branch: string, base: string, paths: string[]): string {
-  const head = [
-    `The merge Run failed ${GROUP_MERGE_ATTEMPTS} times. Merge by hand: check out the group branch ${clip(branch)},`,
-    `merge the base ${clip(base)} into it, resolve the conflicts, and push the branch.`,
-    "The waiting Tickets go back to the Queue once the branch is up to date.",
-    "Conflicting paths: ",
-  ].join(" ");
-  return `${head}${pathList(paths, MANUAL_MAX - head.length)}`;
-}
 
 /** The note of a Ticket that waits on the conflict of group `groupId`: the manual steps once its merge failed. */
 export function conflictNoteTx(c: Database, groupId: string | null, why: string): string {
@@ -247,9 +218,21 @@ function wantedOf(c: Database, g: Row): WantedMerge | null {
   };
 }
 
-/** The wanted merges of the project's working groups (expired claims counted first). */
-export function wantedMerges(db: ProjectDb): { jobs: WantedMerge[]; failed: string[] } {
-  const failed = write(db, (c) => immediate(c, (tx) => expireMergesTx(tx, now(db))));
+/**
+ * The wanted merges of the project's working groups (expired claims counted
+ * first, stale merge reasons withdrawn first: `withdrawn` names those groups).
+ */
+export function wantedMerges(db: ProjectDb): {
+  jobs: WantedMerge[];
+  failed: string[];
+  withdrawn: string[];
+} {
+  const { failed, withdrawn } = write(db, (c) =>
+    immediate(c, (tx) => {
+      const at = now(db);
+      return { failed: expireMergesTx(tx, at), withdrawn: withdrawRefusalsTx(tx, at) };
+    }),
+  );
   const jobs = read(db, (c) =>
     c
       .query<Row, []>(
@@ -259,7 +242,7 @@ export function wantedMerges(db: ProjectDb): { jobs: WantedMerge[]; failed: stri
       .all()
       .flatMap((g) => wantedOf(c, g) ?? []),
   );
-  return { jobs, failed };
+  return { jobs, failed, withdrawn };
 }
 
 /** A lane claims the wanted merge of group `code` for `leaseMs`; one Run holds it at a time. null: no such group. */
@@ -279,6 +262,8 @@ export function claimMerge(db: ProjectDb, code: string, leaseMs: number): MergeC
         `UPDATE request_groups SET merge_state='running', merge_claim=?2, merge_fence=?3,
                 merge_lease_until=?4, merge_at=?5 WHERE id=?1`,
       ).run(g.id, claim, fence, until, at);
+      // The lane took it: the reason it gave for not taking it is gone, and the group works on.
+      clearRefusalTx(tx, g.id, at);
       return {
         applied: true,
         state: "running",
@@ -307,6 +292,7 @@ export function mergeReport(
         g.merge_claim === report.claim &&
         g.merge_fence === report.fence;
       if (!holds) return { applied: false, state: g.merge_state, failed: expired };
+      clearRefusalTx(tx, g.id, at);
       if (report.status === "failed") {
         const state = failTx(tx, g, report.reason, at);
         return {
@@ -386,9 +372,10 @@ export function mergeLanding(
   );
 }
 
-/** The branch of group `groupId` is up to date with its base: the merge state and attempts reset. */
+/** The branch of group `groupId` is up to date with its base: the merge state, attempts and reason reset. */
 export function mergeResetTx(c: Database, groupId: string, at: number): boolean {
-  return (
+  const cleared = clearRefusalTx(c, groupId, at);
+  const reset =
     c
       .query(
         `UPDATE request_groups SET merge_state='idle', merge_attempts=0, merge_claim=NULL,
@@ -396,6 +383,6 @@ export function mergeResetTx(c: Database, groupId: string, at: number): boolean 
                 merge_result=NULL, merge_why=NULL, merge_note=NULL, merge_tell=0, merge_at=?2
           WHERE id=?1 AND (merge_state<>'idle' OR merge_attempts>0)`,
       )
-      .run(groupId, at).changes > 0
-  );
+      .run(groupId, at).changes > 0;
+  return reset || cleared;
 }

@@ -104,6 +104,7 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("GET", "/worker/group-merge-jobs", groupMerges.jobs);
   on("POST", "/worker/projects/:p/groups/:code/merge/claim", groupMerges.claim);
   on("POST", "/worker/projects/:p/groups/:code/merge/result", groupMerges.report);
+  on("POST", "/worker/projects/:p/groups/:code/merge/refused", groupMerges.refused);
   on("POST", `${p}/queue/groups`, groupEnd.endJobsRoute);
   on("POST", `${p}/queue/groups/:code/report`, groupEnd.endReportRoute);
   on("POST", `${p}/queue/flaky`, flaky.flakyRoute);

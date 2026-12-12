@@ -20,9 +20,21 @@
 //   builder's run time limit, and a Run that says nothing past it and a grace
 //   counts as one failed attempt;
 // - `POST /v1/worker/projects/{p}/groups/{code}/merge/result` (GroupMergeResult): the
-//   Run's report, naming its claim; a report of an older claim changes nothing.
+//   Run's report, naming its claim; a report of an older claim changes nothing;
+// - `POST /v1/worker/projects/{p}/groups/{code}/merge/refused` (GroupMergeRefused):
+//   why the lane does not take the merge of the named attempt, repeated on every
+//   check while it stands. The group waits for a person with it until a claim, or
+//   until no report comes within the expiry (request-groups-merge-refused.ts); a
+//   reason that stands for the lead delay is told to the lead once. A report of
+//   another attempt changes nothing.
 
-import { ApiError, type GroupMergeClaim, GroupMergeJob, GroupMergeResult } from "@hitmeup/proto";
+import {
+  ApiError,
+  type GroupMergeClaim,
+  GroupMergeJob,
+  GroupMergeRefused,
+  GroupMergeResult,
+} from "@hitmeup/proto";
 import { projectPause } from "@hitmeup/store/src/project/pause.ts";
 import {
   claimMerge,
@@ -30,6 +42,7 @@ import {
   type WantedMerge,
   wantedMerges,
 } from "@hitmeup/store/src/project/request-groups-merge.ts";
+import { mergeRefused } from "@hitmeup/store/src/project/request-groups-merge-refused.ts";
 import { workProfile, workRepos } from "@hitmeup/store/src/project/work-setup.ts";
 import { listMemberships } from "@hitmeup/store/src/server/projects.ts";
 import type { Context } from "hono";
@@ -84,7 +97,8 @@ export function jobs(c: Context, st: AppState): Response {
       continue;
     if (projectPause(ip.db) !== null) continue;
     const wanted = wantedMerges(ip.db);
-    if (wanted.failed.length > 0) notify(st.hub, ip.project.id);
+    if (wanted.failed.length > 0 || wanted.withdrawn.length > 0) notify(st.hub, ip.project.id);
+    // A merge reason that stood for the lead delay is told here too (once).
     tellLead(ip, st);
     for (const w of wanted.jobs) {
       const job = jobOf(ip, w);
@@ -120,5 +134,18 @@ export async function report(c: Context, st: AppState): Promise<Response> {
   if (done === null) throw ApiError.addressNotFound(`group ${code}`);
   if (done.applied || done.failed.length > 0) notify(st.hub, ip.project.id);
   tellLead(ip, st);
+  return c.json({ applied: done.applied, state: done.state });
+}
+
+/** `POST /v1/worker/projects/{p}/groups/{code}/merge/refused`. */
+export async function refused(c: Context, st: AppState): Promise<Response> {
+  const req = await jsonBody(c, GroupMergeRefused);
+  const ip = adminOf(c, st);
+  const code = c.req.param("code") ?? "";
+  const done = mergeRefused(ip.db, code, req);
+  if (done === null) throw ApiError.addressNotFound(`group ${code}`);
+  if (done.changed) notify(st.hub, ip.project.id);
+  // A report of another attempt has no effect at all; expiry and notices are the jobs route's.
+  if (done.applied) tellLead(ip, st);
   return c.json({ applied: done.applied, state: done.state });
 }

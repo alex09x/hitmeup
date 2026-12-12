@@ -194,7 +194,7 @@ test("c4: two failed attempts (a failed Run, a refused landing, an expired lease
   s.later(LEASE + MERGE_GRACE_MS - 1);
   expect(wantedMerges(s.b.db).failed).toEqual([]);
   s.later(2);
-  expect(wantedMerges(s.b.db)).toEqual({ jobs: [], failed: ["g1"] });
+  expect(wantedMerges(s.b.db)).toEqual({ jobs: [], failed: ["g1"], withdrawn: [] });
   expect(wantedMerges(s.b.db).failed).toEqual([]);
   const g = s.group();
   expect(g).toMatchObject({ merge_state: "failed", merge_attempts: 2 });

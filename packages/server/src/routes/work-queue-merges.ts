@@ -23,7 +23,9 @@
 // When a merge turns failed, the store keeps that the lead is to be told; the
 // next call of any merge route (worker or Queue) posts the one line to the
 // group's chat, addressed to the lead (the Coordinators who may work there).
-// The line is the server's: the caller needs no seat in that chat.
+// The line is the server's: the caller needs no seat in that chat. A reason the
+// worker lane gave for not taking a merge, once it stood for the lead delay, is
+// told the same way, once (request-groups-merge-refused.ts).
 
 import { ApiError, GroupMergeLanding, GroupMergeReady, GroupSyncConflict } from "@hitmeup/proto";
 import { groupLeads } from "@hitmeup/store/src/project/queue-group-conflict.ts";
@@ -32,7 +34,13 @@ import {
   readyMerges,
   syncConflict,
 } from "@hitmeup/store/src/project/request-groups-merge.ts";
+import {
+  refusalLine,
+  refusalTells,
+  refusalTold,
+} from "@hitmeup/store/src/project/request-groups-merge-refused.ts";
 import { mergeTells, mergeTold } from "@hitmeup/store/src/project/request-groups-merge-tell.ts";
+import type { Post } from "@hitmeup/store/src/project/work.ts";
 import type { Context } from "hono";
 import { z } from "zod";
 import { jsonBody } from "../body.ts";
@@ -43,26 +51,45 @@ import { type AppState, now as stNow } from "../state.ts";
 import * as work from "../work/core.ts";
 import { mine } from "./work-queue-groups.ts";
 
-/** Post the line of every failed merge of the project whose lead is still to be told; once each. */
-export function tellLead(ip: InProject, st: AppState): void {
+/** Post `body` to chat `chatId`, waking the lead, through `told`; the hub hears of a written line. */
+function toLead(
+  ip: InProject,
+  st: AppState,
+  chatId: string,
+  body: string,
+  told: (post: Post, max: number) => string | null,
+): void {
   const limits = st.msgLimits;
-  for (const t of mergeTells(ip.db)) {
-    try {
-      const chat = groupChat(ip, t.chat_id);
-      const made = work.serverLine(ip, chat, null, `Group ${t.code}: ${t.note}`, limits, stNow(st));
-      const leads = new Set(groupLeads(ip.db, chat.id));
-      const post = {
-        ...made,
-        recipients: made.recipients.map((r) =>
-          leads.has(r.principal_id) ? { ...r, attention: "wake" as const, reason: "role" } : r,
-        ),
-      };
-      if (mergeTold(ip.db, t.code, post, limits.bodyChars) !== null) notify(st.hub, ip.project.id);
-    } catch (e) {
-      // The chat is gone or changed under the call: the next call tries again; the card says it.
-      if (!(e instanceof ApiError)) throw e;
-    }
+  try {
+    const chat = groupChat(ip, chatId);
+    const made = work.serverLine(ip, chat, null, body, limits, stNow(st));
+    const leads = new Set(groupLeads(ip.db, chat.id));
+    const post = {
+      ...made,
+      recipients: made.recipients.map((r) =>
+        leads.has(r.principal_id) ? { ...r, attention: "wake" as const, reason: "role" } : r,
+      ),
+    };
+    if (told(post, limits.bodyChars) !== null) notify(st.hub, ip.project.id);
+  } catch (e) {
+    // The chat is gone or changed under the call: the next call tries again; the card says it.
+    if (!(e instanceof ApiError)) throw e;
   }
+}
+
+/**
+ * Post the line of every failed merge of the project whose lead is still to
+ * be told, and of every merge reason that stood for the lead delay; once each.
+ */
+export function tellLead(ip: InProject, st: AppState): void {
+  for (const t of mergeTells(ip.db))
+    toLead(ip, st, t.chat_id, `Group ${t.code}: ${t.note}`, (post, max) =>
+      mergeTold(ip.db, t.code, post, max),
+    );
+  for (const t of refusalTells(ip.db))
+    toLead(ip, st, t.chat_id, refusalLine(t), (post, max) =>
+      refusalTold(ip.db, t.code, t.reason, post, max),
+    );
 }
 
 const Repo = z.object({ repo: z.string() });

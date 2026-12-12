@@ -26,6 +26,7 @@
 import type { Database } from "bun:sqlite";
 import { GROUP_MERGE_REFUSALS_MAX, type groups } from "@hitmeup/proto";
 import { journalTx } from "./request-groups-journal.ts";
+import { mergingOr, REFUSAL_CLEARED } from "./request-groups-wait.ts";
 
 /** The columns of a group the refusal and sync rules read. */
 export interface RefusalRow {
@@ -132,13 +133,23 @@ export function refuseTx(
 /**
  * The Queue reports group `g` brought up to date, at `head`: the group goes through the CI
  * again (state `full_test`, `ci_green_at` cleared, the review kept and moved to the new head,
- * the sync done). A group that is not merging, or whose head is `head` already, changes nothing.
+ * the sync done). A merging group that waits only because the worker lane does not take its
+ * merge Run is still merging: the sync withdraws that reason and its wait
+ * (request-groups-wait.ts). A group that is not merging, or whose head is `head` already,
+ * changes nothing.
  */
 export function syncedTx(c: Database, g: RefusalRow, head: string, at: number): boolean {
-  if (g.state !== "merging" || g.merged_at !== null || g.review_head === head) return false;
+  if (g.merged_at !== null || g.review_head === head) return false;
+  const merging =
+    g.state === "merging" ||
+    c
+      .query(`SELECT 1 FROM request_groups WHERE id=?1 AND ${mergingOr("request_groups")}`)
+      .get(g.id) !== null;
+  if (!merging) return false;
   c.query(
     `UPDATE request_groups SET state='full_test', review_head=?3, ci_green_at=NULL,
-            sync_state='idle', sync_old_head=NULL, sync_base=NULL, rev=rev+1, updated_at=?2
+            sync_state='idle', sync_old_head=NULL, sync_base=NULL, wait_reason=NULL,
+            ${REFUSAL_CLEARED}, merge_refused_merging=NULL, rev=rev+1, updated_at=?2
       WHERE id=?1`,
   ).run(g.id, at, head);
   return true;

@@ -10,11 +10,13 @@
 
 // A working group whose Requests are all cancelled (one at least, and no open
 // fix of a Ticket) has nothing to merge: it ends `done` with the note below.
+// A group that waits only on its merge reason counts as working; the reason is cleared.
 // When it has no PR, its branch is deleted from the remote by the Queue
 // (`delete_branch`, reported as `branch_deleted`); with a PR nothing is deleted.
 
 import type { Database } from "bun:sqlite";
 import { event } from "./events.ts";
+import { REFUSAL_CLEARED, workingOr } from "./request-groups-wait.ts";
 
 /** The end note of a group whose Requests were all cancelled. */
 export const ALL_CANCELLED_NOTE = "all Requests cancelled";
@@ -23,7 +25,7 @@ export const ALL_CANCELLED_NOTE = "all Requests cancelled";
 export function closeCancelledTx(c: Database, at: number): number {
   const ids = c
     .query<{ id: string }, []>(
-      `SELECT g.id FROM request_groups g WHERE g.state='working'
+      `SELECT g.id FROM request_groups g WHERE ${workingOr("g")}
           AND EXISTS (SELECT 1 FROM request_group_items i WHERE i.group_id=g.id)
           AND NOT EXISTS (SELECT 1 FROM request_group_items i JOIN work_requests r ON r.id=i.request_id
                            WHERE i.group_id=g.id AND r.state<>'cancelled')
@@ -33,8 +35,8 @@ export function closeCancelledTx(c: Database, at: number): number {
     .all();
   for (const { id } of ids) {
     c.query(
-      `UPDATE request_groups SET state='done', end_note=?3, wait_reason=NULL, rev=rev+1, updated_at=?2
-        WHERE id=?1`,
+      `UPDATE request_groups SET state='done', end_note=?3, wait_reason=NULL, ${REFUSAL_CLEARED},
+              rev=rev+1, updated_at=?2 WHERE id=?1`,
     ).run(id, at, ALL_CANCELLED_NOTE);
     event(
       c,

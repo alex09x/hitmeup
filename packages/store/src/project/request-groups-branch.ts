@@ -23,6 +23,7 @@ import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
 import { groupConflictClearedTx } from "./queue-group-conflict.ts";
 import { mergeResetTx } from "./request-groups-merge.ts";
+import { workingOr } from "./request-groups-wait.ts";
 
 /** A started group whose branch the Queue has still to make. */
 export interface PendingBranch {
@@ -63,7 +64,8 @@ export function madeBranches(db: ProjectDb, repo: string): PendingBranch[] {
     c
       .query<{ id: string; code: string; branch: string }, []>(
         `SELECT id, code, branch FROM request_groups
-          WHERE state='working' AND branch IS NOT NULL AND branch_made_at IS NOT NULL ORDER BY seq`,
+          WHERE ${workingOr("request_groups")} AND branch IS NOT NULL AND branch_made_at IS NOT NULL
+          ORDER BY seq`,
       )
       .all()
       .filter((g) => sameRepo(groupRepoTx(c, g.id), repo))
@@ -111,7 +113,7 @@ export function behindBranchIn(c: Database, repo: string, chat: string): string 
     c
       .query<{ id: string; code: string; behind: number | null; behind_commit: string | null }, []>(
         `SELECT id, code, behind, behind_commit FROM request_groups
-          WHERE state='working' AND branch IS NOT NULL AND branch_made_at IS NOT NULL
+          WHERE ${workingOr("request_groups")} AND branch IS NOT NULL AND branch_made_at IS NOT NULL
           ORDER BY seq`,
       )
       .all()

@@ -44,7 +44,7 @@ import {
 } from "./request-groups-refusal.ts";
 import { finishTx } from "./request-groups-release.ts";
 import { reviewRequests as requestsOf } from "./request-groups-review.ts";
-import { sweepWaits } from "./request-groups-wait.ts";
+import { mergingOr, REFUSAL_CLEARED, sweepWaits, workingOr } from "./request-groups-wait.ts";
 import { projectSettings } from "./settings.ts";
 
 /** What the Queue is asked to do next for a group. */
@@ -138,7 +138,7 @@ export function sweepEnds(db: ProjectDb): number {
       let n = sweepWaits(tx, at);
       const working = tx
         .query<{ id: string }, []>(
-          "SELECT id FROM request_groups WHERE state='working' AND branch_made_at IS NOT NULL ORDER BY seq",
+          `SELECT id FROM request_groups WHERE ${workingOr("request_groups")} AND branch_made_at IS NOT NULL ORDER BY seq`,
         )
         .all();
       for (const { id } of working) {
@@ -155,7 +155,7 @@ export function sweepEnds(db: ProjectDb): number {
         tx.query(
           `UPDATE request_groups SET state='group_review', review_head=NULL, review_diff=NULL,
                   review_files=NULL, review_passed_at=NULL, ci_green_at=NULL, end_note=NULL,
-                  refusals_same=0, refusal_reason=NULL, refusal_head=NULL, refusal_base=NULL, refusal_seen_base=NULL,
+                  wait_reason=NULL, ${REFUSAL_CLEARED}, refusals_same=0, refusal_reason=NULL, refusal_head=NULL, refusal_base=NULL, refusal_seen_base=NULL,
                   sync_state='idle', sync_old_head=NULL, sync_base=NULL,
                   rev=rev+1, updated_at=?2 WHERE id=?1`,
         ).run(id, at);
@@ -197,10 +197,11 @@ export function endJobs(db: ProjectDb, repo: string): EndJob[] {
         )
         .get(repo)?.landing ?? DEFAULT_LANDING;
     const out: EndJob[] = [];
+    // A merging group that waits only on the lane's merge reason keeps its sync job.
     const list = c
       .query<G, []>(
-        `SELECT ${COLS} FROM request_groups
-          WHERE state IN ('group_review','full_test','merging') AND branch IS NOT NULL ORDER BY seq`,
+        `SELECT ${COLS} FROM request_groups WHERE (state IN ('group_review','full_test','merging')
+            OR ${mergingOr("request_groups")}) AND branch IS NOT NULL ORDER BY seq`,
       )
       .all();
     for (const g of list) {
@@ -218,7 +219,12 @@ export function endJobs(db: ProjectDb, repo: string): EndJob[] {
         if (g.sync_state === "wanted" && g.sync_old_head !== null && g.sync_base !== null) {
           action = "sync";
           sync = { old_head: g.sync_old_head, base_sha: g.sync_base };
-        } else if (g.sync_state === "idle" && mergeOffered(g, baseHead(c, repo))) action = "merge";
+        } else if (
+          g.sync_state === "idle" &&
+          g.state === "merging" &&
+          mergeOffered(g, baseHead(c, repo))
+        )
+          action = "merge";
       } else {
         issues = outstanding(c, g.id);
         if (issues.length > 0) action = "close_issues";
