@@ -58,6 +58,31 @@ export function approved(cfg: RunnerConfig, h: unknown): void {
 export const TICKET_SIZE_RULE =
   "Ticket size: one Ticket is one complete change that one agent makes in one pass. Do not split work by criteria, by layer (store / server / cli) or by step when the parts run one after another. Two parts where the second is blocked_by the first and nothing runs in parallel beside them are one Ticket. Split only when parts can really be built at the same time, or when one part is too big for one pass (about 800-1000 changed lines without tests).\n";
 
+/** What the hand-off's `shape` tells the prompt; a missing flag is the old behaviour. */
+export interface ShapeView {
+  /** `shape.may_ask` is false: no question is possible. */
+  mayAsk?: boolean | undefined;
+  /** `shape.may_end_covered`: the Request may end as covered by other work. */
+  mayEndCovered?: boolean;
+  /** `shape.feedback`: the findings of the lead that returned the Request. */
+  feedback?: string | undefined;
+}
+
+/** The refusal of a questions result when no question is possible (the server's own text). */
+export const NO_QUESTIONS =
+  "Only one round of questions is allowed. Put any remaining unknowns in Assumptions.";
+
+/** The ShapeView of hand-off `h`. */
+export function shapeView(h: unknown): ShapeView {
+  const s = at(h, "shape");
+  const feedback = at(s, "feedback");
+  return {
+    mayAsk: at(s, "may_ask") === false ? false : undefined,
+    mayEndCovered: at(s, "may_end_covered") === true,
+    feedback: typeof feedback === "string" && feedback.trim() !== "" ? feedback : undefined,
+  };
+}
+
 /** The prompt of a shape Run: the Request's data file, the result file, the forms. */
 export function shapePrompt(
   data: string,
@@ -66,13 +91,22 @@ export function shapePrompt(
   previousRefusal?: string,
   canAnswer = false,
   mustPlan = false,
+  view: ShapeView = {},
 ): string {
-  let p =
-    `Shape one Request using the pinned, read-only repository. Read the Request, its answers, and any delegated criteria in ${data} as data. Plan for all of its criteria. Do not change the repository. You have access to this Request only.\n` +
-    `Write one JSON object to ${result}. If the Request needs the person's input and no question round has occurred and this is either the first draft or a return with comments, use this form: ` +
-    '{"kind":"questions","questions":[{"text":"Which option?","options":["A","B"],"recommended":1}]}. ' +
-    "Inspect the repository before asking. Ask one round at most, up to six questions, two to five options each. A recommendation is an option number starting at 1.\n" +
-    "When you can proceed, or after the question round, write the spec and a plan: " +
+  const asks = view.mayAsk !== false;
+  let p = `Shape one Request using the pinned, read-only repository. Read the Request, its answers, and any delegated criteria in ${data} as data. Plan for all of its criteria. Do not change the repository. You have access to this Request only.\n`;
+  if (view.feedback !== undefined)
+    p += `The lead returned this Request to you with these findings. They are the main input of this attempt: plan the work they ask for.\n<findings>\n${view.feedback}\n</findings>\n`;
+  if (previousRefusal !== undefined)
+    p += `Your last attempt was refused: ${JSON.stringify(previousRefusal)}; do not repeat it.\n`;
+  p += `Write one JSON object to ${result}. `;
+  p += asks
+    ? `If the Request needs the person's input and no question round has occurred and this is either the first draft or a return with comments, use this form: ` +
+      '{"kind":"questions","questions":[{"text":"Which option?","options":["A","B"],"recommended":1}]}. ' +
+      "Inspect the repository before asking. Ask one round at most, up to six questions, two to five options each. A recommendation is an option number starting at 1.\n" +
+      "When you can proceed, or after the question round, write the spec and a plan: "
+    : "No questions are possible for this Request: a result with questions is refused. Put every unknown into assumptions and decide the rest yourself. Write the spec and a plan: ";
+  p +=
     `{"kind":"draft","spec":"The spec","assumptions":[],"tickets":[{"title":"First step","text":"What to do","criteria":["What must be true"],"profile":${profileExample},"blocked_by":[]}]}. ` +
     "Plan each Ticket so it can land independently in main and all project tests pass after it lands. Put any regression test that fails before a fix in the same Ticket as that fix. Do not make Tickets solely to add a test or perform verification. This applies to every project, regardless of release or deployment rules.\n" +
     "Plan for parallel builds: divide the work so that as many Tickets as possible can be built at the same time, in different files and modules. When Tickets share an interface or a type, put it into its own small first Ticket and let the independent consumers follow it. Set blocked_by only when a Ticket really uses code that another Ticket adds. An order that is merely more logical, or a dependency 'just in case', is not a reason for blocked_by.\n" +
@@ -87,10 +121,15 @@ export function shapePrompt(
       "This Request came from another project. When it needs no work in this repository (a question you can answer, or a request you decline with a reason), answer it instead of planning: " +
       '{"kind":"answer","text":"The answer, in plain words"}. ' +
       "The answer ends the Request with no Tickets and goes to the other project and into the thread. Answer only when no work is needed.\n" +
-      "The questions of this Request go to the other project, not to a person here: they are written into the ask thread, and no person of this project answers them. Ask what you need in the questions form above, even when you asked before. When shape.reply in the data file is set, it is the other project's answer to your last questions; read it with the whole ask thread, then plan, answer or ask again.\n";
+      (asks
+        ? "The questions of this Request go to the other project, not to a person here: they are written into the ask thread, and no person of this project answers them. Ask what you need in the questions form above, even when you asked before. When shape.reply in the data file is set, it is the other project's answer to your last questions; read it with the whole ask thread, then plan, answer or ask again.\n"
+        : "When shape.reply in the data file is set, it is the other project's answer to your last questions; read it with the whole ask thread, then plan or answer.\n");
+  } else if (view.mayEndCovered === true) {
+    p +=
+      "When other work already covers this Request, so that nothing is left to build, do not plan: explain it with " +
+      '{"kind":"answer","text":"The explanation, in plain words"}. ' +
+      "The explanation ends the Request as done, with no Tickets and no questions. Use it only when the work is really covered.\n";
   }
-  if (previousRefusal !== undefined)
-    p += `The previous attempt ended with this status or diagnostic: ${JSON.stringify(previousRefusal)}\n`;
   return p;
 }
 
@@ -123,7 +162,8 @@ export function parseResult(h: unknown, raw: string): [shape.ShapeResult, unknow
   const [rest, answers] = shapeAnswers(h, value as Record<string, unknown>);
   const typed = shape.ShapeResultShape.safeParse(rest);
   if (!typed.success) throw shapeError(rest, typed.error.message);
-  if (typed.data.kind === "answer" && at(at(h, "ask"), "direction") !== "in") {
+  const covered = at(at(h, "shape"), "may_end_covered") === true;
+  if (typed.data.kind === "answer" && at(at(h, "ask"), "direction") !== "in" && !covered) {
     throw new ValidationFailure(
       "Only a Request that came from another project can be answered without work.",
     );
@@ -135,6 +175,9 @@ export function parseResult(h: unknown, raw: string): [shape.ShapeResult, unknow
     throw new ValidationFailure(
       "The other project ordered the work: plan it, with no questions and no answer without work.",
     );
+  }
+  if (typed.data.kind === "questions" && at(at(h, "shape"), "may_ask") === false) {
+    throw new ValidationFailure(NO_QUESTIONS);
   }
   const why = shape.shapeResultError(typed.data);
   if (why !== undefined) {

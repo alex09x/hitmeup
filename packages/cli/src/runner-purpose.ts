@@ -34,6 +34,7 @@ import {
   RELEASE_STEPS_RULE,
   RESULT_BYTES,
   shapePrompt,
+  shapeView,
 } from "./runner-shape.ts";
 import { pinnedBase, startCommit, str, withPrompt } from "./runner-start.ts";
 import { useStore } from "./runner-store.ts";
@@ -64,6 +65,7 @@ export function shapeWords(
     typeof previous === "string" ? previous : undefined,
     at(at(h, "ask"), "direction") === "in",
     at(at(h, "ask"), "must_plan") === true,
+    shapeView(h),
   );
   prompt += rulesSection(h);
   if (hasRules(h))
