@@ -18,6 +18,7 @@ import { type Env, EXIT_OK, EXIT_USAGE } from "./env.ts";
 import { Failure, fail } from "./failure.ts";
 import { printJson, VERSION } from "./io.ts";
 import * as account from "./login.ts";
+import { paceVerifyCommand } from "./pace-verify-cmd.ts";
 import { adminCommands } from "./program-admin.ts";
 import {
   attachCommand,
@@ -128,6 +129,7 @@ export function program(env: Env, ran: (c: Context) => void): Command {
   messageCommands(root, env, run);
   workCommands(root, env, run, context);
   workerCommands(root, env, context);
+  paceVerifyCommand(root, env);
   liveCommands(root, env, context);
   mcpCommand(root, env, context);
   hookCommands(root, env, context);

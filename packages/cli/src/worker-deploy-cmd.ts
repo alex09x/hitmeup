@@ -24,7 +24,7 @@ import { approveDeploy, approvedDeploy, deployDigest, showDeploy } from "./worke
 import { checkName, loadPolicy, updatePolicy } from "./worker-policy.ts";
 
 /** The deploy rule of `project` as the server holds it; undefined when the project has none. */
-async function ruleOf(env: Env, project: string): Promise<deploy.DeployRule | undefined> {
+export async function ruleOf(env: Env, project: string): Promise<deploy.DeployRule | undefined> {
   const { client } = session(env);
   const read = (await client
     .call("GET", `/v1/projects/${segment(project)}/settings`)
