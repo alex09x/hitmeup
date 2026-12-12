@@ -83,3 +83,32 @@ test("an approve result takes amendments that drop blocked_by entries", () => {
   };
   expect(planReview.PlanReviewResult.safeParse(long).success).toBe(false);
 });
+
+test("an approve result takes merge groups of two or more distinct plan entries", () => {
+  const ok = {
+    kind: "approve",
+    why: "Complete",
+    merge: [{ tickets: [2, 3] }, { tickets: [4, 5, 6] }],
+  };
+  expect(planReview.PlanReviewResult.safeParse(ok).success).toBe(true);
+  const all = {
+    ...ok,
+    notes: [{ ticket: 1, note: "x" }],
+    unblock: [{ ticket: 3, blocked_by: [1] }],
+  };
+  expect(planReview.PlanReviewResult.safeParse(all).success).toBe(true);
+  for (const merge of [
+    [{ tickets: [2] }],
+    [{ tickets: [] }],
+    [{ tickets: [0, 1] }],
+    [{ tickets: [2, 2] }],
+    [{ tickets: [1, 2] }, { tickets: [2, 3] }],
+    [{ tickets: [1, 2], extra: true }],
+    [{ tickets: [1, 1.5] }],
+    Array.from({ length: 13 }, (_, i) => ({ tickets: [2 * i + 1, 2 * i + 2] })),
+    [{ tickets: Array.from({ length: 13 }, (_, i) => i + 1) }],
+  ])
+    expect(planReview.PlanReviewResult.safeParse({ ...ok, merge }).success).toBe(false);
+  const twice = planReview.PlanReviewResult.safeParse({ ...ok, merge: [{ tickets: [3, 3] }] });
+  expect(twice.error?.issues[0]?.message).toContain("entry 3 twice");
+});

@@ -26,12 +26,33 @@ export type PlanUnblock = z.infer<typeof PlanUnblock>;
 /** The most amendments of one approve, and the most entries of one amendment (a plan has at most 12 Tickets). */
 export const UNBLOCK_MAX = 12;
 
+/** A merge of an approve: a group of plan entries (from 1, at least two) combined into one Ticket. */
+export const PlanMerge = z.strictObject({ tickets: z.array(z.number().int()) });
+export type PlanMerge = z.infer<typeof PlanMerge>;
+
+/** The first fault of the merge groups of an approve (their form, not the plan), or undefined. */
+function mergeError(list: PlanMerge[]): string | undefined {
+  if (list.length > UNBLOCK_MAX) return "Give at most 12 merge groups.";
+  const seen = new Set<number>();
+  for (const m of list) {
+    if (m.tickets.length < 2 || m.tickets.length > UNBLOCK_MAX)
+      return "Give each merge group two to twelve plan entry numbers.";
+    for (const t of m.tickets) {
+      if (t < 1) return "Give each merge group plan entry numbers from 1.";
+      if (seen.has(t)) return `A merge names entry ${t} twice; give each entry once.`;
+      seen.add(t);
+    }
+  }
+  return undefined;
+}
+
 export const PlanReviewResultShape = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("approve"),
     why: z.string(),
     notes: z.array(PlanNote).optional(),
     unblock: z.array(PlanUnblock).optional(),
+    merge: z.array(PlanMerge).optional(),
   }),
   z.strictObject({ kind: z.literal("return"), remarks: z.string() }),
   z.strictObject({
@@ -70,6 +91,10 @@ export function planReviewError(r: PlanReviewResult): string | undefined {
       ))
   )
     return "Give each amendment a plan entry number from 1 and a non-empty list of dependency numbers from 1.";
+  if (r.kind === "approve" && r.merge !== undefined) {
+    const e = mergeError(r.merge);
+    if (e) return e;
+  }
   if (r.kind === "return" && !validText(r.remarks, TEXT_MAX))
     return "Give remarks of one to 16000 characters.";
   if (r.kind === "person") {

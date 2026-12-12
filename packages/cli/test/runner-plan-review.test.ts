@@ -110,6 +110,30 @@ describe("the prompt of a plan review", () => {
     expect(p).toContain('"unblock":[{"ticket":3,"blocked_by":[2]}]');
   });
 
+  test("it merges a chain without parallel neighbours through `merge` in an approve, with the size exception", () => {
+    expect(p).toContain("A chain with no parallel neighbours");
+    expect(p).toContain("This is not a reason to return the plan either");
+    expect(p).toContain("approve and list the chain in `merge`");
+    expect(p).toContain("The same rule holds for a plan split too finely");
+    expect(p).toContain('"merge":[{"tickets":[4,5]}]');
+    expect(p).toContain("each naming two or more plan entries from 1");
+    expect(p).toContain("members of different profiles");
+    expect(p).toContain("makes a dependency cycle");
+    expect(p).toContain("roughly over 800-1000 changed lines without tests");
+    expect(p).toContain("Do not merge every chain unconditionally");
+  });
+
+  test("an approve result with a merge reads through the shared schema", () => {
+    expect(parsePlanReview('{"kind":"approve","why":"ok","merge":[{"tickets":[1,2]}]}')).toEqual({
+      kind: "approve",
+      why: "ok",
+      merge: [{ tickets: [1, 2] }],
+    });
+    expect(() =>
+      parsePlanReview('{"kind":"approve","why":"ok","merge":[{"tickets":[1]}]}'),
+    ).toThrow();
+  });
+
   test("it says to call a person only for an unresolved real choice", () => {
     expect(p).toContain("Call a person only for an unresolved real choice");
     expect(p).toContain(
