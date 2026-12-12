@@ -16,7 +16,7 @@
 // edits, then those of others that serve its projects, read only by a key
 // of their own) and `GET /v1/me/agent-machines/{key}/agents`.
 
-import { ApiError, CatalogShape, catalogError } from "@hitmeup/proto";
+import { AgentLimitsReport, ApiError, CatalogShape, catalogError } from "@hitmeup/proto";
 import { isKind } from "@hitmeup/store";
 import { workerTeams } from "@hitmeup/store/src/project/worker-team.ts";
 import {
@@ -25,6 +25,7 @@ import {
   workerCatalogRevs,
 } from "@hitmeup/store/src/server/agent-catalog.ts";
 import { importWorkerCatalog } from "@hitmeup/store/src/server/agent-catalog-import.ts";
+import { putAgentLimits, workerAgentLimits } from "@hitmeup/store/src/server/agent-limits.ts";
 import type { ServerDb } from "@hitmeup/store/src/server/index.ts";
 import { listMemberships } from "@hitmeup/store/src/server/projects.ts";
 import { type Worker, worker, workersOf } from "@hitmeup/store/src/server/workers.ts";
@@ -91,6 +92,27 @@ export async function approve(c: Context, st: AppState): Promise<Response> {
   }
   if (s.rev !== before) notify(st.hub, signal(who.account_id));
   return c.json(view(st.db, s));
+}
+
+/** The largest limits report: 32 agents, each with its Runs by project. */
+export const LIMITS_BODY_MAX = 512 * 1024;
+
+/**
+ * `PUT /v1/agent-limits` (and `/v1/worker/agents/limits`): the machine's
+ * latest limits report. A name outside its catalog refuses all of it.
+ */
+export async function putLimits(c: Context, st: AppState): Promise<Response> {
+  const who = workerCaller(c.req.raw.headers, st);
+  const report = await jsonBody(c, AgentLimitsReport, LIMITS_BODY_MAX);
+  live(st, who);
+  try {
+    putAgentLimits(st.db, who.worker_id, report, stNow(st));
+  } catch (e) {
+    if (isKind(e, "not_found")) throw ApiError.addressNotFound("agent");
+    throw e;
+  }
+  notify(st.hub, signal(who.account_id));
+  return c.json({ ok: true });
 }
 
 /** The key a viewer knows another account's machine by. */
@@ -173,6 +195,11 @@ export function agents(c: Context, st: AppState): Response {
   }
   expireOverdue(st.db, st.hub, w.id, stNow(st));
   const v = view(st.db, workerCatalog(st.db, w.id));
+  const limits = workerAgentLimits(st.db, w.id);
+  for (const a of v.agents as { name: string; limits?: unknown }[]) {
+    const l = limits.get(a.name);
+    if (l !== undefined) a.limits = l;
+  }
   // The viewer knows the machine by its key only.
   if (!canEdit) v.worker_id = k;
   v.can_edit = canEdit;

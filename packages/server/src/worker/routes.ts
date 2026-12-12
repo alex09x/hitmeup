@@ -11,6 +11,7 @@
 // The machine routes under `/v1` (hitmeup-server worker_machine.rs routes
 // and the routers it merges).
 
+import { AGENT_LIMITS_PATH } from "@hitmeup/proto";
 import type { Context } from "hono";
 import type { AppState } from "../state.ts";
 import * as checks from "./agent-checks.ts";
@@ -75,6 +76,8 @@ export function workerRoutes(on: (method: Method, path: string, h: Handler) => v
   on("GET", `${a}/:name/checks/:check`, checks.one);
   on("POST", `${a}/:name/models/apply`, checks.apply);
   on("GET", "/worker/agents", machine.show);
+  on("PUT", AGENT_LIMITS_PATH.slice("/v1".length), machine.putLimits);
+  on("PUT", "/worker/agents/limits", machine.putLimits);
   on("POST", "/worker/agents/import", machine.importCatalog);
   on("POST", "/worker/agents/:name/approve", machine.approve);
   on("POST", "/worker/agents/:name/found", checks.found);

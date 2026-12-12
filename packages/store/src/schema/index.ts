@@ -158,6 +158,7 @@ import server006 from "./server/v006.sql" with { type: "text" };
 import server007 from "./server/v007.sql" with { type: "text" };
 import server008 from "./server/v008.sql" with { type: "text" };
 import server009 from "./server/v009.sql" with { type: "text" };
+import server010 from "./server/v010.sql" with { type: "text" };
 
 export const SERVER: readonly Migration[] = [
   [1, server001],
@@ -169,6 +170,7 @@ export const SERVER: readonly Migration[] = [
   [7, server007],
   [8, server008],
   [9, server009],
+  [10, server010],
 ];
 
 export const PROJECT: readonly Migration[] = [

@@ -226,6 +226,11 @@ export function save(c: Database, s: StoredCatalog, now: number): void {
     `DELETE FROM worker_agent_checks WHERE worker_id=?1
         AND agent NOT IN (SELECT value FROM json_each(?2))`,
   ).run(s.worker_id, JSON.stringify(s.catalog.agents.map((a) => a.name)));
+  // So do their limits reports.
+  c.query(
+    `DELETE FROM worker_agent_limits WHERE worker_id=?1
+        AND agent NOT IN (SELECT value FROM json_each(?2))`,
+  ).run(s.worker_id, JSON.stringify(s.catalog.agents.map((a) => a.name)));
 }
 
 /** The catalog of a machine (empty at revision 0 before its first change). */
