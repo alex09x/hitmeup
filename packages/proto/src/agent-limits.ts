@@ -121,7 +121,12 @@ export const Runs24h = Runs24hShape.superRefine((r, ctx) => {
 });
 
 export const HeldReason = z.enum(["floor", "budget", "pace", "bad_key"]);
-/** Why an agent takes no work, and the line the page shows. */
+/**
+ * Why an agent takes no work, and the line the page shows. The reasons are
+ * floor (weekly threshold), budget (API-key dollars), pace (spend rate) and
+ * bad_key (a switched-off key, from apikeys2). bad_key was not in the first
+ * spec; it is recorded here and in packages/cli/WORKER.md.
+ */
 export const HeldShape = z.strictObject({
   reason: HeldReason,
   text: z.string(),

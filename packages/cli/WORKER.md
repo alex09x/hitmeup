@@ -212,6 +212,8 @@ When the reads happen:
 
 The machine's report carries, for each provider, the share left, the reset, the time of the reading, the threshold, and whether the machine takes no new Runs on it. A changed figure goes to the server at the next pass. `hmu worker report` publishes the stored figures once. `hmu ticket show` shows the weekly share next to the agent of a Run.
 
+The reason an agent takes no work because of a limit is one of four held reasons: `floor` (its weekly threshold), `budget` (its API-key dollars), `pace` (its spend rate) and `bad_key` (a switched-off API key, from apikeys2). `bad_key` was not in the first spec; it was added with the wire enum and is listed here so the spec and the enum agree.
+
 ### The limit history and rollouts
 
 Every reading is also appended to `<config>/worker/limits-history.json`, which the pace of the model choice is computed from. Samples are kept for 8 days.
