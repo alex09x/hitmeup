@@ -51,6 +51,13 @@ export const EndOfRun = z.strictObject({
 });
 export type EndOfRun = z.infer<typeof EndOfRun>;
 
+/** How the pace of the weekly limits corrects the choice of a model. */
+export const Pace = z.strictObject({
+  weight: z.number().min(0).max(1).default(0.3),
+  window_hours: z.number().min(1).max(168).default(6),
+});
+export type Pace = z.infer<typeof Pace>;
+
 export const Routing = z.strictObject({
   models: z.string().default(""),
   parallel: z
@@ -80,6 +87,7 @@ export const Routing = z.strictObject({
   codex: z.string().optional(),
   end_of_run: EndOfRun.optional(),
   rules_command: RulesCommand.optional(),
+  pace: Pace.optional(),
 });
 export type Routing = z.infer<typeof Routing>;
 
@@ -93,6 +101,9 @@ export function expand(path: string, v: (k: string) => string | undefined): stri
 /** The Codex CLI that reads the OpenAI weekly limit: the one the file names, else `codex` on the PATH. */
 export const codexCli = (r: Routing, v: (k: string) => string | undefined) =>
   (r.codex !== undefined ? expand(r.codex, v) : undefined) ?? "codex";
+
+/** The pace settings of a config: the file's, else the defaults. */
+export const loadPace = (config: string): Pace => loadRouting(config)?.pace ?? Pace.parse({});
 
 /** The routing file, when the owner wrote one. */
 export function loadRouting(config: string): Routing | undefined {

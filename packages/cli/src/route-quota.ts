@@ -76,6 +76,34 @@ export function onSaved(f: () => void): () => void {
   return () => listeners.delete(f);
 }
 
+const HISTORY = "limits-history.json";
+/** How long a sample is kept (ms). */
+export const HISTORY_MS = 8 * 24 * 3600 * 1000;
+
+/** One reading of a provider's week, kept for the pace. */
+export interface Sample {
+  tool: string;
+  weekly_left: number;
+  resets_at: number | null;
+  /** Unix ms when it was read. */
+  at: number;
+}
+
+function loadHistory(config: string): Sample[] {
+  try {
+    const v = files.loadJson(workerDir(config), HISTORY);
+    return Array.isArray(v) ? (v as Sample[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The samples of `tool`, oldest first. */
+export const history = (config: string, tool: string): Sample[] =>
+  loadHistory(config)
+    .filter((s) => s.tool === tool)
+    .sort((a, b) => a.at - b.at);
+
 export function save(config: string, tool: string, seen: Seen): void {
   const all = load(config);
   const old = all[tool];
@@ -83,6 +111,9 @@ export function save(config: string, tool: string, seen: Seen): void {
   if (old !== undefined && old.at > seen.at) return;
   const changed = JSON.stringify(old) !== JSON.stringify(seen);
   all[tool] = seen;
+  const kept = loadHistory(config).filter((s) => s.at >= seen.at - HISTORY_MS);
+  kept.push({ tool, weekly_left: seen.weekly_left, resets_at: seen.resets_at, at: seen.at });
+  persist(config, HISTORY, JSON.stringify(kept));
   persist(config, FILE, JSON.stringify(all));
   if (changed) for (const f of listeners) f();
 }
