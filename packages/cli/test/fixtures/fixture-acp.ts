@@ -137,6 +137,13 @@ for (let next = await input.next(); !next.done; next = await input.next()) {
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text: t },
     });
+    // FIXTURE_ACP_NOTIFY_EARLY / FIXTURE_ACP_NOTIFY: JSON arrays of {method, params}
+    // notifications sent before the first update / after the last one.
+    const notify = (name: string) => {
+      for (const n of JSON.parse(process.env[name] ?? "[]") as Json[])
+        send({ jsonrpc: "2.0", method: n.method, params: n.params });
+    };
+    notify("FIXTURE_ACP_NOTIFY_EARLY");
     update("s1", text("I will write "));
     update("s1", text("the page.\nThen check it."));
     update("s1", {
@@ -219,6 +226,7 @@ for (let next = await input.next(); !next.done; next = await input.next()) {
         },
       });
     }
+    notify("FIXTURE_ACP_NOTIFY");
     // FIXTURE_ACP_USAGE: the session's usage as `usage_update` says it (the
     // context taken, its window, and the cost so far if known).
     const usage = process.env.FIXTURE_ACP_USAGE;

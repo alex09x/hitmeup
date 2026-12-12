@@ -361,6 +361,8 @@ export class Job {
         saveWeek(this.j.limits, lim.key, week.seen);
       delete week.seen;
     };
+    const parser = this.#limit(program)?.parser;
+    const provider = parser === undefined ? {} : { provider: parser };
     const s = {
       cwd,
       prompt,
@@ -370,6 +372,7 @@ export class Job {
       feed,
       week,
       claude,
+      ...provider,
       ...(this.j.want ? { want: this.j.want } : {}),
       ...(this.cfg.session_meta ? { meta: this.cfg.session_meta } : {}),
     };

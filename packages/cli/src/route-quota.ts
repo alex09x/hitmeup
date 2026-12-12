@@ -17,7 +17,9 @@
 //   While the stored week is under the threshold no Run starts, so the worker
 //   may also read it with one minimal turn (route-quota-claude.ts; a few
 //   tokens on the account), parsed by the same functions.
-// - An ACP agent that pushes `_quota/update` in the ACP quotas RFD shape.
+// - An ACP agent that pushes `quota/status_update` (the standard method; read
+//   by provider-specific pool, providerWeek) or the older `_quota/update` in
+//   the ACP quotas RFD shape.
 
 import { spawn } from "node:child_process";
 import { closeSync, fsyncSync, openSync } from "node:fs";
@@ -236,14 +238,39 @@ export function claudeErrorWeek(data: unknown, now: number): Seen | undefined {
   return undefined;
 }
 
+/** The pool of the ACP quota methods that each provider's week is read from. */
+export const QUOTA_POOL = { codex: "codex", claude: "plan" } as const;
+
+/**
+ * The week of a standard `quota/status_update` (or `quota/status` result) for
+ * `provider`: only that provider's own pool is read, whatever other pools the
+ * payload holds, and in it the meter whose window is 7 days.
+ */
+export function providerWeek(
+  payload: unknown,
+  provider: "codex" | "claude",
+  now: number,
+): Seen | undefined {
+  const pools = o(payload).pools;
+  if (!Array.isArray(pools)) return undefined;
+  const id = QUOTA_POOL[provider];
+  const pool = pools.map(o).find((p) => p.poolId === id || p.id === id);
+  if (pool === undefined || !Array.isArray(pool.meters)) return undefined;
+  return meterWeek((pool.meters as unknown[]).map(o), now);
+}
+
 /** The week of a quota snapshot in the RFD shape: the first meter whose window is 7 days. */
 export function snapshotWeek(snapshot: unknown, now: number): Seen | undefined {
   const pools = o(snapshot).pools;
   if (!Array.isArray(pools)) return undefined;
-  const meter = pools
-    .flatMap((p) => (Array.isArray(o(p).meters) ? (o(p).meters as unknown[]) : []))
-    .map(o)
-    .find((m) => m.window === "P7D");
+  return meterWeek(
+    pools.flatMap((p) => (Array.isArray(o(p).meters) ? (o(p).meters as unknown[]) : [])).map(o),
+    now,
+  );
+}
+
+function meterWeek(meters: J[], now: number): Seen | undefined {
+  const meter = meters.find((m) => m.window === "P7D");
   if (meter === undefined) return undefined;
   const used = num(meter.usedPercent);
   if (used === undefined) return undefined;

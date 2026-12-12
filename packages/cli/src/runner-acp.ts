@@ -17,7 +17,13 @@
 
 import { spawn } from "node:child_process";
 import { childEnv, killGroup } from "./host-run.ts";
-import { claudeErrorWeek, claudeWeek, type Seen, snapshotWeek } from "./route-quota.ts";
+import {
+  claudeErrorWeek,
+  claudeWeek,
+  providerWeek,
+  type Seen,
+  snapshotWeek,
+} from "./route-quota.ts";
 import type { Feed } from "./run-activity.ts";
 import { acpFailure } from "./runner-acp-error.ts";
 import { collectStderr, STDERR_WAIT_MS } from "./runner-acp-stderr.ts";
@@ -83,9 +89,11 @@ export interface Session {
   soft?: string[];
   feed: Feed;
   /** The last week the agent reported of its provider account. */
-  week: { seen?: Seen };
+  week: { seen?: Seen; standard?: boolean };
   /** The last week Claude's own payload carried. */
   claude: { seen?: Seen };
+  /** The provider of the Run, which pool of `quota/status_update` is read. */
+  provider?: "codex" | "claude";
 }
 
 const now = () => Date.now();
@@ -246,7 +254,7 @@ async function session(peer: Peer, s: Session): Promise<Ended> {
   } catch (e) {
     // A turn refused for a limit carries the week in its error.
     const w = claudeErrorWeek(o(e).data, now());
-    if (w !== undefined) s.claude.seen = w;
+    if (w !== undefined && !s.week.standard) s.claude.seen = w;
     throw e;
   }
 }
@@ -300,11 +308,19 @@ export function runAcp(
         if (method === "session/update") {
           const u = o(params).update;
           const w = claudeWeek(o(o(u)._meta)["_claude/rateLimit"], now());
-          if (w !== undefined) s.claude.seen = w;
+          if (w !== undefined && !s.week.standard) s.claude.seen = w;
           s.feed.update(u, now());
+        } else if (method === "quota/status_update") {
+          // The standard method wins over the older ones, whichever arrives first.
+          const w = s.provider === undefined ? undefined : providerWeek(params, s.provider, now());
+          if (w !== undefined) {
+            s.week.seen = w;
+            s.week.standard = true;
+            delete s.claude.seen;
+          }
         } else if (method === "_quota/update") {
           const w = snapshotWeek(params, now());
-          if (w !== undefined) s.week.seen = w;
+          if (w !== undefined && !s.week.standard) s.week.seen = w;
         }
       },
       (method, params) => {
