@@ -11,11 +11,11 @@
 // The ready hint and a group that has no branch yet: the Tickets of its
 // Requests are held, so builder and reviewer have no work to be told about;
 // the Queue of the group's chat group has the branch to make, and only that
-// Queue. Once the branch is made, the hint turns round.
+// Queue. Once the branch is made, builders can proceed and the Queue can sync it.
 
 import { expect, test } from "bun:test";
 import { write } from "../src/conn.ts";
-import { branchMade } from "../src/project/request-groups-branch.ts";
+import { branchBehind, branchMade } from "../src/project/request-groups-branch.ts";
 import { startApprovedGroups } from "../src/project/request-groups-order.ts";
 import { createGroupsTx } from "../src/project/request-groups-write.ts";
 import { workDispatchOpen } from "../src/project/work-dispatch.ts";
@@ -83,7 +83,9 @@ test("a group working without its branch: builder and reviewer idle, the Queue w
   expect(hint(b, "queue")).toBe("g1");
 
   expect(branchMade(b.db, "web", "g1")).toBe(true);
-  expect(hint(b, "queue")).toBeNull();
+  expect(hint(b, "queue")).toBe("g1");
+  expect(branchBehind(b.db, "web", "g1", 0, "main")).toBe(true);
+  expect(hint(b, "queue")).toBe("g1");
   expect(hint(b, "builder")).toStartWith("T1:");
   expect(hint(b, "reviewer")).toBe("T1b:r");
   expect(workDispatchOpen(b.db).map((i) => i.ticket_id)).toContain("T1");

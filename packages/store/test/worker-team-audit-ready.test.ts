@@ -75,7 +75,7 @@ test("gap closed: an approved group not started yet is its Queue's work", () => 
   expect(startApprovedGroups(b.db)).toBe(1);
   expect(queue(ALL)).toBe("g1");
   expect(branchMade(b.db, "web", "g1")).toBe(true);
-  expect(queue(ALL)).toBeNull();
+  expect(queue(ALL)).toBe("g1");
 });
 
 test("gap closed: a made group branch measured behind the base is its Queue's work", () => {
@@ -93,12 +93,13 @@ test("gap closed: a made group branch measured behind the base is its Queue's wo
   expect(startApprovedGroups(b.db)).toBe(1);
   expect(branchMade(b.db, "web", "g1")).toBe(true);
   expect(branchBehind(b.db, "web", "g1", 0, "main")).toBe(true);
-  expect(queue(ALL)).toBeNull();
+  // A zero count cannot establish that the remote base is still unchanged.
+  expect(queue(ALL)).toBe("g1");
   // queue/branches lists the made branch, and the Queue brings it up to date with the base.
   expect(branchBehind(b.db, "web", "g1", 3, "main")).toBe(true);
   expect(queue(ALL)).toBe("g1");
   expect(queue("G2")).toBeNull();
   expect(queue(ALL, "other")).toBeNull();
   expect(branchBehind(b.db, "web", "g1", 0, "main")).toBe(true);
-  expect(queue(ALL)).toBeNull();
+  expect(queue(ALL)).toBe("g1");
 });

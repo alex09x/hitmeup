@@ -19,6 +19,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getProjectDb } from "@hitmeup/server/src/projects.ts";
+import { workerReadyHint } from "@hitmeup/store/src/project/worker-team.ts";
 import { EXIT_OK } from "../src/index.ts";
 import { Harness } from "./harness.ts";
 import { ok } from "./hosting.ts";
@@ -128,6 +129,48 @@ async function ready(h: Harness) {
   await ok(h, ["-p", "shop", "ticket", "accept", "site#1", "--if-rev", String(v.rev)]);
   return { origin, start };
 }
+
+test("a zero behind report still wakes the Queue after the base moves", async () => {
+  const h = await Harness.start();
+  const writer = agent(h.dir, "writer", "echo first > first.txt");
+  const origin = await shop(h, writer, []);
+  policy(h, writer);
+  group(h);
+  await enrollQueue(h, origin);
+  expect(await queue(h)).toBe(EXIT_OK);
+  expect(await queue(h)).toBe(EXIT_OK);
+  const db = getProjectDb(h.srv.state.projects, projectId(h, "shop"));
+  const c = new Database(db.path);
+  const row = c
+    .query<{ behind: number; chat_id: string }, []>(
+      "SELECT g.behind, r.chat_id FROM request_groups g JOIN request_group_items i ON i.group_id=g.id JOIN work_requests r ON r.id=i.request_id WHERE g.code='g1'",
+    )
+    .get();
+  c.close();
+  expect(row?.behind).toBe(0);
+  const start = g(h, origin, "rev-parse", "main");
+  commit(h, origin, "main", "newer.txt", "from the base", start);
+  const k = JSON.parse(
+    readFileSync(join(h.configDir(), "agents/shop", "lander.json"), "utf8"),
+  ) as Json;
+  expect(
+    workerReadyHint(
+      db,
+      row!.chat_id,
+      "web",
+      {
+        role: "queue",
+        agent_id: String(k.agent_id),
+        device_id: String(k.device_id),
+        label: "queue",
+        family: "codex",
+      },
+      Date.now(),
+    ),
+  ).not.toBeNull();
+  expect(await queue(h)).toBe(EXIT_OK);
+  expect(g(h, origin, "show", `${BRANCH}:newer.txt`)).toBe("from the base");
+});
 
 test("the base moved on: the landing merges it into the group branch, the candidate holds only the Ticket's files", async () => {
   const h = await Harness.start();

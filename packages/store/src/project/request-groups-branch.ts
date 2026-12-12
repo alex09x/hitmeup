@@ -81,9 +81,8 @@ function pendingTx(c: Database, repo: string): (PendingBranch & { id: string })[
 }
 
 /**
- * The code of the first group of `repo` still without its branch that has a
- * Request in chat group `chat`; null when there is none. It tells that
- * group's Queue there is a branch to make.
+ * A working group of `repo` in `chat` needs a Queue pass. Even a reported
+ * zero behind count cannot prove that the remote base has not moved since.
  */
 export function pendingBranchIn(c: Database, repo: string, chat: string): string | null {
   const has = inChat(c, chat);
@@ -92,9 +91,8 @@ export function pendingBranchIn(c: Database, repo: string, chat: string): string
 
 /**
  * The code of the first started group of `repo` with a Request in chat group
- * `chat` whose made branch the Queue last measured behind the base; null when
- * there is none. queue/branches lists it among the made branches, and the
- * Queue brings it up to date with the base.
+ * `chat` whose made branch needs a Queue pass. A stored count, even zero,
+ * cannot prove that the remote base has not moved since it was measured.
  */
 export function behindBranchIn(c: Database, repo: string, chat: string): string | null {
   const has = inChat(c, chat);
@@ -102,7 +100,7 @@ export function behindBranchIn(c: Database, repo: string, chat: string): string 
     c
       .query<{ id: string; code: string }, []>(
         `SELECT id, code FROM request_groups
-          WHERE state='working' AND branch IS NOT NULL AND branch_made_at IS NOT NULL AND behind>0
+          WHERE state='working' AND branch IS NOT NULL AND branch_made_at IS NOT NULL
           ORDER BY seq`,
       )
       .all()
