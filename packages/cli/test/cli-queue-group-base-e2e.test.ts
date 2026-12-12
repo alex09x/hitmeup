@@ -85,10 +85,22 @@ async function enrollQueue(h: Harness, origin: string): Promise<void> {
 }
 
 async function queue(h: Harness): Promise<number> {
-  const status = await h.run(["--as", "shop/lander", "queue", "--once"], {
-    ...h.vars,
-    HMU_WORKER_ANY_OS: "1",
-  });
+  // Bringing the group branch up to date commits with the machine's own git identity; a build
+  // node may have none, so this process gets one (the Queue reads it from its own process).
+  const gitconfig = join(h.dir, "gitconfig");
+  writeFileSync(gitconfig, "[user]\n\tname = Queue Owner\n\temail = owner@example.invalid\n");
+  const previous = process.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_GLOBAL = gitconfig;
+  let status: number;
+  try {
+    status = await h.run(["--as", "shop/lander", "queue", "--once"], {
+      ...h.vars,
+      HMU_WORKER_ANY_OS: "1",
+    });
+  } finally {
+    if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = previous;
+  }
   h.out.take();
   h.err.take();
   return status;

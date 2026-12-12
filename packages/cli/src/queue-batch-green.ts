@@ -60,14 +60,11 @@ export async function landBatch(io: BatchIo, items: BatchItem[]): Promise<BatchS
     if (r === "done") break;
     open = r.again;
   }
+  // The worker says the one result line of the batch once it has sent these steps.
   const steps = items.flatMap((it) => {
     const step = c.steps.get(it);
     return step === undefined ? [] : [{ entry: it.entry, step }];
   });
-  const count = (a: string) => steps.filter((s) => s.step.action === a).length;
-  io.say(
-    `batch ${io.batchId}: ${count("github_merged")} landed, ${count("github_returned")} returned, ${count("observed")} back to waiting`,
-  );
   return { steps };
 }
 

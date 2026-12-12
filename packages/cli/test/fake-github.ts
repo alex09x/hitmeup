@@ -69,7 +69,11 @@ export interface FakeGithub {
   /** Every request in the order it came, and the merges and closes of `mergePull` / `closePull`; a test may add its own marks. */
   log: string[];
   /** `answered` runs right after an answer is built and before it is sent: a test puts a merge exactly there. */
-  hooks: { answered?: (request: string) => void };
+  hooks: {
+    answered?: (request: string) => void;
+    /** The check runs of a commit `setRuns` gave none (a test decides them from the commit itself). */
+    runs?: (sha: string) => FakeRun[] | undefined;
+  };
   /** The repository owner (the part of `repo` before the slash). */
   owner: string;
   issues: FakeIssue[];
@@ -291,7 +295,7 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
     }
     const cr = at("GET", /^\/commits\/([0-9a-f]+)\/check-runs$/);
     if (cr) {
-      const list = runs.get(cr[1] ?? "") ?? [];
+      const list = runs.get(cr[1] ?? "") ?? hooks.runs?.(cr[1] ?? "") ?? [];
       return json({ total_count: list.length, check_runs: page(list, url) });
     }
     const st = at("GET", /^\/commits\/([0-9a-f]+)\/status$/);

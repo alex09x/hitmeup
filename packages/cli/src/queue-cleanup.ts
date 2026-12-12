@@ -48,6 +48,8 @@ export const observation = (q: Obj, body: Obj, key: string): Obj => ({
   head: at(q, "head") ?? null,
   staging_ref: at(q, "staging_ref") ?? null,
   ticket_id: at(q, "ticket_id") ?? null,
+  // A batch member's: a restart that finishes it goes on with the claim of the batch.
+  ...(typeof at(q, "batch_id") === "number" ? { batch_id: at(q, "batch_id") } : {}),
 });
 
 /** Remove the recovery ref of every landing saved under `<state>/cleanup`; `say` tells what failed. */

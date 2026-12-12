@@ -26,17 +26,16 @@ import { nextWait } from "./host-reply.ts";
 import { Stop } from "./host-stop.ts";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
-import { makeBranches } from "./queue-branches.ts";
+import { asksBatch, batchPass, inBatch } from "./queue-batch.ts";
+import { groupBranches, groupEnds, pruneRuns, pruneRunsOnce } from "./queue-chores.ts";
 import { checkBinding, cleanRecovery, observation, readJson } from "./queue-cleanup.ts";
 import { confirmUnderLease, isAlreadyDone } from "./queue-confirm.ts";
-import { runEnd } from "./queue-end-io.ts";
 import { folderNote, landingMode } from "./queue-folder.ts";
 import { landGreen, withTicket } from "./queue-green.ts";
 import { config, noWord, reconcile, staging } from "./queue-job.ts";
 import { landBranch, landPerson } from "./queue-person.ts";
 import { forChecks, queuePolicyPath, readQueuePolicy } from "./queue-policy.ts";
 import { preparedUnderLease, settled } from "./queue-prepare.ts";
-import { newTally, pruneClosed, pruneGithub, tallyLine } from "./queue-prune.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import { runGone } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
@@ -73,7 +72,7 @@ class QueueWorker {
         const work = await this.pass();
         // A preserve leaves the claim and the recovery refs as they are: nothing is cleaned.
         if (this.stop.isPreserving) return this.say("stopped: the Queue's claim is kept");
-        await this.prune();
+        await pruneRuns(this);
         if (once) return;
         // Nothing more is taken under a drain: the pass that took nothing ends the Queue.
         if (!work && this.stop.isDraining) {
@@ -95,25 +94,31 @@ class QueueWorker {
     }
   }
 
-  async #post(path: string, body: unknown): Promise<Obj> {
+  async post(path: string, body: unknown): Promise<Obj> {
     return (await this.own.client.call("POST", path, { body })) as Obj;
   }
 
   async step(q: Obj, body: Obj): Promise<Obj> {
+    const answer = await this.stepOrGone(q, body);
+    if (answer !== undefined) return answer;
+    kept.nextClaim(this.state);
+    throw noWord("The Queue entry changed. The next pass will claim it again if needed.");
+  }
+
+  /** One step of entry `q` with its own fence; undefined when the server says the entry is gone (run_gone). */
+  async stepOrGone(q: Obj, body: Obj): Promise<Obj | undefined> {
     await signedIn(this.env, this.own);
     const id = at(q, "id");
     if (!Number.isInteger(id)) throw config("Queue entry id is missing.");
+    const fence = at(q, "fence") ?? null;
     try {
-      return await this.#post(`${this.root}/${id}/step`, {
+      return await this.post(`${this.root}/${id}/step`, {
         ...body,
         key: kept.randomHex(16),
-        fence: at(q, "fence") ?? null,
+        fence,
       });
     } catch (e) {
-      if (runGone(e)) {
-        kept.nextClaim(this.state);
-        throw noWord("The Queue entry changed. The next pass will claim it again if needed.");
-      }
+      if (runGone(e)) return undefined;
       throw agentApi(e);
     }
   }
@@ -135,7 +140,7 @@ class QueueWorker {
     if (!Number.isInteger(id)) throw config("Saved landing has no id.");
     noteWork(typeof record.ticket_id === "string" ? record.ticket_id : undefined);
     try {
-      const v = await this.#post(`${this.root}/${id}/step`, record.body);
+      const v = await this.post(`${this.root}/${id}/step`, record.body);
       if (v.state === "done") {
         const dir = join(this.state, "cleanup");
         files.createDir(dir);
@@ -150,6 +155,8 @@ class QueueWorker {
       noteWork(undefined);
     }
     files.remove(this.state, OBSERVATION);
+    // A batch member's claim goes on: its key replays the open rest of the batch.
+    if (record.batch_id !== undefined && record.batch_id !== null) return false;
     kept.nextClaim(this.state);
     return true;
   }
@@ -164,7 +171,7 @@ class QueueWorker {
     if (note === undefined) return;
     const fence = at(record.body, "fence") ?? null;
     const body = { action: "folder_note", note, key: kept.randomHex(16), fence };
-    await this.#post(`${this.root}/${id}/step`, body);
+    await this.post(`${this.root}/${id}/step`, body);
   }
 
   /** Renew the entry's lease, unless the Queue is stopped first; whether it stopped. */
@@ -176,83 +183,6 @@ class QueueWorker {
     this.say(`${name(q)}: not landing, the base branch is red; the entry waits`);
     kept.nextClaim(this.state);
     return true;
-  }
-
-  /**
-   * Make the branch of each group that started and has none, from the base as
-   * it is now. A branch that could not be made now is tried again in the next
-   * pass; it does not hold back the entries of other groups or of none.
-   */
-  async branches(): Promise<void> {
-    try {
-      await makeBranches({
-        cfg: this.cfg,
-        state: this.state,
-        repo: this.repo,
-        root: this.root,
-        call: (path, body) => this.#post(path, body),
-        say: (t) => this.say(t),
-      });
-    } catch (e) {
-      const f = e as Failure;
-      if (f.errorCode === "client.test") throw e;
-      this.say(`Group branches wait. ${line(f.message ?? String(e), 600)}`);
-    }
-  }
-
-  /** The next step of the end of each group of the repository; a step that could not be done now is tried again in the next pass. */
-  async ends(): Promise<void> {
-    try {
-      await runEnd({
-        env: this.env,
-        cfg: this.cfg,
-        state: this.state,
-        repo: this.repo,
-        call: (path, body) => this.#post(`${this.root}${path}`, body),
-        say: (t) => this.say(t),
-      });
-    } catch (e) {
-      const f = e as Failure;
-      if (f.errorCode === "client.test") throw e;
-      this.say(`Group end steps wait. ${line(f.message ?? String(e), 600)}`);
-    }
-  }
-
-  /** Delete the Run branches of closed Requests; it never fails a pass, and a branch that stays is tried again in the next one. */
-  async prune(): Promise<void> {
-    if (this.stop.isHalted || this.env.var("HMU_WORKER_RECOVER_ONLY") === "1") return;
-    try {
-      await pruneClosed({
-        cfg: this.cfg,
-        state: this.state,
-        repo: this.repo,
-        root: this.root,
-        call: (path, body) => this.#post(path, body),
-        say: (t) => this.say(t),
-        pulls: pruneGithub(this.env, this.cfg, this.repo),
-      });
-    } catch (e) {
-      const f = e as Failure;
-      if (f.errorCode === "client.test") throw e;
-      this.say(`Run branch cleaning waits. ${line(f.message ?? String(e), 600)}`);
-    }
-  }
-
-  /** The one-off cleanup: one pass over the closed Requests; its failures are not hidden. */
-  async pruneOnce(): Promise<void> {
-    await signedIn(this.env, this.own);
-    const tally = newTally();
-    await pruneClosed({
-      cfg: this.cfg,
-      state: this.state,
-      repo: this.repo,
-      root: this.root,
-      call: (path, body) => this.#post(path, body),
-      say: (t) => this.say(t),
-      pulls: pruneGithub(this.env, this.cfg, this.repo),
-      tally,
-    });
-    this.say(tallyLine(tally));
   }
 
   async pass(): Promise<boolean> {
@@ -269,8 +199,8 @@ class QueueWorker {
     const binding = this.cfg.repos[this.repo];
     if (binding === undefined) throw config("The Queue policy has no repository binding.");
     if (!replay && !recoveryOnly) {
-      await this.branches();
-      await this.ends();
+      await groupBranches(this);
+      await groupEnds(this);
     }
     const allowed = Object.entries(this.cfg.profiles).map(([profile, p]) => ({
       repo: this.repo,
@@ -280,13 +210,15 @@ class QueueWorker {
       rev: p.rev,
       sha256: p.sha256,
     }));
-    const body = kept.queueAsking(this.state, (key) => ({ key, repo: this.repo, allowed }));
+    // This worker lands batches (queue-batch.ts); a saved claim replays with the flag it was sent with.
+    const ask = (key: string) => ({ key, repo: this.repo, allowed, batch: asksBatch(this.state) });
+    const body = kept.queueAsking(this.state, ask);
     // A drain that came while this pass waited (to sign in, for the server) sends no claim,
     // not even a replay: the claim file stays for the next worker's pass.
     if (this.stop.claimsNothing) return false;
     let reply: Obj;
     try {
-      reply = await this.#post(
+      reply = await this.post(
         `${this.root}/claim${recoveryOnly || this.stop.isDraining ? "?replay_only=true" : ""}`,
         body,
       );
@@ -307,6 +239,8 @@ class QueueWorker {
       return false;
     }
     checkBinding(this.cfg, q);
+    // An entry of a batch takes the batch path whatever is left of it (its phases decide there).
+    if (inBatch(q)) return batchPass(this, [q, ...((reply.batch as Obj[] | undefined) ?? [])]);
     const mode = landingMode(q);
     const begun = performance.now();
     if (await this.#renew(q)) return false;
@@ -388,7 +322,7 @@ class QueueWorker {
       say: (t) => this.say(t),
       renew: () => this.#renew(q),
       report: (body) => this.step(q, body),
-      flaky: (body) => this.#post(`${this.root}/flaky`, body),
+      flaky: (body) => this.post(`${this.root}/flaky`, body),
       stopped: this.stop.halted().then(() => {}),
     });
     if (out === undefined || this.stop.isPreserving) return false;
@@ -460,6 +394,6 @@ export async function serveQueue(
     `/v1/projects/${segment(k.project_id)}/queue`,
     stop,
   );
-  if (pruneOnly) await w.pruneOnce();
+  if (pruneOnly) await signedIn(env, own).then(() => pruneRunsOnce(w));
   else await w.run(once);
 }

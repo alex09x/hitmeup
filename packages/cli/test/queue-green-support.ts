@@ -8,13 +8,15 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The set-up of the Queue's GitHub landing tests: Ticket site#1 built in a
-// clone of the fake GitHub's repository, accepted, the Queue enrolled on it.
+// The set-up of the Queue's GitHub landing tests: Ticket site#1 (or several
+// Tickets, for a batch) built in a clone of the fake GitHub's repository,
+// accepted, the Queue enrolled on it.
 
 import { expect } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { creds, EXIT_OK } from "../src/index.ts";
+import { session } from "../src/io.ts";
 import { type FakeGithub, fakeGh, startFakeGithub } from "./fake-github.ts";
 import type { Harness } from "./harness.ts";
 import { ok } from "./hosting.ts";
@@ -58,10 +60,23 @@ async function setLanding(h: Harness, landing: string): Promise<void> {
   expect(r.status).toBe(200);
 }
 
-/** Ticket site#1 built in a clone of the fake GitHub's repository, accepted, the Queue enrolled on it. */
-export async function accepted(h: Harness): Promise<Setup> {
+/** More than the one Ticket: what else the set-up builds and accepts. */
+export interface Many {
+  /** The agent program's body (by default it writes first.txt). */
+  agent?: string;
+  /** The profile's checks (by default none). */
+  checks?: unknown[];
+  /** More Tickets of Request site (site#2 on), and the Tickets of other Requests. */
+  more?: () => Promise<void>;
+  /** The Tickets accepted, in this order (by default site#1). */
+  accept?: string[];
+}
+
+/** Built by the Runner, then accepted in the order given; Ticket site#1 alone by default. The Queue enrolled on them. */
+export async function accepted(h: Harness, o: Many = {}): Promise<Setup> {
   const fake = startFakeGithub("acme/widgets");
-  const origin = await shop(h, agent(h.dir, "writer", "echo first > first.txt"), []);
+  const body = o.agent ?? "echo first > first.txt";
+  const origin = await shop(h, agent(h.dir, "writer", body), o.checks ?? []);
   g(h, origin, "push", "--quiet", fake.remote, "main:main");
   const folder = join(h.dir, "workspace", "web");
   mkdirSync(join(h.dir, "workspace"), { recursive: true });
@@ -70,24 +85,35 @@ export async function accepted(h: Harness): Promise<Setup> {
   const rcfg = JSON.parse(readFileSync(runner, "utf8")) as Json;
   ((rcfg.repos as Record<string, Json>).web as Json).folder = folder;
   writeFileSync(runner, JSON.stringify(rcfg));
-  expect((await pass(h))[0]).toBe(EXIT_OK);
+  await o.more?.();
+  const names = o.accept ?? ["site#1"];
+  for (const _ of names) expect((await pass(h))[0]).toBe(EXIT_OK);
   await setLanding(h, "pr_green");
-  const v = await info(h, "site#1");
-  await ok(h, ["-p", "shop", "ticket", "accept", "site#1", "--if-rev", String(v.rev)]);
-  await ok(h, ["-p", "shop", "agent", "new", "lander"]);
-  await ok(h, ["agent", "enroll", "shop/lander"]);
-  await ok(h, ["-p", "shop", "group", "add", "dev", "lander"]);
+  for (const n of names) {
+    const v = await info(h, n);
+    await ok(h, ["-p", "shop", "ticket", "accept", n, "--if-rev", String(v.rev)]);
+  }
+  await lander(h, "lander", origin, folder);
+  const runs = (await info(h, names[0] ?? "site#1")).runs as Json[];
+  return { fake, folder, head: String((runs[0] as Json).head_sha) };
+}
+
+/** Queue device shop/`name` enrolled on repository web, with its Queue policy. */
+export async function lander(h: Harness, name: string, origin: string, folder: string) {
+  await ok(h, ["-p", "shop", "agent", "new", name]);
+  await ok(h, ["agent", "enroll", `shop/${name}`]);
+  await ok(h, ["-p", "shop", "group", "add", "dev", name]);
   const k = JSON.parse(
-    readFileSync(join(h.configDir(), "agents/shop", "lander.json"), "utf8"),
+    readFileSync(join(h.configDir(), "agents/shop", `${name}.json`), "utf8"),
   ) as Json;
   await ok(h, [
-    ...["-p", "shop", "queue", "enroll", "lander", "--repo", "web"],
+    ...["-p", "shop", "queue", "enroll", name, "--repo", "web"],
     ...["--device", String(k.device_id)],
   ]);
   const profile = JSON.parse(
     await ok(h, ["-p", "shop", "--json", "profile", "show", "web"]),
   ) as Json;
-  const file = join(h.configDir(), "queue/shop/lander.json");
+  const file = join(h.configDir(), `queue/shop/${name}.json`);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(
     file,
@@ -102,8 +128,13 @@ export async function accepted(h: Harness): Promise<Setup> {
       git_env: ["HOME", "PATH"],
     }),
   );
-  const runs = (await info(h, "site#1")).runs as Json[];
-  return { fake, folder, head: String((runs[0] as Json).head_sha) };
+}
+
+/** A project setting, set by the owner (`queue_batch_max`, …). */
+export async function setting(h: Harness, key: string, value: unknown): Promise<void> {
+  await session(h.env()).client.call("PUT", `/v1/projects/shop/settings/${key}`, {
+    body: { value },
+  });
 }
 
 /** One pass of the Queue against the fake GitHub; the exit status and what it said. */

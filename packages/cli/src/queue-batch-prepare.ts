@@ -64,7 +64,7 @@ export async function prepareBatch(
     const out = await prepareRuled(state, cfg, addr, entry, cancel, say, configDir, o, tip);
     if (out.action === "intent") {
       const head = field(out, "head");
-      items.push({ entry, old: field(out, "old"), head, ref: staging(entry, head) });
+      items.push({ entry, old: field(out, "old"), head, ref: staging(entry, head), intent: out });
       tip = head;
     } else {
       left.push({ entry, step: out });

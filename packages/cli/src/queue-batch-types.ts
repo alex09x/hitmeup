@@ -26,6 +26,8 @@ export interface BatchItem {
   head: string;
   /** The staging recovery ref of `head`. */
   ref: string;
+  /** The `intent` step body the preparation ended in (its checks); none for a resumed item. */
+  intent?: Obj;
 }
 
 /** A Ticket that left the chain while it was built. */

@@ -34,10 +34,13 @@ interface Slot {
   id: number;
   entry: Record<string, unknown>;
   settled: boolean;
+  /** The other members of its batch, handed out with it (a claim that asked for a batch). */
+  batch?: Record<string, unknown>[];
 }
 
 describe("hmu queue --once, already-done candidates", () => {
   const steps: Record<string, unknown>[] = [];
+  const claims: Record<string, unknown>[] = [];
   // What the server saw, in order: claims taken, claims refused (the lane busy), steps but renewals.
   const events: string[] = [];
   let lane: Slot[] = [];
@@ -61,6 +64,7 @@ describe("hmu queue --once, already-done candidates", () => {
           session: { id: "S1", alias: "s1", generation: 0 },
         });
       if (p === "/v1/projects/P1/queue/claim") {
+        claims.push((await req.json()) as Record<string, unknown>);
         const next = lane.find((s) => !s.settled);
         if (held !== null || next === undefined) {
           if (held !== null) events.push("busy");
@@ -68,7 +72,7 @@ describe("hmu queue --once, already-done candidates", () => {
         }
         held = next.id;
         events.push(`claim:${next.id}`);
-        return json({ entry: next.entry });
+        return json({ entry: next.entry, ...(next.batch ? { batch: next.batch } : {}) });
       }
       const m = /^\/v1\/projects\/P1\/queue\/(\d+)\/step$/.exec(p);
       if (m !== null) {
@@ -87,6 +91,8 @@ describe("hmu queue --once, already-done candidates", () => {
         if (body.action === "observed") return settle({ state: "done" });
         if (body.action === "confirm") return settle({ state: "done", phase: "done" });
         if (body.action === "main_moved") return settle({ state: "review", phase: "retired" });
+        // A renewal keeps a claimed entry in checking (a batch pass reads the phase).
+        if (body.action === "renew") return json({ ok: true, phase: "checking" });
         return json({ ok: true });
       }
       return Response.json({ error: { code: "not_found", message: p } }, { status: 404 });
@@ -101,6 +107,7 @@ describe("hmu queue --once, already-done candidates", () => {
   /** A bare origin whose main is at one commit, and the Queue policy and keys for it. */
   async function world() {
     steps.length = 0;
+    claims.length = 0;
     events.length = 0;
     lane = [];
     held = null;
@@ -180,7 +187,7 @@ describe("hmu queue --once, already-done candidates", () => {
       profile: { name: "web", rev: 1, repo: "web", checks: [], timeout_s: 60 },
     });
     /** Queue an accepted already-done candidate at `head`: no ref, no commit. */
-    const done = (id: number, head: string) => {
+    const done = (id: number, head: string, more: Record<string, unknown> = {}) => {
       const source = {
         base: head,
         head,
@@ -188,7 +195,9 @@ describe("hmu queue --once, already-done candidates", () => {
         conflicts: [],
         already_done: { evidence: EVIDENCE },
       };
-      lane.push({ id, settled: false, entry: { ...common(id), source } });
+      const slot: Slot = { id, settled: false, entry: { ...common(id), source, ...more } };
+      lane.push(slot);
+      return slot;
     };
     /** Queue an ordinary candidate: one commit on a pushed branch, based on `main`. */
     const ordinary = async (id: number) => {
@@ -298,5 +307,41 @@ describe("hmu queue --once, already-done candidates", () => {
     expect(actions()).toEqual(["intent", "observed"]);
     expect(steps.some((s) => s.action === "confirm" || s.action === "main_moved")).toBe(false);
     expect(await mainOf(w)).toBe(head);
+  }, 30_000);
+
+  test("already-done members of a batch are each confirmed against main under the claim, never prepared", async () => {
+    const w = await world();
+    const lead = w.done(7, w.main, { batch_id: 7, batch_pos: 0 });
+    lead.batch = [{ ...lead.entry, id: 8, name: "web#8", batch_pos: 1 }];
+    const before = await w.refs();
+    expect(await w.first.queue()).toBe(0);
+    expect(events).toEqual(["claim:7", "7:confirm", "8:confirm"]);
+    expect(steps.filter((s) => s.action === "confirm")).toEqual([
+      expect.objectContaining({ head_sha: w.main, fence: 3 }),
+      expect.objectContaining({ head_sha: w.main, fence: 3 }),
+    ]);
+    const out = w.first.out.join("");
+    expect(out).toContain("web#7: done");
+    expect(out).toContain("web#8: done");
+    expect(out).toContain("batch of 2: landed 2, returned 0, rebuilt 0, no check run");
+    expect(await w.refs()).toBe(before);
+  }, 30_000);
+
+  test("a claim saved without the batch flag replays without it; the next claim asks for a batch", async () => {
+    const w = await world();
+    w.done(7, w.main);
+    w.done(9, w.main);
+    // An older worker sent this claim (no flag) and stopped before it heard the answer.
+    const state = join(w.d, "config-lander", "queue-state", "shop", "lander");
+    mkdirSync(state, { recursive: true });
+    const key = "a".repeat(32);
+    writeFileSync(join(state, "claim.json"), JSON.stringify({ key, repo: "web", allowed: [] }));
+    expect(await w.first.queue()).toBe(0);
+    expect(await w.first.queue()).toBe(0);
+    expect(claims.map((c) => [c.key === key, c.batch])).toEqual([
+      [true, false],
+      [false, true],
+    ]);
+    expect(actions()).toEqual(["confirm", "confirm"]);
   }, 30_000);
 });
