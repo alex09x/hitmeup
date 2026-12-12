@@ -60,3 +60,19 @@ test("c5: the count is kept and shown on the board; a group without a made branc
   const later = (await get(t, t.alex, "/board")) as { request_groups: Record<string, unknown>[] };
   expect(later.request_groups[0]).toMatchObject({ behind: 0 });
 });
+
+test("c1: the report may carry the base commit it was measured against; an empty one is refused", async () => {
+  const t = await team();
+  await ready(t);
+  const lander = await queueDevice(t, "lander", 3);
+  await decide(t);
+  await ok(post(t, lander, "/queue/branches", { repo: "web" }));
+  await ok(post(t, lander, "/queue/branches/g1/made", { repo: "web" }));
+  const send = (commit: string) =>
+    post(t, lander, "/queue/branches/g1/behind", { repo: "web", behind: 0, base: "main", commit });
+  expect((await send("")).status).toBe(400);
+  expect(await ok(send("abc123"))).toMatchObject({ code: "g1", changed: true });
+  // The same commit again: nothing changed.
+  expect(await ok(send("abc123"))).toMatchObject({ changed: false });
+  expect(await ok(send("def456"))).toMatchObject({ changed: true });
+});

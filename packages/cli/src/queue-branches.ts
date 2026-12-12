@@ -130,11 +130,12 @@ async function reportBehind(
   code: string,
 ) {
   try {
-    const behind = await behindCount(git, m, url, base, branch);
+    const { behind, commit } = await behindCount(git, m, url, base, branch);
     await o.call(`${o.root}/branches/${encodeURIComponent(code)}/behind`, {
       repo: o.repo,
       behind,
       base,
+      commit,
     });
   } catch (e) {
     if (!unknownRoute(e))

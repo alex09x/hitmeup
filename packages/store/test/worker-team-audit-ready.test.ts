@@ -93,7 +93,7 @@ test("gap closed: a made group branch measured behind the base is its Queue's wo
   expect(startApprovedGroups(b.db)).toBe(1);
   expect(branchMade(b.db, "web", "g1")).toBe(true);
   expect(branchBehind(b.db, "web", "g1", 0, "main")).toBe(true);
-  // A zero count cannot establish that the remote base is still unchanged.
+  // A zero count with no measured base commit cannot establish that the base is unchanged.
   expect(queue(ALL)).toBe("g1");
   // queue/branches lists the made branch, and the Queue brings it up to date with the base.
   expect(branchBehind(b.db, "web", "g1", 3, "main")).toBe(true);

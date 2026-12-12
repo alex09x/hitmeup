@@ -90,21 +90,39 @@ export function pendingBranchIn(c: Database, repo: string, chat: string): string
 }
 
 /**
- * The code of the first started group of `repo` with a Request in chat group
- * `chat` whose made branch needs a Queue pass. A stored count, even zero,
- * cannot prove that the remote base has not moved since it was measured.
+ * The code of the first started group of `repo` with a Request in chat group `chat` whose made
+ * branch needs a Queue pass: it was reported behind the base, or the commit of the base it was
+ * measured against is not known (a row from before the column, a Queue that does not send it),
+ * or is not the base head the server knows (`ci_base`) now. A count of 0 measured at the current
+ * head needs no pass; the base moving (or the count being above 0) wakes the Queue again. A repo
+ * whose base head the server does not know (no CI report yet) cannot prove the measured commit
+ * current, so its made branches keep waking the Queue, as before.
  */
 export function behindBranchIn(c: Database, repo: string, chat: string): string | null {
   const has = inChat(c, chat);
+  const head =
+    c
+      .query<{ head_sha: string }, [string]>(
+        "SELECT head_sha FROM ci_base WHERE repo=?1 COLLATE NOCASE",
+      )
+      .get(repo)?.head_sha ?? null;
   return (
     c
-      .query<{ id: string; code: string }, []>(
-        `SELECT id, code FROM request_groups
+      .query<{ id: string; code: string; behind: number | null; behind_commit: string | null }, []>(
+        `SELECT id, code, behind, behind_commit FROM request_groups
           WHERE state='working' AND branch IS NOT NULL AND branch_made_at IS NOT NULL
           ORDER BY seq`,
       )
       .all()
-      .find((g) => sameRepo(groupRepoTx(c, g.id), repo) && has(g.id))?.code ?? null
+      .find(
+        (g) =>
+          (g.behind === null ||
+            g.behind > 0 ||
+            g.behind_commit === null ||
+            g.behind_commit !== head) &&
+          sameRepo(groupRepoTx(c, g.id), repo) &&
+          has(g.id),
+      )?.code ?? null
   );
 }
 
@@ -121,8 +139,9 @@ function inChat(c: Database, chat: string): (group: string) => boolean {
  * The Queue reports how many commits of `base` the branch of group `code` lacks, measured after
  * its attempt to bring the branch up to date; a later report replaces the earlier one. null: the
  * group is not one of `repo` or has no made branch, so nothing is kept. Otherwise whether the
- * count or its base differs from what was kept (the revision of the group does not move: a person
- * may be acting on the card).
+ * count, its base or the measured commit differs from what was kept (the revision of the group
+ * does not move: a person may be acting on the card). `commit` is the commit of the base the
+ * count was measured against; without it the Queue hint keeps waking for the branch.
  */
 export function branchBehind(
   db: ProjectDb,
@@ -130,25 +149,34 @@ export function branchBehind(
   code: string,
   behind: number,
   base: string,
+  commit?: string | null,
 ): boolean | null {
+  const measured = commit ?? null;
   return write(db, (c) =>
     immediate(c, (tx) => {
       const g = tx
-        .query<{ id: string; behind: number | null; behind_base: string | null }, [string]>(
-          `SELECT id, behind, behind_base FROM request_groups
+        .query<
+          {
+            id: string;
+            behind: number | null;
+            behind_base: string | null;
+            behind_commit: string | null;
+          },
+          [string]
+        >(
+          `SELECT id, behind, behind_base, behind_commit FROM request_groups
             WHERE code=?1 COLLATE NOCASE AND branch IS NOT NULL AND branch_made_at IS NOT NULL`,
         )
         .get(code);
       if (g === null || !sameRepo(groupRepoTx(tx, g.id), repo)) return null;
-      tx.query("UPDATE request_groups SET behind=?2, behind_at=?3, behind_base=?4 WHERE id=?1").run(
-        g.id,
-        behind,
-        now(db),
-        base,
-      );
+      tx.query(
+        "UPDATE request_groups SET behind=?2, behind_at=?3, behind_base=?4, behind_commit=?5 WHERE id=?1",
+      ).run(g.id, behind, now(db), base, measured);
       // Up to date with the base: a Ticket that waited for the lead on a conflict goes on.
       const freed = behind === 0 ? groupConflictClearedTx(tx, g.id, now(db)) : 0;
-      return g.behind !== behind || g.behind_base !== base || freed > 0;
+      return (
+        g.behind !== behind || g.behind_base !== base || g.behind_commit !== measured || freed > 0
+      );
     }),
   );
 }

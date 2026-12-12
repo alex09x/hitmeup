@@ -101,7 +101,10 @@ test("c3: a sync blocked by a conflict reports the base commits the branch lacks
   expect(s.g("rev-list", "--count", `${BRANCH}..main`)).toBe("2");
   expect(r.said.join("\n")).toContain("does not merge");
   expect(r.behind).toEqual([
-    { path: "/q/branches/g1/behind", body: { repo: "web", behind: 2, base: "main" } },
+    {
+      path: "/q/branches/g1/behind",
+      body: { repo: "web", behind: 2, base: "main", commit: s.g("rev-parse", "main") },
+    },
   ]);
 });
 
@@ -113,6 +116,9 @@ test("c3: after a clean sync the reported count is 0", async () => {
   const r = await pass(s);
   expect(s.g("rev-list", "--count", `${BRANCH}..main`)).toBe("0");
   expect(r.behind).toEqual([
-    { path: "/q/branches/g1/behind", body: { repo: "web", behind: 0, base: "main" } },
+    {
+      path: "/q/branches/g1/behind",
+      body: { repo: "web", behind: 0, base: "main", commit: s.g("rev-parse", "main") },
+    },
   ]);
 });
