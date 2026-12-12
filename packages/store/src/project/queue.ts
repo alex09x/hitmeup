@@ -19,7 +19,8 @@ import { read } from "../conn.ts";
 import { isKind, StoreError } from "../error.ts";
 import type { OpRecord } from "../ops.ts";
 import { deviceLive } from "./agent-sessions.ts";
-import { ciHolds, ciReason, ciRed } from "./ci-base.ts";
+import { ciHolds, ciRed, ciStop } from "./ci-base.ts";
+import { ciRerunHold, ciRerunReason } from "./ci-base-rerun.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
 import { roster } from "./queue-policy.ts";
 import { type By, changedTx, logTx, type Ticket, ticketTx } from "./work.ts";
@@ -263,6 +264,7 @@ function attention(db: ProjectDb, ticket: Ticket): Attention {
       const free = available(c, q.repo, q.url, q.branch) !== null;
       const held = q.until !== null && q.until > now;
       if (q.refusals >= 3) return only("refused_person");
+      if (!intent(q) && ciRerunHold(c, q.repo, q.branch, now) !== null) return only("base_rerun");
       if (!intent(q) && ciHolds(c, q.repo, q.branch, ticket.request_id) !== null)
         return only("base_red");
       if (q.phase === "checking" && held && free) return only("checking");
@@ -280,20 +282,35 @@ function attention(db: ProjectDb, ticket: Ticket): Attention {
     const binding = repoTx(c, b.repo);
     if (binding === null || binding.url !== b.repo_url || binding.base !== b.base)
       return only("binding_changed");
+    // The Queue admits no Ticket of the base while the failed jobs of its head are rerun.
+    if (ciRerunHold(c, b.repo, b.base, now) !== null) return only("base_rerun");
     const r = roster(c, db.projectId, ticket, b, now);
     return "why" in r ? { code: r.why, seat: r.seat ?? null } : only(null);
   });
 }
 
-/** What the Queue reports of Ticket `ticket`: while the base is red, why it waits; else the remote's problem. */
+/**
+ * What the Queue reports of Ticket `ticket`: while the failed jobs of the base head are rerun or
+ * the base is red, why it waits; else the remote's problem. An accepted Ticket outside the Queue
+ * has a reason only while the hold keeps it from entering.
+ */
 export const queueProblem = (db: ProjectDb, ticket: string) =>
   read(db, (c) => {
     const q = liveTicket(c, ticket);
-    if (q === null) return null;
+    if (q === null) return admissionHeld(c, ticket, clock(db));
     const t = intent(q) ? null : ticketTx(c, ticket);
-    const red = t === null ? null : ciHolds(c, q.repo, q.branch, t.request_id);
-    return red === null ? q.problem : ciReason(red);
+    const stop = t === null ? null : ciStop(c, q.repo, q.branch, t.request_id, clock(db));
+    return stop ?? q.problem;
   });
+
+/** Why accepted Ticket `id` does not enter the Queue at `now`: a standing rerun hold; else null. */
+function admissionHeld(c: Database, id: string, now: number): string | null {
+  const t = ticketTx(c, id);
+  if (t === null || t.state !== "accepted" || t.accepted_candidate_id === null) return null;
+  const b = runTx(c, t.accepted_candidate_id);
+  const hold = b === null ? null : ciRerunHold(c, b.repo, b.base, now);
+  return hold === null ? null : ciRerunReason(hold);
+}
 
 /**
  * What the Queue kept of its last refusal of Ticket `t`'s candidate: the candidate's id and
@@ -328,11 +345,13 @@ const blocked = (q: Entry, repo: string, now: number) =>
  * ordinary first entry without a landing intent is skipped (it stays waiting, untouched, and is
  * claimed when the base is green again) and the first claimable entry of the "fix main" Request
  * is taken instead, wherever it stands: it is what turns the state green. An entry with a landing
- * intent is settled, not abandoned.
+ * intent is settled, not abandoned. While the failed jobs of the base head are rerun (a standing
+ * hold) no entry without a landing intent is taken, not even one of the "fix main" Request.
  */
 export function pick(c: Database, rows: Entry[], repo: string, now: number): Entry | null {
   const head = rows[0];
   if (head === undefined) return null;
+  if (!intent(head) && ciRerunHold(c, head.repo, head.branch, now) !== null) return null;
   const request = (q: Entry) => ticketTx(c, q.ticket)?.request_id ?? null;
   const red = ciRed(c, head.repo, head.branch);
   if (red === null || intent(head) || request(head) === red.request_id) {

@@ -33,14 +33,17 @@ const sha = z
 const shaOrNull = sha.nullish().transform((v) => v ?? null);
 
 /**
- * What the watcher saw at the head of the base branch: green, or red with the
- * failed run. A red report must carry the run page and a log excerpt of the
- * failed jobs: the urgent Request and the board show both.
+ * What the watcher saw at the head of the base branch: green, red with the
+ * failed run, or rerun (the failed jobs of the head are being rerun once and
+ * the result is not known yet). A red report must carry the run page and a log
+ * excerpt of the failed jobs: the urgent Request and the board show both. A
+ * rerun report needs only the branch and the head: the server holds the Queue
+ * of that base until the next green or red report, or until the hold lapses.
  */
 export const CiBaseReport = z
   .strictObject({
     branch: z.string().min(1).max(255),
-    state: z.enum(["green", "red"], { error: "The state is green or red." }),
+    state: z.enum(["green", "red", "rerun"], { error: "The state is green, red or rerun." }),
     /** The commit at the head of the branch that the state is of. */
     head_sha: sha,
     /** The page of the failed run (required when red; a green report may leave it out). */
@@ -65,6 +68,10 @@ export const CiBaseReport = z
       .string()
       .nullish()
       .transform((v) => v ?? null),
+    /** Red: the failed jobs were rerun once and failed again (false when left out). */
+    rerun: z.boolean().default(false),
+    /** Red: the same commit passed in a pull_request run (false when left out). */
+    pr_passed: z.boolean().default(false),
   })
   .superRefine((r, ctx) => {
     if (r.state !== "red") return;
@@ -83,7 +90,10 @@ export const CiBaseReport = z
   });
 export type CiBaseReport = z.infer<typeof CiBaseReport>;
 
-/** The base branch CI state as the board shows it: green, or red since a commit with the failed run. */
+/**
+ * The base branch CI state as the board shows it: green, or red since a commit
+ * with the failed run; and the head whose failed jobs are being rerun, if any.
+ */
 export interface CiBaseView {
   repo: string;
   branch: string;
@@ -101,6 +111,19 @@ export interface CiBaseView {
   has_log: boolean;
   /** The route that serves the log of the run (a path), when the state keeps one. */
   log_url: string | null;
+  /**
+   * The kept red period (the current one, or the last one after green): the failed jobs of its
+   * head `rerun_sha` were rerun once and failed again.
+   */
+  rerun: boolean;
+  /** The red head the rerun fact was reported for, or null. */
+  rerun_sha: string | null;
+  /** The kept red period: its head `pr_passed_sha` passed in its pull_request run. */
+  pr_passed: boolean;
+  /** The red head the pull_request fact was reported for, or null. */
+  pr_passed_sha: string | null;
+  /** The head commit whose failed jobs are being rerun while the Queue holds, or null. */
+  rerunning: string | null;
   /** Red: the Request "fix main" opened for the period (its code), when there is one. */
   request: string | null;
   /** When the state last changed. */

@@ -17,12 +17,17 @@
 // already (even when a person has since closed it). A green head ends the
 // period: the state is cleared, and the Request is cancelled when nobody has
 // taken it into work (it is still in Inbox, with no Tickets); a Request that
-// was taken stays open, for whoever works on it.
+// was taken stays open, for whoever works on it. A red period keeps what its
+// heads reported of the rerun (failed again, passed in a pull_request run),
+// each fact with its head, and keeps it after green until the next period. A
+// green or red report also removes the rerun hold of the repository
+// (ci-base-rerun.ts).
 
 import type { Database } from "bun:sqlite";
 import { CI_LOG_MAX, type CiSource } from "@hitmeup/proto";
 import { read, write } from "../conn.ts";
 import { immediate } from "../tx.ts";
+import { ciRerunHold, ciRerunReason, dropRerunTx } from "./ci-base-rerun.ts";
 import type { ProjectDb } from "./index.ts";
 import { type By, type Post, type Request, requestTx } from "./work.ts";
 import { type MoveLines, moveRequestTx, type NewRequest, newRequestTx } from "./work-requests.ts";
@@ -41,6 +46,10 @@ export interface CiReport {
   source?: CiSource | undefined;
   /** The log of the run, kept as far as `CI_LOG_MAX` allows (none when left out). */
   log?: string | null | undefined;
+  /** Red: the failed jobs were rerun once and failed again (false when left out). */
+  rerun?: boolean | undefined;
+  /** Red: the same commit passed in a pull_request run (false when left out). */
+  pr_passed?: boolean | undefined;
 }
 
 /** The kept state of one repository's base branch. */
@@ -57,10 +66,41 @@ export interface CiBase {
   source: CiSource;
   /** The log of the last run, bounded to `CI_LOG_MAX` characters; null when none was reported. */
   log: string | null;
+  /**
+   * The red period: the failed jobs of a red head (`rerun_sha`) were rerun once and failed again.
+   * Kept for the period and after it, until the next one, as its Request is.
+   */
+  rerun: boolean;
+  /** The red head the rerun fact was reported for, or null. */
+  rerun_sha: string | null;
+  /** The red period: a red head (`pr_passed_sha`) passed in a pull_request run. Kept as `rerun`. */
+  pr_passed: boolean;
+  /** The red head the pull_request fact was reported for, or null. */
+  pr_passed_sha: string | null;
   /** The Request of the red period (kept after it, until the next one). */
   request_id: string | null;
   changed_at: number;
   updated_at: number;
+}
+
+type Row = Omit<CiBase, "rerun" | "pr_passed"> & { rerun: number; pr_passed: number };
+const fromRow = (r: Row): CiBase => ({ ...r, rerun: r.rerun !== 0, pr_passed: r.pr_passed !== 0 });
+
+/**
+ * The rerun facts after red report `rep` (none for a green one): those kept (`kept`, of the red
+ * period it continues, or of the last period after green), and the report's own, for its head.
+ */
+function facts(kept: CiBase | null, rep: CiReport) {
+  const red = rep.state === "red";
+  const rerun_sha = red && rep.rerun === true ? rep.head_sha : (kept?.rerun_sha ?? null);
+  const pr_passed_sha =
+    red && rep.pr_passed === true ? rep.head_sha : (kept?.pr_passed_sha ?? null);
+  return {
+    rerun: rerun_sha !== null,
+    rerun_sha,
+    pr_passed: pr_passed_sha !== null,
+    pr_passed_sha,
+  };
 }
 
 /** What a report made of the Request: the one it opened, or the one it cancelled. */
@@ -70,6 +110,8 @@ export interface CiOutcome {
   started: boolean;
   /** True when this report ended a red period. */
   ended: boolean;
+  /** True when this report removed a rerun hold of the repository. */
+  unheld: boolean;
   opened: Request | null;
   closed: Request | null;
 }
@@ -81,15 +123,17 @@ export interface CiPlan {
 }
 
 const COLUMNS = `repo, branch, state, head_sha, first_red_sha, last_green_sha, run_url, excerpt,
-  source, log, request_id, changed_at, updated_at`;
+  source, log, rerun, rerun_sha, pr_passed, pr_passed_sha, request_id, changed_at, updated_at`;
 
 /** The log of a report as the state keeps it: none when empty, cut to `CI_LOG_MAX` characters. */
 const keptLog = (log: string | null | undefined): string | null =>
   log === null || log === undefined || log === "" ? null : log.slice(0, CI_LOG_MAX);
 
 /** The kept state of repository `repo`, read on connection `c`, or null before the first report. */
-export const baseTx = (c: Database, repo: string): CiBase | null =>
-  c.query<CiBase, [string]>(`SELECT ${COLUMNS} FROM ci_base WHERE repo=?1`).get(repo);
+export function baseTx(c: Database, repo: string): CiBase | null {
+  const r = c.query<Row, [string]>(`SELECT ${COLUMNS} FROM ci_base WHERE repo=?1`).get(repo);
+  return r === null ? null : fromRow(r);
+}
 
 /** The base branch state kept for repository `repo`, or null before the first report. */
 export const ciBase = (db: ProjectDb, repo: string): CiBase | null =>
@@ -97,7 +141,9 @@ export const ciBase = (db: ProjectDb, repo: string): CiBase | null =>
 
 /** The base branch state of every repository that has reported, by name. */
 export const ciBases = (db: ProjectDb): CiBase[] =>
-  read(db, (c) => c.query<CiBase, []>(`SELECT ${COLUMNS} FROM ci_base ORDER BY repo`).all());
+  read(db, (c) =>
+    c.query<Row, []>(`SELECT ${COLUMNS} FROM ci_base ORDER BY repo`).all().map(fromRow),
+  );
 
 /**
  * The state after `rep` on top of `prev` (what was kept, if anything). A
@@ -122,6 +168,8 @@ export function ciNext(prev: CiBase | null, rep: CiReport, now: number): CiBase 
       excerpt: null,
       source,
       log,
+      // The facts of the red period stay after it, as its Request does, until the next one.
+      ...facts(before, rep),
       request_id: requestId,
       changed_at: before?.state === "green" ? before.changed_at : now,
       updated_at: now,
@@ -141,6 +189,8 @@ export function ciNext(prev: CiBase | null, rep: CiReport, now: number): CiBase 
     excerpt: rep.excerpt,
     source,
     log,
+    // A red period keeps what any of its heads reported of the rerun; a new period starts bare.
+    ...facts(continues ? before : null, rep),
     request_id: requestId,
     changed_at: continues ? before.changed_at : now,
     updated_at: now,
@@ -169,6 +219,24 @@ export function ciReason(b: CiBase): string {
   return `Base branch ${b.branch} is red since ${b.first_red_sha ?? b.head_sha}.${run} The Queue lands again when it is green.`;
 }
 
+/**
+ * Why the Queue does not take a Ticket of Request `request` onto base `branch` of repository
+ * `repo` at `now`, or null: a standing rerun hold stops every Ticket; a red state every Ticket
+ * but those of its own "fix main" Request.
+ */
+export function ciStop(
+  c: Database,
+  repo: string,
+  branch: string,
+  request: string,
+  now: number,
+): string | null {
+  const hold = ciRerunHold(c, repo, branch, now);
+  if (hold !== null) return ciRerunReason(hold);
+  const red = ciHolds(c, repo, branch, request);
+  return red === null ? null : ciReason(red);
+}
+
 /** Whether Request `id` is one nobody took into work: in Inbox, with no Ticket, and no cancel under way. */
 function untaken(c: Database, id: string): Request | null {
   const r = requestTx(c, id);
@@ -193,6 +261,7 @@ export function ciBaseReport(db: ProjectDb, rep: CiReport, by: By, plan: CiPlan)
       const wasRed = prev?.state === "red" && prev.branch === rep.branch;
       const started = base.state === "red" && !wasRed;
       const ended = base.state === "green" && wasRed;
+      const unheld = dropRerunTx(tx, rep.repo);
       let opened: Request | null = null;
       let closed: Request | null = null;
       if (started && plan.open !== null) {
@@ -208,12 +277,13 @@ export function ciBaseReport(db: ProjectDb, rep: CiReport, by: By, plan: CiPlan)
         }
       }
       tx.query(
-        `INSERT INTO ci_base(${COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+        `INSERT INTO ci_base(${COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
          ON CONFLICT(repo) DO UPDATE SET branch=excluded.branch, state=excluded.state,
            head_sha=excluded.head_sha, first_red_sha=excluded.first_red_sha,
            last_green_sha=excluded.last_green_sha, run_url=excluded.run_url,
            excerpt=excluded.excerpt, source=excluded.source, log=excluded.log,
-           request_id=excluded.request_id,
+           rerun=excluded.rerun, rerun_sha=excluded.rerun_sha, pr_passed=excluded.pr_passed,
+           pr_passed_sha=excluded.pr_passed_sha, request_id=excluded.request_id,
            changed_at=excluded.changed_at, updated_at=excluded.updated_at`,
       ).run(
         base.repo,
@@ -226,11 +296,15 @@ export function ciBaseReport(db: ProjectDb, rep: CiReport, by: By, plan: CiPlan)
         base.excerpt,
         base.source,
         base.log,
+        base.rerun ? 1 : 0,
+        base.rerun_sha,
+        base.pr_passed ? 1 : 0,
+        base.pr_passed_sha,
         base.request_id,
         base.changed_at,
         base.updated_at,
       );
-      return { base, started, ended, opened, closed };
+      return { base, started, ended, unheld, opened, closed };
     }),
   );
 }

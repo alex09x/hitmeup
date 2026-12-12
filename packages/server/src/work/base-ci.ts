@@ -15,6 +15,8 @@
 
 import { CI_EXCERPT_MAX, type CiBaseView } from "@hitmeup/proto";
 import { type CiBase, ciBases } from "@hitmeup/store/src/project/ci-base.ts";
+import { ciRerunning } from "@hitmeup/store/src/project/ci-base-rerun.ts";
+import { now as clock } from "@hitmeup/store/src/project/index.ts";
 import { workRequest } from "@hitmeup/store/src/project/work.ts";
 import type { InProject } from "../projects.ts";
 import { rfc3339 } from "../secret.ts";
@@ -35,6 +37,8 @@ export function fixMainText(b: CiBase): string {
     `Last green commit: ${b.last_green_sha ?? "not known"}`,
     `Checked by: ${b.source === "stand" ? "the stand's main check" : "GitHub CI"}`,
     ...(b.run_url === null ? [] : [`Failed run: ${b.run_url}`]),
+    ...(b.rerun ? ["The failed jobs were rerun once and failed again."] : []),
+    ...(b.pr_passed ? ["The same commit passed in its pull_request run."] : []),
   ];
   const excerpt = b.excerpt === null ? "" : cut(b.excerpt.trim(), CI_EXCERPT_MAX);
   return excerpt === ""
@@ -42,11 +46,16 @@ export function fixMainText(b: CiBase): string {
     : `${head.join("\n")}\n\nLog excerpt of the failed jobs:\n${excerpt}`;
 }
 
-/** The base branch state of each repository that has reported: green, or red with its commits and run link. */
+/**
+ * The base branch state of each repository that has reported: green, or red with its commits
+ * and run link; and the head whose failed jobs are being rerun while the Queue holds.
+ */
 export function baseCiView(ip: InProject): CiBaseView[] {
+  const now = clock(ip.db);
   return ciBases(ip.db).map((b) => {
     const request =
       b.state === "red" && b.request_id !== null ? workRequest(ip.db, b.request_id) : null;
+    const hold = ciRerunning(ip.db, b.repo, b.branch, now);
     return {
       repo: b.repo,
       branch: b.branch,
@@ -58,6 +67,11 @@ export function baseCiView(ip: InProject): CiBaseView[] {
       source: b.source,
       has_log: b.log !== null,
       log_url: b.log === null ? null : ciLogUrl(ip.project.name, b.repo),
+      rerun: b.rerun,
+      rerun_sha: b.rerun_sha,
+      pr_passed: b.pr_passed,
+      pr_passed_sha: b.pr_passed_sha,
+      rerunning: hold?.head_sha ?? null,
       request: request?.code ?? null,
       changed_at: rfc3339(b.changed_at),
     };

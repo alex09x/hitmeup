@@ -12,7 +12,7 @@
 // the schema before it migrates with its data intact; a red head opens one
 // urgent Request for the red period and a repeat opens none; a green head
 // clears the state and cancels the Request nobody took, while a Request that
-// was taken stays open.
+// was taken stays open. The rerun hold is tested in ci-base-rerun.test.ts.
 
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
@@ -327,8 +327,17 @@ test("c5: a project of v113 gets source github and no log on its rows, and the n
   };
   expect(Number(v.value)).toBe(PROJECT[PROJECT.length - 1]?.[0] ?? 0);
   expect(Number(v.value)).toBeGreaterThanOrEqual(114);
+  // rerun, pr_passed and their heads: added with 0 and none by v131, a later migration.
   expect(raw.query("SELECT * FROM ci_base").all()).toEqual(
-    kept.map((r) => ({ ...(r as Record<string, unknown>), source: "github", log: null })),
+    kept.map((r) => ({
+      ...(r as Record<string, unknown>),
+      source: "github",
+      log: null,
+      rerun: 0,
+      pr_passed: 0,
+      rerun_sha: null,
+      pr_passed_sha: null,
+    })),
   );
   const ins = (source: string, log: string | null) =>
     raw.run(

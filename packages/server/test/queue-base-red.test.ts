@@ -11,6 +11,8 @@
 // The Queue while the base branch is red (no Rust counterpart): it claims and
 // lands nothing, the board names the red commit and the run link, and it goes
 // on by itself when the state is green. Entries wait; none is lost or failed.
+// While the failed jobs of the base head are rerun (a rerun report) the Queue
+// holds every Ticket the same way, until a green or red report.
 
 import { expect, test } from "bun:test";
 import { get, post, reqMove, send } from "./board.ts";
@@ -24,8 +26,17 @@ const URL = "/v1/worker/projects/shop/repos/web/ci/base";
 const RUN = "https://github.com/acme/shop/actions/runs/77";
 const sha = (c: string) => c.repeat(40);
 
-/** `github`: the base state comes from GitHub CI; `stand`: from the stand's main check (no GitHub link). */
-async function stand(mode: "github" | "stand" = "github") {
+type Reports = { green: Report; red: Report; rerun: Report };
+type Report = (head: string) => Promise<Json>;
+
+/**
+ * `github`: the base state comes from GitHub CI; `stand`: from the stand's main check (no GitHub
+ * link). `before`: the reports made before the Ticket is accepted and the Queue device enrolled.
+ */
+async function stand(
+  mode: "github" | "stand" = "github",
+  before: (r: Reports) => Promise<unknown> = async () => {},
+) {
   const t = await team();
   const list = allowed(await ready(t));
   if (mode === "github")
@@ -41,12 +52,14 @@ async function stand(mode: "github" | "stand" = "github") {
   const green = (head: string) => ok(report({ state: "green", head_sha: head }));
   const red = (head: string) =>
     ok(report({ state: "red", head_sha: head, run_url: RUN, excerpt: "FAIL a.test.ts" }));
+  const rerun = (head: string) => ok(report({ state: "rerun", head_sha: head }));
+  await before({ green, red, rerun });
   const [b] = await runner(t, "builder", 1);
   await accepted(t, 1, b, list);
   const lander = await queueDevice(t, "lander", 2);
   const ticket = async () => get(t, t.alex, "/requests/site/tickets/1");
   const claim = async (k: string) => ((await ok(take(t, lander, k))).entry ?? null) as Json | null;
-  return { t, lander, green, red, ticket, claim, builder: b, list };
+  return { t, lander, green, red, rerun, ticket, claim, builder: b, list };
 }
 
 test("a red base stops the claim and the board names the red commit and the run", async () => {
@@ -135,7 +148,8 @@ async function fixTicket(s: Awaited<ReturnType<typeof stand>>): Promise<string> 
     const at = (await get(t, t.alex, path)).rev;
     return ok(post(t, t.alex, `${path}/move`, { to, if_rev: at }));
   };
-  await move("ready");
+  // A Ticket made in a Building Request may be Ready already.
+  if ((await get(t, t.alex, `/requests/${code}/tickets/1`)).state !== "ready") await move("ready");
   // The fix main Request lives in #all: its builder's lines there need `broadcast`.
   await broadcaster(t, "builder");
   await broadcaster(t, "lander");
@@ -178,4 +192,77 @@ test("a base made red by a stand report holds the ordinary Ticket and takes the 
   expect((await ok(step(s.t, s.lander, q, "intent", intent("a", "b", 0)))).phase).toBe("landing");
   expect(await s.claim("three")).toBeNull();
   expect((await s.ticket()).queue).toBe("base_red");
+});
+
+test("c3: a rerun report holds the Queue on a green base; a later green admits the Ticket", async () => {
+  let held: Json = {};
+  // The hold stands before the Ticket is accepted and the Queue device enrolled.
+  const s = await stand("github", async (r) => {
+    await r.green(sha("a"));
+    held = await r.rerun(sha("b"));
+  });
+  expect(held).toMatchObject({ state: "rerun", head_sha: sha("b"), opened: false, closed: false });
+  // Nothing admits it while the hold stands, a claim neither: it stays Accepted, with the reason.
+  expect((await s.ticket()).state).toBe("accepted");
+  expect(await s.claim("one")).toBeNull();
+  const tk = await s.ticket();
+  expect([tk.state, tk.queue]).toEqual(["accepted", "base_rerun"]);
+  expect(String(tk.queue_problem)).toContain(`failed jobs of base head ${sha("b")}`);
+  expect(String(tk.queue_problem)).toContain("The Queue continues when that settles.");
+  const board = (await get(s.t, s.t.alex, "/board")).base_ci as Json[];
+  expect(board).toMatchObject([{ state: "green", head_sha: sha("a"), rerunning: sha("b") }]);
+  // A refresh of the hold changes nothing.
+  await s.rerun(sha("b"));
+  expect(await s.claim("two")).toBeNull();
+  expect((await s.ticket()).state).toBe("accepted");
+  // The green report of the head settles it: the next claim admits the Ticket and takes it.
+  await s.green(sha("b"));
+  const q = await s.claim("three");
+  expect(q?.name).toBe("site#1");
+  expect(await s.ticket()).toMatchObject({ state: "queue", queue: "checking" });
+  const after = (await get(s.t, s.t.alex, "/board")).base_ci as Json[];
+  expect(after).toMatchObject([{ state: "green", rerunning: null }]);
+});
+
+test("c3: a red report after the rerun shows base_red", async () => {
+  const s = await stand("github", async (r) => {
+    await r.green(sha("a"));
+    await r.rerun(sha("b"));
+  });
+  expect(await s.claim("one")).toBeNull();
+  expect(await s.ticket()).toMatchObject({ state: "accepted", queue: "base_rerun" });
+  // Red admits the Ticket as ever, and holds it in the Queue.
+  await s.red(sha("b"));
+  expect(await s.claim("two")).toBeNull();
+  const tk = await s.ticket();
+  expect([tk.state, tk.queue]).toEqual(["queue", "base_red"]);
+  expect(String(tk.queue_problem)).toContain(RUN);
+});
+
+test("c3: a hold that comes while the candidate is checked sends the entry back to waiting", async () => {
+  const s = await stand();
+  await s.green(sha("a"));
+  const q = (await s.claim("one")) as Json;
+  await s.rerun(sha("b"));
+  const held = await ok(step(s.t, s.lander, q, "intent", intent("a", "b", 0)));
+  expect([held.state, held.phase, held.refusals]).toEqual(["queue", "waiting", 0]);
+  expect((await s.ticket()).queue).toBe("base_rerun");
+  await s.green(sha("b"));
+  const again = (await s.claim("two")) as Json;
+  expect(again.id).toBe(q.id);
+  expect((await ok(step(s.t, s.lander, again, "intent2", intent("a", "b", 0)))).phase).toBe(
+    "landing",
+  );
+});
+
+test("c3: the hold stops the fix main Ticket too, until the red report of the head", async () => {
+  const s = await stand();
+  await s.green(sha("a"));
+  await s.red(sha("b"));
+  const code = await fixTicket(s);
+  await s.rerun(sha("c"));
+  expect(await s.claim("one")).toBeNull();
+  expect((await get(s.t, s.t.alex, `/requests/${code}/tickets/1`)).queue).toBe("base_rerun");
+  await s.red(sha("c"));
+  expect(((await s.claim("two")) as Json).name).toBe(`${code}#1`);
 });

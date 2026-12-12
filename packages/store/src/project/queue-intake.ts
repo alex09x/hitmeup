@@ -18,6 +18,7 @@ import { read, write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { immediate } from "../tx.ts";
 import { deviceLive } from "./agent-sessions.ts";
+import { ciRerunHold } from "./ci-base-rerun.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
 import { projectPauseTx } from "./pause.ts";
 import { type Entry, entry, note, report, reportWithNote } from "./queue.ts";
@@ -189,6 +190,8 @@ function acceptedTx(c: Database, project: string, now: number): Accepted[] {
     if (ticket === null || b === null) throw notFound();
     // A Ticket of a Request that waits for its turn in a group does not enter the Queue yet.
     if (heldByGroupTx(c, ticket.request_id) !== null) continue;
+    // Nor one of a base whose head's failed jobs are being rerun (a standing hold).
+    if (ciRerunHold(c, b.repo, b.base, now) !== null) continue;
     found.push({ ticket, build: b, roster: roster(c, project, ticket, b, now) });
   }
   return found;
@@ -224,7 +227,9 @@ export function queueAdmit(
         b.base_sha === null ||
         // An already-done candidate has no branch: the Queue only confirms it (queue-already-done.ts).
         (b.ref_name === null && !alreadyDone(b)) ||
-        !currentBinding(tx, b.repo, b.repo_url, b.base)
+        !currentBinding(tx, b.repo, b.repo_url, b.base) ||
+        // The failed jobs of the base head are being rerun: no Ticket enters until that settles.
+        ciRerunHold(tx, b.repo, b.base, by.now) !== null
       ) {
         return false;
       }

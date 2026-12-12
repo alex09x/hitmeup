@@ -169,3 +169,65 @@ test("a report of a repository without a GitHub link, a bad body or a non-admin 
   expect(denied.status).toBe(404);
   expect(await s.baseCi()).toEqual([]);
 });
+
+const RERUN_LINE = "The failed jobs were rerun once and failed again.";
+const PR_LINE = "The same commit passed in its pull_request run.";
+
+test("c4: a red report after a rerun opens one fix main Request that says so and names the pull_request run", async () => {
+  const s = await stand();
+  await ok(s.green(sha("a")));
+  const facts = { rerun: true, pr_passed: true };
+  const first = await ok(s.red(sha("b"), facts));
+  expect(first).toMatchObject({ state: "red", opened: true, rerun: true, pr_passed: true });
+  const [fix, ...rest] = await s.fixes();
+  expect(rest).toEqual([]);
+  const text = String((await get(s.t, s.t.alex, `/requests/${String(fix?.code)}`)).text);
+  expect(text).toContain(RERUN_LINE);
+  expect(text).toContain(PR_LINE);
+  // The same red again keeps the one Request; the board shows the facts of the red state.
+  expect(await ok(s.red(sha("b"), facts))).toMatchObject({
+    opened: false,
+    request: { id: fix?.id },
+  });
+  expect(await ok(s.red(sha("b")))).toMatchObject({ opened: false, rerun: true, pr_passed: true });
+  // A newer red head of the same period keeps the facts, with the head they were reported for.
+  expect(await ok(s.red(sha("c")))).toMatchObject({
+    opened: false,
+    rerun: true,
+    rerun_sha: sha("b"),
+    pr_passed: true,
+    pr_passed_sha: sha("b"),
+  });
+  expect(await s.fixes()).toHaveLength(1);
+  expect(await s.baseCi()).toMatchObject([
+    { state: "red", rerun: true, pr_passed: true, rerunning: null },
+  ]);
+});
+
+test("c4: a red report without the rerun facts opens a Request with neither line", async () => {
+  const s = await stand();
+  const out = await ok(s.red(sha("b")));
+  expect(out).toMatchObject({ opened: true, rerun: false, pr_passed: false });
+  const [fix] = await s.fixes();
+  const text = String((await get(s.t, s.t.alex, `/requests/${String(fix?.code)}`)).text);
+  expect(text).not.toContain(RERUN_LINE);
+  expect(text).not.toContain(PR_LINE);
+  expect(await s.baseCi()).toMatchObject([{ state: "red", rerun: false, pr_passed: false }]);
+});
+
+test("a rerun report needs only the branch and the head, opens nothing and keeps no state", async () => {
+  const s = await stand();
+  const body = { branch: "main", state: "rerun", head_sha: sha("b") };
+  const out = await ok(call(s.t.srv, "POST", URL, s.machine, body));
+  expect(out).toMatchObject({ state: "rerun", head_sha: sha("b"), opened: false, closed: false });
+  expect(await s.fixes()).toEqual([]);
+  expect(await s.baseCi()).toEqual([]);
+  await expectError(
+    await call(s.t.srv, "POST", URL, s.machine, { ...body, rerun: "yes" }),
+    400,
+    "request.invalid",
+  );
+  // A green report then shows the state, with no hold left.
+  await ok(s.green(sha("b")));
+  expect(await s.baseCi()).toMatchObject([{ state: "green", rerunning: null }]);
+});

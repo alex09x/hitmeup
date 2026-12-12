@@ -18,7 +18,7 @@ import { write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { lookup, record } from "../ops.ts";
 import { immediate } from "../tx.ts";
-import { ciHolds, ciReason } from "./ci-base.ts";
+import { ciStop } from "./ci-base.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
 import { conflictToLeadTx } from "./lead-conflict.ts";
 import {
@@ -197,27 +197,28 @@ function apply(
       // The worker renews right before it pushes or merges. An entry with a landing intent
       // (not one whose result is unknown: its push may have happened) must not land on a base
       // that turned red since: it goes back to waiting, refusals unchanged, nothing is lost.
-      // Tickets of the "fix main" Request are not held (ciHolds): without them the base
-      // could never turn green again.
-      const red = q.phase === "landing" ? ciHolds(c, q.repo, q.branch, t.request_id) : null;
+      // Tickets of the "fix main" Request are not held by a red state (ciStop): without them the
+      // base could never turn green again. A rerun hold of the base head holds every Ticket.
+      const red = q.phase === "landing" ? ciStop(c, q.repo, q.branch, t.request_id, now) : null;
       if (red !== null) {
         c.query(
           "UPDATE work_queue SET phase='waiting',device_id=NULL,lease_until=NULL WHERE id=?1",
         ).run(q.id);
-        return ["queue", "waiting", `Not landing. ${ciReason(red)}`];
+        return ["queue", "waiting", `Not landing. ${red}`];
       }
       c.query("UPDATE work_queue SET lease_until=?2 WHERE id=?1").run(q.id, now + LEASE_MS);
       return ["queue", q.phase === "landing" || q.phase === "unknown" ? q.phase : "checking", null];
     }
     case "intent": {
       before(c, q, t);
-      // The base turned red while the candidate was checked: the entry goes back to waiting.
-      const red = ciHolds(c, q.repo, q.branch, t.request_id);
+      // The base turned red (or its head's failed jobs are rerun) while the candidate was
+      // checked: the entry goes back to waiting.
+      const red = ciStop(c, q.repo, q.branch, t.request_id, now);
       if (red !== null) {
         c.query(
           "UPDATE work_queue SET phase='waiting',device_id=NULL,lease_until=NULL WHERE id=?1",
         ).run(q.id);
-        return ["queue", "waiting", `Not landing. ${ciReason(red)}`];
+        return ["queue", "waiting", `Not landing. ${red}`];
       }
       c.query(
         "UPDATE work_queue SET phase='landing',old_sha=?2,head_sha=?3,checks=?4 WHERE id=?1",

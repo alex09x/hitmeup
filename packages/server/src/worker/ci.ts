@@ -14,16 +14,20 @@
 // or administer the project. The server keeps the state and, on red, opens one
 // urgent Request "fix main" for the red period (none for a repeated red); on
 // green it clears the state and cancels that Request when nobody has taken it.
-// The answer says what the report changed.
+// A 'rerun' report (the failed jobs of the head are being rerun once) only
+// makes or refreshes the hold that stops the Queue of the base; the next green
+// or red report removes it. The answer says what the report changed.
 
 import { ApiError, CiBaseReport, parseGitHubRepo, ulid } from "@hitmeup/proto";
 import {
   type CiBase,
   type CiPlan,
+  type CiReport,
   ciBase,
   ciBaseReport,
   ciNext,
 } from "@hitmeup/store/src/project/ci-base.ts";
+import { ciRerunReport } from "@hitmeup/store/src/project/ci-base-rerun.ts";
 import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
 import { workRequest } from "@hitmeup/store/src/project/work.ts";
 import { workerTeamGroup } from "@hitmeup/store/src/project/work-issues.ts";
@@ -93,14 +97,28 @@ export async function base(c: Context, st: AppState): Promise<Response> {
   if (!linked && (rule === null || !covers(rule, n)))
     throw ApiError.addressNotFound(`GitHub link of repository ${n}`);
   const now = stNow(st);
-  const rep = { ...req, repo: n };
+  if (req.state === "rerun") {
+    const held = ciRerunReport(ip.db, { repo: n, branch: req.branch, head_sha: req.head_sha }, now);
+    // A refresh of the same hold changes nothing the board shows.
+    if (held.fresh) notify(st.hub, ip.project.id);
+    return c.json({
+      repo: n,
+      branch: req.branch,
+      state: "rerun",
+      head_sha: req.head_sha,
+      held: true,
+      opened: false,
+      closed: false,
+    });
+  }
+  const rep: CiReport = { ...req, state: req.state, repo: n };
   // A stand report's run page is the project route that serves its stored log.
   if (req.source === "stand" && req.state === "red" && req.log !== null)
     rep.run_url = ciLogUrl(ip.project.name, n);
   const prev = ciBase(ip.db, n);
   const lines = plan(st, ip, prev, ciNext(prev, rep, now), now);
   const out = ciBaseReport(ip.db, rep, work.by(ip, now), lines);
-  if (out.started || out.ended || out.opened !== null || out.closed !== null)
+  if (out.started || out.ended || out.unheld || out.opened !== null || out.closed !== null)
     notify(st.hub, ip.project.id);
   const b = out.base;
   const request = b.request_id === null ? null : workRequest(ip.db, b.request_id);
@@ -115,6 +133,11 @@ export async function base(c: Context, st: AppState): Promise<Response> {
     source: b.source,
     has_log: b.log !== null,
     log_url: b.log === null ? null : ciLogUrl(ip.project.name, b.repo),
+    rerun: b.rerun,
+    rerun_sha: b.rerun_sha,
+    pr_passed: b.pr_passed,
+    pr_passed_sha: b.pr_passed_sha,
+    held: false,
     request: request === null ? null : { id: request.id, code: request.code, state: request.state },
     opened: out.opened !== null,
     closed: out.closed !== null,
