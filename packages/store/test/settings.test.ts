@@ -112,6 +112,7 @@ test("the built-in defaults are the documented ones", () => {
     main_check: null,
     lead_rounds_max: 2,
     lead_model: "",
+    queue_batch_max: 4,
   });
 });
 

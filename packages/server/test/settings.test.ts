@@ -63,6 +63,7 @@ test("a project without overrides reports every documented default from the glob
     ["main_check", null, "global"],
     ["lead_rounds_max", 2, "global"],
     ["lead_model", "", "global"],
+    ["queue_batch_max", 4, "global"],
   ]);
   expect((await rows(t, t.alex)).may_edit).toBe(true);
   const g = await globals(t, t.bob);

@@ -48,6 +48,7 @@ const ABOUT: Record<string, {label: string; unit?: string; choices?: string[]; h
   main_check: {label: "Main check", help: "The full check the stand runs on the head of the base branch: command (one argument per line, no shell), the check profile, least minutes between runs, time limit, whether it also runs where GitHub CI exists, and the repository when the project binds several. Reset: no check."},
   lead_rounds_max: {label: "Lead rounds per Ticket"},
   lead_model: {label: "Lead agent model", help: "Empty: the strongest model of the machine's catalog."},
+  queue_batch_max: {label: "Most Tickets landed in one batch", help: "1 to 10. 1: no batches, the Queue lands one Ticket at a time."},
 };
 const labelOf = (key: string) => ABOUT[key]?.label ?? key;
 const shown = (v: Value) => v === null ? "none" : typeof v === "object" && !Array.isArray(v) ? JSON.stringify(v) : Array.isArray(v) ? (v.length === 0 ? "none" : v.join(" ")) : typeof v === "boolean" ? (v ? "on" : "off") : String(v);

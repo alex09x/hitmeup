@@ -54,6 +54,18 @@ export interface Entry {
   problem: string | null;
   /** The branch of its Request's group the Ticket lands on instead of the base; null: the base. */
   group_branch: string | null;
+  /** The id of the lead entry of the batch the entry lands in; null for a single entry. */
+  batch_id: number | null;
+  /** The 0-based position in the batch (the landing order); null outside a batch. */
+  batch_pos: number | null;
+}
+
+/**
+ * Entry `id` leaves its batch: both batch columns are cleared. A batch member that goes back to
+ * waiting calls this in the same transaction; done and retired entries keep their columns.
+ */
+export function leaveBatchTx(c: Database, id: number): void {
+  c.query("UPDATE work_queue SET batch_id=NULL, batch_pos=NULL WHERE id=?1").run(id);
 }
 
 /** Whether entry `q` holds a landing intent. */
@@ -91,7 +103,7 @@ export function keyRecord(k: Key, device: string, endpoint: string, response: st
 
 export const COLUMNS = `id,ticket_id AS ticket,accepted_rev,candidate_id AS candidate,repo,url,branch,phase,fence,
     device_id AS device,lease_until AS until,old_sha AS old,head_sha AS head,observed_sha AS observed,cancel,
-    current_rev,refusals,problem,group_branch`;
+    current_rev,refusals,problem,group_branch,batch_id,batch_pos`;
 
 type Row = Omit<Entry, "cancel"> & { cancel: number };
 export const queueRow = (r: Row): Entry => ({ ...r, cancel: r.cancel !== 0 });

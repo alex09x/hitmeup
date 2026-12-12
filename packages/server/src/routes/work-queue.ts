@@ -106,6 +106,9 @@ function handoff(ip: InProject, q: Entry): Record<string, unknown> | null {
     repo: { name: q.repo, url: q.url, base: q.branch },
     // A Ticket of a group lands on the group's branch, made from the base when the group started.
     ...(q.group_branch === null ? {} : { group_branch: q.group_branch }),
+    // The batch the entry lands in (the lead entry's id and the 0-based position); null for a single entry.
+    batch_id: q.batch_id,
+    batch_pos: q.batch_pos,
     old: q.old,
     head: q.head,
     staging_ref: stagingRef(q),

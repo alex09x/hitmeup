@@ -37,6 +37,9 @@ export const AGENT_TOOL_HINTS_MAX = 4_000;
 /** The limits of `lead_rounds_max`. */
 export const LEAD_ROUNDS_LIMITS = { min: 1, max: 10, default: 2 } as const;
 
+/** The limits of `queue_batch_max` (1: no batches). */
+export const QUEUE_BATCH_LIMITS = { min: 1, max: 10, default: 4 } as const;
+
 /** The longest `lead_model` text, in characters. */
 export const LEAD_MODEL_MAX = 200;
 
@@ -118,6 +121,13 @@ export const SCHEMAS = {
     .string()
     .max(LEAD_MODEL_MAX, { error: `at most ${LEAD_MODEL_MAX} characters` })
     .default(""),
+  /** The most Tickets the Queue lands in one batch in pr_green mode (1 to 10; 4; 1 means no batches). */
+  queue_batch_max: z
+    .number()
+    .int()
+    .min(QUEUE_BATCH_LIMITS.min)
+    .max(QUEUE_BATCH_LIMITS.max)
+    .default(QUEUE_BATCH_LIMITS.default),
 } as const;
 
 /** The name of one setting. */
