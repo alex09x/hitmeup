@@ -212,6 +212,8 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
       id: r.id,
       fence: r.fence,
       purpose: r.purpose,
+      // A rebase Run: a fix that only resolves a conflict with the base that moved on.
+      ...(r.purpose === "fix" && r.rebase === 1 ? { rebase: true } : {}),
       family: r.family,
       lease_until: rfc3339(r.lease_until),
       lease_ms: LEASE_MS,

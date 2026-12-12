@@ -26,6 +26,7 @@ import { carriesProof, inbound, outbound, part, retryPurpose } from "./work-dele
 import { openTx } from "./work-dispatch.ts";
 import { cannotCheckNote, lackOf, STRONGER_FAILED, toPersonTx } from "./work-escalation.ts";
 import { limitTx } from "./work-fix-rounds.ts";
+import { rebaseFailedTx } from "./work-rebase.ts";
 import { resubmit } from "./work-resubmit.ts";
 import { leadReviewTx } from "./work-review-lead.ts";
 import { ROLE_REVIEWER } from "./work-run-assignment.ts";
@@ -183,6 +184,16 @@ export function buildReady(
   const ready =
     !unavailable && inbound(c, t.request_id) === null && hasReviewer(c, project, t, build, now);
   const waits = !ready && part(c, t.id) === null;
+  if (build.rebase === 1 && !unavailable) {
+    const cur = c
+      .query<{ note: string | null }, [string]>("SELECT note FROM work_tickets WHERE id=?1")
+      .get(t.id);
+    const done = `The rebase Run ${build.id.slice(0, 8)} resolved the conflict with the base.`;
+    c.query("UPDATE work_tickets SET note=?2 WHERE id=?1").run(
+      t.id,
+      cur?.note ? `${cur.note} ${done}` : done,
+    );
+  }
   c.query(
     `UPDATE work_tickets SET candidate_id=?2, fix_source_id=NULL, accepted_candidate_id=NULL, failed_reviews=0,
            waits=?3, note=coalesce(?4,note) WHERE id=?1`,
@@ -347,6 +358,9 @@ export function finishReview(
     const leadWhy = end.kind === "failed" ? leadReason(end.why) : undefined;
     const [state, settled] = settleBuild(tx, t, green || unavailable, count, now, leadWhy);
     const waits = green || unavailable ? buildReady(tx, project, t, run, facts, now) : settled;
+    // A rebase Run that did not resolve the conflict: the next Run is a counted fix.
+    if (run.rebase === 1 && !green && !unavailable && !settled)
+      return [...rebaseFailedTx(tx, t, run, now), null];
     return [state, waits, unavailable ? NEEDS_CONFLICT_REVIEW : null, null];
   }
   if (end.kind === "result") throw rule("A review cannot publish a build.");

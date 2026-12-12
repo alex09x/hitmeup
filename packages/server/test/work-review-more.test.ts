@@ -283,21 +283,16 @@ for (const [name, diff] of [
   ["an ordinary candidate", undefined],
   ["a candidate whose conflict evidence is unavailable", null],
 ] as const) {
-  test(`a base conflict of ${name} goes back to Ready for a fix with the reason`, async () => {
+  test(`a base conflict of ${name} goes back to Ready for a rebase Run with the reason`, async () => {
     const t = await team();
     const [lander, q] = await claimed(t, diff);
     const before = Number((await ticket1(t)).fix_round);
     const v = await ok(step(t, lander, q, "red", { action: "red", why: BASE_CONFLICT }));
     expect(v.state).toBe("ready");
     const tk = await ticket1(t);
-    expect([tk.state, tk.waits, tk.fix_round, tk.purpose]).toEqual([
-      "ready",
-      null,
-      before + 1,
-      "fix",
-    ]);
+    expect([tk.state, tk.waits, tk.fix_round, tk.purpose]).toEqual(["ready", null, before, "fix"]);
     expect(String(tk.note)).toContain("The base moved and the candidate conflicts with it.");
-    expect(String(tk.note)).toContain("Rebase on the current base");
+    expect(String(tk.note)).toContain("A rebase Run was started");
   });
 }
 
@@ -368,16 +363,14 @@ test("a candidate the Queue refused for a conflict names the files and the base"
   expect(refusal.failed_checks).toEqual([]);
 });
 
-test("a base conflict at the fix round limit stays in Review with a note", async () => {
+test("a base conflict at the fix round limit still gets a rebase Run, which uses no round", async () => {
   const t = await team();
   const set = await ok(send(t, "PUT", t.alex, "/fix-rounds", { max_fix_rounds: 1 }));
   expect(set.max_fix_rounds).toBe(1);
   const [lander, q] = await claimed(t, "-hitmeup");
   expect((await ticket1(t)).fix_round).toBe(1);
   const v = await ok(step(t, lander, q, "red", { action: "red", why: BASE_CONFLICT }));
-  expect(v.state).toBe("review");
+  expect(v.state).toBe("ready");
   const tk = await ticket1(t);
-  expect([tk.state, tk.waits]).toEqual(["review", "person"]);
-  expect(String(tk.note)).toContain("The fix round limit was reached. Cancel or supersede");
-  expect(tk.actions).toMatchObject({ cancel: true, supersede: true });
+  expect([tk.state, tk.waits, tk.fix_round]).toEqual(["ready", null, 1]);
 });

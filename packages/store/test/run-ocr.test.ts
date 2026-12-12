@@ -50,7 +50,8 @@ test("the ocr column is added to old Runs without changing them", () => {
   const raw = new Database(path);
   const now = raw.query(ROW).get() as Record<string, unknown>;
   expect(now.ocr).toBeNull();
-  const { ocr: _ocr, ...rest } = now;
+  // Columns added by later migrations (v124 already_done, evidence, checked_sha; v125 rebase) are new too.
+  const { ocr: _ocr, already_done: _a, evidence: _e, checked_sha: _c, rebase: _r, ...rest } = now;
   expect(rest).toEqual(old as Record<string, unknown>);
   // The Run reads back with no record, and one can be stored in the column.
   expect(runTx(raw, "R1")?.ocr).toBeNull();

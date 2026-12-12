@@ -99,6 +99,8 @@ export interface Run {
   already_done: number;
   /** The evidence of an already-done end (where the ask already is on main). */
   evidence: string | null;
+  /** 1 for a rebase Run: a fix Run that only resolves a conflict with a base that moved on (no fix round). */
+  rebase: number;
 }
 
 /** The functional role a Run's work rests on. */
@@ -110,7 +112,7 @@ export const runTicketState = (r: Run) => (r.purpose === "review" ? "review" : "
 export const RUN = `id, ticket_id, purpose, fence, agent_id, session_id, device_id, mode,
   machine, ticket_rev, criteria_rev, repo, repo_url, base, profile, profile_rev, state, lease_until,
   base_sha, head_sha, ref AS ref_name, report, facts, why, created_at, ended_at, end_key, outcome, end_digest,
-  family, candidate_id, verdict, ocr, already_done, evidence`;
+  family, candidate_id, verdict, ocr, already_done, evidence, rebase`;
 
 /** The Run with id `id`, inside the caller's transaction. */
 export const runTx = (c: Database, id: string) =>
@@ -195,8 +197,8 @@ export function workClaim(
       const runner = device === null ? null : runnerTx(tx, by.actor, device);
       if (runner === null) throw new StoreError({ kind: "forbidden" });
       const intent = tx
-        .query<{ id: string; purpose: string }, [string, number]>(
-          "SELECT id, purpose FROM work_dispatch WHERE ticket_id=?1 AND ticket_rev=?2 AND state='open'",
+        .query<{ id: string; purpose: string; rebase: number }, [string, number]>(
+          "SELECT id, purpose, rebase FROM work_dispatch WHERE ticket_id=?1 AND ticket_rev=?2 AND state='open'",
         )
         .get(t.id, t.rev);
       // A Ticket that waits for a person is handed to no Runner, whatever
@@ -241,8 +243,8 @@ export function workClaim(
       tx.query(
         `INSERT INTO work_runs(id, ticket_id, purpose, fence, agent_id, session_id, device_id,
                    mode, machine, ticket_rev, criteria_rev, repo, repo_url, base, profile, profile_rev,
-                   state, lease_until, claim_key, created_at, claim_digest, family, candidate_id)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,'claimed',?17,?18,?19,?20,?21,?22)`,
+                   state, lease_until, claim_key, created_at, claim_digest, family, candidate_id, rebase)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,'claimed',?17,?18,?19,?20,?21,?22,?23)`,
       ).run(
         cl.run_id,
         t.id,
@@ -266,6 +268,7 @@ export function workClaim(
         cl.digest,
         runner.family,
         inputs.candidate_id,
+        intent.purpose === "fix" ? intent.rebase : 0,
       );
       const name = peerRef(tx, r.id, cl.run_id);
       if (name !== null) {

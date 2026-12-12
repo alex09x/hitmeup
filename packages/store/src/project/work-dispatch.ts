@@ -95,9 +95,16 @@ export function retireTx(c: Database, id: string, at: number): void {
 }
 
 /** Open an intent for Ticket `id` at revision `rev`. */
-export function openTx(c: Database, id: string, rev: number, purpose: string, at: number): void {
+export function openTx(
+  c: Database,
+  id: string,
+  rev: number,
+  purpose: string,
+  at: number,
+  rebase = false,
+): void {
   c.query(
-    `INSERT INTO work_dispatch(id, ticket_id, ticket_rev, purpose, state, created_at)
-         VALUES (?1,?2,?3,?4,'open',?5)`,
-  ).run(`${id}:${rev}`, id, rev, purpose, at);
+    `INSERT INTO work_dispatch(id, ticket_id, ticket_rev, purpose, state, created_at, rebase)
+         VALUES (?1,?2,?3,?4,'open',?5,?6)`,
+  ).run(`${id}:${rev}`, id, rev, purpose, at, rebase ? 1 : 0);
 }

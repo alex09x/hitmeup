@@ -19,6 +19,7 @@ import { alreadyDoneRules } from "./runner-already-done.ts";
 import { askPrompt } from "./runner-ask.ts";
 import { scopeNote } from "./runner-check-scope.ts";
 import { toolHintsSection } from "./runner-hints.ts";
+import { isRebase, rebaseSection } from "./runner-rebase.ts";
 import { tsBuilderTests, tsReportTests } from "./runner-review-ts.ts";
 import { rulesSection, runRulesWin } from "./runner-rules.ts";
 import { askRules } from "./runner-run-ask.ts";
@@ -61,6 +62,14 @@ export function handoffPrompt(addr: string, h: unknown, report: string, more = "
   const [t, r, run] = [at(h, "ticket"), at(h, "request"), at(h, "run")];
   let out = `You are @${addr} on hitmeup, a builder. You do ONE Ticket in this folder (a copy of the repository at the commit you start from), then you stop.\n\n`;
   out += `# Ticket ${line(text(t, "name"), 40)}: ${line(text(t, "title"), 200)}\n`;
+  if (isRebase(h)) out += rebaseSection(text(t, "note"));
+  else out += fullBrief(h, t, r, run, report);
+  return finish(out, h, report, more);
+}
+
+/** The Ticket text, criteria, fix round, failed checks, Request and asks of an ordinary Run. */
+function fullBrief(h: unknown, t: unknown, r: unknown, run: unknown, report: string): string {
+  let out = "";
   const body = text(t, "text");
   if (body !== "") out += `<<<\n${body}\n>>>\n`;
   const criteria = list(t, "criteria").map(
@@ -96,6 +105,12 @@ export function handoffPrompt(addr: string, h: unknown, report: string, more = "
   out += askRules(h, report);
   if (at(run, "purpose") === "fix") out += unchangedRules(report);
   if (at(run, "purpose") === "build") out += alreadyDoneRules(report);
+  return out;
+}
+
+/** The rules at the end of every prompt: checks, the project's rules, the Run's own rules. */
+function finish(head: string, h: unknown, report: string, more: string): string {
+  let out = head;
   const checks = list(at(h, "profile"), "checks").map(
     (c) =>
       `- ${(Array.isArray(c) ? c : [])

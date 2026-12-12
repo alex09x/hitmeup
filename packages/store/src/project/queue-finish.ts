@@ -44,6 +44,7 @@ import { needsConsent } from "./work-delegate.ts";
 import { openTx } from "./work-dispatch.ts";
 import { limitTx } from "./work-fix-rounds.ts";
 import { pin, pinned } from "./work-git-authors.ts";
+import { conflictPaths, pathsNote } from "./work-rebase.ts";
 import { buildReady } from "./work-review.ts";
 import { conflictUnavailable, lineTx } from "./work-run-end.ts";
 import { runTx } from "./work-runs.ts";
@@ -281,11 +282,19 @@ export function red(
   if (build === null) throw notFound();
   const baseConflict = why === "The candidate conflicts with the current base.";
   const manual = asked || (!baseConflict && conflictUnavailable(c, build.facts));
-  const retry = !manual && t.fix_round < limitTx(c);
+  // A conflict with a base that moved on first gets a short rebase Run, which is no fix round;
+  // a result that was itself a rebase Run's goes the old way (a counted fix, or a person).
+  const rebase = baseConflict && !asked && build.rebase === 0;
+  const retry = rebase || (!manual && t.fix_round < limitTx(c));
   const state = retry ? "ready" : "review";
-  const reason = baseConflict
-    ? "The base moved and the candidate conflicts with it. Rebase on the current base and resolve the conflict."
-    : why;
+  const paths = pathsNote(conflictPaths(facts));
+  let reason = why;
+  if (baseConflict) {
+    reason = `The base moved and the candidate conflicts with it.${paths}`;
+    if (rebase) reason += " A rebase Run was started to resolve the conflict.";
+    else if (build.rebase === 1) reason += " The rebase Run did not resolve it.";
+    else reason += " Rebase on the current base and resolve the conflict.";
+  }
   const detail =
     !retry && !manual
       ? `${reason} The fix round limit was reached. Cancel or supersede the Ticket.`
@@ -296,12 +305,22 @@ export function red(
   c.query(
     `UPDATE work_tickets SET state=?2,waits=?3,rev=rev+1,updated_at=?4,
                 accepted_candidate_id=NULL, candidate_id=CASE WHEN ?5 THEN NULL ELSE candidate_id END,
-                fix_source_id=CASE WHEN ?5 THEN ?6 ELSE fix_source_id END, fix_round=fix_round+?5,
+                fix_source_id=CASE WHEN ?5 THEN ?6 ELSE fix_source_id END, fix_round=fix_round+?8,
                 purpose=CASE WHEN ?5 THEN 'fix' ELSE purpose END, note=?7, failed_runs=0 WHERE id=?1`,
-  ).run(t.id, state, retry ? null : "person", now, retry ? 1 : 0, q.candidate, detail);
-  if (retry) openTx(c, t.id, t.rev + 1, "fix", now);
+  ).run(
+    t.id,
+    state,
+    retry ? null : "person",
+    now,
+    retry ? 1 : 0,
+    q.candidate,
+    detail,
+    retry && !rebase ? 1 : 0,
+  );
+  if (retry) openTx(c, t.id, t.rev + 1, "fix", now, rebase);
   let next = "Three rounds used. A person decides.";
-  if (retry) next = "Ready for a fix.";
+  if (rebase) next = "Ready for a rebase Run.";
+  else if (retry) next = "Ready for a fix.";
   else if (manual) next = "A person decides.";
   return [state, "retired", `Queue refused the candidate. ${detail} ${next}`];
 }
