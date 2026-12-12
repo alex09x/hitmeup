@@ -33,6 +33,7 @@ import { CI_CHECK_MS, ciRepos, watchCi } from "./worker-ci.ts";
 import { admitsNew, recoveryAtClaim } from "./worker-claim-mode.ts";
 import { deploysDue, runDeploys } from "./worker-deploy.ts";
 import { clearLeftovers, drainRequestOf, snapshotter } from "./worker-drain.ts";
+import { type DrainReportOptions, drainReporter } from "./worker-drain-report.ts";
 import { clearDry, heldBack, noteDry, positionOf } from "./worker-dry.ts";
 import { beginFullWait } from "./worker-full-drain.ts";
 import { groupMergesDue, runGroupMerges } from "./worker-group-merge.ts";
@@ -117,6 +118,7 @@ function machineReport(
   r.parallel = { max: limits.max, tools: limits.tools };
   if (blocked !== undefined) r.blocked = blocked;
   if (running > 0) r.active = `${running} of ${limits.max} agents working`;
+  lanes.lastReport = { ...r };
   return r;
 }
 
@@ -578,6 +580,7 @@ export async function runWorker(
   given?: Stop,
   lanes: Lanes = new Lanes(),
   since: Date = new Date(),
+  reporting: Partial<DrainReportOptions> = {},
 ): Promise<void> {
   if (!supported(env)) throw local("This worker is supported on macOS.");
   const stop = given ?? new Stop();
@@ -591,6 +594,13 @@ export async function runWorker(
   clearLeftovers(env.configDir, since);
   lanes.changed = snapshotter(env.configDir, since, lanes, (l) => env.out(l));
   lanes.changed();
+  // What holds a draining worker goes to the server, best effort (worker-drain-report.ts).
+  const reporter = drainReporter(m, lanes, { login, ...reporting });
+  const snapshot = lanes.changed;
+  lanes.changed = () => {
+    snapshot();
+    reporter.poke();
+  };
   let saved = false;
   // One line per outage, not one per retry; no error detail, so no address or token is printed.
   let down = false;
@@ -625,6 +635,7 @@ export async function runWorker(
     fullCheck?.();
     if (!stop.isDraining || lanes.draining) return;
     lanes.draining = true;
+    reporter.begin();
     env.out(
       `draining: ${lanes.agentLanes()} Runs in flight are handed over, preserved or stopped; nothing more is claimed\n`,
     );
@@ -642,6 +653,7 @@ export async function runWorker(
     noticed();
     await Promise.race([lanes.settleAll(), stop.stopped()]);
     if (stop.isSet) return false;
+    await reporter.finish();
     for (const f of lanes.failures.splice(0)) env.out(`${f}\n`);
     env.out(endLine());
     return true;
@@ -698,6 +710,7 @@ export async function runWorker(
             // A drain that arrived during this pass is still announced, then ended.
             noticed();
             await lanes.settleAll();
+            if (stop.isDraining && !stop.isSet) await reporter.finish();
             for (const f of lanes.failures.splice(0)) env.out(`${f}\n`);
             if (stop.isDraining && !stop.isSet) env.out(endLine());
             return;
