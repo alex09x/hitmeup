@@ -292,3 +292,53 @@ test("a project member sees the agents read only", async () => {
   expect(all(root).filter(n => n.tagName === "button")).toEqual([]);
   expect(s.calls.every(c => c[0] === "GET")).toBe(true);
 });
+
+test("the API setting is saved from three fields, loaded back, refused when wrong, and removed when cleared", async () => {
+  const s = server(), root = await open(s), k = " · claude-code";
+  const save = async () => { await byLabel(root, "Save agent" + k).click(); await settle(); };
+  // A card without the setting shows no API line.
+  expect(root.textContent).not.toContain("API key ·");
+  // Refused before anything is sent, with the server's words.
+  byLabel(root, "Keychain service" + k).value = "work-anthropic";
+  await save();
+  expect(root.textContent).toContain("The Keychain service is a short label that starts with `hitmeup-`.");
+  byLabel(root, "Keychain service" + k).value = "hitmeup-anthropic-1";
+  byLabel(root, "Budget in USD" + k).value = "0";
+  await save();
+  expect(root.textContent).toContain("The budget is a number of dollars above 0 and at most 100000.");
+  expect(sent(s, "PUT")).toEqual([]);
+  byLabel(root, "Budget in USD" + k).value = "150";
+  byLabel(root, "Expiry date" + k).value = "2027-03-31";
+  await save();
+  expect(sent(s, "PUT")[0][2].api_key).toEqual({keychain: "hitmeup-anthropic-1", budget_usd: 150, expires_at: Date.UTC(2027, 2, 31) / 1000});
+  expect(root.textContent).toContain("API key · hitmeup-anthropic-1 · budget 150 USD");
+  // Loading fills the form again.
+  expect(byLabel(root, "Keychain service" + k).value).toBe("hitmeup-anthropic-1");
+  expect(byLabel(root, "Budget in USD" + k).value).toBe("150");
+  expect(byLabel(root, "Expiry date" + k).value).toBe("2027-03-31");
+  // Only the budget empty: the default.
+  byLabel(root, "Budget in USD" + k).value = "";
+  await save();
+  expect(sent(s, "PUT")[1][2].api_key.budget_usd).toBe(200);
+  // Cleared fields remove the setting.
+  for (const f of ["Keychain service", "Budget in USD", "Expiry date"]) byLabel(root, f + k).value = "";
+  await save();
+  expect("api_key" in sent(s, "PUT")[2][2]).toBe(false);
+  expect(s.agents[0].api_key).toBeUndefined();
+  expect(root.textContent).not.toContain("API key ·");
+  // No field takes a key.
+  expect(all(root).some(n => /\bkey\b|\btoken\b|secret|password|login/i.test(n.attributes["aria-label"] || ""))).toBe(false);
+});
+
+test("an unrelated edit keeps an API expiry that is not a midnight date", async () => {
+  const s = server(), at = Date.UTC(2027, 2, 31, 13, 45, 7) / 1000;
+  s.agents[0].api_key = {keychain: "hitmeup-anthropic-1", budget_usd: 150, expires_at: at};
+  const root = await open(s), k = " · claude-code";
+  byLabel(root, "Description for Jev" + k).value = "Builds, plans and reviews.";
+  await byLabel(root, "Save agent" + k).click(); await settle();
+  expect(sent(s, "PUT")[0][2].api_key).toEqual({keychain: "hitmeup-anthropic-1", budget_usd: 150, expires_at: at});
+  // Changing the budget alone keeps the timestamp too.
+  byLabel(root, "Budget in USD" + k).value = "175";
+  await byLabel(root, "Save agent" + k).click(); await settle();
+  expect(sent(s, "PUT")[1][2].api_key).toEqual({keychain: "hitmeup-anthropic-1", budget_usd: 175, expires_at: at});
+});

@@ -11,8 +11,8 @@
 // was drawn from, so it can tell its unsaved edits and put only those over
 // the newest copy of the agent when it is saved.
 import {el, button} from "./ui.mjs";
-import {EFFORTS, FAMILIES, price, priceText, percentOrNull, checkCommand, checkFamily, checkName} from "./agents-api.mjs";
-import type {Agent, Model} from "./agents-api.ts";
+import {EFFORTS, FAMILIES, price, priceText, percentOrNull, readApiKey, expiryText, BUDGET_DEFAULT_USD, checkCommand, checkFamily, checkName} from "./agents-api.mjs";
+import type {Agent, ApiKeySetting, Model} from "./agents-api.ts";
 
 export interface Control { input: any; node: any; read: () => any; initial: any }
 export const same = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b);
@@ -88,6 +88,7 @@ export function argsEditor(args: string[], key: string) {
 
 export interface SettingsValues {
   name: string; program: string; args: string[]; family: string; description: string; enabled: boolean; threshold: number | null;
+  api_key: ApiKeySetting | null;
 }
 // Name, launch command, family, description, enabled and threshold: what an
 // agent has before it has models. `key` labels the controls of one agent.
@@ -100,12 +101,18 @@ export function settingsFields(a: Partial<Agent> | null, key = "") {
     description: area("Description for Jev" + suffix, a?.description || ""),
     enabled: tick("Enabled" + suffix, a?.enabled !== false),
     threshold: line("Skip under % of the weekly limit left" + suffix, a?.threshold == null ? "" : String(a.threshold)),
+    keychain: line("Keychain service" + suffix, a?.api_key?.keychain || ""),
+    budget: line("Budget in USD" + suffix, a?.api_key ? String(a.api_key.budget_usd) : ""),
+    expiry: line("Expiry date" + suffix, expiryText(a?.api_key?.expires_at)),
   };
   const args = argsEditor(a?.args || [], suffix);
   const node = el("div", "stack", c.name.node, c.program.node, args.node,
     el("p", "note", "The program and its plain arguments only. No keys or logins: the agent signs in itself on the machine."),
     c.family.node, c.description.node, c.enabled.node, c.threshold.node,
-    el("p", "note", "The threshold applies where the weekly limit is known; leave it empty for none."));
+    el("p", "note", "The threshold applies where the weekly limit is known; leave it empty for none."),
+    el("fieldset", "panel", el("legend", "h3", "API budget"), c.keychain.node, c.budget.node, c.expiry.node,
+      el("p", "note", "Only for an agent that runs on an API credit: the name of its Keychain service (it starts with hitmeup-), the budget (" + BUDGET_DEFAULT_USD +
+        " when empty) and the date the credit ends (YYYY-MM-DD). Empty fields: no API setting. This page never takes or shows the credential itself.")));
   function values(): SettingsValues {
     // The name is checked and sent as typed: a blank around it is refused, not cut.
     const name = c.name.read(), program = c.program.read().trim(), list = args.read();
@@ -119,10 +126,21 @@ export function settingsFields(a: Partial<Agent> | null, key = "") {
     if (!description) throw new Error("Describe the agent for Jev: what it is good at.");
     if (/[\u0000-\u001f\u007f]/.test(description)) throw new Error("The description is one line.");
     return {name, program, args: list, family: c.family.read(), description, enabled: c.enabled.read(),
-      threshold: percentOrNull(c.threshold.read(), "The threshold")};
+      threshold: percentOrNull(c.threshold.read(), "The threshold"),
+      api_key: apiValue()};
+  }
+  const apiChanged = () => changed(c.keychain) || changed(c.budget) || changed(c.expiry);
+  // Untouched fields keep the setting as loaded, so an expiry that is not a
+  // midnight date survives an unrelated edit.
+  function apiValue(): ApiKeySetting | null {
+    const was = a?.api_key ?? null;
+    if (!apiChanged()) return was;
+    const v = readApiKey(c.keychain.read(), c.budget.read(), c.expiry.read());
+    if (v && was && !changed(c.expiry)) v.expires_at = was.expires_at ?? null;
+    return v;
   }
   const controls = Object.values(c);
-  return {node, values, args, inputs: () => [...controls.map(x => x.input), ...args.inputs()],
+  return {node, values, args, apiChanged, inputs: () => [...controls.map(x => x.input), ...args.inputs()],
     lock: (on: boolean) => { lockAll(controls.map(x => x.input), on); args.lock(on); },
     dirty: () => controls.some(changed) || args.dirty()};
 }
@@ -183,6 +201,7 @@ export function agentEditor(a: Agent) {
   function merge(latest: Agent): Agent {
     const v = settings.values(), next: Agent = structuredClone(latest);
     for (const k of ["name", "family", "description", "enabled", "threshold"] as const) if (!same(v[k], a[k])) (next as any)[k] = v[k];
+    if (settings.apiChanged()) { if (v.api_key) next.api_key = v.api_key; else delete next.api_key; }
     if (v.program !== a.program || !same(v.args, a.args)) { next.program = v.program; next.args = v.args; }
     if (!same(effortValue(), a.efforts)) next.efforts = effortValue();
     if (fallback.read() !== a.fallback_model) next.fallback_model = fallback.read();

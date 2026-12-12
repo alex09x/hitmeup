@@ -13,6 +13,12 @@
 
 export const EFFORTS = ["low", "medium", "high"];
 export const FAMILIES = ["anthropic", "openai", "google"];
+export const KEYCHAIN_PREFIX = "hitmeup-";
+export const BUDGET_DEFAULT_USD = 200;
+const BUDGET_MAX_USD = 100000;
+
+// Where an API agent's credential is kept (the Keychain service name, never a key) and its dollar budget.
+export interface ApiKeySetting { keychain: string; budget_usd: number; expires_at: number | null }
 
 export interface Model { id: string; enabled: boolean; description: string; input: number | null; output: number | null }
 export interface CheckResult { answered: boolean; version?: string; models?: Array<{id: string; name?: string}>; efforts?: string[]; reason?: string }
@@ -24,6 +30,8 @@ export interface Agent {
   digest: string; awaiting: boolean; open_check: Check | null; last_check: Check | null;
   // The latest limits report of this agent; null until the machine sends one.
   limits: AgentLimits | null;
+  // Absent for an agent on a subscription.
+  api_key?: ApiKeySetting | null;
 }
 export interface SubscriptionLimits {
   weekly_left: number; resets_at: number | null; pace_per_hour: number | null; forecast_left: number | null;
@@ -92,6 +100,8 @@ export function normalizeAgent(a: any, checks: any = {}): Agent {
     efforts: Array.isArray(a?.efforts) ? EFFORTS.filter(e => a.efforts.includes(e)) : [],
     fallback_model: text(a?.fallback_model), models, digest: text(a?.digest), awaiting: a?.approval !== "approved",
     open_check: check(c.open), last_check: check(c.last), limits: normalizeLimits(a?.limits),
+    ...(obj(a?.api_key) && text(a.api_key.keychain)
+      ? {api_key: {keychain: a.api_key.keychain, budget_usd: num(a.api_key.budget_usd) ?? BUDGET_DEFAULT_USD, expires_at: num(a.api_key.expires_at)}} : {}),
   };
 }
 const obj = (v: any) => v && typeof v === "object" && !Array.isArray(v) ? v : null;
@@ -154,6 +164,8 @@ export function agentBody(a: Agent, rev: number) {
       ...(m.input !== null && m.output !== null ? {price: {input_usd: m.input, output_usd: m.output}} : {})}))};
   if (a.threshold !== null) body.weekly_threshold = a.threshold / 100;
   if (a.fallback_model) body.fallback_model = a.fallback_model;
+  if (a.api_key) body.api_key = {keychain: a.api_key.keychain, budget_usd: a.api_key.budget_usd,
+    ...(a.api_key.expires_at !== null ? {expires_at: a.api_key.expires_at} : {})};
   return body;
 }
 
@@ -164,7 +176,26 @@ export function price(value: string): number | null {
   if (!/^\d+(\.\d{1,6})?$/.test(v) || Number(v) > 100000) throw new Error("A price is a plain number of dollars from 0 to 100000, such as 3 or 0.25.");
   return Number(v);
 }
-export const priceText = (v: number | null) => v === null ? "" : String(v);
+// The three fields of the API setting as typed; all empty is none. The words
+// are the server's. A date is the start of that day, UTC.
+export function readApiKey(keychain: string, budget: string, expiry: string): ApiKeySetting | null {
+  const k = keychain.trim(), b = budget.trim(), d = expiry.trim();
+  if (!k && !b && !d) return null;
+  if (!/^[A-Za-z0-9._-]{1,80}$/.test(k) || !k.startsWith(KEYCHAIN_PREFIX))
+    throw new Error("The Keychain service is a short label that starts with `" + KEYCHAIN_PREFIX + "`.");
+  const n = b ? (/^\d+(\.\d+)?$/.test(b) ? Number(b) : NaN) : BUDGET_DEFAULT_USD;
+  if (!Number.isFinite(n) || n <= 0 || n > BUDGET_MAX_USD) throw new Error("The budget is a number of dollars above 0 and at most " + BUDGET_MAX_USD + ".");
+  let at: number | null = null;
+  if (d) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d), t = m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : NaN;
+    if (!m || !Number.isFinite(t) || t <= 0 || new Date(t).toISOString().slice(0, 10) !== d)
+      throw new Error("The expiry is a date such as 2027-03-31, or empty for none.");
+    at = t / 1000;
+  }
+  return {keychain: k, budget_usd: n, expires_at: at};
+}
+export const expiryText = (at: number | null | undefined) => at == null ? "" : new Date(at * 1000).toISOString().slice(0, 10);
+export const priceText =(v: number | null) => v === null ? "" : String(v);
 export function percentOrNull(value: string, label: string): number | null {
   const v = value.trim();
   if (!v) return null;

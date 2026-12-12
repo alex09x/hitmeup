@@ -76,6 +76,7 @@ export function agentCard(ctx: CardContext, first: Agent) {
     const status = el("p", "agent-check agent-check--" + line.state, line.text);
     status.setAttribute("role", "status"); status.setAttribute("aria-live", "polite");
     parts.push(status);
+    if (a.api_key) parts.push(el("p", "note", "API key · " + a.api_key.keychain + " · budget " + a.api_key.budget_usd + " USD"));
     const limits = limitsBlock(a);
     if (limits) parts.push(limits);
     const open = running(a.open_check);
