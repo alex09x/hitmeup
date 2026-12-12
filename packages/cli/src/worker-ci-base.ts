@@ -206,6 +206,11 @@ async function red(io: BaseIo, v: Red, order: string[]): Promise<BaseLook> {
     }
     // Settled: the branch runs read before may predate the rerun's end, so they are read again.
     const runs = await io.a.branchRuns(io.branch);
+    if (commit !== head) {
+      const headVerdict = verdictOf(runs, order);
+      if (headVerdict?.state === "green") return green(io, head);
+      if (headVerdict?.state === "red") return red(io, headVerdict, order);
+    }
     const again = commitVerdict(runs, order, commit);
     if (again === undefined) {
       // A rerun that was cancelled leaves the commit without a verdict: it holds nothing.
