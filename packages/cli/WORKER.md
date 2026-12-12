@@ -88,6 +88,23 @@ The supervisor reserves each managed role separately. Native services for other 
 
 Linked jobs wait for the machine owner's consent. `--delegated` alone cannot start work from a peer or check a returned commit on this machine.
 
+## Agent catalog and Jev
+
+The agent catalog is the list of agents a machine may use. It is kept per machine on the server and edited in **Settings → Agents**. The worker copies it to `<config>/worker/catalog.json` at every pass. An agent is a provider (Claude Code, Codex and so on), not a role. Its card holds:
+
+- a name and a launch command (a program on the machine and its arguments, no key or login);
+- its family (`anthropic`, `openai`, `google`) and a description;
+- its models, each with a description, a list price and an on/off switch;
+- its efforts (low, medium, high), each with an on/off switch;
+- a weekly threshold and a fallback model (see [Limits](#limits));
+- an on/off switch.
+
+Jev is the model that picks the agent for a Run. It is a small TypeSafe model (System One). For every Run of every role (plan, build, review, chat) the worker sends it the work text and the descriptions and prices of the models on offer. Jev answers with one agent, one model and one effort. Only agents that are on, approved on the machine, connected, not held by their weekly threshold (see [Limits](#limits)) and below their limit of parallel Runs are offered. An agent whose known remaining week is below its threshold is held and is not offered.
+
+- A review goes to an agent of another family than the build it judges.
+- When Jev does not answer, the first suitable agent in the catalog order runs, with its fallback model at medium effort. The Run says why.
+- No agent works until a catalog exists. The worker brings the old recipes into it at its first pass.
+
 ## Agents
 
 **Settings → Agents** (the machine-level Settings) lists each machine you enrolled and its agent catalog. The server keeps the catalog per machine; the worker reads it over its signed session at every pass and keeps a copy in `<config>/worker/catalog.json`, so work goes on while the server is briefly out of reach. Every change on the page reaches every open page at once.
@@ -131,18 +148,13 @@ It shows the program, each argument, the whole command and its digest, and asks 
 
 ### How a Run gets its agent
 
-For every Run of every role (plan, build, review, chat) the worker asks Jev (TypeSafe System One) once: which (agent, model) fits this work, and how much effort. Jev chooses among the enabled models of every agent that is on, allowed on this machine, connected, under its weekly threshold and below its limit of parallel Runs, using their descriptions and prices. Switched-off agents, models and efforts are never offered.
+For every Run of every role (plan, build, review, chat) the worker asks Jev (TypeSafe System One) once: which (agent, model) fits this work, and how much effort. Jev chooses among the enabled models of every agent that is on, allowed on this machine, connected, not held by its weekly threshold and below its limit of parallel Runs, using their descriptions and prices. Switched-off agents, models and efforts are never offered.
 
 - A review always goes to an agent of another family than the build it judges: Claude Code built, Codex reviews, and the reverse. When no enabled agent of another family exists, or all are over their limits, the Ticket waits and the Board shows why (`Waiting for an agent: …`). Such a Run never counts as a failure.
 - When Jev does not answer (no key, an error), the first suitable agent in the catalog's order runs, at its fallback model and effort medium, and the Run says why.
 - The work text (the Ticket's title, text and criteria, the Request, or the chat message) goes to the Jev endpoint; the Run records the host it went to.
 - `hmu ticket show`, the Ticket's thread, the Board's cards and the Team show the agent, the model, the effort, who chose it and the weekly share.
-- Weekly limits: one store (`limits.json`, per provider: share left, reset, time of the reading) is what both the choice and the report read; an older reading never replaces a newer one.
-  - Codex: while the worker is online and some agent of the catalog that is on (connected or not) or some recipe goes to Codex, it asks the Codex CLI (`codex app-server`, `account/rateLimits/read`, no model) at start and then every 5 minutes, with or without a Run. The CLI is, in order, the `codex` an approved agent or a recipe runs, `codex` on the `PATH` of the worker, then the one the routing file names in `codex` (a stale path never hides the next); an adapter marked unconnected does not stop the read. This holds for `codex-acp` agents too. A quiet worker reads it too: it looks again at least every 15 seconds, with or without a Run. The choice before a Run starts no program and awaits nothing: it reads only the stored share. The read runs beside the lanes, takes at most 10 seconds and never holds up a pass or the taking of work. When it fails (no `codex`, a hang, a bad answer) the stored share stays with its own time; with none, the limit is unknown.
-  - Claude: known from what its Runs report, and read again by the managed worker while it is held. While the stored Claude week is known and under the choice's threshold (the lowest threshold of the Claude agents that may take work, the floor without a catalog), the worker runs one minimal Claude Code turn (`claude -p --model haiku --output-format stream-json --verbose --tools "" --max-turns 1`, no Ticket work) at most every 5 minutes, beside the lanes and with its own time, so it never delays the Codex read. The week of its `rate_limit_event` goes through the same parsing and is stored as any other (an older reading never replaces a newer one); once the week is back over the threshold the choice before a Run sees it and waiting Tickets start on the next pass. The programs tried are the `claude` of an approved enabled catalog agent or a recipe, then `claude` on the `PATH`. A week at or over the threshold, an unknown one or one whose reset has passed is not read: it comes from Runs. A failed read (no `claude`, a hang of more than 60 seconds, no `rate_limit_event`, bad output) keeps the stored figure and its time, and is tried again at the next 5-minute mark. A runner started on its own never does this, and it costs a few tokens on the Claude account only while Claude is held. A stream-json Run is read while it runs (every `rate_limit_event` is stored within a couple of seconds, and what was written before a failure or a stop is still read, its last line too when it has no newline). A catalog agent whose approved command asks for stream-json (or Codex `--json`) runs that command as it is, read as a stream; every other catalog agent speaks ACP. An ACP Run stores the week as it arrives, so a Run stopped before its end keeps it, and a chat answer that is canceled keeps it too. Over ACP the week comes from `_meta["_claude/rateLimit"]` of `usage_update` and from the data of a turn the provider refused for a limit (claude-agent-acp 0.112.0), also in chat. Understood: `unifiedWindows.seven_day`, or a window of type `seven_day` with its share and reset time. Any other window or an unknown shape is skipped: it never erases the earlier figure and never fails the Run. So is a week whose reset is present but no time (not a number of unix seconds between 1 and the end of year 9999); a missing or null reset is kept as an unknown reset. A Claude payload is stored as Claude's whatever the program is called (an approved wrapper around claude-agent-acp too). A changed stored figure wakes the supervisor, so the machine report carries it at once, during the Run, and not at some later pass. A Run whose output carries no Claude limits (plain text, as in chat over a text recipe) changes nothing, and no recipe command is altered.
-  - After every Run or chat answer of a Codex program (stream or `codex-acp`), also one that failed, was canceled or was cut off by a Runner stop or a lost claim, the week is read again at once, whatever the time since the last read. Only the managed worker does this; a runner started on its own never starts `codex app-server`. The choice before a Run (the threshold, and the figure written into the choice, also after Jev answered or when it did not) reads the store at that moment, so it sees what the last Run, another Run or the poll stored. Jev is offered only the agents free of their threshold when it is asked, as before; after it, every agent is checked again on the store as it is then, so one held at first runs if its week came back over the threshold meanwhile, and one whose week fell under is skipped.
-  - The machine's report, with or without a catalog (models file), carries, for each provider that an agent of the catalog that is on or a recipe goes to (also when its agents are not connected or have no model switched on), the share left, the reset, the time it was read, the threshold and whether the machine takes no new Runs on it, also for each recipe by its role (a review ignores agents of the builder's family, the strictest builder family is shown). That flag is the choice's own rule: the week is known and less is left than the threshold ((the lowest of the agents of the provider that the choice does not skip, that is, that may take work and have a free place; 0.05 for an agent that has none; an agent that is not skipped is the only one whose threshold counts, so a full 1 % agent does not hide the 5 % one that the week refuses)). A week whose reset has passed is unknown again. Changed figures go to the server at the next pass of the worker; `hmu worker report` publishes the stored ones once.
-  - An agent under its threshold takes no work and says so; an unknown limit never stops it.
+- Weekly limits are described in [Limits](#limits): the threshold of each agent, how the week is read (over ACP `quota/status` first), and when an agent is held. An agent whose remaining week is below its threshold takes no work and says so; an unknown limit never stops it.
 - Chat answers use the same chooser and the same ACP launch, with their own prompt and delivery.
 
 ### What stays in the machine's routing file
@@ -172,11 +184,40 @@ For every Run of every role (plan, build, review, chat) the worker asks Jev (Typ
 
 - `rules_command` fetches named rules entries for managed group releases. Runner and Queue roles read the same field from their respective policy files. The key is appended to the configured program and arguments. The example runs `kb get release-runbook` for the key `release-runbook` and reads the entry from standard output. Omit the setting and every named entry is reported missing with the reason `no rules source command is set on this machine`.
 
+## Limits
+
+A provider's week is the share of its weekly allowance that is left. The worker keeps it, with its reset time and the time it was read, in `<config>/worker/limits.json`, one entry per provider. The choice of an agent and the machine's report read the same file, and an older reading never replaces a newer one.
+
+### Weekly thresholds
+
+Each agent has a weekly threshold, a number between 0 and 1, set on its card in **Settings → Agents**. An agent with no threshold uses 0.05. When the week is known and less is left than the threshold, the agent takes no new Run, and the Board and the Team say so. An unknown week never stops an agent. A week whose reset time has passed counts as unknown again.
+
+When several agents share a provider, the choice checks each one against its own threshold. Jev is only offered agents that are free of their threshold when it is asked. After it answers, every agent is checked again against the store as it is then. So an agent that was held at first can run when its week came back, and one whose week fell in the meantime is skipped. A review waits (`Waiting for an agent: …`) when every agent of another family is held. A Run held this way is never a failure.
+
+### How the week is read
+
+The worker reads the week in these ways. Each one stores what it finds through the same parsing.
+
+- **ACP `quota/status`.** For an approved, enabled catalog agent that runs over ACP and belongs to Codex or Claude, the worker starts the adapter, opens an ACP session (for Claude, in an empty folder) and calls the standard `quota/status` method. Codex reads the pool `codex`, Claude the pool `plan`. When it finds a figure, the worker logs `limits: codex week read through acp` (or `claude`).
+- **Fallback.** When no adapter exists, or every adapter says the method is missing or returns no pools, the worker uses the older path: for Codex, `codex app-server` (`account/rateLimits/read`, no model turn), logged as `limits: codex week read through app-server`; for Claude, one minimal Claude Code turn, logged as `limits: claude week read through minimal turn`. A read that failed outright is not retried through the older path. The stored figure and its time stay as they were.
+- **From Runs.** An ACP Run stores the week as it arrives: from `quota/status_update`, from the `_meta["_claude/rateLimit"]` of `usage_update`, and from a turn the provider refused for a limit. A Run that is stopped before its end keeps what it stored, and so does a canceled chat answer. A stream-json Run (Claude Code `--output-format stream-json`, Codex `--json`) is read while it runs. Windows of any other type, and unknown shapes, are skipped and never erase an earlier figure.
+
+When the reads happen:
+
+- **Codex:** at start and then every 5 minutes while the worker is online and some agent or recipe goes to Codex. It also reads again at once after every Codex Run or chat answer, also one that failed or was stopped. The read takes at most 10 seconds and never holds up a pass.
+- **Claude:** only while the stored week is known and below the threshold (the lowest threshold of the Claude agents that may take work), that is, while Claude is held. Then the worker runs at most one read every 5 minutes, so a held Claude can resume once its week is back. A week that is at or above the threshold, unknown, or past its reset is not read this way: it comes from Runs. The minimal turn costs a few tokens on the Claude account.
+- A runner started on its own (`hmu runner`) never starts these reads.
+
+### Where it shows
+
+The machine's report carries, for each provider, the share left, the reset, the time of the reading, the threshold, and whether the machine takes no new Runs on it. A changed figure goes to the server at the next pass. `hmu worker report` publishes the stored figures once. `hmu ticket show` shows the weekly share next to the agent of a Run.
+
 ## Run several agents at once
 
-The worker runs plan, build and review Runs side by side, in one project and across projects. The catalog's limits in **Settings → Agents** say how many: in all, and per agent; chat answers count too. The routing file's old `{"parallel": {"max": 10, "tools": {"…": 10}}}` is read only by the migration, which brings it into the catalog.
+The worker runs plan, build and review Runs side by side, in one project and across projects. The catalog's limits in **Settings → Agents** say how many: in all, and per agent. Each Run takes one place, in all and on the agent it was given. Both limits are from 1 to 64. The routing file's old `{"parallel": {"max": 10, "tools": {"…": 10}}}` is read only by the migration, which brings it into the catalog.
 
-- In all is 1..64; with no setting it is 4.
+- In all is 1..64; with no setting it is 4. A per-agent limit is 1..64 too; an agent with none is held only by the total.
+- A Run that is waiting for a place is not a failure. Jev is offered only agents that still have a free place, and the Ticket waits when none has (see [Limits](#limits)). A review waits too when only agents of the builder's family are free.
 - Chat answers and the Queue are outside these numbers: an answer never waits behind a build, and the Queue lands one candidate at a time per branch.
 - Under `free_space_floor_gb` free on the worker's state volume (default 10), no new Run is claimed; the reason is printed once and shown on the Team. Runs already going go on. A Run's folder is removed after each invocation and after the Run is settled, whatever its end.
 - Each Run of a role works in a lane of its own (`<role state>/lanes/<n>`, lane 0 being the role's own folder) with its own claim and session. Unsettled work of any lane is settled before new work is claimed.
@@ -245,8 +286,8 @@ One worker service per user is supported: the label and the unit name are fixed,
 To move a running worker to a new version without losing its Runs:
 
 1. Install the new `hmu` the way you installed the old one.
-2. Run `hmu worker drain`. The worker hands its work over and exits with code 0 within seconds (see below).
-3. The service starts the worker again, and it comes back on the new version. The new worker takes over every Run the old one handed over or preserved.
+2. Run `hmu worker drain`. The worker hands its work over and exits with code 0 within seconds (see below). With `--full`, it first waits for the long Runs, up to a limit.
+3. The service starts the worker again, and it comes back on the new version. The new worker takes over every Run the old one handed over or preserved: a Run whose agent was still running is adopted and goes on, and a Run whose agent was stopped continues in its saved folder. Work that cannot go on in its folder is kept as a carry-over (see [Already done, carry-over and conflicts](#already-done-carry-over-and-conflicts)).
 
 The service definitions restart the worker after any exit: the launchd agent has `KeepAlive` and the systemd unit has `Restart=always` (see [Run the worker as a service](#run-the-worker-as-a-service)). A worker that ended by drain therefore comes back by itself, after the restart delay of about ten seconds (`ThrottleInterval`, `RestartSec`), on the version installed at that moment. Install first, drain second; a worker that restarts before the install finished starts the old version again. The restart is far inside the claim lease of a Run (10 minutes), so the Runs it hands over keep their claims.
 
@@ -351,3 +392,34 @@ A copy of the saved folder is used, so the entry in the salvage folder stays who
 `hmu worker status` lists `carry_overs` (entries not yet taken) and `salvaged` (every entry, with its note) in its JSON. `hmu worker status --text` prints the same as lines of text.
 
 Build, shape, lead, coordinator, Ticket review, plan review and question review Runs take carry-overs. The subject is the Ticket for a build, lead or Ticket review Run, the Request for a shape, plan review or question review Run, and the question for a coordinator job. A plan review and a question review of the same Request keep separate carry-overs (purposes `plan_review` and `question_review`). A Ticket review starts from the commit it checks out. A plan or question review starts from a digest of the draft or question round it reviews. For these purposes the saved work is the files the Run wrote in its scope folder: the verdict, decision or answer file and the reviewer's notes. A checkout the review only reads is left out, because the start recreates it.
+
+## Already done, carry-over and conflicts
+
+### A Ticket that is already done
+
+Sometimes what a Ticket asks for is already on the head of main. The build agent then changes no file. It writes a file named `already-done` in its Run folder, beside its report. The text of that file is the evidence: the file and place in the code, a test that checks it, or the output of a test run the agent made. The evidence is at most 8000 characters.
+
+- The Run ends as "already done". It carries the head of the base branch as the worker saw it, and the evidence. There is no snapshot, no checks and no push.
+- Only a build Run may leave the marker. A marker with no evidence, with more than 8000 characters, or written by an agent that also changed files is refused, and the Run fails.
+- A build that changes nothing and leaves no marker still fails.
+- The Ticket goes to review. The reviewer's folder is the head of main. The reviewer reads the files and tests the evidence names, runs a test when it needs to, and judges each criterion on that commit. There is no diff and no check output for this candidate. A criterion the evidence does not satisfy is `not_met`.
+- When the reviewer accepts, the Queue confirms the claim under its landing lock, against the head of main as it is then. If the head moved on since the review, the Queue's check catches it.
+
+An agent leaves the marker only when it can prove the claim. When anything is missing, it builds the change.
+
+### A conflict with the base
+
+While a build Run works, the base branch can move. When the Run ends and its result does not merge with the base as it is now, the Run no longer fails. It resolves the conflict in the same Run:
+
+1. The worker makes the conflicted merge of the current base and the result, and it becomes the agent's folder, as for a fix Run.
+2. The agent runs again in that Run and resolves the conflict.
+3. The worker takes the resolution as a merge commit with both parents, and only when no conflict marker is left. The checks then run on the resolved result before it is handed in.
+4. The Run report says that the base moved, which paths conflicted, and how it ended.
+
+When the resolution fails, the Run fails as it did before, with the reason that its result does not merge with the base branch.
+
+The Queue can find a conflict too, when it lands a result that was already reviewed and the base has moved on since. In that case it starts a short rebase Run on the saved result. The agent is told only to resolve the conflict with the base, keep the saved result and add nothing else. This Run is not counted as a fix round. When it fails, or the conflict comes back, the Ticket goes on to an ordinary, counted fix.
+
+### Carry-over and saved folders
+
+When a Run is cut off (a drain, a lost claim, a worker that died), its work is not thrown away. It is kept in a saved folder, and the next Run of the same Ticket takes it. See [Saved work, carry-overs and the salvage folder](#saved-work-carry-overs-and-the-salvage-folder) and [Update without losing work](#update-without-losing-work).
