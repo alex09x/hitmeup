@@ -20,6 +20,7 @@ import { choose, RefusedError, startedWith } from "./route.ts";
 import { streams } from "./run-activity.ts";
 import type { Pass, Runner } from "./runner.ts";
 import { build, handoffDenied } from "./runner-build.ts";
+import { releaseGone } from "./runner-carry.ts";
 import { Job } from "./runner-job.ts";
 import { catalogRouter } from "./runner-lead-route.ts";
 import { missingNote } from "./runner-rules.ts";
@@ -27,6 +28,7 @@ import { resolveRulesFor } from "./runner-rules-source.ts";
 import { endOptions, forget, renew, settle } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import type { Watch } from "./runner-watch.ts";
+import { salvageRoot } from "./salvage.ts";
 
 /** Report the agent's activity in order, apart from the Run; the first report is the route. */
 function poster(r: Runner, k: kept.Kept, route: unknown) {
@@ -146,6 +148,7 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
       ...(chosen.agent !== undefined ? { catalog: true } : {}),
       // The scopes the Run discards while it runs end the way its folder does at its end.
       end: endOptions(r),
+      salvage: salvageRoot(r.env.configDir),
     });
     const built = build(job).then((r) => ({ kind: "built" as const, r }));
     type Out =
@@ -197,6 +200,8 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
     if (refused !== undefined)
       r.say(`run ${id}: the activity list was not fully taken (${refused}); the Run goes on`);
     if (out.kind === "gone") {
+      // A Run that never delivers gives the carry-over it took to the next Run of the Ticket.
+      releaseGone(r, k);
       const item = kept.runKind(k) === "runs" ? "Ticket" : "Request";
       r.say(
         `run ${id} of ${name}: stopped (the ${item} was moved or taken, or this device may not run); nothing is sent`,
@@ -210,6 +215,8 @@ export async function doRun(r: Runner, k: kept.Kept, watch: Watch): Promise<Pass
       );
       return "ran";
     }
+    // The Run is done and its end not kept yet: a crash here leaves a Run with no end (tests).
+    if (out.kind === "built") r.endsAfter("built");
     const end =
       out.kind === "built" ? out.r[0] : { failed: "the Runner was stopped during the Run" };
     // A lead Run's end is one decision or a failure, read strictly: it carries no route.

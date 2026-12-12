@@ -22,8 +22,9 @@
 //    never the proof.
 
 import { lstatSync, mkdirSync, realpathSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { delegation, type review } from "@hitmeup/proto";
+import { CARRIED, carried, continuePrompt, reuseFolder, takeCarry } from "./carry-over.ts";
 import { at } from "./json.ts";
 import { testScope } from "./runner-check-scope.ts";
 import {
@@ -35,6 +36,7 @@ import {
   resultEnd,
 } from "./runner-comments.ts";
 import {
+  conflict,
   evidence,
   exportFix,
   preservePrompt,
@@ -42,6 +44,7 @@ import {
   snapshotFix,
   writePaths,
 } from "./runner-conflict.ts";
+import type { Done } from "./runner-exec.ts";
 import { checkedWithFix } from "./runner-fmt-fix.ts";
 import type { Git } from "./runner-git.ts";
 import {
@@ -180,24 +183,58 @@ async function work(
   const baseSha = part ? start : pinned;
   const peer = at(at(h, "delegation"), "direction") === "in";
   const run = runDir(state, repo, id);
+  // The Ticket's carry-over from an earlier Run on this worker state, taken once.
+  const fix = at(at(h, "run"), "purpose") === "fix";
+  // A fix whose candidate no longer merges with the base gets git's conflicted
+  // merge as its folder (and the conflict evidence): the saved folder cannot be it.
+  const conflicting = async () => {
+    const probe = `${indexPath(state, id, "carry-probe")}.merge-output`;
+    mkdirSync(dirname(probe), { recursive: true });
+    try {
+      const found = await conflict(git, m, baseSha, start, probe);
+      return found === undefined
+        ? undefined
+        : "the fix conflicts with the base as it is now: its folder is the conflicted merge";
+    } finally {
+      rmSync(probe, { force: true });
+    }
+  };
+  const carry =
+    job.j.salvage === undefined
+      ? undefined
+      : await takeCarry(job.j.salvage, h, id, start, fix ? conflicting : undefined);
+  const reuse = carry?.mode === "reuse" ? carry : undefined;
   await job.restart();
-  mkdirSync(run, { recursive: true });
-  const agentDir = await job.fresh("agent");
+  let agentDir: string;
+  if (reuse !== undefined) {
+    reuseFolder(reuse, run);
+    agentDir = join(run, "agent");
+  } else {
+    mkdirSync(run, { recursive: true });
+    agentDir = await job.fresh("agent");
+  }
   let conflictListing: string | undefined;
   try {
     const ws = { dir: join(agentDir, "tree"), index: indexPath(state, id, "ws") };
-    const fix = at(at(h, "run"), "purpose") === "fix";
-    const c = await exportFix(git, m, ws, [baseSha, start], fix, (name) =>
-      indexPath(state, id, name),
-    );
+    // The saved folder is the checkout already: nothing is exported over it.
+    const c =
+      reuse !== undefined
+        ? undefined
+        : await exportFix(git, m, ws, [baseSha, start], fix, (name) => indexPath(state, id, name));
     conflictListing = c?.listing;
     const conflicts = evidence(h, c, baseSha);
     let startMessage: string | undefined;
     let startCommit: string | undefined;
     try {
-      await git.scratch(ws.dir);
-      startMessage = await headMessage(git, ws.dir);
-      startCommit = await headCommit(git, ws.dir);
+      if (reuse !== undefined) {
+        mkdirSync(dirname(ws.index), { recursive: true });
+        startCommit = reuse.record.start_commit ?? undefined;
+        startMessage = await git.plain(ws.dir, ["show", "-s", "--format=%B", start, "--"]);
+      } else {
+        await git.scratch(ws.dir);
+        startMessage = await headMessage(git, ws.dir);
+        startCommit = await headCommit(git, ws.dir);
+      }
     } catch (e) {
       throw new Error(`no copy of the base: ${(e as Error).message}`);
     }
@@ -219,9 +256,15 @@ async function work(
       more += await preservePrompt(git, m, conflicts === null ? null : structuredClone(conflicts));
       if (builder(h))
         more += promptAt(h, "the JSON array file named by HMU_COMMENT_ANSWERS", agentDir);
+      if (reuse !== undefined) more += continuePrompt(said, reuse.record);
+      else if (carry !== undefined) more += await carried(join(agentDir, CARRIED), carry);
       const prompt = handoffPrompt(job.j.addr, h, said, more);
-      const [argv, stdin] = await withPrompt(job, prompt);
-      const ran = await job.agent(argv, ws.dir, stdin, runLimitMs(job.cfg, h), commentEnv(h, said));
+      // A carry-over whose commit and report exist is delivered without starting the agent again.
+      let ran: Done | undefined;
+      if (reuse?.skipAgent !== true) {
+        const [argv, stdin] = await withPrompt(job, prompt);
+        ran = await job.agent(argv, ws.dir, stdin, runLimitMs(job.cfg, h), commentEnv(h, said));
+      }
       // Its own words: the file it was asked to write, else what it said last.
       let words: string | undefined;
       try {
@@ -229,10 +272,10 @@ async function work(
       } catch {
         words = undefined;
       }
-      if (words === undefined || words.trim() === "") words = ran.out;
+      if (words === undefined || words.trim() === "") words = ran?.out ?? "";
       const kept = [...words.trim()].slice(0, REPORT_MAX).join("");
       if (kept !== "") report.words = kept;
-      if (!ran.ok()) throw new Error(ran.why("the agent's program"));
+      if (ran !== undefined && !ran.ok()) throw new Error(ran.why("the agent's program"));
       // An ask instead of a change: the Run ends with it, and nothing is taken from the folder.
       const asked = readAsk(h, pinnedDir);
       if (asked !== undefined) return [{ ask: asked }, undefined];

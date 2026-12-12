@@ -18,6 +18,7 @@
 
 import { ClientError, segment } from "@hitmeup/client";
 import { agentApi } from "./agent.ts";
+import { releaseHeld } from "./carry-over.ts";
 import { Failure, fail } from "./failure.ts";
 import { signedIn } from "./host-lease.ts";
 import { at } from "./json.ts";
@@ -31,6 +32,7 @@ import { clean } from "./runner-place.ts";
 import * as kept from "./runner-state.ts";
 import { useStore } from "./runner-store.ts";
 import { Watch } from "./runner-watch.ts";
+import { salvageRoot } from "./salvage.ts";
 import { noteWork } from "./worker-lanes.ts";
 
 type End = Record<string, unknown>;
@@ -217,6 +219,17 @@ export async function settle(r: Runner, k: kept.Kept, given?: string): Promise<v
     if (shape && typeof why === "string") r.say(whyLine(why, end, said));
   } else if (runGone(answer.e)) {
     r.say(`run ${kept.keptId(k)} of ${name}: gone; its end was not taken`);
+    // Its delivery never comes: the carry-over it took stays used, with a note.
+    try {
+      releaseHeld(
+        salvageRoot(r.env.configDir),
+        k.handoff,
+        kept.keptId(k),
+        "the server said the Run is gone",
+      );
+    } catch (e) {
+      r.say(`run ${kept.keptId(k)}: its carry-over got no note (${(e as Error).message})`);
+    }
   } else {
     throw agentApi(answer.e);
   }

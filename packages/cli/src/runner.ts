@@ -31,6 +31,7 @@ import { Stop } from "./host-stop.ts";
 import { at, list, str } from "./json.ts";
 import type { FileLock } from "./lock.ts";
 import { blocked, heldFamilies } from "./route.ts";
+import { resumeHeld } from "./runner-carry.ts";
 import {
   loadRunnerConfig,
   type RunnerConfig,
@@ -151,6 +152,10 @@ export class Runner {
     await signedIn(this.env, this.own);
     for (const k of kept.all(this.state)) {
       noteWork(kept.keptId(k) || undefined);
+      // A Run interrupted with a carry-over it took is done again, not settled as interrupted.
+      const resumed = await resumeHeld(this, k);
+      if (resumed === "kept") continue;
+      if (resumed !== undefined) return resumed;
       await settle(this, k);
     }
     noteWork(undefined);

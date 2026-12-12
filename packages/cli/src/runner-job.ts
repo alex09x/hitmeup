@@ -76,6 +76,8 @@ export interface JobInit {
   cancel: Promise<string>;
   /** The end-of-run setting and the Run log, for the scopes discarded while the Run runs. */
   end?: EndCommandOptions;
+  /** The salvage folder of the worker state, whose carry-over of its Ticket a build Run takes. */
+  salvage?: string;
 }
 
 /**

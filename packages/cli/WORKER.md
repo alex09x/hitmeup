@@ -275,3 +275,22 @@ A drain is not a stop. SIGTERM and SIGINT keep their meaning: the worker stops a
 During a drain the worker log (`worker.log`, or the terminal of a worker you started yourself) gets one line when it starts, `draining: N Runs still running; no new work is taken`, and one when it ends, `draining ended: no Runs are running; the worker exits`. `hmu worker status` adds `"draining": true` and a `drain` object while a drain is on: `runs_left` (the Runs not yet settled) and `lanes` (role, agent address, Run or Ticket of each lane still running).
 
 Restarting the service from `drain` (so that one command ends the old worker and starts the new one) belongs to the separate `service` request and is not done here. Today the service restarts the worker only because it restarts it after any exit.
+
+### Saved work, carry-overs and the salvage folder
+
+A Run whose work cannot go on in its own folder keeps that work. Its folder is moved, untouched, to the salvage folder of the worker state (`<config>/worker/salvage/`, one entry per folder): `folder/` is the Run's folder as it was, and `note.json` names the Run id, the purpose, the subject (the Ticket for a build Run), the start commit, the reason and the time. Nothing in the salvage folder is ever deleted by the worker.
+
+A saved Run folder has a resume record, `resume.json`: its format number, the reason, the time, the purpose and subject, the start commit, the HEAD commit of its checkout, and a manifest of the saved work, which lists the changed and untracked files with SHA-256 hashes plus the report file. For a purpose without a checkout, the manifest lists the files the Run wrote. Before saved work is used, the folder is checked against this manifest. A record of an unknown format or one that cannot be read is left as it is.
+
+The entry is a carry-over for the next Run of the same purpose and subject on the same worker state. That Run takes it once, and the note records the Run that took it (`used_by`):
+
+- If the start commit is the same and the folder matches its manifest, the saved folder becomes the new Run's folder. The agent starts again with a continue prompt that names the report file and the saved files. When the earlier agent had already committed and written its report, the agent is not started and the saved work is delivered as it is.
+- If the base moved, the record is unreadable or of an unknown format, or the folder does not match the manifest, the Run starts from a fresh checkout. Its `carried` folder (beside the checkout) gets the saved files under `files/` and a patch of the saved changes, `saved.patch`, and the prompt names both paths. The saved folder stays in the salvage folder.
+
+In either case the delivery belongs to the new Run, under its own end key and fence. If the Ticket already got a delivery from another Run, the carry-over is not used: it stays in the salvage folder with a note (`superseded_by`).
+
+A copy of the saved folder is used, so the entry in the salvage folder stays whole while the Run works. If the worker dies after a Run took a carry-over but before that Run's end was kept, the next worker does not end the Run as interrupted. It renews the Run's claim and runs it again with the same carry-over; during a drain the record is left for the next worker. Only the server's answer that the Run is gone hands the carry-over back to the next Run of the Ticket, and that is written in the note. A server that cannot be reached leaves both the record and the carry-over as they are.
+
+`hmu worker status` lists `carry_overs` (entries not yet taken) and `salvaged` (every entry, with its note) in its JSON. `hmu worker status --text` prints the same as lines of text.
+
+At present only a build Run takes carry-overs. The drain that writes them comes later.

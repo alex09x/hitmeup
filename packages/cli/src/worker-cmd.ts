@@ -25,6 +25,7 @@ import { printJson, session } from "./io.ts";
 import { queuePolicyPath, readQueuePolicy } from "./queue-policy.ts";
 import { addLimits } from "./route-limits.ts";
 import { loadRunnerConfig, runnerConfigPath } from "./runner-config.ts";
+import { salvageLines, salvageStatus } from "./salvage.ts";
 import { enroll as enrollMachine, local, login, machine } from "./worker-auth.ts";
 import {
   agentOf,
@@ -90,14 +91,25 @@ export const workerEnroll = (env: Env, name: string) =>
     });
   });
 
-export async function workerStatus(env: Env): Promise<void> {
+/** `hmu worker status`: JSON, or with `text` the machine, the drain and the salvage folder as lines. */
+export async function workerStatus(env: Env, text = false): Promise<void> {
   const [m, p] = await wrap(() => [loadMachine(env.configDir), loadPolicy(env.configDir)] as const);
   const machineId =
     m === undefined
       ? null
       : { worker_id: m.worker_id, server: m.server, server_id: m.server_id, name: m.name };
   const drain = await wrap(() => drainView(env.configDir));
-  const out = { machine: machineId, capabilities: report(p) };
+  if (text) {
+    const lines = [
+      m === undefined ? "machine: not enrolled" : `machine: ${m.name} (${m.worker_id})`,
+    ];
+    if (drain !== undefined) lines.push(`draining: ${drain.runs_left} Runs left`);
+    lines.push(...(await wrap(() => salvageLines(env.configDir))));
+    env.out(`${lines.join("\n")}\n`);
+    return;
+  }
+  const salvaged = await wrap(() => salvageStatus(env.configDir));
+  const out = { machine: machineId, capabilities: report(p), ...salvaged };
   printJson(env, drain === undefined ? out : { ...out, draining: true, drain });
 }
 

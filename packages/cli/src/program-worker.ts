@@ -36,8 +36,11 @@ export function workerCommands(root: Command, env: Env, context: () => Context):
     .action((o: { name: string }) => w.workerEnroll(env, o.name));
   worker
     .command("status")
-    .description("the machine's public identity and local recipe names (never secrets)")
-    .action(() => w.workerStatus(env));
+    .description(
+      "the machine's public identity, local recipe names (never secrets), carry-overs and salvaged folders",
+    )
+    .option("--text", "lines of text instead of JSON")
+    .action((o: { text?: boolean }) => w.workerStatus(env, o.text === true));
   worker
     .command("import")
     .description("import a local role policy, without reading or copying provider credentials")
