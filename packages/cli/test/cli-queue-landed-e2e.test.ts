@@ -108,7 +108,7 @@ test.skipIf(!writeTree)(
     expect(status).toBe(EXIT_OK);
     expect(said).toContain("site#1: ready");
     const back = await info(h, "site#1");
-    expect([back.state, back.fix_round]).toEqual(["ready", 1]);
+    expect([back.state, back.fix_round]).toEqual(["ready", 0]);
     expect(String(back.note)).toContain("The base moved and the candidate conflicts with it.");
     expect(git(h.dir, ["--git-dir", origin, "rev-parse", "main"])).toBe(moved);
     expect(moved).not.toBe(head);

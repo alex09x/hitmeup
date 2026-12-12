@@ -12,7 +12,7 @@
 // that ends by success or by failure, with an end-of-run setting, for
 // runner-end-every-kind.test.ts.
 
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { work } from "@hitmeup/proto";
@@ -31,6 +31,8 @@ import { useStore } from "../src/runner-store.ts";
 /** Real paths: the command gets real paths (macOS /var is a link). */
 export const root = realpathSync(mkdtempSync(join(tmpdir(), "hmu-end-kinds-")));
 const never = new Promise<string>(() => {});
+// Shared by every test file of the process that imports this module: removed at the exit.
+process.on("exit", () => rmSync(root, { recursive: true, force: true }));
 export const OWNER = { name: "Test Owner", email: "owner@example.org" };
 export const ENV = ["PATH", "HOME"];
 
@@ -44,6 +46,10 @@ async function origin(): Promise<[string, string, string]> {
   const seed = join(root, "seed");
   mkdirSync(seed);
   await sh(seed, ["init", "--quiet", "-b", "main"]);
+  // The identity and the branch are the fixture's own, not the machine's.
+  await sh(seed, ["config", "user.name", OWNER.name]);
+  await sh(seed, ["config", "user.email", OWNER.email]);
+  await sh(seed, ["config", "init.defaultBranch", "main"]);
   writeFileSync(join(seed, "README.md"), "# web\n");
   await sh(seed, ["add", "--all"]);
   await sh(seed, ["commit", "--quiet", "-m", "first"]);

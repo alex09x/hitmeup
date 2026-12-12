@@ -13,14 +13,13 @@
 // the Run's final cleanup; each call has its outcome line in the Run's log.
 // Scopes kept after a scan error: runner-end-kept-scope.test.ts.
 
-import { afterAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
-  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -44,9 +43,8 @@ import { queueDir, queueJob } from "./runner-end-queue-support.ts";
 import { STARTS, startOver } from "./runner-end-restart-support.ts";
 import { STOPS, stopped } from "./runner-end-stop-support.ts";
 
-afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
-});
+// The root is shared by every file that imports the kinds support (one module, one process):
+// it is removed when the process exits (runner-end-kinds-support.ts), not after this file.
 
 type Case = {
   kind: string;

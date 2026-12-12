@@ -60,13 +60,14 @@ test("default drain: a Ticket review in flight is handed over, nothing is claime
   const h = await Harness.start();
   const origin = await setup(h, { stream: true });
   await team(h, "shop", origin, true);
-  await total(h, 2);
+  await total(h, 3);
   const revs = {
     zero: await drafted(h, "zero"),
     one: await drafted(h, "one"),
     two: await drafted(h, "two"),
   };
-  // Two Tickets built at once by one pass: both wait for their review.
+  // Two Tickets built at once by one pass (a third slot for the plan review of Request two,
+  // which a pass also takes before the Tickets): both wait for their review.
   await accept(h, "zero", revs.zero);
   await accept(h, "one", revs.one);
   // Real time: two lanes whose waits moved the server's clock would let each other's lease run out.

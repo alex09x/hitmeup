@@ -283,11 +283,12 @@ describe("a colliding migration number at landing", () => {
     expect(red.why).toBe("The candidate conflicts with the current base.");
     const v = /(\d+)\.(\d+)/.exec(Bun.spawnSync(["git", "--version"]).stdout.toString());
     const listed = v !== null && (Number(v[1]) > 2 || (Number(v[1]) === 2 && Number(v[2]) >= 38));
+    // Both candidates wrote the same list (identical edits merge), so the index is not a conflict.
     const evidence = red.conflicts as { base: string; paths: string[]; diff: null }[];
     if (listed) {
       expect(evidence).toHaveLength(1);
       expect(evidence[0]?.base).toBe(await w.main());
-      expect([...(evidence[0]?.paths ?? [])].sort()).toEqual([INDEX, mig(2), "NOTES.md"].sort());
+      expect([...(evidence[0]?.paths ?? [])].sort()).toEqual([mig(2), "NOTES.md"].sort());
       expect(evidence[0]?.diff).toBeNull();
     } else expect(evidence).toEqual([]);
   }, 60_000);

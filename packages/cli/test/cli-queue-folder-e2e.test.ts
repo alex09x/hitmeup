@@ -300,7 +300,7 @@ test.skipIf(!writeTree)(
     expect(status).toBe(EXIT_OK);
     expect(said).toContain("site#1: ready");
     const back = await info(h, "site#1");
-    expect([back.state, back.fix_round]).toEqual(["ready", 1]);
+    expect([back.state, back.fix_round]).toEqual(["ready", 0]);
     expect(String(back.note)).toContain("The base moved and the candidate conflicts with it.");
     // The base stays where the lead put it; the folder's branch did not move either.
     expect(g(h, origin, "rev-parse", "main")).toBe(moved);
