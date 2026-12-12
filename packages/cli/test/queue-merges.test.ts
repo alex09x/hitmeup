@@ -21,7 +21,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClientError } from "@hitmeup/client";
 import { makeBranches } from "../src/queue-branches.ts";
-import { landMerges } from "../src/queue-merges.ts";
+import { clip, landMerges } from "../src/queue-merges.ts";
 import type { RunnerConfig } from "../src/runner-config.ts";
 import type { MergeOutcome } from "../src/runner-group-merge.ts";
 import { BRANCH, mergeWith, type Stand, stand } from "./group-merge-support.ts";
@@ -208,6 +208,28 @@ test("c6: a push the remote refuses for another reason is refused with the reaso
   const sent = q.landing()[0]?.body.landing as Json;
   expect(sent.status).toBe("refused");
   expect(String(sent.reason)).toContain("protected branch");
+});
+
+test("c6: a long supplementary-character refusal is clipped without splitting characters", async () => {
+  const clipped = clip("😀".repeat(3000));
+  expect(clipped).toBe("😀".repeat(1000));
+  const s = stand();
+  const head = s.o("rev-parse", BRANCH);
+  const o = await run(s, BOTH);
+  const hook = join(s.origin, "hooks", "pre-receive");
+  writeFileSync(hook, `#!/bin/sh\necho '${"😀".repeat(3000)}' >&2\nexit 1\n`);
+  chmodSync(hook, 0o755);
+  const q = queue(s, [ready(o)]);
+  expect(await q.land()).toBe(0);
+  expect(s.o("rev-parse", BRANCH)).toBe(head);
+  const sent = q.landing()[0]?.body.landing as Json;
+  expect(sent.status).toBe("refused");
+  const reason = String(sent.reason);
+  expect(reason).toContain("😀");
+  expect(reason.length).toBeLessThanOrEqual(2000);
+  expect(reason).not.toMatch(
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u,
+  );
 });
 
 const notFound = () =>

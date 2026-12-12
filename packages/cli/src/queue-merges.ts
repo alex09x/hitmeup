@@ -72,7 +72,7 @@ export interface LandedMerge {
   base: string;
 }
 
-const clip = (why: string) =>
+export const clip = (why: string) =>
   line(why, GROUP_MERGE_REASON_MAX - 1)
     .slice(0, GROUP_MERGE_REASON_MAX)
     .replace(/[\uD800-\uDBFF]$/, "") || "the merge was refused";
