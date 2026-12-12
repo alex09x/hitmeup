@@ -53,7 +53,7 @@ const week = (config: string, left: number, at = NOW, resets: number | null = RE
   save(config, "claude", { weekly_left: left, resets_at: resets, at });
 
 async function poll(m: ReturnType<typeof machine>, lanes: Lanes, now: number) {
-  pollLimits(m.config, nothing, m.c, m.p, lanes, now);
+  pollLimits(m.config, nothing, m.c, m.p, lanes, now, undefined, []);
   await lanes.settleAll();
 }
 
@@ -107,7 +107,7 @@ test("no probe starts over the threshold, with an unknown week, a passed reset, 
   const none = machine(0);
   week(none.config, 0.04);
   const lanes = new Lanes();
-  pollLimits(none.config, nothing, undefined, Policy.parse({}), lanes, NOW + 1000);
+  pollLimits(none.config, nothing, undefined, Policy.parse({}), lanes, NOW + 1000, undefined, []);
   expect(lanes.busy.size).toBe(0);
   expect(lanes.claudeRead).toBeUndefined();
   expect(starts(none.count)).toBe(0);
@@ -142,7 +142,7 @@ test("while the week stays held the probe runs once per five minutes; a failed p
   const path = process.env.PATH;
   process.env.PATH = tmp();
   try {
-    pollLimits(f.config, nothing, f.c, f.p, fl, NOW + 1000);
+    pollLimits(f.config, nothing, f.c, f.p, fl, NOW + 1000, undefined, []);
     await fl.settleAll();
   } finally {
     process.env.PATH = path;
@@ -165,7 +165,7 @@ test("the Claude and Codex reads are independent lanes with their own times", as
     });
   });
   lanes.limitsRead = NOW;
-  pollLimits(m.config, nothing, m.c, m.p, lanes, NOW + 1000);
+  pollLimits(m.config, nothing, m.c, m.p, lanes, NOW + 1000, undefined, []);
   expect(lanes.busy.has("limits-claude\0")).toBe(true);
   expect(lanes.claudeRead).toBe(NOW + 1000);
   expect(lanes.limitsRead).toBe(NOW);
@@ -189,7 +189,7 @@ test("the Claude and Codex reads are independent lanes with their own times", as
     });
   });
   l2.claudeRead = NOW;
-  pollLimits(both.config, nothing, both.c, both.p, l2, NOW + 2000);
+  pollLimits(both.config, nothing, both.c, both.p, l2, NOW + 2000, undefined, []);
   expect(l2.claudeRead).toBe(NOW);
   expect(l2.limitsRead).toBe(NOW + 2000);
   expect(l2.busy.has("limits\0")).toBe(true);
@@ -200,7 +200,7 @@ test("the Claude and Codex reads are independent lanes with their own times", as
     free();
     await l2.settleAll();
     // The failed Codex read leaves the Claude read due at its own time.
-    pollLimits(both.config, nothing, both.c, both.p, l2, NOW + LIMITS_EVERY_MS + 1);
+    pollLimits(both.config, nothing, both.c, both.p, l2, NOW + LIMITS_EVERY_MS + 1, undefined, []);
     await l2.settleAll();
   } finally {
     process.env.PATH = path;

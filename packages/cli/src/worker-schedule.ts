@@ -147,7 +147,7 @@ export async function pass(
   }
   sayMissing(lanes, (s) => env.out(s), missing);
   // The Codex week, and the Claude week while it is held, beside the lanes (worker-limits-poll.ts).
-  pollLimits(config, env.var, catalog, p, lanes);
+  pollLimits(config, env.var, catalog, p, lanes, Date.now(), (l) => env.out(`${l}\n`));
   const managed = catalog !== undefined && active(catalog) ? catalog : undefined;
   try {
     await c.call("PUT", "/v1/worker/report", {

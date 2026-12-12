@@ -21,6 +21,7 @@ import { overall } from "./route-limits-roles.ts";
 import { stored } from "./route-quota.ts";
 import { active, type Cached } from "./worker-catalog.ts";
 import type { Lanes } from "./worker-lane-set.ts";
+import { type Adapter, adapters as acpAdapters } from "./worker-limits-acp.ts";
 import { programs as claudeOrder } from "./worker-limits-claude.ts";
 import { programs as codexOrder } from "./worker-limits-codex.ts";
 import type { Policy } from "./worker-policy.ts";
@@ -48,6 +49,8 @@ export function pollLimits(
   p: Policy,
   lanes: Lanes,
   now: number = Date.now(),
+  log: (line: string) => void = () => {},
+  acp: Adapter[] = acpAdapters(catalog, p),
 ): void {
   const tools = providers(catalog, p);
   if (tools.includes("codex") && !lanes.busy.has("limits\0") && due(lanes.limitsRead, now)) {
@@ -57,7 +60,7 @@ export function pollLimits(
     // with a long Run still gets here: the wait between passes is at most 15 s.
     const programs = codexOrder(config, v, catalog, p);
     lanes.spawn("limits\0", undefined, async () => {
-      await reread(config, v, programs);
+      await reread(config, v, programs, acp, log);
     });
   }
   if (
@@ -69,7 +72,7 @@ export function pollLimits(
     lanes.claudeRead = now;
     const programs = claudeOrder(catalog, p);
     lanes.spawn("limits-claude\0", undefined, async () => {
-      await rereadClaude(config, v, programs);
+      await rereadClaude(config, v, programs, acp, log);
     });
   }
 }

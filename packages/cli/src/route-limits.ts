@@ -30,6 +30,7 @@ import {
 } from "./route-quota.ts";
 import { CLAUDE_READ_MS, claudeProbe } from "./route-quota-claude.ts";
 import { active, type Cached } from "./worker-catalog.ts";
+import { type Adapter, readAcp } from "./worker-limits-acp.ts";
 import { allRecipes, type Policy, type Trust } from "./worker-policy.ts";
 
 const LIMIT_TOOLS = ["claude", "codex"] as const;
@@ -143,33 +144,71 @@ export function localText(secs: number, zone?: string): string {
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} ${off}`;
 }
 
+/** One line to the worker's log (no line end). */
+export type Log = (line: string) => void;
+
+const quiet: Log = () => {};
+
+/**
+ * Try the ACP adapters of `provider`: "saved" when one gave a figure (stored,
+ * logged as the acp path); "old" when the old path must run (no adapter, or
+ * every adapter said method not found or empty pools); "failed" otherwise,
+ * as a failed read is treated today (no new fallback).
+ */
+async function viaAcp(
+  config: string,
+  provider: "codex" | "claude",
+  all: Adapter[],
+  log: Log,
+): Promise<"saved" | "old" | "failed"> {
+  let result: "old" | "failed" = "old";
+  for (const a of all.filter((x) => x.provider === provider)) {
+    const r = await readAcp(a, Date.now());
+    if (r.kind === "figure") {
+      save(config, provider, r.week);
+      log(`limits: ${provider} week read through acp`);
+      return "saved";
+    }
+    if (r.kind === "failed" || r.kind === "none") result = "failed";
+  }
+  return result;
+}
+
 /** After a program `argv` ran: keep the week it reported and, for Codex, read the week again. */
 export async function after(
   config: string,
   argv: string[],
   week: Seen | undefined,
   v: (k: string) => string | undefined,
+  adapters: Adapter[] = [],
+  log: Log = quiet,
 ): Promise<void> {
   const tool = toolOf(argv);
   if (tool === undefined) return;
   if (week !== undefined) save(config, tool, week);
-  if (tool === "codex") await reread(config, v);
+  if (tool === "codex") await reread(config, v, undefined, adapters, log);
 }
 
 /**
- * Read the Codex week now: the first program that answers is the one; by
- * default the routing file's, then the PATH's (the worker passes its own
- * order: worker-limits-codex.ts).
+ * Read the Codex week now: first through the ACP adapters; when there is none,
+ * or they have no `quota/status` or no pools, by the Codex app server, where
+ * the first program that answers is the one; by default the routing file's,
+ * then the PATH's (the worker passes its own order: worker-limits-codex.ts).
  */
 export async function reread(
   config: string,
   v: (k: string) => string | undefined,
-  programs: string[] = codexPrograms(config, v),
+  programs?: string[],
+  adapters: Adapter[] = [],
+  log: Log = quiet,
 ): Promise<boolean> {
-  for (const program of programs) {
+  const acp = await viaAcp(config, "codex", adapters, log);
+  if (acp !== "old") return acp === "saved";
+  for (const program of programs ?? codexPrograms(config, v)) {
     const seen = await codex(program, Date.now(), CODEX_READ_MS);
     if (seen !== undefined) {
       save(config, "codex", seen);
+      log("limits: codex week read through app-server");
       return true;
     }
   }
@@ -177,19 +216,25 @@ export async function reread(
 }
 
 /**
- * Read the Claude week now with a minimal turn: the first of `programs` that
- * answers is the one (worker-limits-claude.ts gives the order). When none
- * does, the stored figure and its time stay as they were.
+ * Read the Claude week now: first through the ACP adapters, else with a
+ * minimal turn: the first of `programs` that answers is the one
+ * (worker-limits-claude.ts gives the order). When none does, the stored figure
+ * and its time stay as they were.
  */
 export async function rereadClaude(
   config: string,
   _v: (k: string) => string | undefined,
   programs: string[],
+  adapters: Adapter[] = [],
+  log: Log = quiet,
 ): Promise<boolean> {
+  const acp = await viaAcp(config, "claude", adapters, log);
+  if (acp !== "old") return acp === "saved";
   for (const program of programs) {
     const seen = await claudeProbe(program, Date.now(), CLAUDE_READ_MS);
     if (seen !== undefined) {
       save(config, "claude", seen);
+      log("limits: claude week read through minimal turn");
       return true;
     }
   }
