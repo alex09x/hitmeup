@@ -18,6 +18,7 @@ import { existsSync, readFileSync, statfsSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { label } from "@hitmeup/proto";
 import { z } from "zod";
+import { ApiConfig, apiConfigError } from "./route-api-config.ts";
 import { MIN_SPAN_FLOOR_HOURS } from "./route-pace.ts";
 import { RulesCommand } from "./rules-command.ts";
 import { activeCatalog, concurrency } from "./worker-catalog.ts";
@@ -90,6 +91,8 @@ export const Routing = z.strictObject({
   end_of_run: EndOfRun.optional(),
   rules_command: RulesCommand.optional(),
   pace: Pace.optional(),
+  /** Agents that run on an API key with a dollar budget, and their prices. */
+  api: ApiConfig.optional(),
 });
 export type Routing = z.infer<typeof Routing>;
 
@@ -161,6 +164,8 @@ export function loadRouting(config: string): Routing | undefined {
   ) {
     throw bad("codex is the absolute path of the Codex CLI, or one under ~/.");
   }
+  const apiBad = r.api === undefined ? undefined : apiConfigError(r.api);
+  if (apiBad !== undefined) throw bad(apiBad);
   if (!r.jev.key_field.startsWith("/"))
     throw bad("jev.key_field is a JSON pointer such as /jev/typesafeApiKey.");
   for (const [role, m] of Object.entries(r.roles)) {

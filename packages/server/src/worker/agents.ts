@@ -22,6 +22,7 @@
 import {
   AgentModelShape as AgentModel,
   ApiError,
+  ApiKey,
   type Catalog,
   Command,
   Concurrency,
@@ -173,6 +174,7 @@ const AgentBody = z.strictObject({
   models: z.array(AgentModel).default(() => []),
   /** Left out: every effort is on. */
   efforts: z.array(Effort).default((): Effort[] => ["low", "medium", "high"]),
+  api_key: ApiKey.nullish(),
 });
 
 function agentOf(b: z.infer<typeof AgentBody>): [number, Catalog["agents"][number]] {
@@ -191,6 +193,7 @@ function agentOf(b: z.infer<typeof AgentBody>): [number, Catalog["agents"][numbe
     a.weekly_threshold = b.weekly_threshold;
   if (b.fallback_model !== undefined && b.fallback_model !== null)
     a.fallback_model = b.fallback_model;
+  if (b.api_key !== undefined && b.api_key !== null) a.api_key = b.api_key;
   return [b.if_rev, a];
 }
 
@@ -221,7 +224,8 @@ export async function create(c: Context, st: AppState): Promise<Response> {
 /** `PUT /v1/me/workers/{id}/agents/{name}`. */
 export async function update(c: Context, st: AppState): Promise<Response> {
   const who = accountCaller(c.req.raw.headers, st);
-  const [ifRev, agent] = agentOf(await jsonBody(c, AgentBody, BODY_MAX));
+  const body = await jsonBody(c, AgentBody, BODY_MAX);
+  const [ifRev, agent] = agentOf(body);
   const name = c.req.param("name") ?? "";
   return c.json(
     change(st, who, c.req.param("id") ?? "", ifRev, (cat) => {
@@ -232,6 +236,8 @@ export async function update(c: Context, st: AppState): Promise<Response> {
         throw invalid("This machine already has an agent of that name.");
       }
       agent.position = old.position;
+      // Left out keeps the stored setting; an explicit null removes it.
+      if (body.api_key === undefined && old.api_key !== undefined) agent.api_key = old.api_key;
       // A renamed agent keeps its own limit of parallel Runs.
       const per = cat.concurrency.per_agent;
       if (name in per) {

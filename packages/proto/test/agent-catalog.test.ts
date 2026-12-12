@@ -329,3 +329,57 @@ describe("checks", () => {
     expect(CheckResult.safeParse({ answered: false, reason: "boom" }).success).toBe(false);
   });
 });
+
+describe("api_key setting", () => {
+  const withKey = (k: Json) => {
+    const a = agent();
+    a.api_key = k;
+    return CatalogSchema.safeParse(catalog(a));
+  };
+  const why = (k: Json) => {
+    const r = withKey(k);
+    return r.success ? undefined : r.error.issues[0]?.message;
+  };
+
+  test("c1: a valid setting passes and is written back as it is", () => {
+    const k = { keychain: "hitmeup-a", budget_usd: 150, expires_at: 1800000000 };
+    const r = withKey(k);
+    expect(r.success).toBe(true);
+    const c = CatalogSchema.parse(catalog({ ...agent(), api_key: k }));
+    const wire = catalogToWire(c) as { agents: Json[] };
+    expect(wire.agents[0]?.api_key).toEqual(k);
+    expect(CatalogSchema.parse(wire)).toEqual(c);
+  });
+
+  test("c3: no setting keeps the wire form and digest; budget defaults to 200", () => {
+    const wire = catalogToWire(parsed()) as { agents: Json[] };
+    expect("api_key" in (wire.agents[0] as Json)).toBe(false);
+    const c = CatalogSchema.parse(catalog({ ...agent(), api_key: { keychain: "hitmeup-a" } }));
+    expect(c.agents[0]?.api_key).toEqual({ keychain: "hitmeup-a", budget_usd: 200 });
+    const a = parsed().agents[0];
+    const b = c.agents[0];
+    expect(commandDigest(b?.command as Command, "x")).toBe(
+      commandDigest(a?.command as Command, "x"),
+    );
+  });
+
+  test("c2: each bad value has its own message", () => {
+    const msgs = new Set<string | undefined>();
+    for (const k of [
+      { keychain: "other-a" },
+      { keychain: "hitmeup-a b" },
+      { keychain: "hitmeup-a", budget_usd: 0 },
+      { keychain: "hitmeup-a", budget_usd: -1 },
+      { keychain: "hitmeup-a", budget_usd: 100001 },
+      { keychain: "hitmeup-a", expires_at: 0 },
+      { keychain: "hitmeup-a", expires_at: -5 },
+      { keychain: "hitmeup-a", expires_at: 1.5 },
+    ]) {
+      const m = why(k);
+      expect(m).toBeDefined();
+      msgs.add(m);
+    }
+    expect(msgs.size).toBe(3);
+    expect(why({ keychain: "hitmeup-a", budget_usd: 100000 })).toBeUndefined();
+  });
+});

@@ -143,6 +143,38 @@ export function commandDigest(c: Command, name: string): string {
 export const effortsOk = (e: readonly Effort[]) =>
   e.length <= 3 && e.every((x, i) => !e.slice(0, i).includes(x));
 
+/** The Keychain services an API key agent may name start with this. */
+export const KEYCHAIN_PREFIX = "hitmeup-";
+export const BUDGET_DEFAULT_USD = 200;
+export const BUDGET_MAX_USD = 100000;
+
+/** An agent that runs on an API key: where the key is (never the key) and its dollar budget. */
+export const ApiKey = z.strictObject({
+  /** The macOS Keychain service name of the key. */
+  keychain: z.string(),
+  budget_usd: z.number().default(BUDGET_DEFAULT_USD),
+  /** When the bonus credit ends, unix seconds. */
+  expires_at: z.number().optional(),
+});
+export type ApiKey = z.infer<typeof ApiKey>;
+
+/** A Keychain service name: a label that starts with `hitmeup-`. */
+export const keychainOk = (s: string) => label(s) && s.startsWith(KEYCHAIN_PREFIX);
+
+/** The first rule `k` breaks, in plain words; undefined if none. */
+export function apiKeyError(k: ApiKey): string | undefined {
+  if (!keychainOk(k.keychain)) {
+    return `The Keychain service is a short label that starts with \`${KEYCHAIN_PREFIX}\`.`;
+  }
+  if (!Number.isFinite(k.budget_usd) || k.budget_usd <= 0 || k.budget_usd > BUDGET_MAX_USD) {
+    return `The budget is a number of dollars above 0 and at most ${BUDGET_MAX_USD}.`;
+  }
+  if (k.expires_at !== undefined && !(Number.isInteger(k.expires_at) && k.expires_at > 0)) {
+    return "The expiry is a positive whole number of seconds since 1970.";
+  }
+  return undefined;
+}
+
 export const AgentShape = z.strictObject({
   name: z.string(),
   command: Command,
@@ -160,6 +192,8 @@ export const AgentShape = z.strictObject({
   models: z.array(AgentModelShape).default(() => []),
   /** The efforts switched on; written even when none is. */
   efforts: z.array(Effort).default(() => []),
+  /** Runs on an API key with a dollar budget; not part of the command digest. */
+  api_key: ApiKey.optional(),
 });
 export type Agent = z.infer<typeof AgentShape>;
 
@@ -183,6 +217,10 @@ export function agentError(a: Agent): string | undefined {
     const e = modelError(m);
     if (e) return e;
     if (a.models.slice(0, i).some((o) => o.id === m.id)) return "A model is listed once.";
+  }
+  if (a.api_key !== undefined) {
+    const k = apiKeyError(a.api_key);
+    if (k) return k;
   }
   const f = a.fallback_model;
   if (f !== undefined && !a.models.some((m) => m.enabled && m.id === f)) {
