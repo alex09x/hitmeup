@@ -160,7 +160,7 @@ export const Handoff = z.strictObject({
     blocked_by: z.array(z.string()).default(() => []),
     state: TicketState.optional(),
     /** Why the Ticket came to the lead. */
-    cause: z.enum(["stronger_failed", "no_stronger", "cannot_check"]),
+    cause: z.enum(["stronger_failed", "no_stronger", "cannot_check", "failed_builds"]),
     /** The candidate now in Review, if any: the lead's `accept` names it. */
     candidate: maybe(z.string()),
   }),

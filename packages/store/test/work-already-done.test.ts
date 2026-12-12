@@ -171,6 +171,14 @@ test("a plain failed end still counts, and three in a row make the Ticket wait f
 test("the migration upgrades an existing project: its Runs are not already done", () => {
   const path = projectBelow(124, (c: Database) => {
     c.run("PRAGMA foreign_keys=OFF");
+    // The parents of the Run, so that a later migration that rebuilds a table finds no dangling key.
+    c.run(`
+      INSERT INTO principals(id,name,kind,account_id,role,created_at)
+        VALUES('A','alex','human','ACCOUNT','owner',1);
+      INSERT INTO work_requests(id,code,title,state,chat_id,thread_id,created_by,created_at,updated_at)
+        VALUES('R1','site','Landing','building','P','M1','A',1,1);
+      INSERT INTO work_tickets(id,request_id,n,title,state,waits,thread_id,created_by,created_at,updated_at)
+        VALUES('T1','R1',1,'Ticket','ready',NULL,'M2','A',1,1);`);
     c.run(
       `INSERT INTO work_runs(id,ticket_id,purpose,fence,agent_id,session_id,device_id,mode,
          ticket_rev,criteria_rev,repo,repo_url,base,profile,profile_rev,state,lease_until,

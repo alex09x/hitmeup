@@ -62,6 +62,8 @@ const CAUSES: Record<string, string> = {
     "its reviews failed as often as the project allows and no stronger agent was available to build it again",
   cannot_check:
     "a review said that some of its criteria cannot be checked (see the verdicts in runs.json)",
+  failed_builds:
+    "its builds ended with no green result several times in a row (see the failed builds and their reports in runs.json). Find out why, for example a text the agent could not act on or a criterion nobody can meet. When the Ticket is right to do but its text or criteria are the cause, rewrite it: that puts it back in Ready with the failure count restarted",
 };
 
 const str = (v: unknown, k: string) => (typeof at(v, k) === "string" ? (at(v, k) as string) : "");

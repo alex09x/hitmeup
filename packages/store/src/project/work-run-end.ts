@@ -39,6 +39,7 @@ import { isKind, StoreError } from "../error.ts";
 import type { Once } from "../ops.ts";
 import { immediate } from "../tx.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
+import { openFailedBuildsTx } from "./lead-failed-builds.ts";
 import { writeTx } from "./messages.ts";
 import { followUpTx } from "./review-followup.ts";
 import { type By, changedTx, logTx, type Post, type Ticket, ticketTx } from "./work.ts";
@@ -294,6 +295,16 @@ export function workEndRun(
           "UPDATE work_dispatch SET state='retired',ended_at=?2 WHERE ticket_id=?1 AND state IN ('open','claimed')",
         ).run(t.id, as.now);
         tx.query("UPDATE work_tickets SET state='review',waits='person' WHERE id=?1").run(t.id);
+      }
+      // Builds with no green result in a row: the lead gets a Run, in this transaction.
+      if (run.purpose !== "review" && state === "ready" && waits) {
+        const ending = {
+          id,
+          state: end.kind === "failed" ? "failed" : "done",
+          why,
+          report: said.report,
+        };
+        openFailedBuildsTx(tx, t, ending, as.actor, as.now);
       }
       // An unchanged end keeps the candidate's own result with the Run.
       const kept = end.kind === "unchanged" ? runTx(tx, t.fix_source_id ?? "") : null;

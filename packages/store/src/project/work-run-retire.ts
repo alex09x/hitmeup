@@ -26,6 +26,7 @@ import { read, write } from "../conn.ts";
 import { StoreError } from "../error.ts";
 import { immediate } from "../tx.ts";
 import type { ProjectDb } from "./index.ts";
+import { openFailedBuildsTx } from "./lead-failed-builds.ts";
 import { changedTx, logTx, type Post, ticketTx } from "./work.ts";
 import { finishRun } from "./work-delegate.ts";
 import { settle, settleBuild } from "./work-review.ts";
@@ -66,7 +67,11 @@ export function retireRunTx(
   let reviewNote: string | null = null;
   if (run.purpose === "review")
     [state, stuck, reviewNote] = settle(tx, db.projectId, t, run, null, how.count, now);
-  else [state, stuck] = settleBuild(tx, t, false, how.count, now);
+  else {
+    [state, stuck] = settleBuild(tx, t, false, how.count, now);
+    const ending = { id: run.id, state: how.state, why: how.why, report: null };
+    if (stuck) openFailedBuildsTx(tx, t, ending, how.actor, now);
+  }
   let line: string | null = null;
   if (lines?.post) {
     const written = reviewNote === null ? null : `${lines.post.msg.body} ${reviewNote}`;

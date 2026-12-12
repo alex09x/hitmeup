@@ -22,7 +22,7 @@ import { effectiveTx } from "./settings.ts";
 import { type By, changedTx, logTx, type Ticket, ticketTx } from "./work.ts";
 
 /** Why a Ticket came to the lead. */
-export type LeadCause = "stronger_failed" | "no_stronger" | "cannot_check";
+export type LeadCause = "stronger_failed" | "no_stronger" | "cannot_check" | "failed_builds";
 
 /** A lead Run (one lead round of a Ticket). */
 export interface LeadRun {
@@ -185,6 +185,7 @@ export const causeText: Record<LeadCause, string> = {
   stronger_failed: "the ticket reached its review return limit",
   no_stronger: "no stronger agent is available",
   cannot_check: "a review could not check the criteria",
+  failed_builds: "its builds ended with no green result several times in a row",
 };
 
 /** The Ticket's intent to be handed out ends: no Runner takes it while the lead or a person decides. */
@@ -235,6 +236,7 @@ export function openRoundTx(
   cause: LeadCause,
   by: By,
   bumped = false,
+  detail: string | null = null,
 ): LeadRun | null {
   const used = leadRoundsTx(c, t.id);
   const max = leadRoundsMaxTx(c);
@@ -246,7 +248,9 @@ export function openRoundTx(
     "UPDATE work_lead_runs SET state='retired', ended_at=?2 WHERE ticket_id=?1 AND state IN ('open','claimed')",
   ).run(t.id, by.now);
   const round = used + 1;
-  const note = `Waits for the lead (round ${round} of ${max}): ${causeText[cause]}.`;
+  const note = `Waits for the lead (round ${round} of ${max}): ${causeText[cause]}.${
+    detail === null ? "" : ` ${detail}`
+  }`;
   retireIntent(c, t.id, by.now);
   c.query(
     "UPDATE work_tickets SET waits='lead', holder=NULL, note=?2, rev=rev+?4, updated_at=?3 WHERE id=?1",
