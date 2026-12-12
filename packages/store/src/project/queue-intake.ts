@@ -21,7 +21,7 @@ import { deviceLive } from "./agent-sessions.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
 import { projectPauseTx } from "./pause.ts";
 import { type Entry, entry, note, report, reportWithNote } from "./queue.ts";
-import { roster } from "./queue-policy.ts";
+import { type Roster, roster } from "./queue-policy.ts";
 import { groupTargetTx, heldByGroupTx } from "./request-groups-order.ts";
 import { type By, type Post, requestTx, type Ticket, ticketTx } from "./work.ts";
 import { alreadyDone } from "./work-already-done.ts";
@@ -128,30 +128,70 @@ export function queueEnroll(
 
 /** The accepted Tickets a device may take into the queue, in the journal's acceptance order: (Ticket, rev, agent). */
 export function queueAdmissions(db: ProjectDb): [string, number, string][] {
-  return read(db, (c) => {
-    const rows = c
-      .query<{ id: string; rev: number; build: string }, []>(
-        `SELECT t.id AS id,t.rev AS rev,b.id AS build FROM work_tickets t
-              JOIN work_runs b ON b.id=t.accepted_candidate_id
-              WHERE t.state='accepted' AND t.queue_hold=0
-                AND t.waits IS NOT 'lead' AND NOT EXISTS(
-                  SELECT 1 FROM work_requests r WHERE r.id=t.request_id AND r.origin IS NOT NULL)
-              ORDER BY (SELECT max(seq) FROM work_log l WHERE l.item_kind='ticket'
-                        AND l.item_id=t.id AND l.to_state='accepted' AND l.from_state<>'accepted'), t.id`,
-      )
-      .all();
-    const admitted: [string, number, string][] = [];
-    for (const { id, rev, build } of rows) {
-      const t = ticketTx(c, id);
-      const b = runTx(c, build);
-      if (t === null || b === null) throw notFound();
-      // A Ticket of a Request that waits for its turn in a group does not enter the Queue yet.
-      if (heldByGroupTx(c, t.request_id) !== null) continue;
-      const r = roster(c, db.projectId, t, b, clock(db));
-      if ("agent" in r) admitted.push([id, rev, r.agent]);
-    }
-    return admitted;
-  });
+  return read(db, (c) =>
+    admissionsTx(c, db.projectId, clock(db)).map(({ ticket, agent }) => [
+      ticket.id,
+      ticket.rev,
+      agent,
+    ]),
+  );
+}
+
+/** An accepted Ticket that may go to the Queue: the Ticket, its accepted candidate and the device agent that admits it. */
+export interface Admission {
+  ticket: Ticket;
+  build: Run;
+  agent: string;
+}
+
+/** The accepted Tickets of project `project` a device may take into the queue at `now`, in the journal's acceptance order. */
+export function admissionsTx(c: Database, project: string, now: number): Admission[] {
+  return acceptedTx(c, project, now).flatMap(({ ticket, build, roster: r }) =>
+    "agent" in r ? [{ ticket, build, agent: r.agent }] : [],
+  );
+}
+
+/** An accepted Ticket outside the Queue, its accepted candidate and the roster's answer for it. */
+export interface Accepted {
+  ticket: Ticket;
+  build: Run;
+  roster: Roster;
+}
+
+/**
+ * The accepted Tickets queue/claim may admit once a device reports its policy
+ * again: those admissible now, and those that only the policies the devices
+ * reported last rule out (a claim replaces its device's policy before it
+ * admits).
+ */
+export function admissibleTx(c: Database, project: string, now: number): Accepted[] {
+  return acceptedTx(c, project, now).filter(
+    ({ roster: r }) => "agent" in r || r.why === "no_profile",
+  );
+}
+
+function acceptedTx(c: Database, project: string, now: number): Accepted[] {
+  const rows = c
+    .query<{ id: string; build: string }, []>(
+      `SELECT t.id AS id,b.id AS build FROM work_tickets t
+            JOIN work_runs b ON b.id=t.accepted_candidate_id
+            WHERE t.state='accepted' AND t.queue_hold=0
+              AND t.waits IS NOT 'lead' AND NOT EXISTS(
+                SELECT 1 FROM work_requests r WHERE r.id=t.request_id AND r.origin IS NOT NULL)
+            ORDER BY (SELECT max(seq) FROM work_log l WHERE l.item_kind='ticket'
+                      AND l.item_id=t.id AND l.to_state='accepted' AND l.from_state<>'accepted'), t.id`,
+    )
+    .all();
+  const found: Accepted[] = [];
+  for (const { id, build } of rows) {
+    const ticket = ticketTx(c, id);
+    const b = runTx(c, build);
+    if (ticket === null || b === null) throw notFound();
+    // A Ticket of a Request that waits for its turn in a group does not enter the Queue yet.
+    if (heldByGroupTx(c, ticket.request_id) !== null) continue;
+    found.push({ ticket, build: b, roster: roster(c, project, ticket, b, now) });
+  }
+  return found;
 }
 
 /** `by` (the roster's device agent) takes Ticket `id` at revision `rev` into the queue. Whether it did. */

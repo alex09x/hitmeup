@@ -47,6 +47,10 @@ function snapshot(tx: Parameters<typeof jobTx>[0], job: AskJob): Omit<ClaimedAsk
   return question === undefined ? null : { question, ask, ticket, request, thread };
 }
 
+/** Whether job `j` can still be handed out: its ask goes on, with its Ticket, Request and question. */
+export const askJobLiveTx = (tx: Parameters<typeof jobTx>[0], j: AskJob): boolean =>
+  snapshot(tx, j) !== null;
+
 /**
  * Agent `agent` takes the oldest job that waits (or whose claim ran out). A
  * job whose ask ended is cancelled on the way. Null when none is there.

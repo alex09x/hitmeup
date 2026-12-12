@@ -22,27 +22,22 @@ import { sameBytes } from "../ops.ts";
 import { immediate, transaction } from "../tx.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
 import { projectPauseTx } from "./pause.ts";
-import { heldByGroupTx } from "./request-groups-order.ts";
 import { effectivePlanApprovalTx } from "./settings.ts";
 import { atRev, type By, type Request, requestTx } from "./work.ts";
 import { expireLead } from "./work-plan-lead.ts";
-import { lostReviews, noteLost, reviewHeld } from "./work-plan-review-limits.ts";
+import { awaitingReviewIds, plannerTx } from "./work-plan-review-awaiting.ts";
+import { lostReviews, noteLost } from "./work-plan-review-limits.ts";
 import { ROLE_REVIEWER } from "./work-run-assignment.ts";
 import { deviceTx } from "./work-runs.ts";
 import { rule, senderTx } from "./work-sender.ts";
 import { runnerTx } from "./work-setup.ts";
 import { getShape, type Shape } from "./work-shape.ts";
 import { LEASE_MS } from "./work-shape-attempts.ts";
-import {
-  awaitingQuestionIds,
-  expireQuestionRuns,
-  type Line,
-  questionPlannerTx,
-  REVIEW,
-} from "./work-shape-qreview.ts";
+import { expireQuestionRuns, type Line, questionPlannerTx, REVIEW } from "./work-shape-qreview.ts";
 import { independent } from "./work-shape-qreviewer.ts";
 
 export { LEASE_MS as PLAN_REVIEW_LEASE_MS };
+export { type Planner, plannerTx, workPlanner } from "./work-plan-review-awaiting.ts";
 
 export interface PlanReview {
   id: string;
@@ -84,12 +79,6 @@ export interface PlanReviewClaim {
   session: string;
 }
 
-/** The agent and model family of the Shape Run that wrote the current draft. */
-export interface Planner {
-  agent_id: string;
-  family: string | null;
-}
-
 const gone = () => new StoreError({ kind: "run_gone" });
 const forbidden = () => new StoreError({ kind: "forbidden" });
 
@@ -106,59 +95,11 @@ export function workPlanReview(db: ProjectDb, id: string): PlanReview | null {
   return read(db, (c) => findPlanReview(c, id));
 }
 
-/** The planner of Request `id`'s latest draft: its newest Shape Run that ended with one. */
-export function plannerTx(c: Database, id: string): Planner | null {
-  return c
-    .query<Planner, [string]>(
-      `SELECT h.agent_id AS agent_id, s.family AS family FROM work_shape_runs h
-         LEFT JOIN work_sources s ON s.run_id=h.id
-         WHERE h.request_id=?1 AND h.state='done' AND h.outcome->>'shape'='draft'
-         ORDER BY h.request_rev DESC LIMIT 1`,
-    )
-    .get(id);
-}
-
-/** `plannerTx` for a caller that holds a ProjectDb, not a connection. */
-export function workPlanner(db: ProjectDb, id: string): Planner | null {
-  return read(db, (c) => plannerTx(c, id));
-}
-
-/**
- * The ids (oldest change first) of the Requests whose draft waits for a plan
- * review at `now`, or only `only` when it does. A draft waits when plans are
- * approved by a reviewer (`plan_approval` is `auto`), a person has nothing
- * pending on the Request, it is not being cancelled or held by a group, and
- * no review of this spec revision is running (its lease unexpired) or done.
- * A draft whose returns used up `plan_review_rounds`, or whose reviews failed
- * or expired MAX_FAILURES times, waits for a person instead.
- */
-function awaitingIds(c: Database, now: number, only: string | null): string[] {
-  return [...awaitingPlanIds(c, now, only), ...awaitingQuestionIds(c, now, only)];
-}
-
-function awaitingPlanIds(c: Database, now: number, only: string | null): string[] {
-  if (effectivePlanApprovalTx(c) !== "auto") return [];
-  return c
-    .query<{ id: string; spec: number }, [number, string | null]>(
-      `SELECT r.id AS id, r.spec_rev AS spec FROM work_requests r JOIN work_shapes s ON s.request_id=r.id
-         WHERE r.state='shaping' AND s.status='draft' AND r.spec_rev>0
-           AND r.cancel_pending=0 AND r.approval<>'pending' AND (?2 IS NULL OR r.id=?2)
-           AND NOT EXISTS(SELECT 1 FROM work_plan_reviews p WHERE p.request_id=r.id
-             AND p.spec_rev=r.spec_rev AND p.input='plan'
-             AND (p.state='done' OR (p.state='running' AND p.lease_until>?1)))
-         ORDER BY r.updated_at, r.id`,
-    )
-    .all(now, only)
-    .filter(({ id, spec }) => reviewHeld(c, id, spec) === null && heldByGroupTx(c, id) === null)
-    .map(({ id }) => id)
-    .filter((id) => plannerTx(c, id) !== null);
-}
-
 /** The Requests whose draft plan or question round waits for a review now, the oldest change first. */
 export function workPlanReviewPending(db: ProjectDb): Request[] {
   const now = clock(db);
   return read(db, (c) =>
-    awaitingIds(c, now, null)
+    awaitingReviewIds(c, now, null)
       .flatMap((id) => requestTx(c, id) ?? [])
       .sort((a, b) => a.updated_at - b.updated_at || (a.id < b.id ? -1 : 1)),
   );
@@ -306,7 +247,7 @@ export function workPlanReviewClaim(
       if (r === null) throw new StoreError({ kind: "not_found" });
       atRev(r.rev, rev);
       expireLapsed(db, tx, r.id, by);
-      if (awaitingIds(tx, by.now, r.id).length === 0) return null;
+      if (awaitingReviewIds(tx, by.now, r.id).length === 0) return null;
       authorized(tx, db, r, by);
       // The review reads the question round when the planner's round waits in review, else the draft.
       const input = getShape(tx, r.id)?.status === REVIEW ? "questions" : "plan";

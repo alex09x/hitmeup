@@ -86,11 +86,37 @@ function pendingTx(c: Database, repo: string): (PendingBranch & { id: string })[
  * group's Queue there is a branch to make.
  */
 export function pendingBranchIn(c: Database, repo: string, chat: string): string | null {
+  const has = inChat(c, chat);
+  return pendingTx(c, repo).find((g) => has(g.id))?.code ?? null;
+}
+
+/**
+ * The code of the first started group of `repo` with a Request in chat group
+ * `chat` whose made branch the Queue last measured behind the base; null when
+ * there is none. queue/branches lists it among the made branches, and the
+ * Queue brings it up to date with the base.
+ */
+export function behindBranchIn(c: Database, repo: string, chat: string): string | null {
+  const has = inChat(c, chat);
+  return (
+    c
+      .query<{ id: string; code: string }, []>(
+        `SELECT id, code FROM request_groups
+          WHERE state='working' AND branch IS NOT NULL AND branch_made_at IS NOT NULL AND behind>0
+          ORDER BY seq`,
+      )
+      .all()
+      .find((g) => sameRepo(groupRepoTx(c, g.id), repo) && has(g.id))?.code ?? null
+  );
+}
+
+/** Whether a group has a Request in chat group `chat`. */
+function inChat(c: Database, chat: string): (group: string) => boolean {
   const has = c.query(
     `SELECT 1 FROM request_group_items i JOIN work_requests r ON r.id=i.request_id
       WHERE i.group_id=?1 AND r.chat_id=?2`,
   );
-  return pendingTx(c, repo).find((g) => has.get(g.id, chat) !== null)?.code ?? null;
+  return (group) => has.get(group, chat) !== null;
 }
 
 /**

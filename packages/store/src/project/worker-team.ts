@@ -14,19 +14,18 @@
 // and key possession; this API never creates server accounts.
 
 import { read, write } from "../conn.ts";
-import { isKind, StoreError } from "../error.ts";
+import { StoreError } from "../error.ts";
 import { immediate } from "../tx.ts";
 import { event } from "./events.ts";
 import { canReadSql, liveSql } from "./expiry.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
 import { projectPauseTx } from "./pause.ts";
 import { audit } from "./principals.ts";
-import { pendingBranchIn } from "./request-groups-branch.ts";
 import { projectRetention } from "./retention.ts";
 import { splitHeldTx } from "./work-dispatch.ts";
-import { senderTx } from "./work-sender.ts";
 import { workProfile, workRepo } from "./work-setup.ts";
 import { grant, workerDeviceOwner } from "./worker-team-grants.ts";
+import { firstAllowedTx, readyMoreTx } from "./worker-team-ready.ts";
 import { ownerSeat, roleAgent, teamGroup } from "./worker-team-seats.ts";
 import { authorizeOwner, binding, invalid, rebindTemplate, worker } from "./worker-team-setup.ts";
 import {
@@ -241,14 +240,20 @@ export function workerReportChanged(db: ProjectDb, workerId: string): void {
   });
 }
 
-/** The work a role could take in group ?1 (?2: the role, or the Queue's repository), oldest first. */
+/**
+ * The work a role could take in group ?1 (?2: the role, or the Queue's
+ * repository), oldest first, that its claim checks against the group
+ * (senderTx). Every other item a claim route of the role takes, landing
+ * intents of the Queue among them, is found by readyMoreTx
+ * (worker-team-ready.ts).
+ */
 const READY: Record<Exclude<WorkerGrant["role"], "chat-host">, string> = {
   coordinator: `SELECT r.id AS id,r.created_seq AS created FROM work_requests r LEFT JOIN work_shapes s ON s.request_id=r.id
                 WHERE r.chat_id=?1 AND r.origin IS NULL AND r.cancel_pending=0 AND r.approval<>'pending' AND ((s.request_id IS NULL AND
                 (r.state='inbox' OR (r.state='shaping' AND r.spec_rev=0 AND NOT EXISTS(SELECT 1 FROM work_tickets t WHERE t.request_id=r.id))))
                 OR (r.state='shaping' AND s.status='ready')) AND ?2<>''`,
   queue: `SELECT CAST(q.id AS TEXT) AS id,min(t.created_seq,r.created_seq) AS created FROM work_queue q JOIN work_tickets t ON t.id=q.ticket_id
-                JOIN work_requests r ON t.request_id=r.id WHERE r.chat_id=?1 AND q.repo=?2 AND q.phase IN ('waiting','checking','landing','unknown')`,
+                JOIN work_requests r ON t.request_id=r.id WHERE r.chat_id=?1 AND q.repo=?2 AND q.phase IN ('waiting','checking')`,
   builder: dispatch(),
   reviewer: dispatch(),
 };
@@ -289,8 +294,10 @@ export function workerReadyHint(
           .get(g.agent_id, now, retention)?.id ?? null,
     );
   }
-  const role = g.role === "queue" ? null : g.role;
-  const sql = READY[g.role];
+  const kind = g.role;
+  const role = kind === "queue" ? null : kind;
+  const sql = READY[kind];
+  const asker = { projectId: db.projectId, group, agent: g.agent_id, now };
   return read(db, (c) => {
     // A paused project has no new work for any project role; recovery is
     // found by the worker itself, not by this hint.
@@ -300,15 +307,7 @@ export function workerReadyHint(
       .all(group, role ?? repo);
     // Builder and reviewer: an intent whose Request its group holds is no work.
     const rows = role === "builder" || role === "reviewer" ? splitHeldTx(c, found).workable : found;
-    for (const { id, created } of rows) {
-      try {
-        senderTx(c, db.projectId, group, { actor: g.agent_id, role, now }, created);
-        return id;
-      } catch (e) {
-        if (!isKind(e, "forbidden") && !isKind(e, "work_rule")) throw e;
-      }
-    }
-    // The Queue also has a group's branch to make, which no work_queue row says.
-    return g.role === "queue" ? pendingBranchIn(c, repo, group) : null;
+    // Then the other work the role's claim routes take (worker-team-ready.ts).
+    return firstAllowedTx(c, asker, role, rows) ?? readyMoreTx(c, asker, repo, kind);
   });
 }

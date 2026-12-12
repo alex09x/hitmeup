@@ -63,7 +63,7 @@ function lost<T>(f: () => T): T {
 }
 
 /** Whether Request `r` has a draft that a lead may take now. */
-function takable(c: Database, r: Request): boolean {
+export function takable(c: Database, r: Request): boolean {
   return (
     r.state === "shaping" &&
     !r.cancel_pending &&
