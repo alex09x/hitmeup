@@ -21,10 +21,23 @@ const DAY_MS = 24 * 3600 * 1000;
 const SLACK_MS = 3600 * 1000;
 
 export interface RunRecord {
+  /** The storage key of the agent's week (limit-key.ts). */
   tool: string;
+  /** build, fix, review, shape, chat. */
   role: string;
   /** Unix ms when the Run was chosen. */
   at: number;
+  /** The catalog agent's name; absent in older records, which count for no agent. */
+  agent?: string | undefined;
+  /** The project of the Run, when known. */
+  project?: string | undefined;
+}
+
+/** One agent's Runs of the last 24 hours: in all, by role and by project. */
+export interface AgentRuns {
+  total: number;
+  by_role: { build: number; fix: number; review: number };
+  by_project: Record<string, number>;
 }
 
 export interface Shares {
@@ -59,8 +72,37 @@ function load(config: string): RunRecord[] {
 /** Journal one chosen Run; records older than a day (and slack) are dropped. */
 export function record(config: string, r: RunRecord): void {
   const kept = load(config).filter((x) => x.at >= r.at - DAY_MS - SLACK_MS);
-  kept.push({ tool: r.tool, role: r.role, at: r.at });
+  kept.push({
+    tool: r.tool,
+    role: r.role,
+    at: r.at,
+    ...(r.agent === undefined ? {} : { agent: r.agent }),
+    ...(r.project === undefined ? {} : { project: r.project }),
+  });
   persist(config, FILE, `${kept.map((x) => JSON.stringify(x)).join("\n")}\n`);
+}
+
+/** Each catalog agent's Runs of the 24 hours before `now`; records without an agent count for none. */
+export function agentRuns(config: string, now: number): Map<string, AgentRuns> {
+  const out = new Map<string, AgentRuns>();
+  const recent = load(config)
+    .filter((x) => x.at > now - DAY_MS && x.at <= now)
+    .sort((a, b) => a.at - b.at);
+  for (const r of recent) {
+    if (typeof r.agent !== "string" || r.agent === "") continue;
+    let n = out.get(r.agent);
+    if (n === undefined) {
+      // No prototype: a project named `constructor` or `__proto__` counts like any other.
+      const byProject = Object.create(null) as Record<string, number>;
+      n = { total: 0, by_role: { build: 0, fix: 0, review: 0 }, by_project: byProject };
+      out.set(r.agent, n);
+    }
+    n.total += 1;
+    if (r.role === "build" || r.role === "fix" || r.role === "review") n.by_role[r.role] += 1;
+    if (typeof r.project === "string" && r.project !== "")
+      n.by_project[r.project] = (n.by_project[r.project] ?? 0) + 1;
+  }
+  return out;
 }
 
 function shares(rs: RunRecord[]): Record<string, number> {

@@ -13,7 +13,16 @@
 // device-code login as it polls.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { admin, Client, type ClientError, login, messages, work } from "../src/index.ts";
+import { AGENT_LIMITS_PATH } from "@hitmeup/proto";
+import {
+  admin,
+  Client,
+  type ClientError,
+  login,
+  messages,
+  putAgentLimits,
+  work,
+} from "../src/index.ts";
 
 interface Seen {
   method: string;
@@ -119,6 +128,19 @@ describe("API calls", () => {
     });
     await work.requestList(c, "shop", "inbox,shaping");
     expect(last().url).toBe("/v1/projects/shop/requests?state=inbox%2Cshaping");
+  });
+
+  test("the agents' limits report is PUT to AGENT_LIMITS_PATH", async () => {
+    const report = {
+      at: 1_700_000_000,
+      agents: {
+        claude: {
+          runs_24h: { total: 0, by_role: { build: 0, fix: 0, review: 0 }, by_project: {} },
+        },
+      },
+    };
+    await putAgentLimits(c, report);
+    expect(last()).toMatchObject({ method: "PUT", url: AGENT_LIMITS_PATH, body: report });
   });
 
   test("give-seat posts the agent and answers with a typed reply", async () => {

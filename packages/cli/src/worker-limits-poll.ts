@@ -28,6 +28,10 @@ import type { Policy } from "./worker-policy.ts";
 
 export const LIMITS_EVERY_MS = 300_000;
 
+/** The lanes of the quota reads: the Codex week and the Claude week. */
+export const READ_LANES = ["limits\0", "limits-claude\0"] as const;
+const [CODEX_LANE, CLAUDE_LANE] = READ_LANES;
+
 const due = (read: number | undefined, now: number) =>
   read === undefined || now - read >= LIMITS_EVERY_MS;
 
@@ -53,25 +57,25 @@ export function pollLimits(
   acp: Adapter[] = acpAdapters(catalog, p),
 ): void {
   const tools = providers(catalog, p);
-  if (tools.includes("codex") && !lanes.busy.has("limits\0") && due(lanes.limitsRead, now)) {
+  if (tools.includes("codex") && !lanes.busy.has(CODEX_LANE) && due(lanes.limitsRead, now)) {
     lanes.limitsRead = now;
     // The `codex` an approved agent or a recipe runs first, then the PATH's,
     // then the routing file's (worker-limits-codex.ts). A quiet worker or one
     // with a long Run still gets here: the wait between passes is at most 15 s.
     const programs = codexOrder(config, v, catalog, p);
-    lanes.spawn("limits\0", undefined, async () => {
+    lanes.spawn(CODEX_LANE, undefined, async () => {
       await reread(config, v, programs, acp, log);
     });
   }
   if (
     tools.includes("claude") &&
-    !lanes.busy.has("limits-claude\0") &&
+    !lanes.busy.has(CLAUDE_LANE) &&
     due(lanes.claudeRead, now) &&
     claudeHeld(config, catalog, p, now)
   ) {
     lanes.claudeRead = now;
     const programs = claudeOrder(catalog, p);
-    lanes.spawn("limits-claude\0", undefined, async () => {
+    lanes.spawn(CLAUDE_LANE, undefined, async () => {
       await rereadClaude(config, v, programs, acp, log);
     });
   }

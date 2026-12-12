@@ -196,7 +196,16 @@ function router(env: Env, s: InstallSlot): Router {
           said: UNCATALOGUED,
           kept: UNCATALOGUED,
         });
-      const chosen = await chooseRun(env.configDir, c, s.role.role, h, env.var, now, env.out);
+      const chosen = await chooseRun(
+        env.configDir,
+        c,
+        s.role.role,
+        h,
+        env.var,
+        now,
+        env.out,
+        s.grant.project,
+      );
       const name = chosen.agent;
       return name === undefined
         ? chosen

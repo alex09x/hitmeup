@@ -19,6 +19,7 @@ import { join } from "node:path";
 import type { Client } from "@hitmeup/client";
 import { files } from "@hitmeup/client";
 import { type Missing, mainCheck } from "@hitmeup/proto";
+import { limitsPass } from "./agent-limits-push.ts";
 import { type Env, EXIT_AUTH } from "./env.ts";
 import { api, type Failure } from "./failure.ts";
 import { DRAINED, laneStop, Stop, untilDrain } from "./host-stop.ts";
@@ -47,7 +48,6 @@ import { shortRole, spawnRoleLane } from "./worker-lane-drain.ts";
 import { Lanes } from "./worker-lane-set.ts";
 import { Managed, runningOf, SWEEP_EVERY_MS, seated, sweep, Wake } from "./worker-lanes-util.ts";
 import { addWaits, limitWaits } from "./worker-limit-wait.ts";
-import { pollLimits } from "./worker-limits-poll.ts";
 import { mainCheckRepos, watchMain } from "./worker-main-check.ts";
 import { machineDeps } from "./worker-main-check-env.ts";
 import { migrate } from "./worker-migrate-send.ts";
@@ -150,7 +150,7 @@ export async function pass(
   }
   if (gone()) return 0;
   const [catalog, stale] = await refresh(c, config);
-  // No quota probe after a drain (pollLimits below launches them).
+  // No quota probe after a drain (limitsPass below launches them).
   if (gone()) return 0;
   if (stale !== lanes.catalogSaid) {
     if (stale !== undefined) env.out(`agent catalog not read (${stale}); the kept copy is used\n`);
@@ -172,8 +172,9 @@ export async function pass(
     throw local((e as Error).message);
   }
   sayMissing(lanes, (s) => env.out(s), missing);
-  // The Codex week, and the Claude week while it is held, beside the lanes (worker-limits-poll.ts).
-  pollLimits(config, env.var, catalog, p, lanes, Date.now(), (l) => env.out(`${l}\n`));
+  // The Codex week, and the Claude week while it is held, beside the lanes (worker-limits-poll.ts);
+  // then the agents' limits report, pushed beside them when it changed (agent-limits-push.ts).
+  limitsPass(c, config, env.var, catalog, p, lanes, Date.now(), (l) => env.out(`${l}\n`));
   const managed = catalog !== undefined && active(catalog) ? catalog : undefined;
   try {
     await c.call("PUT", "/v1/worker/report", {

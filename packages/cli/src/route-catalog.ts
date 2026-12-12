@@ -21,13 +21,13 @@ import { at } from "./json.ts";
 import { limitKey } from "./limit-key.ts";
 import { type Chosen, RefusedError, type Route } from "./route.ts";
 import { effortFor, fallback, urlHost } from "./route-catalog-util.ts";
-import { FLOOR, type Jev, loadRouting } from "./route-config.ts";
+import { type Jev, loadRouting } from "./route-config.ts";
 import { divert } from "./route-divert.ts";
+import { floorHold } from "./route-floor.ts";
 import { JevError, type Judged, jevBody, judge } from "./route-jev.ts";
-import { held, localText, utcText } from "./route-limits.ts";
 import { corrections, type Entry, note, preferred, reorder } from "./route-pace-choice.ts";
 import { pool } from "./route-pool.ts";
-import { type Quota, stored } from "./route-quota.ts";
+import type { Quota } from "./route-quota.ts";
 import { record } from "./route-runs.ts";
 import { escalationOf, type Failed, leadOf, leadOrder, strongerOrder } from "./route-stronger.ts";
 import { type Cached, cap, launch, modelNames, total } from "./worker-catalog.ts";
@@ -41,27 +41,15 @@ const EFFORT_TEXT: Record<Effort, string> = {
   high: "Subtle or risky work: careful reasoning.",
 };
 
-/** An agent under its threshold: the line for the console (local time) and for the record (UTC). */
-function underRefused(tool: string, q: Quota, floor: number): RefusedError {
-  const text = (until?: string) =>
-    `the ${tool} weekly limit has ${(q.weekly_left * 100).toFixed(0)} % left${until !== undefined ? ` until ${until}` : ""}, under the floor of ${(floor * 100).toFixed(0)} %`;
-  const r = q.resets_at;
-  return new RefusedError({
-    said: text(r === null ? undefined : localText(r)),
-    kept: text(r === null ? undefined : utcText(r)),
-  });
-}
-
 const refused = (why: string) => new RefusedError({ said: why, kept: why });
 
-/** The stored week of `a`'s provider, or why its own threshold refuses it. */
+/** The stored week of `a`'s provider, or why its own threshold refuses it (route-floor.ts). */
 function under(config: string, a: Agent, now: number): Quota | undefined | RefusedError {
-  // An API agent has no weekly threshold: its own rule is the floor of its budget (agent-budget.ts).
-  if (a.api_key !== undefined) return undefined;
-  const q = stored(config, limitKey(a).key, now);
-  const floor = a.weekly_threshold ?? FLOOR;
-  if (q !== undefined && held(q.weekly_left, floor)) return underRefused(a.name, q, floor);
-  return q;
+  // An API agent has no weekly threshold: floorHold gives it no week and no hold.
+  const f = floorHold(config, a, now);
+  return f.hold === undefined
+    ? f.quota
+    : new RefusedError({ said: f.hold.said, kept: f.hold.kept });
 }
 
 interface Candidate {
@@ -131,7 +119,10 @@ export function workText(h: unknown): string {
   return out;
 }
 
-/** The agent, model and effort of a Run of role `role` with hand-off `h`; throws a RefusedError. */
+/**
+ * The agent, model and effort of a Run of role `role` with hand-off `h`, for
+ * `project` when known (the Run journal counts it there); throws a RefusedError.
+ */
 export function chooseRun(
   config: string,
   c: Cached,
@@ -140,6 +131,7 @@ export function chooseRun(
   v: (k: string) => string | undefined,
   now: number,
   note: (line: string) => void = () => {},
+  project?: string,
 ) {
   const purpose = at(at(h, "run"), "purpose");
   let avoid: string | undefined;
@@ -155,7 +147,9 @@ export function chooseRun(
   }
   // A build that was escalated asks for a stronger agent than the one that failed review.
   const stronger = role === "build" ? escalationOf(h) : undefined;
-  return pick(config, c, role, workText(h), avoid, v, now, stronger, leadOf(h));
+  // A fix is a build Run of its own kind in the journal.
+  const journal = { role: role === "build" && purpose === "fix" ? "fix" : role, project };
+  return pick(config, c, role, workText(h), avoid, v, now, stronger, leadOf(h), journal);
 }
 
 /** The order of a lead Run's choices, or the refusal when nothing can run it. */
@@ -193,6 +187,7 @@ async function pick(
   now: number,
   stronger?: Failed,
   lead?: { model: string },
+  journal: { role: string; project?: string | undefined } = { role },
 ): Promise<Chosen> {
   const began = performance.now();
   let cands = candidates(config, c, now, avoid);
@@ -408,7 +403,8 @@ async function pick(
     throw refused(bad);
   }
   try {
-    record(config, { tool: limitKey(cand.agent).key, role, at: later });
+    const tool = limitKey(cand.agent).key;
+    record(config, { ...journal, tool, at: later, agent: cand.agent.name });
   } catch {
     // The journal only feeds a report: a Run is not refused for it.
   }

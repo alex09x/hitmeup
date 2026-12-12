@@ -11,6 +11,7 @@
 // The lanes that run now, with the Run or Ticket each works on and the hook
 // that keeps the worker's status snapshot current (worker-drain.ts).
 
+import type { LimitsPush } from "./agent-limits-push.ts";
 import type { Failure } from "./failure.ts";
 import type { Unsent } from "./worker-deploy-report.ts";
 import type { DrainedRun } from "./worker-drain.ts";
@@ -52,6 +53,8 @@ export class Lanes {
   /** Called when a lane starts, ends or names its work: the worker keeps its status snapshot current. */
   changed: () => void = () => {};
   readonly #tasks = new Set<Promise<void>>();
+  /** The running lanes' tasks by key; each settles (never rejects) when its lane ends. */
+  readonly #running = new Map<string, Promise<void>>();
   #wakeup: () => void = () => {};
   said: string | undefined;
   catalogSaid: string | undefined;
@@ -67,6 +70,8 @@ export class Lanes {
   limitsRead: number | undefined;
   /** When the worker last read the Claude week (its own time, so Codex's does not delay it). */
   claudeRead: number | undefined;
+  /** What the worker last pushed of its agents' limits report, and when it tried (agent-limits-push.ts). */
+  readonly limitsPush: LimitsPush = {};
   issuesRead: number | undefined;
   /** When the worker last looked at which repositories' CI is due. */
   ciAt: number | undefined;
@@ -95,10 +100,17 @@ export class Lanes {
         this.named.delete(key);
         this.settled.delete(key);
         this.#tasks.delete(p);
+        if (this.#running.get(key) === p) this.#running.delete(key);
         this.changed();
         this.#wakeup();
       });
     this.#tasks.add(p);
+    this.#running.set(key, p);
+  }
+
+  /** Resolves when lane `key` ends; at once when it does not run. */
+  whenFree(key: string): Promise<void> {
+    return this.#running.get(key) ?? Promise.resolve();
   }
 
   /** Record (or, with undefined, forget) the Run or Ticket id of lane `key`. */

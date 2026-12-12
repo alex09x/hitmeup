@@ -11,6 +11,7 @@
 // The hitmeup API client (crates/hitmeup-client).
 
 export * as admin from "./admin.ts";
+export * from "./agent-limits.ts";
 export * from "./ca.ts";
 export * from "./client.ts";
 export * as deploys from "./deploy.ts";
