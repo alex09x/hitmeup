@@ -32,6 +32,8 @@ export type Landing = {
   url: string;
   branch: string;
   name: string;
+  /** An explicit old commit of the local store, used instead of the remote base. */
+  after?: string | undefined;
 };
 
 /** End and remove the folder `w` of Run `id`; whether it was kept (a scan error, or a ledger that fails). */

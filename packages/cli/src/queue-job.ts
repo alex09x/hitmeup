@@ -8,11 +8,11 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The Queue's git work on one entry (crates/hmu/src/queue_git_job.rs):
-// prepare a landing (the candidate on the base as it is now, its checks run
-// again unless the very commit the Runner checked fast-forwards, staged on a
-// recovery ref), then land it with the base moved only from the expected
-// old commit, read back from the remote.
+// The Queue's git work on one entry (crates/hmu/src/queue_git_job.rs): prepare a
+// landing (the candidate on the base, checks run again unless the commit the
+// Runner checked fast-forwards, staged on a recovery ref), then land it from
+// the expected old commit, read back from the remote. `after` is an explicit
+// old commit of the local store (a batch member's staged head), not the base.
 
 import { rmSync } from "node:fs";
 import { join } from "node:path";
@@ -103,6 +103,7 @@ export async function prepareRuled(
   say: (t: string) => void,
   configDir: string,
   o: RulesSourceOptions = {},
+  after?: string,
 ): Promise<Obj> {
   const ruled = await queueRulesFor(cfg, configDir, q, o);
   if (ruled.missing !== undefined) say(ruled.missing.trimEnd());
@@ -113,7 +114,8 @@ export async function prepareRuled(
   } catch (e) {
     say(`end-of-run commands not run: ${(e as Error).message}`);
   }
-  const out = await prepare(state, cfg, addr, ruled.entry, cancel, say, { setting, log: say });
+  const end = { setting, log: say };
+  const out = await prepare(state, cfg, addr, ruled.entry, cancel, say, end, after);
   const note = missingNote(ruled.entry, RULES_MISSING_MAX)?.trimEnd();
   return note !== undefined && NOTED.has(String(out.action))
     ? { ...out, rules_missing: note }
@@ -129,6 +131,7 @@ export async function prepare(
   cancel: Promise<string>,
   say: (t: string) => void = () => {},
   end: EndCommandOptions = {},
+  after?: string,
 ): Promise<Obj> {
   const id = at(q, "id");
   if (!Number.isInteger(id)) throw config("Queue entry id is missing.");
@@ -137,8 +140,7 @@ export async function prepare(
     run: { id: `queue-${id}`, mode: "plain" },
     repo: at(q, "repo"),
     profile: at(q, "profile"),
-    // The project's rules as queueRules resolved them; absent when the project has none.
-    // Only the Queue's own checks of the landing run here, and they get no rules.
+    // The project's rules as queueRules resolved them; the landing's own checks get none.
     ...(at(q, "rules") === undefined ? {} : { rules: at(q, "rules") }),
   };
   const why = notAllowed(cfg, h);
@@ -146,18 +148,16 @@ export async function prepare(
   const repo = at(q, "repo");
   const [url, branch, name] = [field(repo, "url"), field(repo, "base"), field(repo, "name")];
   const w = runDir(state, name, h.run.id);
-  // An old folder gets the command per copy before it is replaced; a kept one fails the job.
   await startWork(w, state, h.run.id, end, say);
   try {
-    return await land({ state, cfg, addr, q, cancel, say, end, h, w, url, branch, name });
+    return await land({ state, cfg, addr, q, cancel, say, end, h, w, url, branch, name, after });
   } finally {
-    // Whatever the result, the copies get the command, then the folder goes.
     await finishWork(w, state, h.run.id, end, say);
   }
 }
 
 async function land(c: Landing): Promise<Obj> {
-  const { state, cfg, addr, q, cancel, say, end, h, w, url, branch, name } = c;
+  const { state, cfg, addr, q, cancel, say, end, h, w, url, branch, name, after } = c;
   let git: Git;
   try {
     git = forCandidate(cfg.git_env, at(q, "author"));
@@ -186,7 +186,7 @@ async function land(c: Landing): Promise<Obj> {
         },
       };
   }
-  const old = await git_(git.base(m, url, onto ?? branch));
+  const old = after ?? (await git_(git.base(m, url, onto ?? branch)));
   const source = at(q, "source");
   const [base, head, ref] = [field(source, "base"), field(source, "head"), field(source, "ref")];
   // A lead merged it by hand, or an earlier landing did: nothing to merge or check.
