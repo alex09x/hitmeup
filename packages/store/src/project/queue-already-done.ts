@@ -29,8 +29,11 @@ import { buildReady } from "./work-review.ts";
 import { type Run, runTx } from "./work-runs.ts";
 import { rule } from "./work-sender.ts";
 
-/** The steps an already-done entry takes; it never lands, so nothing else moves it. */
-const OWN = new Set<Step["kind"]>(["renew", "confirm", "main_moved"]);
+/**
+ * The steps an already-done entry takes; it never lands, so nothing else moves it. `release`
+ * only sends a checking entry back to waiting (a batch member whose chain was cut).
+ */
+const OWN = new Set<Step["kind"]>(["renew", "confirm", "main_moved", "release"]);
 
 /** Refuse step `step` on entry `q` when it is not for the kind of its candidate. */
 export function stepFits(c: Database, q: Entry, step: Step): void {

@@ -31,6 +31,7 @@ import {
   keyRecord,
   LEASE_MS,
   landing,
+  leaveBatchTx,
   note as noteOf,
   report,
   stagingRef,
@@ -38,6 +39,7 @@ import {
 import { confirmTx, mainMovedTx, stepFits } from "./queue-already-done.ts";
 import { type GithubStep, githubApply, githubUnheld, isGithub } from "./queue-github.ts";
 import { groupConflictTx } from "./queue-group-conflict.ts";
+import { contained, observed, release } from "./queue-observed.ts";
 import { capability } from "./queue-policy.ts";
 import { requestLine } from "./queue-request-line.ts";
 import { type By, type Post, requestTx, type Ticket, ticketTx } from "./work.ts";
@@ -69,6 +71,8 @@ export type Step =
   | { kind: "refused"; base: string; why: string }
   | { kind: "contained"; base: string }
   | { kind: "observed"; base: string; contains_head: boolean }
+  // A batch member whose chain was cut before its intent: checking goes back to waiting.
+  | { kind: "release" }
   // An accepted already-done candidate: main is at its head, or moved (queue-already-done.ts).
   | { kind: "confirm"; head: string }
   | { kind: "main_moved"; base: string }
@@ -204,6 +208,7 @@ function apply(
         c.query(
           "UPDATE work_queue SET phase='waiting',device_id=NULL,lease_until=NULL WHERE id=?1",
         ).run(q.id);
+        leaveBatchTx(c, q.id);
         return ["queue", "waiting", `Not landing. ${red}`];
       }
       c.query("UPDATE work_queue SET lease_until=?2 WHERE id=?1").run(q.id, now + LEASE_MS);
@@ -218,6 +223,7 @@ function apply(
         c.query(
           "UPDATE work_queue SET phase='waiting',device_id=NULL,lease_until=NULL WHERE id=?1",
         ).run(q.id);
+        leaveBatchTx(c, q.id);
         return ["queue", "waiting", `Not landing. ${red}`];
       }
       c.query(
@@ -248,6 +254,8 @@ function apply(
     case "observed":
       if (!intent(q)) throw gone();
       return observed(c, q, t, step.base, step.contains_head, now);
+    case "release":
+      return release(c, q);
     case "contained":
       return contained(c, q, t, step.base, now);
     case "red":
@@ -360,58 +368,6 @@ function recheck(
   ).run(t.id, now);
   buildReady(c, project, t, build, build.facts, now);
   return ["review", "retired", `The diff changed on the new base. Review candidate ${step.head}.`];
-}
-
-/** The candidate head is already in the base: Done, without checks or a Review. */
-function contained(c: Database, q: Entry, t: Ticket, base: string, now: number): Applied {
-  if (q.phase !== "checking" || intent(q)) throw gone();
-  c.query("UPDATE work_queue SET phase='done',observed_sha=?2,lease_until=NULL WHERE id=?1").run(
-    q.id,
-    base,
-  );
-  finishTicket(c, t, "done", now);
-  return ["done", "done", `Done. The base already contains the candidate, observed at ${base}.`];
-}
-
-/** What the remote base shows after a landing intent: landed, cancelled, or the base moved. */
-function observed(
-  c: Database,
-  q: Entry,
-  t: Ticket,
-  base: string,
-  contains: boolean,
-  now: number,
-): Applied {
-  const head = q.head;
-  if (head === null) throw gone();
-  if (q.old === base && base !== head) {
-    throw new StoreError({
-      kind: "work_rule",
-      message: "The original base still holds. Reconcile the exact recorded update.",
-    });
-  }
-  if (base === head || contains) {
-    c.query("UPDATE work_queue SET phase='done',observed_sha=?2,lease_until=NULL WHERE id=?1").run(
-      q.id,
-      base,
-    );
-    finishTicket(c, t, "done", now);
-    return ["done", "done", `Done. The remote base contains ${head}, observed at ${base}.`];
-  }
-  const request = requestTx(c, t.request_id);
-  if (request === null) throw notFound();
-  if (q.cancel || request.cancel_pending) {
-    c.query(
-      "UPDATE work_queue SET phase='retired',observed_sha=?2,lease_until=NULL WHERE id=?1",
-    ).run(q.id, base);
-    finishTicket(c, t, "cancelled", now);
-    return ["cancelled", "retired", "Cancelled. The remote base moved without this candidate."];
-  }
-  c.query(
-    `UPDATE work_queue SET phase='waiting',old_sha=NULL,head_sha=NULL,observed_sha=?2,
-        lease_until=NULL,device_id=NULL,refusals=0,problem=NULL WHERE id=?1`,
-  ).run(q.id, base);
-  return ["queue", "waiting", "The base moved. The Queue will rebuild and check the candidate."];
 }
 
 export function finishTicket(c: Database, t: Ticket, state: string, now: number): void {
