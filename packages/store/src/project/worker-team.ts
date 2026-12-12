@@ -19,6 +19,7 @@ import { immediate } from "../tx.ts";
 import { event } from "./events.ts";
 import { canReadSql, liveSql } from "./expiry.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
+import { projectPauseTx } from "./pause.ts";
 import { audit } from "./principals.ts";
 import { pendingBranchIn } from "./request-groups-branch.ts";
 import { projectRetention } from "./retention.ts";
@@ -291,6 +292,9 @@ export function workerReadyHint(
   const role = g.role === "queue" ? null : g.role;
   const sql = READY[g.role];
   return read(db, (c) => {
+    // A paused project has no new work for any project role; recovery is
+    // found by the worker itself, not by this hint.
+    if (projectPauseTx(c) !== null) return null;
     const found = c
       .query<{ id: string; created: number; request_id: string }, [string, string]>(sql)
       .all(group, role ?? repo);

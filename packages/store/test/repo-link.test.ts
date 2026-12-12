@@ -77,6 +77,15 @@ test("a database written before the migration opens and migrates without losing 
     INSERT INTO work_repos(name,url,base,set_by,set_at,author_name,author_email)
       VALUES ('web','https://example.org/web.git','main','A',5,'Wren Vale','wren@example.org'),
              ('api','/srv/api.git','trunk','A',6,NULL,NULL);
+    INSERT INTO work_requests(id,code,title,state,chat_id,thread_id,created_by,created_at,updated_at)
+      VALUES ('Q','q','request','inbox','C','TH','A',1,1);
+    INSERT INTO work_tickets(id,request_id,n,title,state,thread_id,created_by,created_at,updated_at)
+      VALUES ('T1','Q',1,'one','ready','TH','A',1,1),
+             ('T2','Q',2,'two','ready','TH','A',1,1);
+    INSERT INTO work_runs(id,ticket_id,purpose,fence,agent_id,session_id,device_id,ticket_rev,
+        criteria_rev,repo,repo_url,base,profile,profile_rev,state,lease_until,claim_key,created_at)
+      VALUES ('R1','T1','build',1,'A','S','D',1,1,'web','https://example.org/web.git','main','p',1,'done',0,'k1',1),
+             ('R2','T2','build',1,'A','S','D',1,1,'api','/srv/api.git','trunk','p',1,'done',0,'k2',1);
     INSERT INTO work_queue(ticket_id,accepted_rev,candidate_id,repo,url,branch,phase)
       VALUES ('T1',1,'R1','web','https://example.org/web.git','main','waiting'),
              ('T2',2,'R2','api','/srv/api.git','trunk','done');`);
