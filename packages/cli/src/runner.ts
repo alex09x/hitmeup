@@ -40,6 +40,7 @@ import {
   runnerConfigPath,
   runnerStateDir,
 } from "./runner-config.ts";
+import { convertKept } from "./runner-convert.ts";
 import { coordinatePass } from "./runner-coordinate.ts";
 import { doRun } from "./runner-drive.ts";
 import { leadPass } from "./runner-lead-claim.ts";
@@ -159,7 +160,9 @@ export class Runner {
       noteWork(kept.keptId(k) || undefined);
       // A preserved Run goes on in its folder, and a handed-over Run adopts its agent there,
       // each with its own end key and fence.
-      const preserved = (await resumeKept(this, k)) ?? (await adoptKept(this, k));
+      // A handover record of another format is read by its envelope only and converted.
+      const preserved =
+        (await resumeKept(this, k)) ?? (await adoptKept(this, k)) ?? (await convertKept(this, k));
       if (preserved === "kept") continue;
       if (preserved !== undefined) return preserved;
       // A Run interrupted with a carry-over it took is done again, not settled as interrupted.

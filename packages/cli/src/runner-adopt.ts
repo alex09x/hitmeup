@@ -26,11 +26,12 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Pass, Runner } from "./runner.ts";
+import { carryFailed } from "./runner-carry-failed.ts";
 import { doRun } from "./runner-drive.ts";
 import { type Handover, RECORD_FILE, readRecord } from "./runner-handover.ts";
 import { folderOfKept, keepAsCarry, startOf, stopAdopted } from "./runner-recover.ts";
 import { GONE, isBuild } from "./runner-resume.ts";
-import { forget, renew, settle } from "./runner-settle.ts";
+import { forget, renew } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
 import { readResume } from "./saved-work.ts";
@@ -96,11 +97,5 @@ export const NO_START =
 async function carryUnnoted(r: Runner, k: kept.Kept, rec: Handover): Promise<Pass> {
   r.say(`run ${kept.keptId(k)} of ${kept.keptName(k)}: not adopted: ${NO_START}`);
   await stopAdopted(rec);
-  const dir = keepAsCarry(r, k, NO_START);
-  k.end = {
-    failed: `the Run cannot continue in its folder: ${NO_START}; the folder was moved untouched to the salvage folder ${dir} as a carry-over of the Ticket`,
-  };
-  kept.keep(r.state, k);
-  await settle(r, k);
-  return "ran";
+  return carryFailed(r, k, NO_START);
 }
