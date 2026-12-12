@@ -44,7 +44,7 @@ import { earlierAcceptance } from "./earlier-acceptance.ts";
 import { resubmitted } from "./resubmitted.ts";
 import { rulesBlock } from "./rules.ts";
 import { roleOf, runLimit } from "./run-limit.ts";
-import { conflicted, evidence, LEASE_MS, resultRef } from "./runs-core.ts";
+import { conflicted, evidence, LEASE_MS, owedEvidence, resultRef } from "./runs-core.ts";
 import { checkScope, failedChecks, reviewChecks, runWithProvider } from "./runs-view.ts";
 import { ticketView, words } from "./view.ts";
 
@@ -227,7 +227,7 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
             ref: prev.ref_name,
             head_sha: prev.head_sha,
             run: prev.id,
-            conflicts: evidence(prev),
+            conflicts: owedEvidence(ip.db, t.id, prev),
             // Group review sent the Ticket back from Done: that result already lies in the group branch.
             ...(t.fix_source_id === prev.id && returnedFromDone(ip.db, t.id, prev.id)
               ? { landed: true }

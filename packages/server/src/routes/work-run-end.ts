@@ -52,8 +52,10 @@ import { cut, line } from "../work/core.ts";
 import { previous, run as runView } from "../work/handoff.ts";
 import { admit, maintain } from "../work/queue.ts";
 import {
+  conflicted,
   facts as factsOf,
   green,
+  owedEvidence,
   resultRef,
   reviewSummary,
   sha,
@@ -130,7 +132,10 @@ export async function end(c: Context, st: AppState): Promise<Response> {
     if (r.ref !== (run.ref_name ?? resultRef(t, run.id)))
       throw invalid("`ref` is not the ref this Run was handed.");
     const sums = [sha(r.base_sha, "base_sha"), sha(r.head_sha, "head_sha")] as const;
-    const facts = factsOf(r.checks, r.conflicts, previous(ip, t, run), r.test_scope, r.format_fix);
+    // Evidence a review already settled is not owed again: only what is still owed must be covered.
+    const before = previous(ip, t, run);
+    const owed = before !== null && conflicted(owedEvidence(ip.db, t.id, before)) ? before : null;
+    const facts = factsOf(r.checks, r.conflicts, owed, r.test_scope, r.format_fix);
     const passed = r.checks.filter((x) => x.exit === 0 && !x.skipped).length;
     what =
       r.checks.length === 0

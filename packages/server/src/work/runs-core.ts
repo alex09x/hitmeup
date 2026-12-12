@@ -14,9 +14,12 @@
 
 import { ApiError, delegation, type Limits, oneLine, review, work } from "@hitmeup/proto";
 import type { ProjectDb } from "@hitmeup/store/src/project/index.ts";
+import { returnedFromDone } from "@hitmeup/store/src/project/request-groups-fix.ts";
 import type { Ticket } from "@hitmeup/store/src/project/work.ts";
 import { workTicketById } from "@hitmeup/store/src/project/work.ts";
 import { workPersonAccepted } from "@hitmeup/store/src/project/work-acceptance.ts";
+import { workAcceptances } from "@hitmeup/store/src/project/work-acceptance-note.ts";
+import { workReviewFeedback } from "@hitmeup/store/src/project/work-review.ts";
 import { MAX_FAILED } from "@hitmeup/store/src/project/work-run-end.ts";
 import { workExpireRun, workRunsOverdue } from "@hitmeup/store/src/project/work-run-retire.ts";
 import type { Run } from "@hitmeup/store/src/project/work-runs.ts";
@@ -128,6 +131,24 @@ export const acceptedByPerson = (db: ProjectDb, ticket: string, run: Run) =>
 
 /** Whether evidence names any conflict: a diff, or unavailable evidence. */
 export const conflicted = (e: review.ConflictEvidence) => e === null || e.length > 0;
+
+/**
+ * A fix carries forward unresolved evidence. A met preservation verdict settles it, as does
+ * a person's acceptance of the candidate that landed and was sent back by group review.
+ * Refreshing settled paths after a clean base merge can make the old diff unavailable.
+ */
+export function owedEvidence(db: ProjectDb, ticket: string, prev: Run): review.ConflictEvidence {
+  const e = evidence(prev);
+  if (!conflicted(e)) return e;
+  if (
+    returnedFromDone(db, ticket, prev.id) &&
+    workAcceptances(db, ticket).person?.candidate === prev.id
+  )
+    return [];
+  const v = review.storedVerdict(workReviewFeedback(db, ticket, prev.id));
+  const met = v?.criteria.some((c) => c.id === review.PRESERVE_BASE_ID && c.outcome === "met");
+  return met === true ? [] : e;
+}
 
 /** The facts kept with a result: its checks and the conflict evidence. */
 export function facts(
