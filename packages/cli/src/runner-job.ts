@@ -303,14 +303,24 @@ export class Job {
     };
     // A detached wrapper sends raw bytes straight to files. Keep protected output
     // in the worker's pipes and preserve the Run on a drain, as with ACP.
+    // Registration is process-wide: after any secret is registered this also
+    // applies to subscription agents, which cannot be handed over on a drain.
     this.#inPipes = hasRegisteredSecrets();
     if (this.#inPipes) {
       const chunks: Buffer[] = [];
+      let snapshot = Buffer.alloc(0);
+      let snapshotCount = 0;
       const done = await this.#observe(
         kind,
         argv,
         cwd,
-        () => Buffer.concat(chunks),
+        () => {
+          if (snapshotCount !== chunks.length) {
+            snapshot = Buffer.concat(chunks);
+            snapshotCount = chunks.length;
+          }
+          return snapshot;
+        },
         () =>
           local(
             { ...x, onStdout: (bytes) => chunks.push(bytes), gentle: () => this.preserving },
