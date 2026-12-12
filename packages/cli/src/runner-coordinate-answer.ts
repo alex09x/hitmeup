@@ -20,6 +20,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ClientError } from "@hitmeup/client";
+import { billingOf } from "./agent-cost.ts";
 import { at } from "./json.ts";
 import { choose, RefusedError } from "./route.ts";
 import { streams } from "./run-activity.ts";
@@ -186,6 +187,8 @@ export async function answerJob(
       ...(chosen.still ? { still: chosen.still } : {}),
       ...(chosen.after ? { after: chosen.after } : {}),
       ...(chosen.agent !== undefined ? { catalog: true } : {}),
+      ledger: r.env.configDir,
+      ...(how.adopted?.billing ? { billing: how.adopted.billing } : billingOf(chosen)),
       end: endOptions(r),
     });
     // A handover lets a detached Coordinator run on; one in the worker's pipes is preserved.

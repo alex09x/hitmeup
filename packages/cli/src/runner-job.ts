@@ -17,6 +17,9 @@
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { activity, delegation, hasRegisteredSecrets, type usage } from "@hitmeup/proto";
+import { type Billing, recordRun } from "./agent-cost.ts";
+import type { RunUsage } from "./agent-cost-calc.ts";
+import { streamUsage } from "./agent-cost-stream.ts";
 import { creditFailure } from "./agent-credit.ts";
 import { at } from "./json.ts";
 import { CLAUDE_LIMIT, type LimitKey, limitOfProgram } from "./limit-key.ts";
@@ -92,6 +95,10 @@ export interface JobInit {
    * reason when its failure is an exhausted credit or a refused key.
    */
   off?: (reason: string) => void;
+  /** The catalog agent and model, when the cost of each invocation goes in the ledger (agent-cost.ts). */
+  billing?: Billing;
+  /** The machine's config folder holding that ledger, when `limits` is not given. */
+  ledger?: string;
   /** What ends the Run from outside (a lost claim, a stop). */
   cancel: Promise<string>;
   /** Whether that end is a preserve: the agent is stopped cleanly and the Run's work kept. */
@@ -295,6 +302,23 @@ export class Job {
     this.j.off(bad.reason);
   }
 
+  /**
+   * Charge the invocation that began at `began` (ms) to the ledger when the agent
+   * has the API-key setting: once, whoever records it. An invocation let go to
+   * another worker is charged by the worker that adopts it. An estimate is noted
+   * on the Run as an entry of its activity list. The ledger never fails a Run.
+   */
+  #bill(b: Billing | undefined, began: number, usage: RunUsage | undefined, feed: Feed): void {
+    const config = this.j.ledger ?? this.j.limits;
+    if (b === undefined || config === undefined || this.#let) return;
+    try {
+      const c = recordRun(config, b, `${this.id}:${began}`, usage, Date.now());
+      if (c?.note !== undefined) feed.note("other", c.note, "done", Date.now());
+    } catch {
+      // A ledger that cannot be written is not a reason to fail the Run.
+    }
+  }
+
   /** The `after` hook for `argv`, unless the agent was let go or the Run is preserved. */
   async #after(argv: string[]): Promise<void> {
     if (this.#let || this.preserving) return;
@@ -316,7 +340,9 @@ export class Job {
     this.j.still?.(argv);
     const kind = driverOf(this.cfg.protocol, argv);
     this.send(kind, []);
-    if (kind === "acp") return this.#acp(argv, cwd, stdin, timeoutMs, more, follow);
+    // The invocation's own key in the ledger: when it began (a detached agent: its record's start).
+    const began = { at: Date.now() };
+    if (kind === "acp") return this.#acp(argv, cwd, stdin, timeoutMs, more, follow, began.at);
     const dir = agentDir(cwd);
     const stdout =
       kind === "none" ? join(dir, "stdout.txt") : join(dirname(cwd), "agent-output.jsonl");
@@ -345,6 +371,8 @@ export class Job {
             { ...x, onStdout: (bytes) => output.push(bytes), gentle: () => this.preserving },
             this.j.cancel,
           ),
+        this.j.billing,
+        began,
       );
       return done.masked();
     }
@@ -354,9 +382,19 @@ export class Job {
       cwd,
       () => readOutput(stdout),
       () => {
-        const started = launch(x, { run: this.id, kind, dir, stdout });
+        const b = this.j.billing;
+        const started = launch(x, {
+          run: this.id,
+          kind,
+          dir,
+          stdout,
+          ...(b ? { billing: b } : {}),
+        });
+        if ("format" in started) began.at = started.started;
         return "format" in started ? this.#wait(started) : Promise.resolve(started);
       },
+      this.j.billing,
+      began,
     );
   }
 
@@ -375,6 +413,8 @@ export class Job {
         rec.cwd,
         () => readOutput(rec.files.stdout),
         () => this.#wait(rec),
+        rec.billing ?? this.j.billing,
+        { at: rec.started },
       );
     } finally {
       await this.#after(rec.argv);
@@ -402,8 +442,18 @@ export class Job {
     cwd: string,
     read: () => Buffer | undefined,
     wait: () => Promise<Done>,
+    billing?: Billing,
+    began?: { at: number },
   ): Promise<Done> {
-    if (kind === "none") return wait();
+    if (kind === "none") {
+      // No event stream: no usage to read, so the invocation is charged as an unknown one.
+      const done = await wait();
+      const note = new Feed(kind, cwd).startingAt(this.nextEntry);
+      this.#bill(billing, began?.at ?? Date.now(), undefined, note);
+      this.nextEntry = note.next();
+      this.send(undefined, note.take());
+      return done;
+    }
     const feed = new Feed(kind, cwd).startingAt(this.nextEntry);
     let offset = 0;
     const readNew = (last: boolean) => {
@@ -437,6 +487,12 @@ export class Job {
     }
     // A Run that failed or was stopped still leaves its week.
     readNew(true);
+    this.#bill(
+      billing,
+      began?.at ?? Date.now(),
+      streamUsage(read()?.toString("utf8") ?? "", kind),
+      feed,
+    );
     this.nextEntry = feed.next();
     this.send(undefined, feed.take());
     let out = feed.lastMessage ?? "";
@@ -456,6 +512,7 @@ export class Job {
     timeoutMs: number,
     more: [string, string][],
     follow?: Follow,
+    began = Date.now(),
   ): Promise<Done> {
     let program = argv;
     let prompt = stdin;
@@ -506,6 +563,14 @@ export class Job {
       clearInterval(tick);
     }
     feed.flush(Date.now());
+    // The session's own cost (the ACP usage cost) in dollars; the Run's sessions add up in the ledger.
+    const cost = feed.usage.cost;
+    this.#bill(
+      this.j.billing,
+      began,
+      cost?.currency === "USD" ? { cost_usd: cost.amount } : undefined,
+      feed,
+    );
     this.nextEntry = feed.next();
     this.send(undefined, feed.take());
     // A session cut off between two ticks still holds usage: it goes now,

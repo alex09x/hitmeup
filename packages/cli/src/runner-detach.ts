@@ -61,6 +61,8 @@ export interface Detach {
   dir: string;
   /** Where its standard output goes. */
   stdout: string;
+  /** The catalog agent and model, kept in the record so whoever adopts the Run bills it. */
+  billing?: { agent: string; model?: string | undefined };
 }
 
 /** What ends the wait from outside. */
@@ -152,6 +154,7 @@ export function launch(x: Exec, d: Detach): Handover | Done {
     max_output: x.maxOutput,
     kind: d.kind,
     argv: x.argv,
+    ...(d.billing ? { billing: d.billing } : {}),
   };
   try {
     writeRecord(d.dir, record);

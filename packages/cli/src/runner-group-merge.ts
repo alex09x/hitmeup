@@ -29,6 +29,7 @@ import {
   type GroupMergeJob,
   groupMergeRunRef,
 } from "@hitmeup/proto";
+import { billingOf } from "./agent-cost.ts";
 import type { Chosen } from "./route.ts";
 import { conflictFolder, plainConflict } from "./runner-build-merge.ts";
 import type { RunnerConfig } from "./runner-config.ts";
@@ -120,6 +121,8 @@ export interface MergeRunInput {
   /** A Git with an identity: the merge commit is made with it. */
   git: Git;
   chosen: Chosen;
+  /** The machine's config folder, where the dollar ledger of an API-key agent is kept. */
+  ledger?: string;
   /** The local cap of the agent's time (s), when the role files set one. */
   cap?: number;
   /** Ends the agent and the checks from outside (a stopping worker). */
@@ -158,6 +161,8 @@ export async function groupMergeRun(i: MergeRunInput): Promise<MergeOutcome> {
     ...(i.chosen.still ? { still: i.chosen.still } : {}),
     ...(i.chosen.after ? { after: i.chosen.after } : {}),
     ...(i.chosen.agent !== undefined ? { catalog: true } : {}),
+    ...(i.ledger !== undefined ? { ledger: i.ledger } : {}),
+    ...billingOf(i.chosen),
     cancel: i.cancel,
   });
   const idx = (name: string) => indexPath(state, id, name);

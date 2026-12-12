@@ -214,6 +214,7 @@ async function mergeOne(
       addr: place.addr,
       git: new Git(cfg.git_env, identity),
       chosen,
+      ledger: o.configDir,
       ...(cap !== undefined ? { cap } : {}),
       cancel: o.cancel,
     });

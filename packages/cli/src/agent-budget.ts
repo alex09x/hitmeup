@@ -49,6 +49,8 @@ const Entry = z.strictObject({
   estimated: z.number().default(0),
   /** [unix ms, USD] of each spend. */
   samples: z.array(z.tuple([z.number(), z.number()])).default(() => []),
+  /** The invocations already charged (their keys, the newest last), so none is charged twice. */
+  charged: z.array(z.string()).default(() => []),
   off: Off.optional(),
 });
 type Entry = z.infer<typeof Entry>;
@@ -99,6 +101,18 @@ function entry(l: Ledger, agent: string): Entry {
 
 const cents = (x: number) => Math.round(x * 1e6) / 1e6;
 
+/** How many charged invocations the ledger remembers per agent. */
+const KEEP_CHARGED = 20_000;
+
+function add(e: Entry, usd: number, at: number, estimated: boolean): void {
+  if (!Number.isFinite(usd) || usd < 0) {
+    throw new Error(`the spend of a Run is a number of dollars, 0 or more, not ${usd}`);
+  }
+  e.spent = cents(e.spent + usd);
+  if (estimated) e.estimated = cents(e.estimated + usd);
+  e.samples = [...e.samples, [at, usd] as [number, number]].filter(([t]) => t >= at - KEEP_MS);
+}
+
 /** Charge `usd` to `agent` at `at` (unix ms); `estimated` marks a guessed amount. */
 export function spend(
   config: string,
@@ -107,15 +121,30 @@ export function spend(
   at: number,
   estimated = false,
 ): void {
-  if (!Number.isFinite(usd) || usd < 0) {
-    throw new Error(`the spend of a Run is a number of dollars, 0 or more, not ${usd}`);
-  }
+  update(config, (l) => add(entry(l, agent), usd, at, estimated));
+}
+
+/**
+ * Charge invocation `key` of `agent` once: false, and nothing charged, when
+ * that key was charged before (a Run adopted again, a Run recorded twice).
+ */
+export function chargeOnce(
+  config: string,
+  agent: string,
+  key: string,
+  usd: number,
+  at: number,
+  estimated: boolean,
+): boolean {
+  let done = false;
   update(config, (l) => {
     const e = entry(l, agent);
-    e.spent = cents(e.spent + usd);
-    if (estimated) e.estimated = cents(e.estimated + usd);
-    e.samples = [...e.samples, [at, usd] as [number, number]].filter(([t]) => t >= at - KEEP_MS);
+    if (e.charged.includes(key)) return;
+    add(e, usd, at, estimated);
+    e.charged = [...e.charged, key].slice(-KEEP_CHARGED);
+    done = true;
   });
+  return done;
 }
 
 /** The budget of `agent` under `setting` at `now` (unix ms). */

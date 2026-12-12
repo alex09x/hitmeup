@@ -122,6 +122,7 @@ test("budget.json holds no key", () => {
   expect(text).not.toContain("sk-");
   expect(text).not.toContain(setting.keychain);
   expect(Object.keys(JSON.parse(text).agents["api-a"]).sort()).toEqual([
+    "charged",
     "estimated",
     "off",
     "samples",

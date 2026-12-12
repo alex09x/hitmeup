@@ -14,6 +14,7 @@
 
 import type { Client } from "@hitmeup/client";
 import { noStronger, type usage } from "@hitmeup/proto";
+import { billingOf } from "./agent-cost.ts";
 import { signedIn } from "./host-lease.ts";
 import { at } from "./json.ts";
 import { choose, RefusedError, startedWith } from "./route.ts";
@@ -205,6 +206,8 @@ export async function doRun(
       ...(chosen.after ? { after: chosen.after } : {}),
       ...(chosen.agent !== undefined ? { catalog: true } : {}),
       ...(chosen.off ? { off: chosen.off } : {}),
+      // An adopted agent is billed by what its record names; a fresh one by the choice.
+      ...(adopted?.billing ? { billing: adopted.billing } : billingOf(chosen)),
       // The scopes the Run discards while it runs end the way its folder does at its end.
       end: endOptions(r),
       salvage: salvageRoot(r.env.configDir),

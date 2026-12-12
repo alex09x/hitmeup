@@ -71,6 +71,8 @@ export const recordSchema = envelopeSchema.extend({
   /** How its output is read. */
   kind: z.enum(["none", "claude_stream", "codex_json"]),
   argv: z.array(z.string()).min(1),
+  /** The catalog agent and model, for the ledger of an agent that runs on an API key. */
+  billing: z.object({ agent: z.string(), model: z.string().optional() }).optional(),
 });
 export type Handover = z.infer<typeof recordSchema>;
 
