@@ -14,6 +14,7 @@ import {el, button} from "./ui.mjs";
 import {paths, agentBody, approvalStep, commandLine, checkLine, running, stale, errorText} from "./agents-api.mjs";
 import type {Agent} from "./agents-api.ts";
 import {agentEditor, lockAll} from "./agents-editor.mjs";
+import {limitsBlock} from "./agents-limits.mjs";
 
 export interface CardContext {
   api: (path: string, options?: any) => Promise<any>; signal?: AbortSignal;
@@ -75,6 +76,8 @@ export function agentCard(ctx: CardContext, first: Agent) {
     const status = el("p", "agent-check agent-check--" + line.state, line.text);
     status.setAttribute("role", "status"); status.setAttribute("aria-live", "polite");
     parts.push(status);
+    const limits = limitsBlock(a);
+    if (limits) parts.push(limits);
     const open = running(a.open_check);
     if (ctx.editable) {
       const run = button(open ? "Checking…" : "Check connection", "btn btn--line", startCheck);

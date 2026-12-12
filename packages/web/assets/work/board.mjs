@@ -221,6 +221,8 @@ export function drawBoard(ctx, data, groups) {
   // leave at the reset time and are kept in place by updateBoard.
   const held=el("div","stack held");held.dataset.key="held";
   showHeld(held,data.held,"note held-note");
+  // The limits of every agent are drawn in the global agents list, not here.
+  if(data.held?.length)held.append(el("p","note held-link",anchor("Limits of every agent: the agents list",ctx.link({view:"settings",tab:"agents"}),"")));
   // Work that stands because a role of the team is unavailable, with the reason.
   const blockers=el("div","stack blockers");blockers.dataset.key="blockers";
   for(const b of data.blockers||[])blockers.append(el("p","note blocker",b.text));

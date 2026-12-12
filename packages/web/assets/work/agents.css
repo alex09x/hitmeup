@@ -19,3 +19,8 @@
 .agent-model .row .stack { flex: 1 1 140px; }
 .agent-efforts .row { gap: 6px 16px; }
 .agent-args .row .field { flex: 1 1 200px; }
+.agent-limits { padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; }
+.agent-limits .agent-limit { margin: 0; }
+.agent-held { margin: 0; font-weight: 500; color: var(--danger, #b3261e); }
+.agents-summary:empty { display: none; }
+.agent-summary { margin: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--chrome); }

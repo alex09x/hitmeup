@@ -22,6 +22,22 @@ export interface Agent {
   // Percent of the weekly limit left under which the agent is not chosen.
   threshold: number | null; efforts: string[]; fallback_model: string; models: Model[];
   digest: string; awaiting: boolean; open_check: Check | null; last_check: Check | null;
+  // The latest limits report of this agent; null until the machine sends one.
+  limits: AgentLimits | null;
+}
+export interface SubscriptionLimits {
+  weekly_left: number; resets_at: number | null; pace_per_hour: number | null; forecast_left: number | null;
+  // Absent in the ordinary case: neither a burn-out nor an early end.
+  forecast_kind: "burns_out" | "runs_out_early" | null; forecast_hours: number | null; floor: number | null;
+}
+export interface KeyBudgetLimits {
+  budget_usd: number | null; spent_usd: number | null; left_usd: number | null; rate_usd_per_hour: number | null;
+  bonus_until: number | null; state: "working" | "off"; off_reason: string | null;
+}
+export interface Runs24h { total: number; by_role: Array<[string, number]>; by_project: Array<[string, number]> }
+export interface AgentLimits {
+  subscription: SubscriptionLimits | null; key_budget: KeyBudgetLimits | null; runs_24h: Runs24h | null;
+  held: {reason: string; text: string} | null;
 }
 export interface Limits { total: number; per_agent: Record<string, number> }
 export interface Catalog { rev: number; agents: Agent[]; limits: Limits; editable: boolean }
@@ -75,7 +91,29 @@ export function normalizeAgent(a: any, checks: any = {}): Agent {
     // No efforts listed means none is on, as the machine reads it.
     efforts: Array.isArray(a?.efforts) ? EFFORTS.filter(e => a.efforts.includes(e)) : [],
     fallback_model: text(a?.fallback_model), models, digest: text(a?.digest), awaiting: a?.approval !== "approved",
-    open_check: check(c.open), last_check: check(c.last),
+    open_check: check(c.open), last_check: check(c.last), limits: normalizeLimits(a?.limits),
+  };
+}
+const obj = (v: any) => v && typeof v === "object" && !Array.isArray(v) ? v : null;
+function counts(v: any): Array<[string, number]> {
+  const o = obj(v);
+  return o ? Object.keys(o).filter(k => own(o, k) && num(o[k]) !== null).map(k => [k, o[k]] as [string, number]) : [];
+}
+// A report is read as tolerantly as it can be: a part that is missing or
+// not the expected shape is left out, never an error; no forecast category
+// is the ordinary case.
+export function normalizeLimits(raw: any): AgentLimits | null {
+  const l = obj(raw);
+  if (!l) return null;
+  const s = obj(l.subscription), k = obj(l.key_budget), r = obj(l.runs_24h), h = obj(l.held);
+  const kind = s?.forecast_kind === "burns_out" || s?.forecast_kind === "runs_out_early" ? s.forecast_kind : null;
+  return {
+    subscription: s && num(s.weekly_left) !== null ? {weekly_left: s.weekly_left, resets_at: num(s.resets_at), pace_per_hour: num(s.pace_per_hour),
+      forecast_left: num(s.forecast_left), forecast_kind: kind, forecast_hours: num(s.forecast_hours), floor: num(s.floor)} : null,
+    key_budget: k ? {budget_usd: num(k.budget_usd), spent_usd: num(k.spent_usd), left_usd: num(k.left_usd), rate_usd_per_hour: num(k.rate_usd_per_hour),
+      bonus_until: num(k.bonus_until), state: k.state === "off" ? "off" : "working", off_reason: text(k.off_reason) || null} : null,
+    runs_24h: r ? {total: num(r.total) ?? 0, by_role: counts(r.by_role), by_project: counts(r.by_project)} : null,
+    held: h && text(h.text) ? {reason: text(h.reason), text: text(h.text)} : null,
   };
 }
 // Limits are kept by agent name, and any label may be one: `__proto__`,

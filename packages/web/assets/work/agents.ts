@@ -18,6 +18,7 @@ import type {Catalog, Hint} from "./agents-api.ts";
 import {agentCard, atRev} from "./agents-card.mjs";
 import type {AgentCard} from "./agents-card.ts";
 import {limitsForm, addForm, note} from "./agents-forms.mjs";
+import {summaryBlock} from "./agents-limits.mjs";
 
 export interface AgentsContext { api: (path: string, options?: any) => Promise<any>; signal?: AbortSignal; readSignal?: AbortSignal }
 interface Machine { id: string; name: string; can_edit: boolean }
@@ -33,6 +34,7 @@ const lostRead = (e: any) => e?.status === 403 || e?.status === 404;
 function machineSection(ctx: AgentsContext, w: Machine, dropped: () => boolean = () => false, lost: () => void = () => {}) {
   const root = el("section", "panel stack agents-machine", el("h2", "h3", w.name));
   root.dataset.key = w.id;
+  const summary = el("div", "agents-summary");
   const list = el("div", "stack"), problem = el("p", "error"), status = note();
   problem.setAttribute("role", "alert");
   // Kept drafts of deleted agents are known by their card, not by name: a
@@ -51,7 +53,7 @@ function machineSection(ctx: AgentsContext, w: Machine, dropped: () => boolean =
     problem.textContent = "";
     if (first) {
       root.append(el("p", "note", next.editable ? "The order is used only when Jev does not answer." : "Read only: only the machine's owner changes its agents."));
-      root.append(list, limits.node);
+      root.append(summary, list, limits.node);
       if (next.editable) { add = addForm(formCtx); root.append(add.node); }
       root.append(status);
     }
@@ -71,6 +73,7 @@ function machineSection(ctx: AgentsContext, w: Machine, dropped: () => boolean =
       cards.set(a.name, made); return made;
     });
     draw();
+    summary.replaceChildren(...[summaryBlock(next.agents)].filter(Boolean) as HTMLElement[]);
     limits.update(next.limits, next.agents.map(a => a.name), next.editable);
   }
   // Cards move as nodes, so an open editor keeps its input.
