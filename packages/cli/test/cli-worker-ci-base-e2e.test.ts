@@ -69,7 +69,8 @@ async function stand(pr: boolean) {
   await ok(h, ["worker", "enroll", "--name", "mac"]);
   const m = loadMachine(h.configDir());
   if (m === undefined) throw new Error("the machine did not enroll");
-  const [c] = await login(m);
+  let [c] = await login(m);
+  let signedInAt = h.clock.nowMs();
   const config = join(h.dir, "watcher");
   mkdirSync(join(config, "worker"), { recursive: true, mode: 0o700 });
   chmodSync(join(config, "worker"), 0o700);
@@ -80,6 +81,12 @@ async function stand(pr: boolean) {
   /** One look of the watcher, `ms` after the one before; how many reports it sent. */
   const tick = async (ms = 60_000) => {
     t += ms;
+    // Queue lease sleeps advance the test server's clock independently of the
+    // watcher. Rotate the session after 13 minutes just as runWorker does.
+    if (h.clock.nowMs() - signedInAt >= 13 * 60_000) {
+      [c] = await login(m);
+      signedInAt = h.clock.nowMs();
+    }
     return watchCi(
       c,
       config,
