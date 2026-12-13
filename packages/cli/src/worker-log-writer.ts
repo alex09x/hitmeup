@@ -24,11 +24,14 @@ export async function writeWorkerLog(
   const reopen = () => log.reopen();
   const readers = [child.stdout.getReader(), child.stderr.getReader()];
   let deadline: ReturnType<typeof setTimeout> | undefined;
+  let maximum: ReturnType<typeof setTimeout> | undefined;
+  const cancelDrain = () => {
+    if (child.exitCode === null) child.kill("SIGKILL");
+    for (const reader of readers) void reader.cancel().catch(() => {});
+  };
   const boundShutdown = () => {
-    deadline ??= setTimeout(() => {
-      if (child.exitCode === null) child.kill("SIGKILL");
-      for (const reader of readers) void reader.cancel().catch(() => {});
-    }, 2000);
+    maximum ??= setTimeout(cancelDrain, 5000);
+    deadline ??= setTimeout(cancelDrain, 2000);
   };
   const extendDrain = () => {
     if (child.exitCode === null || deadline === undefined) return;
@@ -63,6 +66,7 @@ export async function writeWorkerLog(
     return code;
   } finally {
     clearTimeout(deadline);
+    clearTimeout(maximum);
     process.off("SIGUSR1", reopen);
     process.off("SIGTERM", stop);
     process.off("SIGINT", stop);
