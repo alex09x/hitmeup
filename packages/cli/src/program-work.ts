@@ -207,6 +207,15 @@ export function workCommands(root: Command, env: Env, run: Scoped, context: () =
       run((s, name: string, o: { ifRev?: number }) => w.ticketRequeue(env, s, name, o.ifRev)),
     );
   ticket
+    .command("review-again <name>")
+    .description(
+      "schedule a fresh review of the Ticket's current candidate without rebuilding it (after a failed review)",
+    )
+    .option("--if-rev <n>", "only if the Ticket is still at this revision", int)
+    .action(
+      run((s, name: string, o: { ifRev?: number }) => w.ticketReviewAgain(env, s, name, o.ifRev)),
+    );
+  ticket
     .command("return <name>")
     .description("return a Ticket from Review for a fix; say what to fix")
     .requiredOption("--note <note>", "what to fix")

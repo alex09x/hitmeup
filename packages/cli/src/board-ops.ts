@@ -259,6 +259,18 @@ export async function ticketRequeue(
   return call(api.ticketRequeue(c, p, code, n, rev(ifRev, now)));
 }
 
+/** Schedule a fresh review of the current candidate of Ticket `name`, without a rebuild. */
+export async function ticketReviewAgain(
+  c: Client,
+  p: string,
+  name: string,
+  ifRev?: number,
+): Promise<Json> {
+  const [code, n] = named(name);
+  const now = ifRev === undefined ? await call(api.ticketGet(c, p, code, n)) : null;
+  return call(api.ticketReviewAgain(c, p, code, n, rev(ifRev, now)));
+}
+
 export function ticketReturn(
   c: Client,
   p: string,

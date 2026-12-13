@@ -246,6 +246,11 @@ export async function ticketRequeue(env: Env, s: Scope, name: string, ifRev?: nu
   show(env, s, v, moved(v));
 }
 
+export async function ticketReviewAgain(env: Env, s: Scope, name: string, ifRev?: number) {
+  const v = await ops.ticketReviewAgain(s.client, project(s, env), name, ifRev);
+  show(env, s, v, `${maybeStr(v, "name") ?? name}: review of the current candidate is scheduled\n`);
+}
+
 export async function ticketReturn(env: Env, s: Scope, name: string, note: string, ifRev?: number) {
   const v = await ops.ticketReturn(s.client, project(s, env), name, note, ifRev);
   const log = at(v, "log");

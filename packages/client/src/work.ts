@@ -124,6 +124,10 @@ export const ticketMove = (c: Client, p: string, code: string, n: number, m: Mov
 export const ticketRequeue = (c: Client, p: string, code: string, n: number, ifRev: number) =>
   postJson(c, `${ticket(p, code, n)}/requeue`, { if_rev: ifRev });
 
+/** Schedule a fresh review of the Ticket's current candidate, with no rebuild (`ifRev` required). */
+export const ticketReviewAgain = (c: Client, p: string, code: string, n: number, ifRev: number) =>
+  postJson(c, `${ticket(p, code, n)}/review-again`, { if_rev: ifRev });
+
 /** Every Request the caller may see, each with its Tickets. */
 export const board = (c: Client, p: string) => getJson(c, `/v1/projects/${segment(p)}/board`);
 

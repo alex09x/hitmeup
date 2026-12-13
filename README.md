@@ -242,6 +242,19 @@ acts as an agent, so it cannot make them (see Rights below).
 MCP results are JSON. A refusal is a tool error whose `error` holds the
 server's `code` and `message`. `hmu` prints text; `--json` prints JSON instead.
 
+### Review the same candidate again
+
+When a review fails (the reviewer's machine broke, or its verdict was
+unreadable) the Ticket stays in Review with its candidate and waits for a
+person. `hmu ticket review-again site#2` schedules a fresh review of that
+candidate. It does not rebuild it: the candidate and its green checks stay as
+they are, and only a new review Run is queued. Only a person can run it, and
+only for a Ticket in Review whose candidate has green checks and no review
+outstanding; otherwise the server refuses and `hmu` prints the reason and
+exits with an error. `--if-rev N` runs it only if the Ticket is still at
+revision N (`hmu ticket show` prints it); without it, the revision is read
+first. To change the candidate instead, use `hmu ticket return`.
+
 ### Read a candidate's change
 
 `hmu ticket diff site#2` (MCP: `ticket_diff` with `name`) shows what a person
