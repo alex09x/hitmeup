@@ -250,6 +250,8 @@ describe("a Runner", () => {
   /** Run with the machine's git config as `config` says (its own global file, no system one). */
   async function withMachineGit<T>(config: string, f: () => Promise<T>): Promise<T> {
     const kept = [process.env.GIT_CONFIG_GLOBAL, process.env.GIT_CONFIG_NOSYSTEM];
+    const count = process.env.GIT_CONFIG_COUNT;
+    delete process.env.GIT_CONFIG_COUNT;
     const file = join(tmp(), "gitconfig");
     writeFileSync(file, config);
     process.env.GIT_CONFIG_GLOBAL = file;
@@ -259,6 +261,7 @@ describe("a Runner", () => {
       return await f();
     } finally {
       author = owner;
+      if (count !== undefined) process.env.GIT_CONFIG_COUNT = count;
       if (kept[0] === undefined) delete process.env.GIT_CONFIG_GLOBAL;
       else process.env.GIT_CONFIG_GLOBAL = kept[0];
       if (kept[1] === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;

@@ -26,7 +26,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Harness } from "./harness.ts";
 import { endsOf } from "./runner-resume-support.ts";
-import { agent } from "./runner-support.ts";
+import { agent, configureSalvage } from "./runner-support.ts";
 import { sniffer } from "./sniffer-support.ts";
 import {
   accept,
@@ -38,7 +38,7 @@ import {
   until,
   worker,
 } from "./worker-drain-support.ts";
-import { read, setup, team, total } from "./worker-team-support.ts";
+import { setup, team, total } from "./worker-team-support.ts";
 
 setDefaultTimeout(400_000);
 
@@ -130,7 +130,10 @@ async function replaying() {
 test("c1: during a --full wait a blocked machine lets a review lane only replay its claim; the block gone, the replay is plain and the verdict is sent", async () => {
   const { h, s, w, stop } = await replaying();
   try {
+    // The shared salvage fixture disables the floor. Enable it for this scenario.
+    configureSalvage(h.configDir(), { free_space_floor_gb: 1 });
     h.vars.HMU_WORKER_FREE_BYTES = "1000";
+    await until("the worker to observe the disk floor", () => w.said().includes("GB free"), 10000);
     requestDrain(h, true);
     await until("the wait", () => w.said().includes("draining (--full):"), 10_000);
     const held = Date.now();
@@ -162,14 +165,13 @@ test("c1: during a --full wait a blocked machine lets a review lane only replay 
   }
 });
 
-test("c2: a recovery lane that signs in while the wait begins claims plain at its claim, not replay-only as it started", async () => {
+test("c2: a recovery lane checking its enrollment when the wait begins makes a plain claim", async () => {
   const { h, s, w, stop } = await replaying();
   try {
-    const reviewer = (JSON.parse(read(h, "agents/shop/reviewer.json").toString()) as Json)
-      .agent_id as string;
-    // The next sign-in of the reviewer's agent is held back: its lane started before the request.
-    s.hold("/v1/agent-auth/challenge", reviewer);
-    await until("a reviewer lane signing in", () => s.holding(), 120_000);
+    // A recovery lane reuses its session. Enrollment is checked on every pass,
+    // before the lane reads the claim mode, even without a fresh sign-in.
+    s.hold("/runners HTTP");
+    await until("a recovery lane checking enrollment", () => s.holding(), 15000);
     requestDrain(h, true);
     await until("the wait", () => w.said().includes("draining (--full):"), 10_000);
     const at = Date.now();

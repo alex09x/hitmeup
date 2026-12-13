@@ -270,7 +270,14 @@ test("the plan review table is made on a fresh database and on one at v111 witho
     TABLES[i] === "work_tickets"
       ? rows.map((row) => {
           const r = row as Record<string, unknown>;
-          return { ...r, lead_rounds: 0, review_returns: r.fix_round };
+          return {
+            ...r,
+            lead_rounds: 0,
+            review_returns: r.fix_round,
+            group_reopens: 0,
+            review_rounds: 0,
+            review_cap_fix: 0,
+          };
         })
       : rows,
   );

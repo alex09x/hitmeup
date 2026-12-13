@@ -80,6 +80,8 @@ test("a project of v105 migrates with its data intact, priority normal, and an e
             delete r.lead_rounds;
             delete r.review_returns;
             delete r.group_reopens;
+            delete r.review_rounds;
+            delete r.review_cap_fix;
           }
           return r;
         }),
@@ -90,6 +92,9 @@ test("a project of v105 migrates with its data intact, priority normal, and an e
   closeProject(openProject(path));
   const raw = new Database(path);
   expect(dump(raw)).toEqual(before);
+  expect(
+    raw.query("SELECT review_rounds, review_cap_fix FROM work_tickets WHERE id='T1'").get(),
+  ).toEqual({ review_rounds: 0, review_cap_fix: 0 });
   expect(raw.query("SELECT priority FROM work_requests WHERE id='R'").get()).toEqual({
     priority: "normal",
   });

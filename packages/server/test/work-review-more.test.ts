@@ -173,6 +173,8 @@ test("two returns open fix rounds, then review pauses and a person sees what is 
   // round and is the stronger agent's fix (c91180d1); the stronger build that
   // fails review goes to a person again, who may return it once more.
   await expectError(await go(t, who[1], 1, "ready"), 422, "work.move_refused");
+  // The cumulative cap is independent of escalation. A person grants a new cycle.
+  await ok(post(t, t.alex, "/requests/site/tickets/1/review-rounds/reset", { if_rev: tk.rev }));
   const back = await ok(go(t, t.alex, 1, "ready"));
   expect([back.fix_round, back.escalated]).toEqual([2, true]);
   expect(await round(t, who, 4)).toBe("review");
@@ -188,7 +190,12 @@ test("the revised candidate can pass with a nonblocking observation", async () =
   expect((h.candidate as Json).previous_review).toMatchObject({ same_criteria: true });
   const v = verdict(h, "revision-verdict", "met");
   ((v.review as Json).verdict as Json).observations = [
-    { path: "index.html", line: 2, text: "Consider a more descriptive example." },
+    {
+      path: "index.html",
+      line: 2,
+      text: "Consider a more descriptive example.",
+      severity: "minor",
+    },
   ];
   expect((await ok(post(t, rev, finish(h), v))).ticket_state).toBe("accepted");
   expect((await ok(post(t, rev, finish(h), v))).ticket_state).toBe("accepted");

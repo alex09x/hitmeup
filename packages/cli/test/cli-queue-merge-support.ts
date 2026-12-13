@@ -198,7 +198,19 @@ export function conflict(s: Stand): { branch: string; main: string } {
   const start = s.g("rev-parse", "main");
   s.commit(BRANCH, "shared.txt", "branch", start);
   s.commit("main", "shared.txt", "main", start);
-  return { branch: s.g("rev-parse", REF), main: s.g("rev-parse", "main") };
+  const main = s.g("rev-parse", "main");
+  // A zero-behind report releases parked Tickets only on the recorded current base.
+  const db = getProjectDb(s.h.srv.state.projects, projectId(s.h, "shop"));
+  const c = new Database(db.path);
+  try {
+    c.run(
+      "INSERT INTO ci_base(repo,branch,state,head_sha,changed_at,updated_at) VALUES ('web','main','green',?1,1,1)",
+      [main],
+    );
+  } finally {
+    c.close();
+  }
+  return { branch: s.g("rev-parse", REF), main };
 }
 
 /** The merge result the server holds for g1: the commits and the ref of the Run. */
