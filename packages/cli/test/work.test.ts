@@ -327,6 +327,18 @@ describe("board commands", () => {
     err = "";
   });
 
+  test("group resume posts the note and prints the result", async () => {
+    const before = out.length;
+    expect(await run(["group", "resume", "g2", "--note", "text"], env)).toBe(EXIT_OK);
+    expect(seen.at(-1)).toEqual({
+      method: "POST",
+      path: "/v1/projects/shop/request-groups/g2/resume",
+      body: { note: "text" },
+    });
+    expect(out.slice(before)).toContain("g2");
+    out = "";
+  });
+
   test("ticket new, accept needs a revision, return goes back for a fix", async () => {
     expect(
       await run(

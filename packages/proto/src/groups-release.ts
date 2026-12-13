@@ -82,3 +82,10 @@ export type ReleaseTagReport = z.infer<typeof ReleaseTagReport>;
 /** The body of a retry of a failed release by a person. */
 export const RetryBody = z.strictObject({ if_rev: z.number().int().optional() });
 export type RetryBody = z.infer<typeof RetryBody>;
+
+/** The body of a resume of a waiting group by a person: the note goes to the group journal. */
+export const ResumeBody = z.strictObject({
+  if_rev: z.number().int().optional(),
+  note: z.string().max(4_000).optional(),
+});
+export type ResumeBody = z.infer<typeof ResumeBody>;

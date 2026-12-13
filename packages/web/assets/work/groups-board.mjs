@@ -127,6 +127,14 @@ function card(g,ctx,data,manage){
     retry.type="button";retry.dataset.act="retry";
     node.append(retry);
   }
+  if(manage&&g.state==="waiting_for_person"){
+    const note=el("input","input group__resume-note");
+    note.type="text";note.placeholder="Note (optional)";note.maxLength=4000;
+    note.setAttribute("aria-label","Resume note");
+    const resume=el("button","btn","Resume");
+    resume.type="button";resume.dataset.act="resume";
+    node.append(note,resume);
+  }
   if(manage&&g.state==="proposed"&&data.groups_need_approval===true){
     const ok=el("button","btn btn--primary","Approve");
     ok.type="button";ok.dataset.act="approve";
@@ -196,7 +204,11 @@ export function groupsSection(ctx,data){
     else if(kind==="retry")
       void act(button,()=>ctx.api(ctx.scope+"/request-groups/"+encodeURIComponent(cardNode.dataset.group)+"/release/retry",
         {method:"POST",signal:ctx.signal,body:rev(cardNode)}),"Retrying the release of "+cardNode.dataset.group+".");
-    else if(kind==="move"){
+    else if(kind==="resume"){
+      const text=cardNode.querySelector(".group__resume-note")?.value.trim();
+      void act(button,()=>ctx.api(ctx.scope+"/request-groups/"+encodeURIComponent(cardNode.dataset.group)+"/resume",
+        {method:"POST",signal:ctx.signal,body:{...rev(cardNode),...(text?{note:text}:{})}}),"Resume requested for "+cardNode.dataset.group+".");
+    }else if(kind==="move"){
       const to=li.querySelector("select")?.value;
       if(to)void move(button,li.dataset.request,to);
     }else if(kind==="out")

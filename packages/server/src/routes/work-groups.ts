@@ -21,6 +21,9 @@
 //   the failed release of a group (the steps already recorded are kept);
 // - `POST …/requests/{r}/group/move` `{to, reason?, if_rev?}` and
 //   `POST …/requests/{r}/group/take-out` `{reason?, if_rev?}`.
+// - `POST …/request-groups/{g}/resume` `{if_rev?, note?}`: a person resumes a
+//   group that waits on its branch (the store decides from the Queue's last
+//   measurement; the note goes to the group journal);
 // - `GET …/release-train` (status), `POST …/release-train/now` (start the
 //   train at once; refused when nothing waits or a train is open) and
 //   `POST …/request-groups/{g}/urgent` `{urgent, if_rev?}` (the hotfix mark; a
@@ -39,6 +42,7 @@ import {
 } from "@hitmeup/store/src/project/request-groups-combine.ts";
 import { moveToGroup, takeOutOfGroup } from "@hitmeup/store/src/project/request-groups-move.ts";
 import { retryRelease as retryGroupRelease } from "@hitmeup/store/src/project/request-groups-release.ts";
+import { resumeGroup } from "@hitmeup/store/src/project/request-groups-resume.ts";
 import { setGroupUrgent } from "@hitmeup/store/src/project/request-groups-train.ts";
 import { startTrainNow } from "@hitmeup/store/src/project/request-groups-train-start.ts";
 import { trainStatus as trainStatusOf } from "@hitmeup/store/src/project/request-groups-train-status.ts";
@@ -92,6 +96,25 @@ export async function retryRelease(c: Context, st: AppState): Promise<Response> 
   const g = retryGroupRelease(ip.db, c.req.param("g") ?? "", req.if_rev ?? null, ip.me.id);
   notify(st.hub, ip.project.id);
   return c.json(g);
+}
+
+/**
+ * `POST /v1/projects/{p}/request-groups/{g}/resume` `{if_rev?, note?}`: a person resumes a waiting
+ * group. The group view comes back with `pending`: true while the wait stands until the Queue's
+ * new measurement.
+ */
+export async function resume(c: Context, st: AppState): Promise<Response> {
+  const req = await jsonBody(c, groups.ResumeBody);
+  const ip = inProjectAs(c, st);
+  const r = resumeGroup(
+    ip.db,
+    c.req.param("g") ?? "",
+    req.if_rev ?? null,
+    req.note ?? null,
+    ip.me.id,
+  );
+  notify(st.hub, ip.project.id);
+  return c.json({ ...r.group, pending: r.pending });
 }
 
 /** `GET /v1/projects/{p}/release-train`: the waiting groups, the due time, the open train (any member reads). */

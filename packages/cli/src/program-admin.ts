@@ -19,7 +19,7 @@ import { enroll } from "./enroll.ts";
 import type { Env } from "./env.ts";
 import { call, fail } from "./failure.ts";
 import { printJson, session } from "./io.ts";
-import { maybeStr } from "./json.ts";
+import { at, maybeStr } from "./json.ts";
 import { type LinkAction, link } from "./links.ts";
 import { project as workProject } from "./messages.ts";
 import type { Context } from "./program.ts";
@@ -225,6 +225,30 @@ export function adminCommands(
         else if (maybeStr(result, "status") === "pending")
           env.out(`Merge of ${source} into ${target} is pending.\n`);
         else env.out(`Merged ${source} into ${target}.\n`);
+      }),
+    );
+  group
+    .command("resume <code>")
+    .description("resume a Request group that waits for a person on its branch")
+    .option("--note <text>", "a note for the group journal")
+    .option("--if-rev <n>", "only at this revision of the group", (v) => Number.parseInt(v, 10))
+    .action(
+      scoped(async (s, code: string, o: { note?: string; ifRev?: number }) => {
+        const p = workProject(s, env);
+        const body: { note?: string; if_rev?: number } = {};
+        if (o.note !== undefined) body.note = o.note;
+        if (o.ifRev !== undefined) body.if_rev = o.ifRev;
+        const result = await call(
+          admin.postJson(
+            s.client,
+            `/v1/projects/${segment(p)}/request-groups/${segment(code)}/resume`,
+            body,
+          ),
+        );
+        if (s.json) printJson(env, result);
+        else if (at(result, "pending") === true)
+          env.out(`Group ${code} still waits: the branch is being measured again.\n`);
+        else env.out(`Group ${code} resumed (${maybeStr(result, "state") ?? "?"}).\n`);
       }),
     );
   group
