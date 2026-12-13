@@ -135,3 +135,29 @@ test("writer bounds draining when a descendant holds pipes open", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 }, 7000);
+
+test("writer keeps draining while output continues after child exit", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "hmu-writer-progress-"));
+  const log = join(dir, "worker.log");
+  const writer = Bun.spawn(
+    [
+      process.execPath,
+      main,
+      "worker",
+      "service",
+      "write-log",
+      log,
+      "sh",
+      "-c",
+      "(sleep 1; echo one; sleep 1; echo two; sleep 1; echo three) &",
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  try {
+    expect(await Promise.race([writer.exited, Bun.sleep(7000).then(() => "timeout")])).toBe(0);
+    expect(await contents(log)).toBe("one\ntwo\nthree\n");
+  } finally {
+    if (writer.exitCode === null) writer.kill("SIGKILL");
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 10000);

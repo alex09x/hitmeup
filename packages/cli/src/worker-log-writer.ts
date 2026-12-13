@@ -27,6 +27,12 @@ export async function writeWorkerLog(path: string, command: string[]): Promise<n
       for (const reader of readers) void reader.cancel().catch(() => {});
     }, 2000);
   };
+  const extendDrain = () => {
+    if (child.exitCode === null || deadline === undefined) return;
+    clearTimeout(deadline);
+    deadline = undefined;
+    boundShutdown();
+  };
   const stop = () => {
     if (child.exitCode === null) child.kill("SIGTERM");
     boundShutdown();
@@ -40,6 +46,7 @@ export async function writeWorkerLog(path: string, command: string[]): Promise<n
       if (done) break;
       let offset = 0;
       while (offset < chunk.length) offset += writeSync(fd, chunk, offset, chunk.length - offset);
+      if (chunk.length > 0) extendDrain();
     }
   };
   try {
