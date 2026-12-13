@@ -233,6 +233,21 @@ test("an edit of settings, models, efforts and threshold puts the whole agent", 
   expect(root.textContent).toContain("The fallback model must be an enabled model");
 });
 
+test("a gone model shows its mark, cannot be enabled, and keeps gone when saved", async () => {
+  const s = server();
+  s.agents[0].models.push({id: "claude-opus-5-5", enabled: true, gone: true});
+  const root = await open(s), k = " · claude-code";
+  expect(root.textContent).toMatch(/not offered by the agent \(gone\)/i);
+  const tickBox = byLabel(root, "Model enabled · claude-opus-5-5");
+  expect(tickBox.checked).toBe(false);
+  expect(tickBox.disabled).toBe(true);
+  byLabel(root, "Description for Jev" + k).value = "Builds and plans.";
+  await byLabel(root, "Save agent" + k).click(); await settle();
+  const body = sent(s, "PUT")[0][2];
+  expect(body.models.find((m: any) => m.id === "claude-opus-5-5")).toMatchObject({enabled: false, gone: true});
+  expect(body.models.find((m: any) => m.id === "sonnet").gone).toBeUndefined();
+});
+
 test("rename, reorder, limits and delete each name the revision they were decided on", async () => {
   const s = server(), root = await open(s);
   await byLabel(root, "Move down · claude-code").click(); await settle();

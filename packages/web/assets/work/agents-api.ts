@@ -20,7 +20,7 @@ const BUDGET_MAX_USD = 100000;
 // Where an API agent's credential is kept (the Keychain service name, never a key) and its dollar budget.
 export interface ApiKeySetting { keychain: string; budget_usd: number; expires_at: number | null }
 
-export interface Model { id: string; enabled: boolean; description: string; input: number | null; output: number | null }
+export interface Model { id: string; enabled: boolean; gone?: boolean; description: string; input: number | null; output: number | null }
 export interface CheckResult { answered: boolean; version?: string; models?: Array<{id: string; name?: string}>; efforts?: string[]; reason?: string }
 export interface Check { id: string; state: string; result?: CheckResult | null; reason?: string | null }
 export interface Agent {
@@ -85,7 +85,9 @@ function check(c: any): Check | null {
   return {id: text(c.id), state: text(c.state), result: c.result && typeof c.result === "object" ? c.result : null, reason: text(c.reason) || null};
 }
 export function normalizeModel(m: any): Model {
-  return {id: text(m?.id), enabled: m?.enabled === true, description: text(m?.description),
+  const gone = m?.gone === true;
+  // A gone model counts as off, also when an older server sends it enabled.
+  return {id: text(m?.id), enabled: m?.enabled === true && !gone, ...(gone ? {gone: true} : {}), description: text(m?.description),
     input: num(m?.price?.input_usd), output: num(m?.price?.output_usd)};
 }
 export function normalizeAgent(a: any, checks: any = {}): Agent {
@@ -160,7 +162,7 @@ export function normalizeCatalog(data: any, editable: boolean): Catalog {
 export function agentBody(a: Agent, rev: number) {
   const body: Record<string, any> = {if_rev: rev, name: a.name, command: {program: a.program, args: a.args}, protocol: "acp",
     family: a.family, description: a.description, enabled: a.enabled, efforts: a.efforts,
-    models: a.models.map(m => ({id: m.id, enabled: m.enabled, ...(m.description ? {description: m.description} : {}),
+    models: a.models.map(m => ({id: m.id, enabled: m.enabled && !m.gone, ...(m.gone ? {gone: true} : {}),...(m.description ? {description: m.description} : {}),
       ...(m.input !== null && m.output !== null ? {price: {input_usd: m.input, output_usd: m.output}} : {})}))};
   if (a.threshold !== null) body.weekly_threshold = a.threshold / 100;
   if (a.fallback_model) body.fallback_model = a.fallback_model;

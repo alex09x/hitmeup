@@ -38,7 +38,7 @@ function facts(a: Agent) {
       "threshold " + (a.threshold === null ? "none" : a.threshold + " % left"),
       "efforts " + (a.efforts.join(", ") || "none"), "fallback " + (a.fallback_model || "none")].join(" · ")),
     a.description ? el("p", "", a.description) : null,
-    ...a.models.map(m => el("div", "agent-model", el("div", "spread", el("b", "mono", m.id), el("span", "note", m.enabled ? "enabled" : "off")),
+    ...a.models.map(m => el("div", "agent-model", el("div", "spread", el("b", "mono", m.id), el("span", "note", m.gone ? "off · not offered by the agent (gone)" : m.enabled ? "enabled" : "off")),
       m.description ? el("p", "note", m.description) : null,
       el("p", "note", money(m.input) + " in / " + money(m.output) + " out per 1M tokens"))));
 }

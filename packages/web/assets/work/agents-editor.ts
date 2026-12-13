@@ -149,22 +149,26 @@ export function settingsFields(a: Partial<Agent> | null, key = "") {
 function modelRow(m: Model | null, agentKey: string) {
   const id = m ? null : line("New model id · " + agentKey, "");
   const who = m ? m.id : "new model";
-  const enabled = tick("Model enabled · " + who, m ? m.enabled : true);
+  const gone = m?.gone === true;
+  const enabled = tick("Model enabled · " + who, m ? m.enabled && !gone : true);
+  if (gone) enabled.input.disabled = true;
   const description = line("Model description · " + who, m?.description || "");
   const input = line("Input $ per 1M tokens · " + who, priceText(m?.input ?? null));
   const output = line("Output $ per 1M tokens · " + who, priceText(m?.output ?? null));
   let removed = false;
   const controls = [enabled, description, input, output, ...(id ? [id] : [])];
-  const head = m ? el("b", "mono", m.id) : id!.node;
+  const head = m ? el("div", "spread", el("b", "mono", m.id), gone ? el("span", "note", "Not offered by the agent (gone)") : null) : id!.node;
   const node = el("div", "agent-model", head, el("div", "row", enabled.node, description.node, input.node, output.node));
   function body(): Model {
-    const v = {id: m ? m.id : id!.read().trim(), enabled: enabled.read(), description: description.read().trim(),
+    const v: Model = {id: m ? m.id : id!.read().trim(), enabled: enabled.read() && !gone, ...(gone ? {gone: true} : {}), description: description.read().trim(),
       input: price(input.read()), output: price(output.read())};
     if ((v.input === null) !== (v.output === null)) throw new Error("Give both prices of " + (v.id || "the new model") + ", or none.");
     return v;
   }
   return {model: m, node, controls, body, removed: () => removed, remove: () => { removed = true; },
     // A new row's Enabled tick is input too: a live redraw must not drop it.
+    // A gone model's tick stays switched off, also when the form is unlocked.
+    lockable: controls.filter(c => !(gone && c === enabled)),
     blank: () => !m && controls.every(c => !changed(c)),
     dirty: () => m ? removed || controls.some(changed) : !removed && controls.some(changed)};
 }
@@ -224,7 +228,7 @@ export function agentEditor(a: Agent) {
   }
   const lock = (on: boolean) => {
     locked = on; settings.lock(on);
-    lockAll([...efforts.map(e => e.input), fallback.input, add, ...removes, ...rows.flatMap(r => r.controls.map(c => c.input))], on);
+    lockAll([...efforts.map(e => e.input), fallback.input, add, ...removes, ...rows.flatMap(r => r.lockable.map(c => c.input))], on);
   };
   return {node, dirty, merge, lock, rows};
 }
