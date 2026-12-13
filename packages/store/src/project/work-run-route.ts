@@ -144,6 +144,15 @@ export const workTicketBuildRoute = (db: ProjectDb, ticket: string) =>
     ticket,
   );
 
+/** The route of the latest plan review that reported one. */
+export const workPlanReviewRoute = (db: ProjectDb, request: string) =>
+  one(
+    db,
+    `SELECT r.route AS route FROM work_run_routes r JOIN work_plan_reviews p ON p.id=r.run_id
+           WHERE p.request_id=?1 AND p.input='plan' ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1`,
+    request,
+  );
+
 /** The route of the newest planning Run of Request `request` that has one. */
 export const workRequestRoute = (db: ProjectDb, request: string) =>
   one(

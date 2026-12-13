@@ -170,6 +170,7 @@ const AgentBody = z.strictObject({
   description: z.string(),
   enabled: z.boolean(),
   weekly_threshold: z.number().nullish(),
+  review_weekly_threshold: z.number().nullish(),
   fallback_model: z.string().nullish(),
   models: z.array(AgentModel).default(() => []),
   /** Left out: every effort is on. */
@@ -191,6 +192,7 @@ function agentOf(b: z.infer<typeof AgentBody>): [number, Catalog["agents"][numbe
   };
   if (b.weekly_threshold !== undefined && b.weekly_threshold !== null)
     a.weekly_threshold = b.weekly_threshold;
+  if (b.review_weekly_threshold != null) a.review_weekly_threshold = b.review_weekly_threshold;
   if (b.fallback_model !== undefined && b.fallback_model !== null)
     a.fallback_model = b.fallback_model;
   if (b.api_key !== undefined && b.api_key !== null) a.api_key = b.api_key;

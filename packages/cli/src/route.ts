@@ -13,7 +13,7 @@
 // gives the chooser of its role); outside it, a Runner started by hand runs
 // its own command, unrouted.
 
-import type { Route as ProtoRoute } from "@hitmeup/proto";
+import type { Route as ProtoRoute, ReviewRouting } from "@hitmeup/proto";
 import type { KeyAgent } from "./agent-key.ts";
 import type { LimitKey } from "./limit-key.ts";
 import type { Want } from "./runner-acp.ts";
@@ -32,7 +32,7 @@ export function startedWith(rt: Route): string {
       ? `chosen by Jev, confidence ${rt.confidence.toFixed(2)}`
       : "the first suitable agent's fallback model";
   const effort = rt.effort !== undefined ? ` effort ${rt.effort}` : "";
-  return `started with ${rt.tool} ${rt.model}${effort} (${how})`;
+  return `started with ${rt.tool} ${rt.model}${effort} (${how})${rt.same_family_review ? " (same-family review)" : ""}`;
 }
 
 /** The command of one Run and how it was chosen. */
@@ -95,12 +95,17 @@ export interface Router {
   choose(h: unknown, now: number): Promise<Chosen>;
   blocked(now: number): Promise<string | undefined>;
   /** Builder families (lower-cased) whose reviews wait for a weekly limit, each with what it waits for. */
+  reviewRouting?(now: number): ReviewRouting | undefined;
   held?(now: number): Record<string, string>;
 }
 
 /** The families whose Tickets this role's claim leaves, until a limit resets or changes; outside the worker, none. */
 export function heldFamilies(now: number): Record<string, string> {
   return current()?.router?.held?.(now) ?? {};
+}
+
+export function currentReviewRouting(now: number): ReviewRouting | undefined {
+  return current()?.router?.reviewRouting?.(now);
 }
 
 /** Why this role may not take work now; outside the worker, nothing. */

@@ -17,7 +17,13 @@
 //   `{challenge, signature}`;
 // - `PUT /v1/worker/report` (a report).
 
-import { ApiError, reportToWire, signingString, WorkerReport } from "@hitmeup/proto";
+import {
+  ApiError,
+  REVIEW_ROUTING_BYTES,
+  reportToWire,
+  signingString,
+  WorkerReport,
+} from "@hitmeup/proto";
 import { workerReportChanged, workerServes } from "@hitmeup/store/src/project/worker-team.ts";
 import { serverId } from "@hitmeup/store/src/server/index.ts";
 import { listProjects } from "@hitmeup/store/src/server/projects.ts";
@@ -162,7 +168,7 @@ export async function session(c: Context, st: AppState): Promise<Response> {
 /** `PUT /v1/worker/report`. */
 export async function report(c: Context, st: AppState): Promise<Response> {
   const who = workerCaller(c.req.raw.headers, st);
-  const raw = await jsonBody(c, z.unknown(), 2 * 1024 * 1024);
+  const raw = await jsonBody(c, z.unknown(), 2 * 1024 * 1024 + REVIEW_ROUTING_BYTES);
   const parsed = WorkerReport.safeParse(raw);
   if (!parsed.success) {
     throw invalid(

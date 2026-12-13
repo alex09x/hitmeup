@@ -220,7 +220,7 @@ export function workClaim(
       if (r.origin !== null) throw rule(delegation.CONSENT_REQUIRED);
       let inputs: ReturnType<typeof assignmentTx>;
       try {
-        inputs = assignmentTx(tx, t, runner, intent.purpose, cl.allowed);
+        inputs = assignmentTx(tx, t, runner, intent.purpose, cl.allowed, cl.catalog_review);
       } catch (e) {
         if (!isKind(e, "review_policy_unavailable")) throw e;
         noteReviewPolicy(db, tx, t, post, as, cl.body_chars);

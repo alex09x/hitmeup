@@ -81,6 +81,7 @@ test("the owner edits agents and others are refused", async () => {
     ],
     efforts: ["medium", "high"],
     weekly_threshold: 0.25,
+    review_weekly_threshold: 0.08,
   };
   c = await ok(call(s, "PUT", one, owner, at(c.rev, edit)));
   const a = named(c, "claude-code");
@@ -88,6 +89,7 @@ test("the owner edits agents and others are refused", async () => {
   expect((models[1] as Json).id).toBe("opus");
   expect(((models[0] as Json).price as Json).input_usd).toBe(2.5);
   expect([a.efforts, a.weekly_threshold, a.position]).toEqual([["medium", "high"], 0.25, 0]);
+  expect(a.review_weekly_threshold).toBe(0.08);
   // Order and limits of parallel Runs.
   const p = {
     if_rev: c.rev,
@@ -95,6 +97,8 @@ test("the owner edits agents and others are refused", async () => {
     concurrency: { total: 3, per_agent: { codex: 1 } },
   };
   c = await ok(call(s, "PATCH", agentsPath(m), owner, p));
+  expect(named(c, "claude-code").review_weekly_threshold).toBe(0.08);
+  expect(named(c, "codex").review_weekly_threshold).toBeUndefined();
   expect([named(c, "codex").position, named(c, "claude-code").position]).toEqual([0, 1]);
   expect(((c.agents as Json[])[0] as Json).name).toBe("codex");
   expect(c.concurrency).toEqual({ total: 3, per_agent: { codex: 1 } });

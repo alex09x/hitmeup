@@ -13,15 +13,22 @@
 // that is on, allowed here, has a model on, is not under its weekly
 // threshold and has a free place is a candidate; Jev chooses one (agent,
 // model) among them and an effort. Without Jev: the first candidate in the
-// catalog's order, its fallback model, effort medium. A review goes to
-// another family than the build.
+// catalog's order, its fallback model, effort medium. Reviews prefer a
+// different family and may use a different model after the fallback delay.
 
-import { type Effort, label, routeError } from "@hitmeup/proto";
+import { type Effort, label, type ReviewOrigin, reviewSelection, routeError } from "@hitmeup/proto";
 import { withKey } from "./agent-key-route.ts";
 import { at } from "./json.ts";
 import { limitKey } from "./limit-key.ts";
 import { type Chosen, RefusedError, type Route } from "./route.ts";
-import { type Candidate, candidates, capacityRefused, refused, under } from "./route-candidates.ts";
+import {
+  type Candidate,
+  candidates,
+  capacityRefused,
+  refused,
+  reviewCandidates,
+  under,
+} from "./route-candidates.ts";
 import { effortFor, fallback, urlHost } from "./route-catalog-util.ts";
 import { type Jev, loadRouting } from "./route-config.ts";
 import { divert } from "./route-divert.ts";
@@ -29,6 +36,7 @@ import { JevError, type Judged, jevBody, judge } from "./route-jev.ts";
 import { corrections, type Entry, note, preferred, reorder } from "./route-pace-choice.ts";
 import { pool } from "./route-pool.ts";
 import type { Quota } from "./route-quota.ts";
+import { reviewRouting } from "./route-review.ts";
 import { record } from "./route-runs.ts";
 import { escalationOf, type Failed, leadOf, leadOrder, strongerOrder } from "./route-stronger.ts";
 import { type Cached, cap, modelNames, total } from "./worker-catalog.ts";
@@ -88,7 +96,13 @@ export function chooseRun(
   const stronger = role === "build" ? escalationOf(h) : undefined;
   // A fix is a build Run of its own kind in the journal.
   const journal = { role: role === "build" && purpose === "fix" ? "fix" : role, project };
-  return pick(config, c, role, workText(h), avoid, v, now, stronger, leadOf(h), journal);
+  const ready = at(h, "review_ready_at");
+  const model = at(at(h, purpose === "plan_review" ? "planner" : "candidate"), "model");
+  const origin =
+    role === "review" && avoid !== "" && typeof ready === "number"
+      ? { family: avoid ?? null, model: typeof model === "string" ? model : null, ready_at: ready }
+      : undefined;
+  return pick(config, c, role, workText(h), avoid, v, now, stronger, leadOf(h), journal, origin);
 }
 
 /** The order of a lead Run's choices, or the refusal when nothing can run it. */
@@ -127,9 +141,18 @@ async function pick(
   stronger?: Failed,
   lead?: { model: string },
   journal: { role: string; project?: string | undefined } = { role },
+  origin?: ReviewOrigin,
 ): Promise<Chosen> {
   const began = performance.now();
-  let cands = candidates(config, c, now, avoid);
+  const selected =
+    origin === undefined
+      ? undefined
+      : reviewSelection(reviewRouting(config, c, loadPolicy(config).trust, now), origin, now);
+  if (selected?.why !== undefined) throw refused(selected.why);
+  let cands =
+    selected === undefined
+      ? candidates(config, c, now, avoid, role)
+      : reviewCandidates(config, c, selected.agents);
   // A lead Run's model is a rule too: the setting's model, else the strongest.
   let strongest: [number, string][] | undefined;
   if (lead !== undefined) strongest = leadRule(cands, c, lead.model);
@@ -158,7 +181,7 @@ async function pick(
   }
   // A subscription held or ahead of its pace gives way to the family's open API agents by rule.
   let diverted: string | undefined;
-  {
+  if (role !== "review") {
     // A lead or stronger Run keeps its constraint: only API agents in its order can take it.
     const was = cands;
     const inOrder = strongest === undefined ? undefined : new Set(strongest.map(([at]) => at));
@@ -233,11 +256,14 @@ async function pick(
   let why: string | undefined;
   // The pace of each provider's week corrects the order; the floor stays a hard rule below.
   const names = cands.map((x) => x.agent.name);
-  const corr = corrections(
-    config,
-    cands.map((x) => x.agent),
-    now,
-  );
+  const corr =
+    role === "review"
+      ? []
+      : corrections(
+          config,
+          cands.map((x) => x.agent),
+          now,
+        );
   const prefer = preferred(config, role);
   let paceNote: string | undefined;
   if (judged !== undefined) {
@@ -299,7 +325,7 @@ async function pick(
   for (; at < order.length; at++) {
     const [i, m] = order[at] as [number, string];
     const a = (cands[i] as Candidate).agent;
-    const q = under(config, a, later);
+    const q = under(config, a, later, role);
     if (q instanceof RefusedError) {
       low ??= q;
       continue;
@@ -330,6 +356,7 @@ async function pick(
   }
   const e = effortFor(cand.agent, effort);
   const route: Route = { tool: cand.agent.name, family: cand.agent.family, model, source };
+  if (selected?.sameFamily) route.same_family_review = true;
   if (e !== undefined) route.effort = e;
   if (confidence !== undefined) route.confidence = confidence;
   if (second !== undefined) route.second = second;

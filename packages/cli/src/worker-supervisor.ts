@@ -23,6 +23,7 @@ import { serveQueue } from "./queue.ts";
 import type { Chosen, Router } from "./route.ts";
 import { catalogBlocked, chooseRun } from "./route-catalog.ts";
 import { after } from "./route-limits.ts";
+import { reviewRouting } from "./route-review.ts";
 import { claimHeld } from "./route-wait.ts";
 import { serveRunner } from "./runner.ts";
 import { local } from "./worker-auth.ts";
@@ -224,7 +225,12 @@ function router(env: Env, s: InstallSlot): Router {
       const c = activeCatalog(env.configDir);
       return c === undefined
         ? `${UNCATALOGUED}; no work is taken`
-        : catalogBlocked(env.configDir, c, now);
+        : catalogBlocked(env.configDir, c, now, s.role.role);
+    },
+    reviewRouting(now) {
+      const c = activeCatalog(env.configDir);
+      if (c === undefined || s.role.role !== "review") return undefined;
+      return reviewRouting(env.configDir, c, loadPolicy(env.configDir).trust, now);
     },
     held(now) {
       const c = activeCatalog(env.configDir);

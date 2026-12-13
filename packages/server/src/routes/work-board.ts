@@ -32,7 +32,10 @@ import {
   workBoardShapeRunning,
 } from "@hitmeup/store/src/project/work-places.ts";
 import { workPlanCall } from "@hitmeup/store/src/project/work-plan-review-end.ts";
-import { workRequestRoute } from "@hitmeup/store/src/project/work-run-route.ts";
+import {
+  workPlanReviewRoute,
+  workRequestRoute,
+} from "@hitmeup/store/src/project/work-run-route.ts";
 import { workShape } from "@hitmeup/store/src/project/work-shape.ts";
 import type { Context } from "hono";
 import type { Chat } from "../messaging/chat.ts";
@@ -108,6 +111,10 @@ export function board(c: Context, st: AppState): Response {
   const requests = all.map(([r, chat, tickets]) => {
     const v = requestView(ip.db, r, chat, work.person(ip));
     v.route = routeView(workRequestRoute(ip.db, r.id));
+    const reviewRoute = routeView(workPlanReviewRoute(ip.db, r.id));
+    if (reviewRoute !== null) v.plan_review_route = reviewRoute;
+    const reviewWait = limit.plan(r);
+    if (reviewWait !== null) v.limit_wait = reviewWait;
     if ((r.state === "inbox" || r.state === "shaping") && r.origin === null)
       v.coordinator = planners.has(r.id);
     if (r.state === "shaping") v.shape_running = workBoardShapeRunning(ip.db, r.id, now);

@@ -88,6 +88,7 @@ export function argsEditor(args: string[], key: string) {
 
 export interface SettingsValues {
   name: string; program: string; args: string[]; family: string; description: string; enabled: boolean; threshold: number | null;
+  review_threshold: number | null;
   api_key: ApiKeySetting | null;
 }
 // Name, launch command, family, description, enabled and threshold: what an
@@ -101,6 +102,7 @@ export function settingsFields(a: Partial<Agent> | null, key = "") {
     description: area("Description for Jev" + suffix, a?.description || ""),
     enabled: tick("Enabled" + suffix, a?.enabled !== false),
     threshold: line("Skip under % of the weekly limit left" + suffix, a?.threshold == null ? "" : String(a.threshold)),
+    review_threshold: line("Review weekly threshold (%)" + suffix, a?.review_threshold == null ? "" : String(a.review_threshold)),
     keychain: line("Keychain service" + suffix, a?.api_key?.keychain || ""),
     budget: line("Budget in USD" + suffix, a?.api_key ? String(a.api_key.budget_usd) : ""),
     expiry: line("Expiry date" + suffix, expiryText(a?.api_key?.expires_at)),
@@ -108,8 +110,8 @@ export function settingsFields(a: Partial<Agent> | null, key = "") {
   const args = argsEditor(a?.args || [], suffix);
   const node = el("div", "stack", c.name.node, c.program.node, args.node,
     el("p", "note", "The program and its plain arguments only. No keys or logins: the agent signs in itself on the machine."),
-    c.family.node, c.description.node, c.enabled.node, c.threshold.node,
-    el("p", "note", "The threshold applies where the weekly limit is known; leave it empty for none."),
+    c.family.node, c.description.node, c.enabled.node, c.threshold.node, c.review_threshold.node,
+    el("p", "note", "The weekly threshold defaults to 5%. Leave the review threshold empty to use the same threshold for reviews."),
     el("fieldset", "panel", el("legend", "h3", "API budget"), c.keychain.node, c.budget.node, c.expiry.node,
       el("p", "note", "Only for an agent that runs on an API credit: the name of its Keychain service (it starts with hitmeup-), the budget (" + BUDGET_DEFAULT_USD +
         " when empty) and the date the credit ends (YYYY-MM-DD). Empty fields: no API setting. This page never takes or shows the credential itself.")));
@@ -127,6 +129,7 @@ export function settingsFields(a: Partial<Agent> | null, key = "") {
     if (/[\u0000-\u001f\u007f]/.test(description)) throw new Error("The description is one line.");
     return {name, program, args: list, family: c.family.read(), description, enabled: c.enabled.read(),
       threshold: percentOrNull(c.threshold.read(), "The threshold"),
+      review_threshold: percentOrNull(c.review_threshold.read(), "The review threshold"),
       api_key: apiValue()};
   }
   const apiChanged = () => changed(c.keychain) || changed(c.budget) || changed(c.expiry);
@@ -204,7 +207,7 @@ export function agentEditor(a: Agent) {
   // was drawn from when the agent is gone): what was not edited stays.
   function merge(latest: Agent): Agent {
     const v = settings.values(), next: Agent = structuredClone(latest);
-    for (const k of ["name", "family", "description", "enabled", "threshold"] as const) if (!same(v[k], a[k])) (next as any)[k] = v[k];
+    for (const k of ["name", "family", "description", "enabled", "threshold", "review_threshold"] as const) if (!same(v[k], a[k])) (next as any)[k] = v[k];
     if (settings.apiChanged()) { if (v.api_key) next.api_key = v.api_key; else delete next.api_key; }
     if (v.program !== a.program || !same(v.args, a.args)) { next.program = v.program; next.args = v.args; }
     if (!same(effortValue(), a.efforts)) next.efforts = effortValue();

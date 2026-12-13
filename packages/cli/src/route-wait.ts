@@ -18,6 +18,7 @@
 import type { Agent } from "@hitmeup/proto";
 import { limitKey } from "./limit-key.ts";
 import { FLOOR } from "./route-config.ts";
+import { floorOf } from "./route-floor.ts";
 import { held, localText } from "./route-limits.ts";
 import { pool } from "./route-pool.ts";
 import { stored } from "./route-quota.ts";
@@ -27,6 +28,7 @@ import type { Trust } from "./worker-policy.ts";
 /** An agent kept back by its provider's week. */
 export interface Held {
   agent: string;
+  family?: string;
   /** The provider whose week it is (the limit key). */
   provider: string;
   left: number;
@@ -52,7 +54,7 @@ export function describe(w: Waiting, zone?: string): string {
     .map((a) =>
       a.closed !== undefined
         ? `${a.agent} (${a.closed})`
-        : `${a.agent} (${a.provider}: ${pct(a.left)} left, under ${pct(a.threshold)})`,
+        : `${a.agent} (${a.family ?? a.provider}: ${pct(a.left)} left, under ${pct(a.threshold)})`,
     )
     .join(", ");
   const when =
@@ -69,7 +71,14 @@ function familiesOf(c: Cached, trust: Trust): string[] {
 }
 
 /** The agents of one pool that are under their week; undefined when the pool is not limit-only. */
-function heldIn(config: string, c: Cached, trust: Trust, avoid: string | undefined, now: number) {
+function heldIn(
+  config: string,
+  c: Cached,
+  trust: Trust,
+  avoid: string | undefined,
+  now: number,
+  role: string,
+) {
   let p: ReturnType<typeof pool>;
   try {
     p = pool(config, c, trust, avoid, now);
@@ -89,19 +98,27 @@ function heldIn(config: string, c: Cached, trust: Trust, avoid: string | undefin
   }));
   const open = new Set(p.open.map((a) => a.name));
   for (const a of p.kept) {
-    const h = under(config, a, now);
+    const h = under(config, a, now, role);
     if (h !== undefined) out.push(h);
     else if (open.has(a.name)) return undefined;
   }
   return out.length === 0 ? undefined : out;
 }
 
-function under(config: string, a: Agent, now: number): Held | undefined {
+function under(config: string, a: Agent, now: number, role: string): Held | undefined {
+  if (a.api_key !== undefined) return undefined;
   const provider = limitKey(a).key;
   const q = stored(config, provider, now);
-  const threshold = a.weekly_threshold ?? FLOOR;
+  const threshold = floorOf(a, role);
   if (q === undefined || !held(q.weekly_left, threshold)) return undefined;
-  return { agent: a.name, provider, left: q.weekly_left, threshold, resets_at: q.resets_at };
+  return {
+    agent: a.name,
+    ...(role === "review" ? { family: a.family } : {}),
+    provider,
+    left: q.weekly_left,
+    threshold,
+    resets_at: q.resets_at,
+  };
 }
 
 /**
@@ -119,7 +136,7 @@ export function limitWait(
   now: number,
 ): Waiting | undefined {
   if (role !== "shape" && role !== "build" && role !== "review") return undefined;
-  const h = heldIn(config, c, trust, undefined, now);
+  const h = heldIn(config, c, trust, undefined, now, role);
   return h === undefined ? undefined : waiting(h);
 }
 
@@ -142,7 +159,7 @@ export function reviewHeld(
 ): Map<string, Waiting> {
   const out = new Map<string, Waiting>();
   for (const family of familiesOf(c, trust)) {
-    const h = heldIn(config, c, trust, family, now);
+    const h = heldIn(config, c, trust, family, now, "review");
     if (h !== undefined) out.set(family, waiting(h));
   }
   return out;

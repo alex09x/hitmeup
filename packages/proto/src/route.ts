@@ -92,6 +92,7 @@ export const RouteShape = z.strictObject({
   /** The host the work text was sent to for the choice. */
   sent_to: z.string().optional(),
   quota: Quota.optional(),
+  same_family_review: z.literal(true).optional(),
 });
 export type Route = z.infer<typeof RouteShape>;
 
@@ -132,5 +133,5 @@ export function routeSummary(r: Route): string {
         ? "chosen by Jev"
         : `chosen by Jev (confidence ${r.confidence.toFixed(2)})`;
   }
-  return `${r.tool} ${r.model}${effort}, ${who}`;
+  return `${r.tool} ${r.model}${effort}, ${who}${r.same_family_review ? " (same-family review)" : ""}`;
 }

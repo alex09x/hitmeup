@@ -34,6 +34,7 @@ import {
   badAmendments,
 } from "./work-plan-review-notes.ts";
 import { lineTx } from "./work-run-end.ts";
+import { routeTx } from "./work-run-route.ts";
 import { deviceTx } from "./work-runs.ts";
 import { rule } from "./work-sender.ts";
 import { getShape, human, lineOf, MAX_FAILURES, MAX_RETURNS, record } from "./work-shape.ts";
@@ -50,6 +51,7 @@ export type PlanReviewEnd =
   | { kind: "answers"; result: questionReview.QuestionReviewResult };
 
 export interface PlanReviewReply {
+  route?: string | null;
   key: string;
   digest: Uint8Array;
   session: string;
@@ -217,11 +219,7 @@ export function callPerson(
   return { state: "shaping", waits: "person" };
 }
 
-/**
- * End plan review `id` (fence `fence`) as `end` says; the outcome (JSON), the
- * same on a repeat of the same key and digest. Another digest under the key
- * is refused (`idempotency_key_reused`), another key after the end is gone.
- */
+/** End a plan review and replay the saved outcome for the same key and digest. */
 export function workPlanReviewEnd(
   db: ProjectDb,
   id: string,
@@ -244,6 +242,7 @@ export function workPlanReviewEnd(
       const saved = endAgain(tx, id, reply);
       if (saved !== null) return saved;
       const r = livePlanReview(tx, db, run, fence, by, reply.session);
+      routeTx(tx, id, reply.route ?? null);
       // A Run that reads the planner's question round has its own end.
       if (run.input === "questions") return endQuestions(db, tx, r, run, by, reply, end);
       let invalid: string | null = null;

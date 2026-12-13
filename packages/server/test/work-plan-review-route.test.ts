@@ -22,7 +22,8 @@ import { family, reviewer } from "./review.ts";
 import { allowed, runnerDevice, tokenOf, webProfile } from "./runs.ts";
 import { ask, coordinatorDevice, finish, report } from "./shape.ts";
 import { expectError } from "./support.ts";
-import { type Json, ok, type Team, team } from "./team.ts";
+import { call, type Json, ok, type Team, team } from "./team.ts";
+import { setup as setupMachine, teamMachine } from "./worker.ts";
 
 const draft = () =>
   report({
@@ -107,6 +108,67 @@ test("a reviewer of another family claims and approves; the same family is refus
     done,
   );
   expect((await ok(claim(s.t, s.other, "again"))).run).toBeNull();
+});
+
+test("a plan review stays pending while its alternate family is below the review threshold", async () => {
+  const s = await setup();
+  const code = await drafted(s);
+  const [id, token] = await teamMachine(s.t.srv, s.t.alex, 71);
+  await ok(
+    call(s.t.srv, "PUT", "/v1/projects/shop/worker-team", s.t.alex, {
+      ...setupMachine(id),
+      group: "ops",
+    }),
+  );
+  const agent = { agent: "reviewer", family: "second", models: ["review-model"], free: true };
+  const routing = (quota?: { threshold: number; left: number; resets_at: null }) => ({
+    fallback_seconds: 30,
+    agents: [{ ...agent, quota }],
+  });
+  const request = (key: string, review_routing: ReturnType<typeof routing>) =>
+    ok(
+      post(s.t, s.other, "/plan-reviews/claim", {
+        key,
+        review_routing,
+      }),
+    );
+  const q = routing({ threshold: 0.2, left: 0.1, resets_at: null });
+  expect(
+    (
+      await call(s.t.srv, "PUT", "/v1/worker/report", token, {
+        recipes: [],
+        templates: [],
+        slot: 1,
+        review_routing: q,
+      })
+    ).status,
+  ).toBe(204);
+  const card = async () => {
+    const board = await get(s.t, s.t.alex, "/board");
+    return (board.requests as Json[]).find((r) => r.code === code);
+  };
+  expect((await card())?.limit_wait).toMatchObject({
+    reason: expect.stringContaining("20 % review threshold"),
+  });
+  const waiting = await request("waiting", q);
+  expect(waiting.run).toBeNull();
+  expect(waiting.why).toContain("second): under the 20 % review threshold");
+  expect((await request("waiting-again", q)).why).toBe(waiting.why);
+  const db = getProjectDb(s.t.srv.state.projects, s.t.pid);
+  const submitted = write(db, (c) => {
+    const row = c
+      .query<{ created_at: number }, []>(
+        "SELECT created_at FROM work_log WHERE op='shape_finished'",
+      )
+      .get();
+    if (row === null) throw new Error("missing draft submission");
+    c.run("UPDATE work_requests SET updated_at=?1 WHERE code=?2", [row.created_at + 30_000, code]);
+    return row.created_at;
+  });
+  const h = await request("ready", routing());
+  expect(h.run).not.toBeNull();
+  expect(h.review_ready_at).toBe(submitted);
+  expect((await card())?.limit_wait).toBeUndefined();
 });
 
 test("the claim carries the Request text, the answers, the spec, the plan and the rules", async () => {

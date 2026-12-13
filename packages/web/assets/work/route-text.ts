@@ -13,6 +13,7 @@
 export interface Route {
   summary?: string; why?: string; sent_to?: string;
   model?: string; effort?: string | null; source?: string; confidence?: number | null;
+  same_family_review?: boolean;
   quota?: {weekly_left?: number; resets_at?: number};
 }
 
@@ -23,7 +24,8 @@ export function routeShort(r: Route | null | undefined): string {
   const who = r.source === "jev"
     ? "Jev" + (typeof r.confidence === "number" ? " " + Math.round(r.confidence * 100) + " %" : "")
     : "default";
-  return [r.model.replace(/^claude-/, ""), r.effort].filter(Boolean).join(" ") + ", " + who;
+  return [r.model.replace(/^claude-/, ""), r.effort].filter(Boolean).join(" ") + ", " + who
+    + (r.same_family_review ? " (same-family review)" : "");
 }
 export interface Offer { name: string; id: string; price?: {input_micros: number; output_micros: number} }
 
@@ -251,12 +253,13 @@ export function heldText(h: Held): string {
   return (h.machine || "A machine") + " holds back " + name + ": " + left + under + ". New Runs do not go to " + name + " " + until + ".";
 }
 
-export interface LimitWaitNote { role?: string; agents?: {agent: string; provider?: string | null; resets_at?: number | null}[]; resets_at?: number | null }
+export interface LimitWaitNote { reason?: string; role?: string; agents?: {agent: string; provider?: string | null; resets_at?: number | null}[]; resets_at?: number | null }
 
 /// A Ticket that waits only for a weekly limit, as one line on its card: the
 /// agents (with their providers) it awaits and the first reset in the viewer's
 /// zone, or that the reset time is not known.
 export function limitWaitText(w: LimitWaitNote): string {
+  if (w.reason) return "Review waits for " + w.reason;
   const who = (w.agents || []).map(a => a.provider ? a.agent + " (" + toolName(a.provider) + ")" : a.agent).join(", ") || "an agent";
   const when = number(w.resets_at) ? "resets " + local(w.resets_at) : "reset time not known";
   return "Waits for " + who + " under its weekly limit · " + when;

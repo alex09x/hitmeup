@@ -203,6 +203,87 @@ describe("a review", () => {
     candidate: { family },
   });
 
+  test("the review threshold reserves Claude for reviews while its week and pace favor Codex for builds", async () => {
+    const { config, c } = machine([
+      agent("claude", "anthropic", 0, { weekly_threshold: 0.3, review_weekly_threshold: 0.1 }),
+      agent("codex", "openai", 1),
+    ]);
+    week(config, "claude", 0.55, 0.2, 3, 72);
+    week(config, "codex", 0.7, 0.7, 3, 72);
+    const build = await chooseRun(config, c, "build", ticket, () => undefined, NOW);
+    expect(build.route?.tool).toBe("codex");
+    build.release?.();
+    const chosen = await chooseRun(
+      config,
+      c,
+      "review",
+      {
+        ...review("openai"),
+        review_ready_at: NOW,
+      },
+      () => undefined,
+      NOW,
+    );
+    expect(chosen.route?.tool).toBe("claude");
+    chosen.release?.();
+    delete c.catalog.agents[0]?.review_weekly_threshold;
+    await expect(
+      chooseRun(
+        config,
+        c,
+        "review",
+        {
+          ...review("openai"),
+          review_ready_at: NOW,
+        },
+        () => undefined,
+        NOW,
+      ),
+    ).rejects.toThrow("30 % review threshold");
+  });
+
+  test("ticket and plan reviews wait for another family, then use a different enabled model", async () => {
+    const { config, c } = machine(
+      [
+        agent("claude", "anthropic", 0, { review_weekly_threshold: 0.25 }),
+        agent("codex", "openai", 1),
+        agent("disabled", "google", 2, { enabled: false }),
+      ],
+      { review_fallback_seconds: 10 },
+    );
+    week(config, "claude", 0.2, 0.2, 3, 72);
+    const origin = { family: "OpenAI", model: "codex-small" };
+    for (const h of [
+      { ...review("OpenAI"), candidate: origin, review_ready_at: NOW },
+      { run: { purpose: "plan_review" }, planner: origin, review_ready_at: NOW },
+    ]) {
+      await expect(chooseRun(config, c, "review", h, () => undefined, NOW + 9999)).rejects.toThrow(
+        "anthropic): under the 25 % review threshold",
+      );
+      const chosen = await chooseRun(config, c, "review", h, () => undefined, NOW + 10000);
+      expect(chosen.route).toMatchObject({ model: "codex-big", same_family_review: true });
+      chosen.release?.();
+    }
+    const codex = c.catalog.agents.find((a) => a.name === "codex");
+    const large = codex?.models.find((m) => m.id === "codex-big");
+    if (large === undefined) throw new Error("missing fixture model");
+    large.enabled = false;
+    await expect(
+      chooseRun(
+        config,
+        c,
+        "review",
+        {
+          ...review("OpenAI"),
+          candidate: origin,
+          review_ready_at: NOW,
+        },
+        () => undefined,
+        NOW + 10000,
+      ),
+    ).rejects.toThrow("enable an eligible agent");
+  });
+
   test("c4: a build by Codex is reviewed by Claude; a roles.review model does not override it", async () => {
     const { config, c } = machine([agent("claude", "anthropic", 0), agent("codex", "openai", 1)], {
       roles: { review: { models: ["codex-big"] } },
@@ -259,7 +340,8 @@ describe("the run journal", () => {
       NOW + 1,
     );
     b.release?.();
-    const s = share(config, NOW + 2);
+    // Routing adds elapsed decision time to the injected clock before journaling.
+    const s = share(config, NOW + HOUR);
     expect(s.all).toEqual({ claude: 0.5, codex: 0.5 });
     expect(s.build_fix).toEqual({ claude: 1 });
   });

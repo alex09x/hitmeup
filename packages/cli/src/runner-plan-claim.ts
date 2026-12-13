@@ -14,15 +14,35 @@
 // agent or model family (`work.rule`): that is no failure of the Runner. It
 // takes nothing and goes on to the Tickets it may review.
 
-import { ClientError } from "@hitmeup/client";
+import { ClientError, files } from "@hitmeup/client";
 import { agentApi } from "./agent.ts";
 import { line } from "./msgfmt.ts";
+import { currentReviewRouting } from "./route.ts";
 import type { Pass, Runner } from "./runner.ts";
 import { runGone } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
+import { laneBase } from "./worker-lanes.ts";
 
 /** The server's refusals that mean "not for this reviewer, now": the planner's own family, or no reviewer role. */
 const NOT_FOR_ME = new Set(["work.rule", "scope.forbidden"]);
+
+/** The current reason is shared by the role's lanes and survives a worker retry. */
+function sayPlanWait(r: Runner, why: string | undefined): void {
+  const state = laneBase(r.state);
+  const name = "plan-review-wait.json";
+  let previous: unknown = r.planWhy;
+  try {
+    previous = files.loadJson(state, name);
+    if (previous !== why) {
+      if (why === undefined) files.remove(state, name);
+      else files.save(state, name, JSON.stringify(why));
+    }
+  } catch {
+    // The Runner can still log once in this process if its wait file is unavailable.
+  }
+  if (why !== undefined && why !== previous) r.say(`no plan review taken: ${line(why, 1000)}`);
+  r.planWhy = why;
+}
 
 /** The server's word when it refused this claim as not for this reviewer. */
 export function notForMe(e: unknown): string | undefined {
@@ -53,23 +73,25 @@ export async function planReviewPass(
   const asked = performance.now();
   let h: Record<string, unknown>;
   try {
-    h = (await r.own.client.call("POST", path, { body })) as Record<string, unknown>;
+    const review = replayOnly ? undefined : currentReviewRouting(r.env.now());
+    const sent = review === undefined ? body : { ...body, review_routing: review };
+    h = (await r.own.client.call("POST", path, { body: sent })) as Record<string, unknown>;
   } catch (e) {
     const refused = notForMe(e);
     if (refused !== undefined || runGone(e)) {
       kept.nextPlanClaim(r.state);
-      if (refused !== undefined && refused !== r.planWhy)
-        r.say(`no plan review taken: ${line(refused, 200)}`);
-      r.planWhy = refused;
+      if (!replayOnly) sayPlanWait(r, refused);
       return undefined;
     }
     throw agentApi(e);
   }
-  r.planWhy = undefined;
   if ((h.run ?? null) === null) {
+    const why = typeof h.why === "string" ? h.why : undefined;
+    if (!replayOnly) sayPlanWait(r, why);
     kept.nextPlanClaim(r.state);
     return undefined;
   }
+  sayPlanWait(r, undefined);
   return r.take(h, asked, () => kept.nextPlanClaim(r.state));
 }
 

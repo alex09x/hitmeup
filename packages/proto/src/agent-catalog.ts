@@ -108,7 +108,7 @@ export function catalogToWire(c: Catalog): unknown {
             command: dropEmpty(a.command, ["args"]),
             models: a.models.map((m) => dropEmpty(m, ["description", "aliases", "price", "gone"])),
           },
-          ["weekly_threshold", "fallback_model", "models", "api_key"],
+          ["weekly_threshold", "review_weekly_threshold", "fallback_model", "models", "api_key"],
         ),
       ),
       concurrency: dropEmpty(c.concurrency, ["per_agent"]),

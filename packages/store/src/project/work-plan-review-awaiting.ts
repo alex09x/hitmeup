@@ -24,14 +24,25 @@ import { awaitingQuestionIds } from "./work-shape-qreview.ts";
 export interface Planner {
   agent_id: string;
   family: string | null;
+  model?: string | null;
+  route_family?: string | null;
+}
+
+interface DraftPlanner extends Planner {
+  submitted_at: number | null;
 }
 
 /** The planner of Request `id`'s latest draft: its newest Shape Run that ended with one. */
-export function plannerTx(c: Database, id: string): Planner | null {
+export function plannerTx(c: Database, id: string): DraftPlanner | null {
   return c
-    .query<Planner, [string]>(
-      `SELECT h.agent_id AS agent_id, s.family AS family FROM work_shape_runs h
+    .query<DraftPlanner, [string]>(
+      `SELECT h.agent_id AS agent_id, s.family AS family, w.route->>'family' AS route_family,
+              COALESCE(w.route->>'model', s.model) AS model,
+              COALESCE(l.created_at, NULLIF(s.created_at, 0)) AS submitted_at FROM work_shape_runs h
          LEFT JOIN work_sources s ON s.run_id=h.id
+         LEFT JOIN work_run_routes w ON w.run_id=h.id
+         LEFT JOIN work_log l ON l.item_kind='request' AND l.item_id=h.request_id
+                              AND l.rev=h.outcome->>'rev' AND l.op='shape_finished'
          WHERE h.request_id=?1 AND h.state='done' AND h.outcome->>'shape'='draft'
          ORDER BY h.request_rev DESC LIMIT 1`,
     )
@@ -39,7 +50,7 @@ export function plannerTx(c: Database, id: string): Planner | null {
 }
 
 /** `plannerTx` for a caller that holds a ProjectDb, not a connection. */
-export function workPlanner(db: ProjectDb, id: string): Planner | null {
+export function workPlanner(db: ProjectDb, id: string): DraftPlanner | null {
   return read(db, (c) => plannerTx(c, id));
 }
 

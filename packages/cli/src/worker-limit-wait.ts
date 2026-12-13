@@ -17,6 +17,7 @@
 
 import { files } from "@hitmeup/client";
 import { persist, workerDir } from "./route-quota.ts";
+import { reviewRouting } from "./route-review.ts";
 import { describe, limitWait, reviewHeld, type Waiting } from "./route-wait.ts";
 import type { Cached } from "./worker-catalog.ts";
 import type { Trust } from "./worker-policy.ts";
@@ -80,6 +81,7 @@ export function addWaits(
   if (!out.some((w) => w.role === "review"))
     for (const [family, w] of reviewHeld(config, catalog, trust, now))
       out.push(reported("review", w, family));
+  report.review_routing = reviewRouting(config, catalog, trust, now);
   if (out.length > 0) report.waits = out.slice(0, 32);
 }
 
@@ -110,17 +112,22 @@ export function limitWaits(
     }
   }
   const before = said(config);
+  const after: Record<string, string[]> = {};
   for (const [role, w] of waits) {
-    if (before[role] === undefined && !Object.keys(before).some((k) => sameWait(k, role)))
+    after[role] = w.agents.map((a) => JSON.stringify([a.agent, a.family, a.threshold, a.closed]));
+    const previous = before[role];
+    if (
+      previous === undefined
+        ? !Object.keys(before).some((k) => sameWait(k, role))
+        : JSON.stringify(previous) !== JSON.stringify(after[role]) &&
+          JSON.stringify(previous) !== JSON.stringify(w.agents.map((a) => a.agent))
+    )
       out(`waiting for a weekly limit (${role}): ${describe(w, zone)}; no Run is made`);
   }
   for (const role of Object.keys(before)) {
     if (!waits.has(role) && ![...waits.keys()].some((k) => sameWait(k, role)))
       out(`weekly limit wait ended (${role}): an agent may take work again, or the wait changed`);
   }
-  const after: Record<string, string[]> = {};
-  for (const [role, w] of [...waits].sort(([a], [b]) => a.localeCompare(b)))
-    after[role] = w.agents.map((a) => a.agent);
   if (JSON.stringify(after) !== JSON.stringify(before))
     persist(config, FILE, JSON.stringify(after));
   return waits;

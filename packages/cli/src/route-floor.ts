@@ -40,7 +40,10 @@ export interface Floor {
 }
 
 /** The threshold of `a` as a share 0..1: its own, else FLOOR. */
-export const floorOf = (a: Pick<Agent, "weekly_threshold">) => a.weekly_threshold ?? FLOOR;
+export const floorOf = (
+  a: Pick<Agent, "weekly_threshold" | "review_weekly_threshold">,
+  role?: string,
+) => (role === "review" ? a.review_weekly_threshold : undefined) ?? a.weekly_threshold ?? FLOOR;
 
 /**
  * The stored week of `a`'s provider and, when it is under `a`'s threshold, the floor hold.
@@ -48,10 +51,10 @@ export const floorOf = (a: Pick<Agent, "weekly_threshold">) => a.weekly_threshol
  * budget, agent-budget.ts): no week and no hold, even when a subscription of the same
  * provider has a stored week under the same key.
  */
-export function floorHold(config: string, a: Agent, now: number): Floor {
+export function floorHold(config: string, a: Agent, now: number, role?: string): Floor {
   if (a.api_key !== undefined) return { quota: undefined };
   const q = stored(config, limitKey(a).key, now);
-  const floor = floorOf(a);
+  const floor = floorOf(a, role);
   if (q === undefined || !held(q.weekly_left, floor)) return { quota: q };
   const text = (until?: string) =>
     `the ${a.name} weekly limit has ${(q.weekly_left * 100).toFixed(0)} % left${until !== undefined ? ` until ${until}` : ""}, under the floor of ${(floor * 100).toFixed(0)} %`;

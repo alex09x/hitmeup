@@ -120,6 +120,8 @@ function card(item, req, ctx, pause) {
   if (item.state!=="done") node.append(el("span","state state--"+style,el("span","state__dot"),el("span","state__text",message)));
   // Only a weekly limit holds it back: it stays in its column and says on whom.
   if (item.limit_wait && !ended) node.append(el("small","note limit-wait",limitWaitText(item.limit_wait)));
+  if (item.plan_review_route?.same_family_review)
+    node.append(el("small","note",item.plan_review_route.summary));
   // The card says only whether the work goes on (it pulses) or waits; the
   // agent, the model and every command are in the Ticket and the Request.
   return {column:endStates.includes(item.state)?"done":item.state,node};

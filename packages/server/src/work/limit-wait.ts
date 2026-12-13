@@ -16,20 +16,28 @@
 // clears or changes with the next report or when the reset time passes, and
 // the Ticket stays in its column.
 
-import type { LimitWait } from "@hitmeup/proto";
+import {
+  type LimitWait,
+  type ReviewOrigin,
+  type ReviewRouting,
+  reviewSelection,
+} from "@hitmeup/proto";
 import type { ServerDb } from "@hitmeup/store";
-import type { Ticket } from "@hitmeup/store/src/project/work.ts";
+import type { Request, Ticket } from "@hitmeup/store/src/project/work.ts";
+import { workPlanReviewPending } from "@hitmeup/store/src/project/work-plan-review.ts";
 import { workRun } from "@hitmeup/store/src/project/work-runs.ts";
 import { workerTeams } from "@hitmeup/store/src/project/worker-team.ts";
 import { worker } from "@hitmeup/store/src/server/workers.ts";
 import type { InProject } from "../projects.ts";
-import { buildFamily } from "./handoff.ts";
+import { buildReviewOrigin, reviewReadyAt } from "./handoff.ts";
+import { planReviewOrigin } from "./plan-review-origin.ts";
 
 /** The note on a card. `resets_at` is unix seconds; null: no reset time is known. */
 export interface LimitWaitView {
   role: "build" | "review";
   agents: { agent: string; provider: string; resets_at: number | null }[];
   resets_at: number | null;
+  reason?: string;
 }
 
 /** The grants' role names, by the wire role of the machine report. */
@@ -39,12 +47,14 @@ const ROLES = { builder: "build", reviewer: "review" } as const;
 export interface Waits {
   /** The note for a Ticket, or null when it waits for no limit. */
   of(t: Ticket): LimitWaitView | null;
+  plan(r: Request): LimitWaitView | null;
 }
 
-const none: Waits = { of: () => null };
+const none: Waits = { of: () => null, plan: () => null };
 
 /** Per group and role, the `waits` of each machine that serves it there. */
-type Reports = Map<string, LimitWait[][]>;
+type Report = { waits: LimitWait[]; review?: ReviewRouting | undefined };
+type Reports = Map<string, Report[]>;
 
 const slot = (group: string, role: string) => `${group}\0${role}`;
 
@@ -62,7 +72,10 @@ function reports(server: ServerDb, ip: InProject): Reports {
       if (m === null || m.revoked_at !== null) continue;
       // A machine that has not reported takes the work as far as anyone knows: no wait.
       const k = slot(a.team.group_id, role);
-      out.set(k, [...(out.get(k) ?? []), m.report?.waits ?? []]);
+      out.set(k, [
+        ...(out.get(k) ?? []),
+        { waits: m.report?.waits ?? [], review: m.report?.review_routing },
+      ]);
     }
   }
   return out;
@@ -108,27 +121,44 @@ function merged(role: "build" | "review", ws: LimitWait[]): LimitWaitView {
 export function limitWaits(server: ServerDb, ip: InProject, now: number): Waits {
   const all = reports(server, ip);
   if (all.size === 0) return none;
+  const pending = new Set(workPlanReviewPending(ip.db).map((r) => r.id));
+  function forWork(
+    group: string,
+    role: "build" | "review",
+    origin?: ReviewOrigin,
+  ): LimitWaitView | null {
+    const rs = all.get(slot(group, role));
+    if (rs === undefined) return null;
+    const ws: LimitWait[] = [];
+    const reasons = new Set<string>();
+    for (const r of rs) {
+      if (origin !== undefined && r.review !== undefined) {
+        const selected = reviewSelection(r.review, origin, now);
+        if (selected.why === undefined) return null;
+        reasons.add(selected.why);
+        continue;
+      }
+      const w = waitOf(r.waits, role, origin?.family?.trim().toLowerCase() ?? null, now);
+      if (w === undefined) return null;
+      ws.push(w);
+    }
+    const view = merged(role, ws);
+    if (reasons.size > 0) view.reason = [...reasons].sort().join("; ");
+    return view;
+  }
   return {
+    plan(r) {
+      if (!pending.has(r.id)) return null;
+      const origin = planReviewOrigin(ip, r);
+      return origin === undefined ? null : forWork(r.chat_id, "review", origin);
+    },
     of(t) {
       if (t.waits === "person" || t.waits === "lead") return null;
-      let role: "build" | "review";
-      let family: string | null = null;
-      if (t.state === "ready") role = "build";
-      else if (t.state === "review") {
-        role = "review";
-        const b = t.candidate_id === null ? null : workRun(ip.db, t.candidate_id);
-        const f = b === null ? null : buildFamily(ip, b);
-        family = f === null ? null : f.trim().toLowerCase();
-      } else return null;
-      const rs = all.get(slot(t.chat_id, role));
-      if (rs === undefined || rs.length === 0) return null;
-      const ws: LimitWait[] = [];
-      for (const r of rs) {
-        const w = waitOf(r, role, family, now);
-        if (w === undefined) return null;
-        ws.push(w);
-      }
-      return merged(role, ws);
+      if (t.state === "ready") return forWork(t.chat_id, "build");
+      if (t.state !== "review") return null;
+      const b = t.candidate_id === null ? null : workRun(ip.db, t.candidate_id);
+      const origin = b === null ? undefined : buildReviewOrigin(ip, b, reviewReadyAt(ip, b, t.rev));
+      return forWork(t.chat_id, "review", origin);
     },
   };
 }

@@ -26,7 +26,7 @@ export interface Check { id: string; state: string; result?: CheckResult | null;
 export interface Agent {
   name: string; program: string; args: string[]; family: string; description: string; enabled: boolean;
   // Percent of the weekly limit left under which the agent is not chosen.
-  threshold: number | null; efforts: string[]; fallback_model: string; models: Model[];
+  threshold: number | null; review_threshold?: number | null; efforts: string[]; fallback_model: string; models: Model[];
   digest: string; awaiting: boolean; open_check: Check | null; last_check: Check | null;
   // The latest limits report of this agent; null until the machine sends one.
   limits: AgentLimits | null;
@@ -93,11 +93,13 @@ export function normalizeModel(m: any): Model {
 export function normalizeAgent(a: any, checks: any = {}): Agent {
   const models = Array.isArray(a?.models) ? a.models.map(normalizeModel).filter((m: Model) => m.id) : [];
   const t = num(a?.weekly_threshold);
+  const review = num(a?.review_weekly_threshold);
   const name = text(a?.name), c = checks && typeof checks === "object" && own(checks, name) ? checks[name] || {} : {};
   return {
     name: text(a?.name), program: text(a?.command?.program), args: Array.isArray(a?.command?.args) ? a.command.args.map(String) : [],
     family: text(a?.family), description: text(a?.description), enabled: a?.enabled !== false,
     threshold: t === null ? null : Math.round(t * 10000) / 100,
+    review_threshold: review === null ? null : Math.round(review * 10000) / 100,
     // No efforts listed means none is on, as the machine reads it.
     efforts: Array.isArray(a?.efforts) ? EFFORTS.filter(e => a.efforts.includes(e)) : [],
     fallback_model: text(a?.fallback_model), models, digest: text(a?.digest), awaiting: a?.approval !== "approved",
@@ -165,6 +167,7 @@ export function agentBody(a: Agent, rev: number) {
     models: a.models.map(m => ({id: m.id, enabled: m.enabled && !m.gone, ...(m.gone ? {gone: true} : {}),...(m.description ? {description: m.description} : {}),
       ...(m.input !== null && m.output !== null ? {price: {input_usd: m.input, output_usd: m.output}} : {})}))};
   if (a.threshold !== null) body.weekly_threshold = a.threshold / 100;
+  if (a.review_threshold != null) body.review_weekly_threshold = a.review_threshold / 100;
   if (a.fallback_model) body.fallback_model = a.fallback_model;
   if (a.api_key) body.api_key = {keychain: a.api_key.keychain, budget_usd: a.api_key.budget_usd,
     ...(a.api_key.expires_at !== null ? {expires_at: a.api_key.expires_at} : {})};

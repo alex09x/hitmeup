@@ -18,7 +18,17 @@
 // - `POST …/requests/{r}/plan-decision`: a person decides the question of a
 //   plan review: picks an option, or returns the draft with a note.
 
-import { ApiError, planReview, type questionReview, SHAPE_BYTES, ulid } from "@hitmeup/proto";
+import {
+  ApiError,
+  DEFAULT_LIMITS,
+  planReview,
+  type questionReview,
+  REVIEW_ROUTING_BYTES,
+  Route,
+  reviewSelection,
+  SHAPE_BYTES,
+  ulid,
+} from "@hitmeup/proto";
 import { isKind, StoreError } from "@hitmeup/store";
 import { PROJECT_PAUSED_WHY, projectPause } from "@hitmeup/store/src/project/pause.ts";
 import { workLog, workRequest } from "@hitmeup/store/src/project/work.ts";
@@ -47,6 +57,7 @@ import { checkPost } from "../messaging/rights.ts";
 import type { InProject } from "../projects.ts";
 import { type AppState, now as stNow } from "../state.ts";
 import { bounded, by, cut, NOTE_MAX, request, seen } from "../work/core.ts";
+import { planReviewOrigin } from "../work/plan-review-origin.ts";
 import { maintain } from "../work/queue.ts";
 import { rulesBlock } from "../work/rules.ts";
 import { runLimit } from "../work/run-limit.ts";
@@ -89,6 +100,7 @@ function handoff(ip: InProject, snap: ClaimedPlanReview, now: number) {
   const found = seen(ip, r);
   if (found === null) throw ApiError.addressNotFound("the plan review's Request");
   checkPost(ip, found[1]);
+  const origin = review.input === "plan" ? planReviewOrigin(ip, r) : undefined;
   return {
     ...runLimit(ip, "reviewer"),
     run: {
@@ -110,7 +122,11 @@ function handoff(ip: InProject, snap: ClaimedPlanReview, now: number) {
       plan: parse(s.plan),
     },
     // The family of the agent that wrote the draft; null when unknown (the key stays).
-    planner: { family: workPlanner(ip.db, r.id)?.family?.trim() || null },
+    planner: {
+      family: (origin?.family ?? workPlanner(ip.db, r.id)?.family)?.trim() || null,
+      ...(origin?.model == null ? {} : { model: origin.model }),
+    },
+    ...(origin === undefined ? {} : { review_ready_at: origin.ready_at }),
     decisions: decisions(ip, r.id),
     // The planner's feedback (the remarks of the previous round), null in round 1.
     feedback: s.feedback,
@@ -121,7 +137,7 @@ function handoff(ip: InProject, snap: ClaimedPlanReview, now: number) {
 /** `POST /v1/projects/{p}/plan-reviews/claim`. */
 export async function claim(c: Context, st: AppState): Promise<Response> {
   const replayOnly = c.req.query("replay_only") === "true";
-  const req = await jsonBody(c, ClaimReq);
+  const req = await jsonBody(c, ClaimReq, DEFAULT_LIMITS.envelopeBytes + REVIEW_ROUTING_BYTES);
   const digest = claimReceipt(req);
   const machine =
     req.machine === undefined || req.machine === null
@@ -141,15 +157,26 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
   );
   if (expired !== 0) notify(st.hub, ip.project.id);
   const id = ulid();
+  let why: string | undefined;
   let refused: StoreError | null = null;
   for (const r0 of workPlanReviewPending(ip.db)) {
     if (seen(ip, r0) === null) continue;
     try {
+      const origin = req.review_routing === undefined ? undefined : planReviewOrigin(ip, r0);
+      const selection =
+        origin === undefined || req.review_routing === undefined
+          ? undefined
+          : reviewSelection(req.review_routing, origin, now);
+      if (selection?.why !== undefined) {
+        why ??= `${r0.code}: the plan review waits for ${selection.why}`;
+        continue;
+      }
       const made = workPlanReviewClaim(ip.db, r0.id, r0.rev, asked, {
         id,
         key: req.key,
         digest,
         session: sess,
+        catalog_review: selection !== undefined,
       });
       if (made !== null) {
         notify(st.hub, ip.project.id);
@@ -167,7 +194,7 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
   }
   if (refused !== null) throw refused;
   idle(ip, sess, "plan_review", machine, req.provider ?? null);
-  return c.json({ run: null });
+  return c.json({ run: null, ...(why === undefined ? {} : { why }) });
 }
 
 /** `POST /v1/projects/{p}/plan-reviews/{id}/renew`. */
@@ -192,6 +219,7 @@ const Done = z.object({
   // The result of a question review; the store reads it against the round's questions.
   question_review: z.unknown().optional(),
   failed: z.string().nullish(),
+  route: Route.nullish(),
 });
 
 /** `POST /v1/projects/{p}/plan-reviews/{id}/end`. */
@@ -206,6 +234,7 @@ export async function end(c: Context, st: AppState): Promise<Response> {
     review: req.review ?? null,
     question_review: req.question_review ?? null,
     failed: req.failed ?? null,
+    ...(req.route == null ? {} : { route: req.route }),
   });
   const limits = st.msgLimits;
   const now = stNow(st);
@@ -235,6 +264,7 @@ export async function end(c: Context, st: AppState): Promise<Response> {
       session: session(ip),
       post: optionalPost(ip, r, limits, now),
       max: limits.bodyChars,
+      route: req.route == null ? null : JSON.stringify(req.route),
     },
     outcome,
   );

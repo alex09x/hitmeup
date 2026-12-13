@@ -34,6 +34,17 @@ export interface Assignment {
   candidate_id: string | null;
 }
 
+/** Only a worker role with a live grant may use dynamic catalog routing. */
+export function managedReviewer(c: Database, device: string): boolean {
+  return (
+    c
+      .query(
+        "SELECT 1 FROM worker_team_grants WHERE device_id=?1 AND role='reviewer' AND retired_at IS NULL",
+      )
+      .get(device) !== null
+  );
+}
+
 const notFound = () => new StoreError({ kind: "not_found" });
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -44,12 +55,16 @@ export function assignmentTx(
   runner: Runner,
   purpose: string,
   allowed: readonly Allowed[],
+  catalogReview = false,
 ): Assignment {
   let a: Assignment;
   if (purpose === "review") {
     const build = candidateTx(c, ticket);
     if (build === null) throw new StoreError({ kind: "run_gone" });
-    if (!independent(build, runner))
+    if (
+      !independent(build, runner) &&
+      !(catalogReview && build.agent_id !== runner.agent_id && managedReviewer(c, runner.device_id))
+    )
       throw rule("A review goes to another agent of a different model family.");
     const profile = profileRevisionTx(c, build.profile, build.profile_rev);
     if (profile === null) throw notFound();

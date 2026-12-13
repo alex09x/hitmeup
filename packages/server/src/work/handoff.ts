@@ -21,6 +21,7 @@ import { projectSettings } from "@hitmeup/store/src/project/settings.ts";
 import type { Request, Ticket } from "@hitmeup/store/src/project/work.ts";
 import { workRequest, workTicketById } from "@hitmeup/store/src/project/work.ts";
 import { workCommentHandoff } from "@hitmeup/store/src/project/work-comments.ts";
+import { workReviewReadyAt } from "@hitmeup/store/src/project/work-dispatch.ts";
 import {
   workPersonReturns,
   workReviewVerdicts,
@@ -88,6 +89,31 @@ export function buildFamily(ip: InProject, b: Run): string | null {
   return family;
 }
 
+/** The actual model of the candidate, when the builder reported it. */
+export function buildReviewOrigin(ip: InProject, b: Run, ready_at: number) {
+  const saved = workRunRoute(ip.db, b.id);
+  let model: string | null = null;
+  if (saved !== null) {
+    try {
+      const route = JSON.parse(saved) as { model?: unknown };
+      if (typeof route?.model === "string") model = route.model;
+    } catch {
+      // An older or unreadable route leaves the source's model in place.
+    }
+  }
+  return {
+    family: buildFamily(ip, b),
+    model: model ?? workSource(ip.db, b.id)?.provider?.model ?? null,
+    ready_at,
+    require_family: true,
+  };
+}
+
+/** Keep the fallback clock stable across claims of older Tickets without a dispatch row. */
+export function reviewReadyAt(ip: InProject, b: Run, rev: number): number {
+  return workReviewReadyAt(ip.db, b.ticket_id, rev) ?? b.ended_at ?? b.created_at;
+}
+
 /**
  * What an escalated fix is told: a stronger agent is asked for (the route
  * chooser takes the most capable model and the highest effort, a model other
@@ -137,6 +163,7 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
   // A delegated part keeps the repository base.
   const groupBranch =
     delegation !== null && "part" in delegation ? null : madeGroupBranch(ip.db, req.id);
+  let review_ready_at: number | undefined;
   if (r.purpose === "review") {
     const b = build !== null && build.id === r.candidate_id ? build : null;
     if (b === null) throw gone();
@@ -148,7 +175,8 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
         conflicts: diffs,
       });
     }
-    const family = buildFamily(ip, b);
+    review_ready_at = reviewReadyAt(ip, b, r.ticket_rev - 1);
+    const { family, model } = buildReviewOrigin(ip, b, review_ready_at);
     const prior = previousReview(ip.db, r);
     // Sent back from Done and returned unchanged: the candidate already lies in the group branch.
     const landed = groupBranch === null ? null : landedCandidate(ip.db, t.id, b.id, groupBranch);
@@ -160,6 +188,7 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
       base_sha: b.base_sha,
       head_sha: b.head_sha,
       family,
+      model,
       checks: reviewChecks(b),
       // No commit of its own: check the evidence on main, and end at the main head checked.
       ...(b.already_done === 1
@@ -204,6 +233,7 @@ export function handoff(ip: InProject, r: Run, now: number): Json {
       : [];
   return {
     ...runLimit(ip, roleOf(r.purpose)),
+    ...(review_ready_at === undefined ? {} : { review_ready_at }),
     ...(linked.length === 0 ? {} : { linked_projects: linked }),
     ...(ask === null ? {} : { ask }),
     ...(incoming !== null && outgoing !== null ? { ask_out: outgoing } : {}),

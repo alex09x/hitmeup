@@ -185,6 +185,8 @@ export const AgentShape = z.strictObject({
   enabled: z.boolean(),
   /** 0..1: the weekly share left under which the agent is not chosen. */
   weekly_threshold: z.number().optional(),
+  /** The review floor, defaulting to the agent’s weekly threshold. */
+  review_weekly_threshold: z.number().optional(),
   /** An enabled id among `models`, used when Jev does not answer. */
   fallback_model: z.string().optional(),
   /** Order in the list; it matters only without Jev. */
@@ -210,6 +212,9 @@ export function agentError(a: Agent): string | undefined {
   if (t !== undefined && (!Number.isFinite(t) || t < 0 || t > 1)) {
     return "The weekly threshold is between 0 and 1.";
   }
+  const review = a.review_weekly_threshold;
+  if (review !== undefined && (!Number.isFinite(review) || review < 0 || review > 1))
+    return "The review weekly threshold is between 0 and 1.";
   if (a.position > 1000) return "The position is at most 1000.";
   if (!effortsOk(a.efforts)) return "Each effort is listed once.";
   if (a.models.length > MODELS_MAX) return "Too many models.";

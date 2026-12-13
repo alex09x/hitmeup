@@ -19,6 +19,7 @@
 
 import { limitKey } from "./limit-key.ts";
 import { FLOOR } from "./route-config.ts";
+import { floorOf } from "./route-floor.ts";
 import { pool } from "./route-pool.ts";
 import { type Cached, eligible } from "./worker-catalog.ts";
 import type { Trust } from "./worker-policy.ts";
@@ -57,7 +58,9 @@ function lowest(
   } catch {
     return undefined;
   }
-  const t = open.filter((a) => limitKey(a).key === tool).map((a) => a.weekly_threshold ?? FLOOR);
+  const t = open
+    .filter((a) => limitKey(a).key === tool)
+    .map((a) => floorOf(a, avoid === undefined ? undefined : "review"));
   return t.length === 0 ? undefined : Math.min(...t);
 }
 

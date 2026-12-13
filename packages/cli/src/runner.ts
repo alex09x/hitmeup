@@ -31,7 +31,7 @@ import { nextWait } from "./host-reply.ts";
 import { Stop } from "./host-stop.ts";
 import { at, list, str } from "./json.ts";
 import type { FileLock } from "./lock.ts";
-import { blocked, heldFamilies } from "./route.ts";
+import { blocked, currentReviewRouting, heldFamilies } from "./route.ts";
 import { adoptKept } from "./runner-adopt.ts";
 import { resumeHeld } from "./runner-carry.ts";
 import {
@@ -285,10 +285,15 @@ export class Runner {
     const claimAsked = performance.now();
     let h: Record<string, unknown>;
     try {
-      // Builder families whose reviews wait for a weekly limit: their Tickets
-      // are left in Review and no Run is made for them. Not kept with the key.
-      const held = replayOnly || this.shape ? {} : heldFamilies(this.env.now());
-      const sent = Object.keys(held).length === 0 ? body : { ...body, held };
+      // Review availability is recomputed on each claim, outside the replay key.
+      const now = this.env.now();
+      const review = replayOnly || this.shape ? undefined : currentReviewRouting(now);
+      const held = review !== undefined || replayOnly || this.shape ? {} : heldFamilies(now);
+      const sent = {
+        ...body,
+        ...(Object.keys(held).length ? { held } : {}),
+        ...(review === undefined ? {} : { review_routing: review }),
+      };
       h = (await this.own.client.call("POST", path, { body: sent })) as Record<string, unknown>;
     } catch (e) {
       // The key's Run is over: the key is spent.

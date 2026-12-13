@@ -13,9 +13,12 @@
 // claim that no longer names it, takes the review.
 
 import { expect, test } from "bun:test";
-import { post } from "./board.ts";
+import { write } from "@hitmeup/store/src/conn.ts";
+import { getProjectDb } from "../src/projects.ts";
+import { get, post } from "./board.ts";
 import { build, reviewSetup } from "./review.ts";
-import { type Json, ok, team } from "./team.ts";
+import { call, type Json, ok, team } from "./team.ts";
+import { setup, teamMachine } from "./worker.ts";
 
 const claim = (
   t: Awaited<ReturnType<typeof team>>,
@@ -66,4 +69,72 @@ test("after the hold ends the same review is taken", async () => {
   await build(t, builder, list, "build", "end");
   expect((await ok(claim(t, rev, "a", list, { first: "x" }))).run).toBeNull();
   expect((await ok(claim(t, rev, "b", list, {}))).run).not.toBeNull();
+});
+
+test("a replay keeps the candidate completion time when the review dispatch row is missing", async () => {
+  const t = await team();
+  const [list, builder, rev] = await reviewSetup(t);
+  const built = await build(t, builder, list, "build", "end");
+  t.srv.clock.advance(30_000);
+  const take = () => ok(claim(t, rev, "review", list, {}));
+  const first = await take();
+  expect(first.review_ready_at).toBeNumber();
+  const db = getProjectDb(t.srv.state.projects, t.pid);
+  const ended = write(db, (c) => {
+    c.run("DELETE FROM work_dispatch WHERE purpose='review'");
+    return c
+      .query<{ ended_at: number }, [string]>("SELECT ended_at FROM work_runs WHERE id=?1")
+      .get(String((built.run as Json).id))?.ended_at;
+  });
+  expect(ended).toBeNumber();
+  expect((await take()).review_ready_at).toBe(ended);
+});
+
+test("the ticket claim and board report the same current review threshold", async () => {
+  const t = await team();
+  const [list, builder, rev] = await reviewSetup(t);
+  await build(t, builder, list, "build", "end");
+  const [id, token] = await teamMachine(t.srv, t.alex, 71);
+  await ok(
+    call(t.srv, "PUT", "/v1/projects/shop/worker-team", t.alex, { ...setup(id), group: "ops" }),
+  );
+  const agent = { agent: "claude", family: "second", models: ["sonnet"], free: true };
+  const routing = (threshold?: number) => ({
+    fallback_seconds: 30,
+    agents: [
+      {
+        ...agent,
+        ...(threshold === undefined ? {} : { quota: { threshold, left: 0.01, resets_at: null } }),
+      },
+    ],
+  });
+  const report = (review_routing: ReturnType<typeof routing>) =>
+    call(t.srv, "PUT", "/v1/worker/report", token, {
+      recipes: [],
+      templates: [],
+      slot: 1,
+      active: null,
+      review_routing,
+    });
+  const card = async () => {
+    const board = await get(t, t.alex, "/board");
+    const req = (board.requests as Json[]).find((r) => r.code === "site") as Json;
+    return (req.tickets as Json[])[0] as Json;
+  };
+  expect((await report(routing(0.2))).status).toBe(204);
+  const waiting = (await card()).limit_wait as Json;
+  expect(waiting.reason).toContain("second): under the 20 % review threshold");
+  const claim = await ok(
+    post(t, rev, "/runs/claim", {
+      key: "floor",
+      allowed: list,
+      review_routing: routing(0.2),
+    }),
+  );
+  expect(claim.run).toBeNull();
+  expect(claim.why).toContain(waiting.reason as string);
+  expect((await report(routing(0.15))).status).toBe(204);
+  expect(((await card()).limit_wait as Json).reason).toContain("15 % review threshold");
+  expect((await report(routing())).status).toBe(204);
+  expect((await card()).limit_wait).toBeUndefined();
 });

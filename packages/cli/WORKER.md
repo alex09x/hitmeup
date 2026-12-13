@@ -101,7 +101,7 @@ The agent catalog is the list of agents a machine may use. It is kept per machin
 
 Jev is the model that picks the agent for a Run. It is a small TypeSafe model (System One). For every Run of every role (plan, build, review, chat) the worker sends it the work text and the descriptions and prices of the models on offer. Jev answers with one agent, one model and one effort. Only agents that are on, approved on the machine, connected, not held by their weekly threshold (see [Limits](#limits)) and below their limit of parallel Runs are offered. An agent whose known remaining week is below its threshold is held and is not offered.
 
-- A review goes to an agent of another family than the build it judges.
+- A review prefers an agent of a different model family from the build or plan it judges.
 - When Jev does not answer, the first suitable agent in the catalog order runs, with its fallback model at medium effort. The Run says why.
 - No agent works until a catalog exists. The worker brings the old recipes into it at its first pass.
 
@@ -150,7 +150,7 @@ It shows the program, each argument, the whole command and its digest, and asks 
 
 For every Run of every role (plan, build, review, chat) the worker asks Jev (TypeSafe System One) once: which (agent, model) fits this work, and how much effort. Jev chooses among the enabled models of every agent that is on, allowed on this machine, connected, not held by its weekly threshold and below its limit of parallel Runs, using their descriptions and prices. Switched-off agents, models and efforts are never offered.
 
-- A review always goes to an agent of another family than the build it judges: Claude Code built, Codex reviews, and the reverse. When no enabled agent of another family exists, or all are over their limits, the Ticket waits and the Board shows why (`Waiting for an agent: …`). Such a Run never counts as a failure.
+- Ticket and plan reviews prefer a different model family. After the configured delay, an eligible different model in the original family can review when no other family is available. The review report labels this a same-family review. If no eligible reviewer can take the work, the board and worker log give the current reason.
 - When Jev does not answer (no key, an error), the first suitable agent in the catalog's order runs, at its fallback model and effort medium, and the Run says why.
 - The work text (the Ticket's title, text and criteria, the Request, or the chat message) goes to the Jev endpoint; the Run records the host it went to.
 - `hmu ticket show`, the Ticket's thread, the Board's cards and the Team show the agent, the model, the effort, who chose it and the weekly share.
@@ -190,9 +190,11 @@ A provider's week is the share of its weekly allowance that is left. The worker 
 
 ### Weekly thresholds
 
-Each agent has a weekly threshold, a number between 0 and 1, set on its card in **Settings → Agents**. An agent with no threshold uses 0.05. When the week is known and less is left than the threshold, the agent takes no new Run, and the Board and the Team say so. An unknown week never stops an agent. A week whose reset time has passed counts as unknown again.
+In **Settings → Agents**, set the weekly threshold and the optional review weekly threshold. Catalog and agent API bodies use `weekly_threshold` and `review_weekly_threshold` as shares from 0 to 1. Builds and fixes use `weekly_threshold`, which defaults to 0.05. An omitted review threshold inherits that value. A known weekly share below the role's threshold holds the agent. An unknown week or a week past its reset time leaves it eligible. These thresholds apply to subscription agents.
 
-When several agents share a provider, the choice checks each one against its own threshold. Jev is only offered agents that are free of their threshold when it is asked. After it answers, every agent is checked again against the store as it is then. So an agent that was held at first can run when its week came back, and one whose week fell in the meantime is skipped. A review waits (`Waiting for an agent: …`) when every agent of another family is held. A Run held this way is never a failure.
+Set `review_fallback_seconds` in `<config>/worker/routing.json` to choose the wait before trying a different model of the build or planner's family. The default is 300 seconds. The setting accepts integers from 0 to 86400. The wait starts when the Ticket is opened for review or the plan is submitted. Same-family fallback requires a recorded original model. Review routing ignores build pace penalties.
+
+When several agents share a provider, the choice checks each one against its own threshold. Jev is only offered agents that are free of their threshold when it is asked. After it answers, every agent is checked again against the store as it is then. So an agent that was held at first can run when its week came back, and one whose week fell in the meantime is skipped. A review blocked at claim waits without spending a Run.
 
 ### How the week is read
 
@@ -282,7 +284,7 @@ A person should decide only real choices. Two kinds of agent take the rest: a re
 
 ### Plan review
 
-When the planner writes a draft plan for a Request, a reviewer agent reads it before any Ticket is built. The reviewer is of another model family than the planner, has no repository, and checks four things: the plan covers the Request, holds nothing extra, orders the Tickets in a workable way and does not break the project's rules. It writes one of three results:
+When the planner writes a draft plan for a Request, a reviewer agent reads it before any Ticket is built. The reviewer prefers a different model family from the planner, has no repository, and checks four things: the plan covers the Request, holds nothing extra, orders the Tickets in a workable way and does not break the project's rules. It writes one of three results:
 
 - `approve`: the Request goes to Building. The reviewer may attach `notes` (remarks on the form of a criterion, written into that Ticket), `unblock` (superfluous `blocked_by` links to drop) and `merge` (chain entries to join into one Ticket). The plan is accepted with these changes applied.
 - `return`: the draft goes back to the planner with the remarks. This is for a plan that does not solve the Request, contradicts it, leaves out a required part or breaks a contract.

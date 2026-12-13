@@ -27,7 +27,7 @@ import { atRev, type By, type Request, requestTx } from "./work.ts";
 import { expireLead } from "./work-plan-lead.ts";
 import { awaitingReviewIds, plannerTx } from "./work-plan-review-awaiting.ts";
 import { lostReviews, noteLost } from "./work-plan-review-limits.ts";
-import { ROLE_REVIEWER } from "./work-run-assignment.ts";
+import { managedReviewer, ROLE_REVIEWER } from "./work-run-assignment.ts";
 import { deviceTx } from "./work-runs.ts";
 import { rule, senderTx } from "./work-sender.ts";
 import { runnerTx } from "./work-setup.ts";
@@ -77,6 +77,7 @@ export interface PlanReviewClaim {
   key: string;
   digest: Uint8Array;
   session: string;
+  catalog_review?: boolean;
 }
 
 const gone = () => new StoreError({ kind: "run_gone" });
@@ -254,7 +255,15 @@ export function workPlanReviewClaim(
       const planner = input === "questions" ? questionPlannerTx(tx, r.id) : plannerTx(tx, r.id);
       const runner = runnerTx(tx, by.actor, device);
       if (planner === null || runner === null) throw gone();
-      if (!independent(planner, by.actor, runner.family)) {
+      if (
+        !independent(planner, by.actor, runner.family) &&
+        !(
+          input === "plan" &&
+          ask.catalog_review &&
+          planner.agent_id !== by.actor &&
+          managedReviewer(tx, device)
+        )
+      ) {
         throw rule("A plan review goes to another agent of a different model family.");
       }
       const round = tx

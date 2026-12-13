@@ -57,6 +57,12 @@ export * as questionReview from "./question-review.ts";
 export * from "./repo-link.ts";
 export * from "./rerun.ts";
 export * as review from "./review.ts";
+export {
+  REVIEW_ROUTING_BYTES,
+  type ReviewOrigin,
+  ReviewRouting,
+  reviewSelection,
+} from "./review-routing.ts";
 export * from "./route.ts";
 export * from "./rules.ts";
 export * as runClean from "./run-clean.ts";

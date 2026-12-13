@@ -19,7 +19,14 @@
 // or its right: the commands are the profile's at the revision claimed, the
 // ref is made here, and green is counted here.
 
-import { ApiError, ulid, work } from "@hitmeup/proto";
+import {
+  ApiError,
+  DEFAULT_LIMITS,
+  REVIEW_ROUTING_BYTES,
+  reviewSelection,
+  ulid,
+  work,
+} from "@hitmeup/proto";
 import { isKind } from "@hitmeup/store";
 import { PROJECT_PAUSED_WHY, projectPause } from "@hitmeup/store/src/project/pause.ts";
 import type { By } from "@hitmeup/store/src/project/work.ts";
@@ -42,7 +49,13 @@ import type { InProject } from "../projects.ts";
 import { rfc3339 } from "../secret.ts";
 import { type AppState, now as stNow } from "../state.ts";
 import { cut, line, ticket } from "../work/core.ts";
-import { buildFamily, handoff, run as runView } from "../work/handoff.ts";
+import {
+  buildFamily,
+  buildReviewOrigin,
+  handoff,
+  reviewReadyAt,
+  run as runView,
+} from "../work/handoff.ts";
 import { expireOverdue, gone, LEASE_MS, short } from "../work/runs-core.ts";
 import { idle } from "../work/source.ts";
 import { inProjectAs } from "./reading.ts";
@@ -73,7 +86,7 @@ function again(ip: InProject, run: Run, now: number) {
 /** `POST /v1/projects/{p}/runs/claim`. */
 export async function claim(c: Context, st: AppState): Promise<Response> {
   const replayOnly = c.req.query("replay_only") === "true";
-  const req = await jsonBody(c, ClaimReq);
+  const req = await jsonBody(c, ClaimReq, DEFAULT_LIMITS.envelopeBytes + REVIEW_ROUTING_BYTES);
   const digest = claimReceipt(req);
   const machine =
     req.machine === undefined || req.machine === null ? null : cut(req.machine.trim(), 64);
@@ -107,12 +120,22 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
     const [, r, chat] = found;
     const name = work.ticketName(t.code, t.n);
     // A review the machine cannot take for a weekly limit stays in Review: no Run is made to be refused.
-    if (purpose === "review" && Object.keys(req.held).length > 0) {
+    let catalogReview = false;
+    if (
+      purpose === "review" &&
+      (req.review_routing !== undefined || Object.keys(req.held).length > 0)
+    ) {
       const build = t.candidate_id === null ? null : workRun(ip.db, t.candidate_id);
       const family = build === null ? null : buildFamily(ip, build);
       // `*`: the review role as a whole waits, whatever family built it (or none is found).
       const own = family === null ? undefined : req.held[family.trim().toLowerCase()];
-      const wait = own ?? req.held["*"];
+      let wait = own ?? req.held["*"];
+      if (req.review_routing !== undefined && build !== null) {
+        const origin = buildReviewOrigin(ip, build, reviewReadyAt(ip, build, ticket_rev));
+        const selection = reviewSelection(req.review_routing, origin, now);
+        wait = selection.why;
+        catalogReview = selection.agents.length > 0;
+      }
       if (wait !== undefined) {
         why ??= `${name}: the review waits for ${wait}`;
         continue;
@@ -137,6 +160,7 @@ export async function claim(c: Context, st: AppState): Promise<Response> {
           provider: req.provider ?? null,
           allowed: req.allowed,
           contained: req.contained,
+          catalog_review: catalogReview,
           lease_ms: LEASE_MS,
           body_chars: limits.bodyChars,
         },

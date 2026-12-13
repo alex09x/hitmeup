@@ -37,6 +37,7 @@ export interface Claim {
   provider: Provider | null;
   allowed: readonly Allowed[];
   contained: boolean;
+  catalog_review?: boolean;
   /** How long the claim holds without a renewal, ms. */
   lease_ms: number;
   body_chars: number;

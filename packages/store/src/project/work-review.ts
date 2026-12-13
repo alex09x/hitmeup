@@ -154,7 +154,9 @@ export function hasReviewer(
     .query<{ agent_id: string; device_id: string }, [string | null, string, number]>(
       `SELECT r.agent_id AS agent_id, r.device_id AS device_id FROM work_runners r
          JOIN functional_roles f ON f.principal_id=r.agent_id AND f.role='reviewer'
-         WHERE r.revoked_at IS NULL AND (r.family<>?1 OR ?3) AND r.agent_id<>?2`,
+         WHERE r.revoked_at IS NULL AND (r.family<>?1 OR ?3 OR EXISTS (
+           SELECT 1 FROM worker_team_grants g WHERE g.device_id=r.device_id AND g.role='reviewer' AND g.retired_at IS NULL
+         )) AND r.agent_id<>?2`,
     )
     .all(build.family, build.agent_id, build.purpose === "verify" ? 1 : 0);
   for (const { agent_id: agent, device_id: device } of rows) {

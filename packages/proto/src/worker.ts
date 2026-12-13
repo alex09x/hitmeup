@@ -16,6 +16,7 @@ import { z } from "zod";
 import { agentName } from "./agent.ts";
 import { jsonMap } from "./json-map.ts";
 import { providerLabel } from "./provider.ts";
+import { ReviewRouting } from "./review-routing.ts";
 
 /** The exact UTF-8 text an enrolled machine signs (no trailing newline). */
 export function signingString(
@@ -266,6 +267,7 @@ export const WorkerReport = z.strictObject({
   /** The dollar budgets of the agents that run on an API key; absent when none does. */
   budgets: z.array(Budget).max(32).optional(),
   /** The roles that wait for a weekly limit now; absent when none does. */
+  review_routing: ReviewRouting.optional(),
   waits: z.array(LimitWait).max(32).optional(),
   /** The folders of GitHub projects this machine refused to bind, with the reasons. */
   refused: z.array(Refusal).max(64).optional(),

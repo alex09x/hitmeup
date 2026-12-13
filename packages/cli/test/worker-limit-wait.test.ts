@@ -291,3 +291,28 @@ test("a change between two builder families keeps both lines", () => {
   expect([...cycle().keys()]).toEqual(["review:openai"]);
   expect(lines.map((l) => l.split(" ")[0])).toEqual(["waiting", "waiting", "weekly"]);
 });
+
+test("review threshold changes update the logged wait once", () => {
+  const d = tmp();
+  const reviewer = agent("claude", "anthropic");
+  reviewer.review_weekly_threshold = 0.15;
+  const agents = [reviewer, agent("codex", "openai")];
+  const [c, t] = [cached(agents), trust(agents)];
+  week(d, "claude", 0.1);
+  const lines: string[] = [];
+  const cycle = () => limitWaits(d, c, t, ["review"], NOW, (l) => lines.push(l), "UTC");
+  cycle();
+  cycle();
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain("anthropic: 10 % left, under 15 %");
+  reviewer.review_weekly_threshold = 0.2;
+  cycle();
+  cycle();
+  expect(lines).toHaveLength(2);
+  expect(lines[1]).toContain("under 20 %");
+  reviewer.review_weekly_threshold = 0.05;
+  cycle();
+  cycle();
+  expect(lines).toHaveLength(3);
+  expect(lines[2]).toContain("weekly limit wait ended");
+});

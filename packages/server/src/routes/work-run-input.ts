@@ -18,6 +18,7 @@ import {
   canonicalJson,
   GitAuthorShape,
   Provider,
+  ReviewRouting,
   RouteShape,
   review,
   routeError,
@@ -61,6 +62,7 @@ export const ClaimReq = z.object({
    * now, each with what it waits for (a weekly limit). Their Tickets stay in
    * Review and no Run is made. Not part of the claim's receipt.
    */
+  review_routing: ReviewRouting.optional(),
   held: z.record(z.string().max(128), z.string().max(1000)).default(() => ({})),
 });
 export type ClaimReq = z.infer<typeof ClaimReq>;

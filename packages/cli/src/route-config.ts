@@ -27,6 +27,7 @@ import { stateDir } from "./worker-state.ts";
 export const FILE = "routing.json";
 /** The floor of a provider the file does not name. */
 export const FLOOR = 0.05;
+export const REVIEW_FALLBACK_SECONDS = 300;
 
 export const Jev = z.strictObject({
   /** A JSON file that holds the TypeSafe key; $TYPESAFE_API_KEY comes first. */
@@ -91,6 +92,7 @@ export const Routing = z.strictObject({
   end_of_run: EndOfRun.optional(),
   rules_command: RulesCommand.optional(),
   pace: Pace.optional(),
+  review_fallback_seconds: z.number().int().min(0).max(86400).default(REVIEW_FALLBACK_SECONDS),
   /** Agents that run on an API key with a dollar budget, and their prices. */
   api: ApiConfig.optional(),
 });

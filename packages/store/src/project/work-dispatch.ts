@@ -17,6 +17,19 @@ import { read } from "../conn.ts";
 import { now, type ProjectDb } from "./index.ts";
 import { heldByGroupTx } from "./request-groups-order.ts";
 
+/** When this revision of a Ticket became available for review. */
+export function workReviewReadyAt(db: ProjectDb, id: string, rev: number): number | null {
+  return read(
+    db,
+    (c) =>
+      c
+        .query<{ created_at: number }, [string]>(
+          "SELECT created_at FROM work_dispatch WHERE id=?1 AND purpose='review'",
+        )
+        .get(`${id}:${rev}`)?.created_at ?? null,
+  );
+}
+
 /** An open intent: its Ticket, at which revision, for what. */
 export interface Intent {
   ticket_id: string;
