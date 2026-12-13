@@ -189,6 +189,10 @@ export async function end(c: Context, st: AppState): Promise<Response> {
     what = `Run ${run8}: already done on main at ${short(head)}, nothing changed. Evidence: ${where}`;
     body = `${name}: Running → Review. ${what}`;
     e = { kind: "already_done", head_sha: head, evidence: a.evidence };
+  } else if (req.infrastructure != null) {
+    what = `Run ${run8} interrupted: ${cut(req.infrastructure, 300)}`;
+    body = `${name}: ${what} The Ticket will retry when a worker can take it.`;
+    e = { kind: "infrastructure", why: req.infrastructure };
   } else {
     const why = req.failed ?? "";
     what = `Run ${run8} failed: ${cut(why.trim(), 160)}`;

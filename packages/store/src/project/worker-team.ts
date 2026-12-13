@@ -262,7 +262,7 @@ const READY: Record<Exclude<WorkerGrant["role"], "chat-host">, string> = {
 function dispatch(): string {
   return `SELECT d.id AS id,min(t.created_seq,r.created_seq) AS created,r.id AS request_id FROM work_dispatch d
                 JOIN work_tickets t ON d.ticket_id=t.id JOIN work_requests r ON r.id=t.request_id
-                WHERE r.chat_id=?1 AND d.state='open' AND (d.purpose='review')=(?2='reviewer')
+                WHERE r.chat_id=?1 AND d.state='open' AND d.created_at<=?3 AND (d.purpose='review')=(?2='reviewer')
                 AND (d.purpose='review' OR EXISTS(SELECT 1 FROM work_profiles p JOIN work_repos repo ON repo.name=p.repo
                     WHERE p.name=t.profile AND p.rev=(SELECT max(rev) FROM work_profiles WHERE name=p.name)))`;
 }
@@ -302,9 +302,11 @@ export function workerReadyHint(
     // A paused project has no new work for any project role; recovery is
     // found by the worker itself, not by this hint.
     if (projectPauseTx(c) !== null) return null;
+    const params =
+      role === "builder" || role === "reviewer" ? [group, role, now] : [group, role ?? repo];
     const found = c
-      .query<{ id: string; created: number; request_id: string }, [string, string]>(sql)
-      .all(group, role ?? repo);
+      .query<{ id: string; created: number; request_id: string }, (string | number)[]>(sql)
+      .all(...params);
     // Builder and reviewer: an intent whose Request its group holds is no work.
     const rows = role === "builder" || role === "reviewer" ? splitHeldTx(c, found).workable : found;
     // Then the other work the role's claim routes take (worker-team-ready.ts).

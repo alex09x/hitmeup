@@ -9,8 +9,8 @@
  */
 
 // An agent that can outlive the worker (runner-exec.ts launch/watch,
-// runner-handover.ts, Job.agent / Job.adopt / Job.release): the Done is the
-// same as before, and a record names the agent for the next worker.
+// runner-handover.ts, Job.agent / Job.adopt / Job.release): ordinary outcomes
+// keep their Done, and a record names the agent for the next worker.
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
@@ -29,6 +29,7 @@ import {
   readEnvelope,
   readRecord,
 } from "../src/runner-handover.ts";
+import { InfrastructureFailure } from "../src/runner-infrastructure.ts";
 import { clean } from "../src/runner-place.ts";
 import { alive, config, groups, pidIn, released, setup, sh, until } from "./detach-helpers.ts";
 
@@ -104,10 +105,11 @@ describe("Job.agent keeps its Done", () => {
     await until("the group to end", () => !alive(child) && !alive(rec.pid));
   });
 
-  test("a program that does not exist cannot start", async () => {
+  test("a missing program interrupts the Run with a startup reason", async () => {
     const s = setup();
-    const done = await s.job.agent(["/no/such/agent"], s.cwd, undefined, 20_000, []);
-    expect(done.stopped).toContain("cannot start /no/such/agent");
+    const run = s.job.agent(["/no/such/agent"], s.cwd, undefined, 20_000, []);
+    await expect(run).rejects.toBeInstanceOf(InfrastructureFailure);
+    await expect(run).rejects.toThrow("cannot start /no/such/agent");
   });
 });
 

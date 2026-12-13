@@ -14,7 +14,7 @@
 
 import type { Database } from "bun:sqlite";
 import { read } from "../conn.ts";
-import type { ProjectDb } from "./index.ts";
+import { now, type ProjectDb } from "./index.ts";
 import { heldByGroupTx } from "./request-groups-order.ts";
 
 /** An open intent: its Ticket, at which revision, for what. */
@@ -23,6 +23,8 @@ export interface Intent {
   ticket_rev: number;
   purpose: string;
 }
+
+export const INFRASTRUCTURE_NOTE = "Waiting for infrastructure: ";
 
 /**
  * The one decision of which open intents a role may be told about or may
@@ -67,13 +69,13 @@ export function workDispatchSplit(db: ProjectDb): {
 } {
   return read(db, (c) => {
     const rows = c
-      .query<OpenRow, []>(
+      .query<OpenRow, [number]>(
         `SELECT d.ticket_id AS ticket_id, d.ticket_rev AS ticket_rev, d.purpose AS purpose,
                 t.request_id AS request_id
            FROM work_dispatch d JOIN work_tickets t ON t.id=d.ticket_id
-          WHERE d.state='open' ORDER BY d.created_at, d.id`,
+          WHERE d.state='open' AND d.created_at<=?1 ORDER BY d.created_at, d.id`,
       )
-      .all();
+      .all(now(db));
     const { workable, held } = splitHeldTx(c, rows);
     return {
       workable: workable.map(bare),
@@ -94,7 +96,7 @@ export function retireTx(c: Database, id: string, at: number): void {
   ).run(id, at);
 }
 
-/** Open an intent for Ticket `id` at revision `rev`. */
+/** Open an intent for Ticket `id` at revision `rev`. A future timestamp delays dispatch. */
 export function openTx(
   c: Database,
   id: string,

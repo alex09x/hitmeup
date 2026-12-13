@@ -144,6 +144,18 @@ function job(purpose: string, argv: string[], protocol?: string, seen: Seen[] = 
 
 const noted = (name: string) => readFileSync(join(rec, name), "utf8");
 
+test("the Runner sends machine interruptions separately from failed reviews", async () => {
+  const [disk] = await build(job("review", ["sh", "-c", "echo 'write: ENOSPC' >&2; exit 1"]));
+  expect(disk).toHaveProperty("infrastructure", "Insufficient disk space (ENOSPC).");
+  const [startup] = await build(job("review", [join(d, "missing-review-agent")]));
+  expect(String(startup.infrastructure)).toContain("cannot start");
+  const [earlyExit] = await build(job("review", ["/bin/sh", "-c", "exit 3"], "acp"));
+  expect(earlyExit).toHaveProperty("infrastructure", "The agent exited before work began.");
+  const [failed] = await build(job("review", ["sh", "-c", "echo 'review failed' >&2; exit 1"]));
+  expect(String(failed.failed)).toContain("review failed");
+  expect(failed.infrastructure).toBeUndefined();
+});
+
 describe("the tool in a review Run", () => {
   test("it gets the same inherited variables as in a build Run", async () => {
     await build(job("build", ["sh", "-c", "cat > /dev/null; faketool build"]));

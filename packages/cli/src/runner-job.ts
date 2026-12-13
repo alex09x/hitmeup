@@ -49,6 +49,7 @@ import { Done, local } from "./runner-exec.ts";
 import type { Git } from "./runner-git.ts";
 import { changedPaths } from "./runner-git-merge.ts";
 import { agentDir, type Handover } from "./runner-handover.ts";
+import { requireInfrastructure } from "./runner-infrastructure.ts";
 import { type Activity, indexPath, isObj, parts, runDir, str } from "./runner-place.ts";
 import { Preserved } from "./runner-preserve.ts";
 import { endScope, freshScope, restartRun, type ScopeRun } from "./runner-scope.ts";
@@ -291,6 +292,7 @@ export class Job {
   ): Promise<Done> {
     try {
       const done = await this.#agentRun(argv, cwd, stdin, timeoutMs, more, follow);
+      requireInfrastructure(done, true);
       this.#noteCredit(done);
       return done;
     } finally {
@@ -450,7 +452,7 @@ export class Job {
   async adopt(rec: Handover): Promise<Done> {
     try {
       this.send(rec.kind, []);
-      return await this.#observe(
+      const done = await this.#observe(
         rec.kind,
         rec.argv,
         rec.cwd,
@@ -459,6 +461,8 @@ export class Job {
         rec.billing ?? this.j.billing,
         { at: rec.started },
       );
+      requireInfrastructure(done, true);
+      return done;
     } finally {
       await this.#after(rec.argv);
     }
@@ -749,6 +753,7 @@ export class Job {
     const result = done.withOutput(tail.text, stopped);
     entry.state = result.ok() ? "done" : "failed";
     this.send(undefined, [{ ...entry }]);
+    requireInfrastructure(result);
     return [entry.n, result];
   }
 }

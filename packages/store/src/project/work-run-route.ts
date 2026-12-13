@@ -41,6 +41,7 @@ export type End =
     }
   /** It has none. */
   | { kind: "failed"; why: string }
+  | { kind: "infrastructure"; why: string }
   /** It asks a linked project instead of changing anything (work-run-ask.ts). */
   | RunAskEnd
   /** A fix round that changed no code: it names the head of the candidate to submit again (work-resubmit.ts). */

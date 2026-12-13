@@ -40,6 +40,7 @@ import { atRev, type By, changedTx, logTx, type Post, requestTx, ticketTx } from
 import type { Claim } from "./work-claim-input.ts";
 import { bind } from "./work-comment-outcomes.ts";
 import { claimGuard, peerClaimed, peerRef } from "./work-delegate.ts";
+import { INFRASTRUCTURE_NOTE } from "./work-dispatch.ts";
 import { pin, pinned } from "./work-git-authors.ts";
 import { noteReviewPolicy } from "./work-review-policy.ts";
 import { assignmentTx, ROLE_BUILDER, ROLE_REVIEWER } from "./work-run-assignment.ts";
@@ -197,10 +198,10 @@ export function workClaim(
       const runner = device === null ? null : runnerTx(tx, by.actor, device);
       if (runner === null) throw new StoreError({ kind: "forbidden" });
       const intent = tx
-        .query<{ id: string; purpose: string; rebase: number }, [string, number]>(
-          "SELECT id, purpose, rebase FROM work_dispatch WHERE ticket_id=?1 AND ticket_rev=?2 AND state='open'",
+        .query<{ id: string; purpose: string; rebase: number }, [string, number, number]>(
+          "SELECT id, purpose, rebase FROM work_dispatch WHERE ticket_id=?1 AND ticket_rev=?2 AND state='open' AND created_at<=?3",
         )
-        .get(t.id, t.rev);
+        .get(t.id, t.rev, by.now);
       // A Ticket that waits for a person is handed to no Runner, whatever
       // intent is on record for it.
       if (intent === null) throw new StoreError({ kind: "stale", rev: t.rev });
@@ -234,11 +235,12 @@ export function workClaim(
       writeTx(db, tx, post.msg, [], post.recipients, post.limits);
       const fence =
         tx
-          .query<{ fence: number }, [string, string, number, string]>(
+          .query<{ fence: number }, [string, string, number, string, string]>(
             `UPDATE work_tickets SET state=?4, holder=?2, waits=NULL, fence=fence+1,
+                   note=CASE WHEN note LIKE ?5 THEN NULL ELSE note END,
                    rev=rev+1, updated_at=?3 WHERE id=?1 RETURNING fence`,
           )
-          .get(t.id, as.actor, as.now, to)?.fence ?? 0;
+          .get(t.id, as.actor, as.now, to, `${INFRASTRUCTURE_NOTE}%`)?.fence ?? 0;
       tx.query("UPDATE work_dispatch SET state='claimed' WHERE id=?1").run(intent.id);
       tx.query(
         `INSERT INTO work_runs(id, ticket_id, purpose, fence, agent_id, session_id, device_id,

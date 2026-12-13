@@ -29,6 +29,7 @@ import { askPrompt } from "./runner-ask.ts";
 import type { Done } from "./runner-exec.ts";
 import { transport } from "./runner-git-author.ts";
 import { reviewChanges } from "./runner-git-merge.ts";
+import { InfrastructureFailure, infrastructureReason } from "./runner-infrastructure.ts";
 import type { Job } from "./runner-job.ts";
 import { runLimitMs } from "./runner-limit.ts";
 import { OCR_FILE, runOcr } from "./runner-ocr.ts";
@@ -98,7 +99,7 @@ function readContext(scope: string): ReviewContext {
   return { ...parsed.data, change: landed === undefined ? change : { ...change, landed } };
 }
 
-/** The external review step; whatever goes wrong in it is a record, never a failed Run. */
+/** Record an ordinary external review failure. Machine interruptions end the Run. */
 export async function ocrStep(
   job: Job,
   git: ReturnType<typeof transport>,
@@ -120,6 +121,8 @@ export async function ocrStep(
       ...(job.j.cancel !== undefined ? { cancel: job.j.cancel } : {}),
     });
   } catch (e) {
+    const machine = infrastructureReason(e);
+    if (machine !== undefined) throw new InfrastructureFailure(machine);
     const reason = `the ocr step failed: ${(e as Error).message}`.slice(0, 256);
     return { record: { ran: false, secs: 0, reason } };
   }

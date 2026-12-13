@@ -67,6 +67,7 @@ import {
   verifyAuthors,
 } from "./runner-git-author.ts";
 import { builtOn, headCommit, headMessage } from "./runner-git-tree.ts";
+import { infrastructureReason } from "./runner-infrastructure.ts";
 import type { Job } from "./runner-job.ts";
 import { leadRun } from "./runner-lead.ts";
 import { runLimitMs } from "./runner-limit.ts";
@@ -159,7 +160,11 @@ export async function build(job: Job): Promise<[Record<string, unknown>, string 
     try {
       return [said({ review: await reviewRun(job) }), undefined];
     } catch (e) {
-      return [said(failed(reason(e))), undefined];
+      const machine = infrastructureReason(e);
+      return [
+        said(machine === undefined ? failed(reason(e)) : { infrastructure: machine }),
+        undefined,
+      ];
     }
   }
   const report: { words?: string } = {};
@@ -173,7 +178,8 @@ export async function build(job: Job): Promise<[Record<string, unknown>, string 
     else end = resultEnd(result);
     push = head;
   } catch (e) {
-    end = failed(reason(e));
+    const machine = infrastructureReason(e);
+    end = machine === undefined ? failed(reason(e)) : { infrastructure: machine };
   }
   return [said(end, report.words), push];
 }

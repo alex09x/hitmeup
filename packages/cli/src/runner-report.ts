@@ -56,11 +56,14 @@ export const readReport = (p: Pinned) => maskRegistered(readNamed(p, "report.md"
 
 /** Free text in the Run end. Keep the fields used to identify and settle the Run intact. */
 export function maskEndText<T extends Record<string, unknown>>(end: T): T {
-  const { report, failed } = end;
+  const { report, failed, infrastructure } = end;
   return {
     ...end,
     ...(typeof report === "string" ? { report: maskRegistered(report) } : {}),
     ...(typeof failed === "string" ? { failed: maskRegistered(failed) } : {}),
+    ...(typeof infrastructure === "string"
+      ? { infrastructure: [...maskRegistered(infrastructure)].slice(0, 500).join("") }
+      : {}),
   };
 }
 

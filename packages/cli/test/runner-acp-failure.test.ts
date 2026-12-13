@@ -18,9 +18,49 @@ import { join } from "node:path";
 import { Feed } from "../src/run-activity.ts";
 import { runAcp } from "../src/runner-acp.ts";
 import { acpFailure } from "../src/runner-acp-error.ts";
+import { Done } from "../src/runner-exec.ts";
+import { requireInfrastructure } from "../src/runner-infrastructure.ts";
 
 const never = new Promise<string>(() => {});
 const fixture = join(import.meta.dir, "fixtures/fixture-acp.ts");
+
+test("a missing ACP executable and an adapter that exits before initialization interrupt the Run", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "hmu-acp-start-"));
+  for (const [argv, reason] of [
+    [[join(cwd, "missing")], "cannot start"],
+    [["/bin/sh", "-c", "exit 3"], "exited before work began"],
+  ] as const) {
+    const done = await runAcp(
+      [...argv],
+      [],
+      {
+        cwd,
+        prompt: "do it",
+        options: {},
+        feed: new Feed("acp", cwd),
+        week: {},
+        claude: {},
+      },
+      5_000,
+      never,
+    );
+    expect(() => requireInfrastructure(done, true)).toThrow(reason);
+  }
+});
+
+test("check diagnostics distinguish exhausted disks and unavailable nodes from a red check", () => {
+  for (const [diagnostic, reason] of [
+    ["write: ENOSPC", "Insufficient disk space"],
+    ["CHECK: FAILED at: no build node answered", "No build node"],
+  ]) {
+    expect(() => requireInfrastructure(new Done(1, diagnostic ?? "", "", undefined, 0))).toThrow(
+      reason,
+    );
+  }
+  expect(() =>
+    requireInfrastructure(new Done(1, "2 tests failed", "", undefined, 0)),
+  ).not.toThrow();
+});
 
 async function failing(error: unknown, extra: [string, string][] = []) {
   const d = mkdtempSync(join(tmpdir(), "hmu-acp-fail-"));
@@ -45,6 +85,7 @@ describe("a failed ACP session", () => {
       data: { details: "auto mode refused kb_get" },
     });
     expect(done.exit).toBe(1);
+    expect(() => requireInfrastructure(done, true)).not.toThrow();
     expect(done.err.length).toBeGreaterThan(40_000);
     expect(done.err).toContain("[session/create] sessionId=s1199 phase=register");
     expect(done.err).not.toContain("the ACP session failed");

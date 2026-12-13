@@ -11,6 +11,9 @@
 // Reviews of candidates (hitmeup-server tests/work_reviews.rs).
 
 import { expect, test } from "bun:test";
+import { read } from "@hitmeup/store/src/conn.ts";
+import { workTicketById } from "@hitmeup/store/src/project/work.ts";
+import { getProjectDb } from "../src/projects.ts";
 import { get, go, post, send, thread } from "./board.ts";
 import { build, family, finish, reviewer, reviewSetup, verdict } from "./review.ts";
 import { allowed, claim, end, ready, runnerDevice, tokenOf } from "./runs.ts";
@@ -18,6 +21,59 @@ import { expectError } from "./support.ts";
 import { type Json, ok, team } from "./team.ts";
 
 const ticket1 = (t: Awaited<ReturnType<typeof team>>) => get(t, t.alex, "/requests/site/tickets/1");
+
+test("machine interruptions retry the same candidate without spending failure limits", async () => {
+  const t = await team();
+  const [list, builder, reviewer] = await reviewSetup(t);
+  const db = getProjectDb(t.srv.state.projects, t.pid);
+  const interruptions = [
+    [builder, "ready", "No build node is available."],
+    [builder, "ready", "Agent startup failed."],
+    [builder, "ready", "The agent exited before work began."],
+  ] as const;
+  const interrupt = async (actor: string, attempt: string, state: string, reason: string) => {
+    const h = await ok(claim(t, actor, attempt, list));
+    const data = { key: attempt, fence: (h.run as Json).fence, infrastructure: reason };
+    const ended = await ok(post(t, actor, finish(h), data));
+    expect(ended).toMatchObject({ ticket_state: state, waits: null });
+    expect(await ok(post(t, actor, finish(h), data))).toEqual(ended);
+    const ticket = await ticket1(t);
+    expect(ticket).toMatchObject({
+      holder: null,
+      wait_reason: `Waiting for infrastructure: ${reason}`,
+    });
+    expect(workTicketById(db, String(ticket.id))).toMatchObject({
+      failed_reviews: 0,
+      failed_runs: 0,
+      escalated: false,
+    });
+    const counters = read(db, (c) =>
+      c
+        .query<{ review_returns: number }, [string]>(
+          "SELECT review_returns FROM work_tickets WHERE id=?1",
+        )
+        .get(String(ticket.id)),
+    );
+    expect(counters?.review_returns).toBe(0);
+    expect((await ok(claim(t, actor, `early-${attempt}`, list))).run).toBeNull();
+    t.srv.clock.advance(30_000);
+    return h;
+  };
+  for (const [index, [actor, state, reason]] of interruptions.entries())
+    await interrupt(actor, `machine-${index}`, state, reason);
+  const first = await build(t, builder, list, "build", "built");
+  const candidate = (first.run as Json).id;
+  for (let i = 0; i < 3; i++) {
+    const h = await interrupt(reviewer, `disk-${i}`, "review", "Insufficient disk space (ENOSPC).");
+    expect((h.candidate as Json).id).toBe(candidate);
+  }
+  const h = await ok(claim(t, reviewer, "recovered", list));
+  expect((h.candidate as Json).id).toBe(candidate);
+  expect((await ticket1(t)).wait_reason).toBeNull();
+  expect((await ok(post(t, reviewer, finish(h), verdict(h, "met", "met")))).ticket_state).toBe(
+    "accepted",
+  );
+});
 
 test("a returned candidate is only a fix source", async () => {
   const t = await team();

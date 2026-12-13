@@ -28,6 +28,7 @@ import type { Runner } from "./runner.ts";
 import { checkCandidate } from "./runner-build.ts";
 import type { EndCommandOptions } from "./runner-end-command.ts";
 import { forCandidate, transport } from "./runner-git-author.ts";
+import { infrastructureReason } from "./runner-infrastructure.ts";
 import { clean } from "./runner-place.ts";
 import { carryLost } from "./runner-recover.ts";
 import { maskEndText } from "./runner-report.ts";
@@ -77,7 +78,14 @@ async function publish(r: Runner, k: kept.Kept, end: End, head: string): Promise
   if (!renewed) return end;
   const watch = new Watch(asked, r.lease(h));
   const [ref, name] = [str(h, "run", "ref"), str(h, "repo", "name")];
-  const failure = (why: string): End => ({ key: k.end_key, fence: kept.keptFence(k), failed: why });
+  const failure = (why: string): End => {
+    const machine = infrastructureReason(why);
+    return {
+      key: k.end_key,
+      fence: kept.keptFence(k),
+      ...(machine === undefined ? { failed: why } : { infrastructure: machine }),
+    };
+  };
   let git: ReturnType<typeof forCandidate>;
   try {
     // A repository without an author: the identity the build committed with, kept in its end.
@@ -168,6 +176,7 @@ export function endedLine(
 ) {
   let how = "ended";
   if (typeof end.failed === "string") how = `failed (${said ?? end.failed})`;
+  else if (typeof end.infrastructure === "string") how = `interrupted (${end.infrastructure})`;
   else if (end.unchanged !== undefined)
     how = "ended with the code unchanged, the same candidate is sent back";
   else if (end.already_done !== undefined)
@@ -180,6 +189,19 @@ export function whyLine(why: string, end: End, said: string | undefined): string
   const same =
     said !== undefined && typeof end.failed === "string" && why.trim() === end.failed.trim();
   return line(same ? said : why, 300);
+}
+
+/** A full state volume can prevent saving the interruption locally. Still try to deliver it. */
+export function keepEnd(r: Runner, k: kept.Kept): void {
+  if (k.end !== null) k.end = maskEndText(k.end);
+  try {
+    kept.keep(r.state, k);
+  } catch (e) {
+    if (typeof k.end?.infrastructure !== "string" || infrastructureReason(e) === undefined) throw e;
+    r.say(
+      `run ${kept.keptId(k)}: the state volume cannot save its interruption; sending it directly`,
+    );
+  }
 }
 
 /** Send the end of `k` (a Run with none had its Runner die under it), its result pushed first; then forget it. */
@@ -210,7 +232,7 @@ export async function settle(r: Runner, k: kept.Kept, given?: string): Promise<v
   r.endsAfter("pushed");
   if (JSON.stringify(k.end) !== JSON.stringify(end)) {
     k.end = end;
-    kept.keep(r.state, k);
+    keepEnd(r, k);
   }
   const body = { ...end, fence: kept.keptFence(k), key: k.end_key };
   const path = `${r.project}/${kind(k)}/${segment(kept.keptId(k))}/end`;

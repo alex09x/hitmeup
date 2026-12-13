@@ -93,6 +93,7 @@ export const EndReq = z.object({
   key: z.string(),
   result: ResultReq.nullish(),
   failed: z.string().nullish(),
+  infrastructure: z.string().trim().min(1).max(1000).nullish(),
   /** A build or fix that asks a linked project instead of changing anything. */
   ask: ask.RunAsk.nullish(),
   /** A fix round that changed no code: the head of the candidate it sends back to review. */
@@ -133,12 +134,18 @@ export function endReceipt(r: EndReq): Uint8Array {
     const bad = routeError(r.route);
     if (bad !== undefined) throw invalid(bad);
   }
-  const given = [r.result, r.failed, r.review, r.ask, r.unchanged, r.already_done].filter(
-    (x) => x !== undefined && x !== null,
-  ).length;
+  const given = [
+    r.result,
+    r.failed,
+    r.review,
+    r.ask,
+    r.unchanged,
+    r.already_done,
+    r.infrastructure,
+  ].filter((x) => x !== undefined && x !== null).length;
   if (given !== 1) {
     throw invalid(
-      "Give one of `result`, `review`, `ask`, `failed`, `unchanged` or `already_done`.",
+      "Give one of `result`, `review`, `ask`, `failed`, `unchanged`, `already_done` or `infrastructure`.",
     );
   }
   const w: Record<string, unknown> = {
@@ -148,6 +155,7 @@ export function endReceipt(r: EndReq): Uint8Array {
     failed: r.failed ?? null,
     report: r.report ?? null,
   };
+  if (r.infrastructure != null) w.infrastructure = r.infrastructure;
   if (r.comment_answers.length > 0) w.comment_answers = r.comment_answers;
   if (r.result !== undefined && r.result !== null) {
     const res: Record<string, unknown> = {

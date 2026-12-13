@@ -12,6 +12,24 @@
 // leading reason of the Run (the error first, the adapter's stderr after).
 
 import { maskRegistered } from "@hitmeup/proto";
+import { Done } from "./runner-exec.ts";
+import { infrastructureReason } from "./runner-infrastructure.ts";
+
+export const STREAMS_CLOSED = { code: -32000, message: "the agent closed its streams" };
+
+/** Startup errors and an early stream close can be retried on another worker. */
+export function acpEnd(
+  error: unknown,
+  stderr: string,
+  secs: number,
+  progress: { prompting: boolean; worked: boolean },
+): Done {
+  const lead = acpFailure(error);
+  let startup: string | undefined;
+  if (error === STREAMS_CLOSED && !progress.worked) startup = "The agent exited before work began.";
+  else if (!progress.prompting) startup = `Agent startup failed: ${lead}`;
+  return new Done(1, "", stderr, undefined, secs, lead, infrastructureReason(error) ?? startup);
+}
 
 /** The most characters of the JSON-RPC data kept in the text. */
 const DATA_MAX = 1000;

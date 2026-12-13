@@ -57,11 +57,13 @@ export class Done {
     readonly secs: number,
     /** A failure text that why() puts first and keeps whole, up to LEAD_MAX characters. */
     readonly lead?: string,
+    /** A process launch or protocol startup failure. */
+    readonly startup?: string,
   ) {}
 
   /** The same end with other output; the leading text stays. */
   withOutput(out: string, stopped: string | undefined = this.stopped): Done {
-    return new Done(this.exit, out, this.err, stopped, this.secs, this.lead);
+    return new Done(this.exit, out, this.err, stopped, this.secs, this.lead, this.startup);
   }
 
   /** The output and failure text that can leave the agent's invocation. */
@@ -73,6 +75,7 @@ export class Done {
       this.stopped === undefined ? undefined : maskRegistered(this.stopped),
       this.secs,
       this.lead === undefined ? undefined : maskRegistered(this.lead),
+      this.startup === undefined ? undefined : maskRegistered(this.startup),
     );
   }
 
@@ -169,7 +172,10 @@ function execute(x: Exec, cancel: Promise<string>, inherit: boolean): Promise<Do
         ),
       x.timeoutMs,
     );
-    child.on("error", (e) => finish(stopped(`cannot start ${program}: ${e.message}`)));
+    child.on("error", (e) => {
+      const why = `cannot start ${program}: ${e.message}`;
+      finish(new Done(undefined, "", "", why, secs(), undefined, why));
+    });
     if (child.stdin) {
       child.stdin.on("error", () => {});
       child.stdin.end(x.stdin);

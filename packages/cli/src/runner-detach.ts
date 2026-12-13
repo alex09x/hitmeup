@@ -98,7 +98,7 @@ function startable(program: string, cwd: string, env: Record<string, string>): b
  */
 export function launch(x: Exec, d: Detach): Handover | Done {
   const started = Date.now();
-  const stopped = (why: string) => new Done(undefined, "", "", why, 0).masked();
+  const stopped = (why: string) => new Done(undefined, "", "", why, 0, undefined, why).masked();
   const [program] = x.argv;
   if (program === undefined) return stopped("no program to run");
   const env: Record<string, string> = childEnv();
@@ -259,7 +259,13 @@ export function watch(rec: Handover, ending: Ending): Promise<Done> {
     };
     const ended = (code: number | undefined, gentle = false) => {
       const out = rec.kind === "none" ? readText(rec.files.stdout, max) : "";
-      finish(new Done(code, out, readText(rec.files.stderr, max), undefined, secs()), true, gentle);
+      const err = readText(rec.files.stderr, max);
+      const startup =
+        (code === 126 || code === 127) &&
+        /^hmu-agent:.*(?:not found|permission denied|cannot execute)/im.test(err)
+          ? `cannot start ${program}: ${err.trim()}`
+          : undefined;
+      finish(new Done(code, out, err, undefined, secs(), undefined, startup), true, gentle);
     };
     const alive = (): boolean => {
       try {

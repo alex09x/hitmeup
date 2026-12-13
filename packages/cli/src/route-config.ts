@@ -272,11 +272,12 @@ export function shortOfSpace(
   return `only ${(free / GB).toFixed(1)} GB free on the ${what} volume, under the floor of ${(floor / GB).toFixed(0)} GB; no work is taken`;
 }
 
-/** Why no new Run is claimed: the worktrees folder is not there, or its volume (else the state's) is short of space. */
+/** Why no new Run is claimed on this machine. */
 export function limitsBlocked(
   l: Limits,
   state: string,
   v: (k: string) => string | undefined,
+  space = freeBytes,
 ): string | undefined {
   if (l.worktrees !== undefined) {
     let dir = false;
@@ -287,7 +288,15 @@ export function limitsBlocked(
     }
     if (!dir)
       return `the worktrees folder ${l.worktrees} is not there (is its disk mounted?); no work is taken`;
-    return shortOfSpace(freeBytes(l.worktrees, v), l.floorBytes, "worktrees");
   }
-  return shortOfSpace(freeBytes(state, v), l.floorBytes, "state");
+  const volumes = [
+    [l.worktrees ?? join(state, "work"), "worktrees"],
+    [state, "state"],
+    ["/", "system"],
+  ] as const;
+  for (const [path, label] of volumes) {
+    const blocked = shortOfSpace(space(path, v), l.floorBytes, label);
+    if (blocked !== undefined) return blocked;
+  }
+  return undefined;
 }

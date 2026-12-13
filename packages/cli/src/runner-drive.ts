@@ -41,7 +41,7 @@ import { goneAfterRelease, renewReleased } from "./runner-release-gone.ts";
 import { repeatOff } from "./runner-repeat.ts";
 import { missingNote } from "./runner-rules.ts";
 import { resolveRulesFor } from "./runner-rules-source.ts";
-import { endOptions, forget, renew, settle } from "./runner-settle.ts";
+import { endOptions, forget, keepEnd, renew, settle } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import type { Watch } from "./runner-watch.ts";
 import { salvageRoot } from "./salvage.ts";
@@ -392,7 +392,7 @@ export async function doRun(
     // A lead Run's end is one decision or a failure, read strictly: it carries no route.
     if (chosen.route !== undefined && !kept.isLead(k)) end.route = chosen.route;
     k.end = end;
-    kept.keep(r.state, k);
+    keepEnd(r, k);
     await settle(r, k);
     return out.kind === "quit" ? "quit" : "ran";
   } finally {

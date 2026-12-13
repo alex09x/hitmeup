@@ -21,6 +21,11 @@ import { join } from "node:path";
 import type { review } from "@hitmeup/proto";
 import { type Done, local } from "./runner-exec.ts";
 import type { Git } from "./runner-git.ts";
+import {
+  InfrastructureFailure,
+  infrastructureReason,
+  requireInfrastructure,
+} from "./runner-infrastructure.ts";
 
 /** The file in the review scope that holds the command's output. */
 export const OCR_FILE = "ocr-review.txt";
@@ -97,6 +102,8 @@ export async function runOcr(i: OcrInput): Promise<OcrResult> {
     try {
       await copyOf(i, dir);
     } catch (e) {
+      const reason = infrastructureReason(e);
+      if (reason !== undefined) throw new InfrastructureFailure(reason);
       return notRan(`cannot make the Git copy: ${(e as Error).message}`, secs());
     }
     const done = await local(
@@ -108,6 +115,7 @@ export async function runOcr(i: OcrInput): Promise<OcrResult> {
       },
       i.cancel,
     );
+    requireInfrastructure(done);
     if (!done.ok()) return notRan(done.why(argv[0] ?? ""), done.secs);
     const text = done.err === "" ? done.out : `${done.out}\n--- stderr ---\n${done.err}`;
     const file = join(i.scope, OCR_FILE);
@@ -115,6 +123,8 @@ export async function runOcr(i: OcrInput): Promise<OcrResult> {
       mkdirSync(i.scope, { recursive: true });
       writeFileSync(file, text);
     } catch (e) {
+      const reason = infrastructureReason(e);
+      if (reason !== undefined) throw new InfrastructureFailure(reason);
       return notRan(`cannot write ${OCR_FILE}: ${(e as Error).message}`, done.secs);
     }
     return { file, record: { ran: true, remarks: countRemarks(done.out), secs: done.secs } };

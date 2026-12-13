@@ -30,6 +30,7 @@ import {
   RECORD_FILE,
   readRecord,
 } from "../src/runner-handover.ts";
+import { InfrastructureFailure } from "../src/runner-infrastructure.ts";
 import { alive, groups, pidIn, released, setup, sh, until } from "./detach-helpers.ts";
 
 afterAll(() => {
@@ -111,10 +112,11 @@ describe("launch", () => {
     // The record's own place is taken by a folder with something in it.
     mkdirSync(join(agentDir(s.cwd), RECORD_FILE, "x"), { recursive: true });
     const pidfile = join(s.state, "pid");
-    const done = await s.job.agent(sh('echo $$ > "$P"; sleep 60'), s.cwd, undefined, 60_000, [
+    const run = s.job.agent(sh('echo $$ > "$P"; sleep 60'), s.cwd, undefined, 60_000, [
       ["P", pidfile],
     ]);
-    expect(done.stopped).toContain("the handover record was not written");
+    await expect(run).rejects.toBeInstanceOf(InfrastructureFailure);
+    await expect(run).rejects.toThrow("the handover record was not written");
     expect(readRecord(s.record)).toBeUndefined();
     await Bun.sleep(300);
     if (existsSync(pidfile)) expect(alive(pidIn(pidfile))).toBe(false);

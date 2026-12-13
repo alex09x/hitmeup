@@ -47,6 +47,7 @@ import { checkAlreadyDone } from "./work-already-done.ts";
 import { finish as finishComments } from "./work-comment-outcomes.ts";
 import { finishRun, liveGuard, verifyHead } from "./work-delegate.ts";
 import { pinBuilt } from "./work-git-authors.ts";
+import { retryInfrastructure } from "./work-infrastructure.ts";
 import { finishReview } from "./work-review.ts";
 import { endRunAskTx } from "./work-run-ask.ts";
 import { retireRunTx } from "./work-run-retire.ts";
@@ -230,7 +231,7 @@ export function workEndRun(
         });
       }
       const green = end.kind === "result" && end.green;
-      let why = end.kind === "failed" ? end.why : null;
+      let why = "why" in end ? end.why : null;
       const facts = end.kind === "result" ? end.facts : null;
       const { base, head, ref } = shas(end);
       const live = liveTx(tx, id, by.now);
@@ -278,15 +279,10 @@ export function workEndRun(
       if (base !== null && head !== null) verifyHead(tx, run, t, base, head);
       // A build of a repository without an author: the identity it committed with is the candidate's.
       if (end.kind === "result") pinBuilt(tx, id, end.author);
-      let [state, waits, explain, verdict] = finishReview(
-        tx,
-        db.projectId,
-        t,
-        run,
-        end,
-        green,
-        as.now,
-      );
+      let [state, waits, explain, verdict] =
+        end.kind === "infrastructure"
+          ? retryInfrastructure(tx, t, run, end, as.now)
+          : finishReview(tx, db.projectId, t, run, end, green, as.now);
       if (end.kind === "result" && said.answers.some((a) => a.disposition === "not_done")) {
         waits = true;
         explain = "An open comment was not done. A person decides.";
@@ -312,7 +308,9 @@ export function workEndRun(
         explain !== null && lines.post !== null ? `${lines.post.msg.body} ${explain}` : null;
       const stuck = body ?? (state === "ready" && waits ? lines.stuck_body : null);
       const line = lines.post === null ? null : lineTx(db, tx, lines.post, stuck, lines.body_chars);
-      const runState = end.kind === "failed" ? "failed" : "done";
+      let runState = "done";
+      if (end.kind === "failed") runState = "failed";
+      if (end.kind === "infrastructure") runState = "retired";
       // What it did, as JSON (both values are words of this code).
       const saidWaits = waits ? (ticketTx(tx, t.id)?.waits ?? "person") : null;
       const outcome = `{"ticket_state":"${state}","waits":${saidWaits === null ? "null" : `"${saidWaits}"`}}`;
@@ -364,7 +362,8 @@ export function workEndRun(
       journal(tx, t.id, t.rev + 1, id);
       const done = runTx(tx, id);
       if (done === null) throw new StoreError({ kind: "not_found" });
-      finishRun(db, tx, t, done, green || kept !== null, waits, as, lines.post);
+      if (end.kind !== "infrastructure")
+        finishRun(db, tx, t, done, green || kept !== null, waits, as, lines.post);
       if (end.kind === "review") {
         // Some older verdicts are plain text. Only structured nonblocking remarks open work;
         // a repeated remark of this Run is recorded once (work_review_followups).

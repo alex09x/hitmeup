@@ -26,7 +26,7 @@ import {
 } from "./route-quota.ts";
 import { quotaErrorWeek } from "./route-quota-limit.ts";
 import type { Feed } from "./run-activity.ts";
-import { acpFailure } from "./runner-acp-error.ts";
+import { acpEnd, STREAMS_CLOSED } from "./runner-acp-error.ts";
 import { collectStderr, STDERR_WAIT_MS } from "./runner-acp-stderr.ts";
 import { Done } from "./runner-exec.ts";
 
@@ -101,6 +101,7 @@ const now = () => Date.now();
 
 /** A JSON-RPC peer on a line stream. */
 export class Peer {
+  #ended = false;
   #next = 1;
   readonly #waiting = new Map<number, { ok: (v: unknown) => void; fail: (e: J) => void }>();
   #buf = "";
@@ -129,8 +130,8 @@ export class Peer {
   }
 
   end(): void {
-    for (const w of this.#waiting.values())
-      w.fail({ code: -32000, message: "the agent closed its streams" });
+    this.#ended = true;
+    for (const w of this.#waiting.values()) w.fail(STREAMS_CLOSED);
     this.#waiting.clear();
     this.#close();
   }
@@ -169,6 +170,7 @@ export class Peer {
   }
 
   request(method: string, params: unknown): Promise<unknown> {
+    if (this.#ended) return Promise.reject(STREAMS_CLOSED);
     const id = this.#next++;
     return new Promise((ok, fail) => {
       this.#waiting.set(id, { ok, fail });
@@ -222,7 +224,11 @@ async function configure(
   return undefined;
 }
 
-async function session(peer: Peer, s: Session): Promise<Ended> {
+async function session(
+  peer: Peer,
+  s: Session,
+  progress: { prompting: boolean; worked: boolean },
+): Promise<Ended> {
   await peer.request("initialize", {
     protocolVersion: 1,
     clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
@@ -238,6 +244,7 @@ async function session(peer: Peer, s: Session): Promise<Ended> {
   const sessionId = String(made.sessionId ?? "");
   const why = await configure(peer, sessionId, arr(made.configOptions), s);
   if (why !== undefined) return { notOffered: why };
+  progress.prompting = true;
   try {
     let text = s.prompt;
     for (;;) {
@@ -246,6 +253,7 @@ async function session(peer: Peer, s: Session): Promise<Ended> {
         await peer.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] }),
       );
       const turn = typeof done.stopReason === "string" ? done.stopReason : "unknown";
+      if (turn === "end_turn") progress.worked = true;
       if (turn !== "end_turn" || s.follow === undefined) return { turn };
       s.feed.flush(now());
       const next = await s.follow(s.feed.lastMessage ?? "");
@@ -308,7 +316,10 @@ export function runAcp(
         ),
       limitMs,
     );
-    child.on("error", (e) => finish(stopped(`cannot start ${program}: ${e.message}`)));
+    child.on("error", (e) => {
+      const why = `cannot start ${program}: ${e.message}`;
+      finish(new Done(undefined, "", "", why, secs(), undefined, why));
+    });
     child.stdin.on("error", () => {});
     const stderr = collectStderr(child.stderr);
     // A gentle cancel ends only once the whole group is gone; the session's own end waits for it.
@@ -318,11 +329,19 @@ export function runAcp(
       halting = true;
       void stopGroup(child.pid).then(() => finish(stopped(why)));
     });
+    const progress = { prompting: false, worked: false };
     const peer = new Peer(
       (line) => child.stdin.write(`${line}\n`),
       (method, params) => {
         if (method === "session/update") {
           const u = o(params).update;
+          if (
+            progress.prompting &&
+            /^(?:agent_(?:message|thought)_chunk|tool_call(?:_update)?|plan)$/.test(
+              String(o(u).sessionUpdate),
+            )
+          )
+            progress.worked = true;
           const w = claudeWeek(o(o(u)._meta)["_claude/rateLimit"], now());
           if (w !== undefined && !s.week.standard) s.claude.seen = w;
           s.feed.update(u, now());
@@ -363,14 +382,14 @@ export function runAcp(
       killGroup(child.pid);
       return stderr.settled(STDERR_WAIT_MS).then(() => finish(build()));
     };
-    session(peer, s).then(
+    session(peer, s, progress).then(
       (ended) =>
         ending(() => {
           if ("notOffered" in ended) return stopped(ended.notOffered);
           if (ended.turn === "end_turn") return new Done(0, "", stderr.text(), undefined, secs());
           return stopped(`the agent stopped its turn: ${ended.turn}`);
         }),
-      (e) => ending(() => new Done(1, "", stderr.text(), undefined, secs(), acpFailure(e))),
+      (e) => ending(() => acpEnd(e, stderr.text(), secs(), progress)),
     );
   });
 }

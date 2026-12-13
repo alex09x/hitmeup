@@ -27,6 +27,7 @@ import {
   workOutbound,
   workRefusalIsCurrent,
 } from "@hitmeup/store/src/project/work-delegate.ts";
+import { INFRASTRUCTURE_NOTE } from "@hitmeup/store/src/project/work-dispatch.ts";
 import { workMaxFixRounds, workOpenCriteria } from "@hitmeup/store/src/project/work-fix-rounds.ts";
 import { workPlanCall } from "@hitmeup/store/src/project/work-plan-review-end.ts";
 import { workRunsOf } from "@hitmeup/store/src/project/work-runs.ts";
@@ -239,7 +240,11 @@ export function ticketView(db: ProjectDb, t: Ticket, floor: number): Json {
     queue_blocker: queueBlocker(db, t),
     purpose: t.purpose,
     waits: t.waits,
-    wait_reason: dependencyWait(t, all, floor) ?? askWait(db, t.id) ?? refusalWait(db, t),
+    wait_reason:
+      dependencyWait(t, all, floor) ??
+      askWait(db, t.id) ??
+      refusalWait(db, t) ??
+      (t.note?.startsWith(INFRASTRUCTURE_NOTE) ? t.note : null),
     ask: askView(db, t.id),
     delegation: delegated === null ? null : delegationSummary(db, delegated),
     current_refusal: currentRefusal,
