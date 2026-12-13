@@ -13,6 +13,7 @@
 
 import { work as proto } from "@hitmeup/proto";
 import type { ServerDb } from "@hitmeup/store";
+import { CONFLICT_NOTE } from "@hitmeup/store/src/project/queue-group-conflict.ts";
 import type { Request, Ticket } from "@hitmeup/store/src/project/work.ts";
 import { workBoardQueueBranch, workWebDirectory } from "@hitmeup/store/src/project/work-places.ts";
 import { workRunActivity } from "@hitmeup/store/src/project/work-run-activity.ts";
@@ -252,6 +253,9 @@ export function ofTicket(
     why =
       "Its Runs ended with no green result several times in a row: look why, then start it again.";
     run = [`ticket show ${n}`, `ticket move ${n} backlog`, `ticket move ${n} ready`];
+  } else if (t.state === "accepted" && t.waits === "lead" && t.note?.startsWith(CONFLICT_NOTE)) {
+    why = "It waits for the lead on its group's branch. A person may put it back in the Queue.";
+    run = [`ticket show ${n}`, `ticket requeue ${n} --if-rev ${t.rev}`];
   } else if (t.waits === "person") {
     [why, run] = [dependency ?? t.note ?? "It waits for a person.", [`ticket show ${n}`]];
   } else return null;

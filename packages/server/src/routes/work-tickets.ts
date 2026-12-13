@@ -182,7 +182,7 @@ function byId(ip: InProject, id: string): Json {
 }
 
 /** The Ticket number of the path. */
-function number(c: Context): number {
+export function number(c: Context): number {
   const n = c.req.param("n") ?? "";
   if (!/^[+-]?\d+$/.test(n)) throw invalid("Give a Ticket number.");
   return Number(n);

@@ -241,6 +241,11 @@ export async function ticketAccept(
   show(env, s, v, moved(v));
 }
 
+export async function ticketRequeue(env: Env, s: Scope, name: string, ifRev?: number) {
+  const v = await ops.ticketRequeue(s.client, project(s, env), name, ifRev);
+  show(env, s, v, moved(v));
+}
+
 export async function ticketReturn(env: Env, s: Scope, name: string, note: string, ifRev?: number) {
   const v = await ops.ticketReturn(s.client, project(s, env), name, note, ifRev);
   const log = at(v, "log");

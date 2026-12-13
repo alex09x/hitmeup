@@ -198,6 +198,15 @@ export function workCommands(root: Command, env: Env, run: Scoped, context: () =
       ),
     );
   ticket
+    .command("requeue <name>")
+    .description(
+      "put an accepted Ticket that waits for the lead because of its group back in the Queue, without Review",
+    )
+    .option("--if-rev <n>", "only if the Ticket is still at this revision", int)
+    .action(
+      run((s, name: string, o: { ifRev?: number }) => w.ticketRequeue(env, s, name, o.ifRev)),
+    );
+  ticket
     .command("return <name>")
     .description("return a Ticket from Review for a fix; say what to fix")
     .requiredOption("--note <note>", "what to fix")

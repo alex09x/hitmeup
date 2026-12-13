@@ -39,6 +39,7 @@ import * as runs from "../routes/work-runs.ts";
 import * as setup from "../routes/work-setup.ts";
 import * as shape from "../routes/work-shape.ts";
 import * as workStream from "../routes/work-stream.ts";
+import * as requeue from "../routes/work-ticket-requeue.ts";
 import * as tickets from "../routes/work-tickets.ts";
 import type { AppState } from "../state.ts";
 import * as groupMerges from "../worker/group-merges.ts";
@@ -64,6 +65,7 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("GET", `${r}/:r/tickets/:n`, tickets.get);
   on("PATCH", `${r}/:r/tickets/:n`, tickets.edit);
   on("POST", `${r}/:r/tickets/:n/move`, tickets.moveTo);
+  on("POST", `${r}/:r/tickets/:n/requeue`, requeue.requeue);
   on("POST", `${r}/:r/tickets/:n/ask`, ask.send);
   on("POST", `${r}/:r/tickets/:n/ask/withdraw`, ask.withdraw);
   on("POST", `${r}/:r/tickets/:n/ask/decide`, ask.decide);

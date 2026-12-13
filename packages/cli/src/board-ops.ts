@@ -247,6 +247,18 @@ export function ticketAccept(
   return ticketGo(c, p, name, "accepted", ifRev, note);
 }
 
+/** Put the accepted Ticket `name`, which waits for the lead because of its group, back in the Queue. */
+export async function ticketRequeue(
+  c: Client,
+  p: string,
+  name: string,
+  ifRev?: number,
+): Promise<Json> {
+  const [code, n] = named(name);
+  const now = ifRev === undefined ? await call(api.ticketGet(c, p, code, n)) : null;
+  return call(api.ticketRequeue(c, p, code, n, rev(ifRev, now)));
+}
+
 export function ticketReturn(
   c: Client,
   p: string,
