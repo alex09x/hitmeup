@@ -11,6 +11,7 @@
 // Small helpers of the catalog's choice (route-catalog.ts).
 
 import type { Agent, Effort } from "@hitmeup/proto";
+import { usable } from "./route-gone.ts";
 
 /** The host of an endpoint, for the record of where the work text went. */
 export function urlHost(url: string): string | undefined {
@@ -30,8 +31,8 @@ export const effortFor = (a: Agent, want: Effort) =>
 
 /** The fallback of a candidate: its fallback model when on, else its first that is. */
 export function fallback(a: Agent): string {
-  const on = (id: string) => a.models.some((m) => m.enabled && m.id === id);
+  const on = (id: string) => a.models.some((m) => usable(a.name, m) && m.id === id);
   if (a.fallback_model !== undefined && a.fallback_model !== null && on(a.fallback_model))
     return a.fallback_model;
-  return a.models.find((m) => m.enabled)?.id ?? "";
+  return a.models.find((m) => usable(a.name, m))?.id ?? "";
 }

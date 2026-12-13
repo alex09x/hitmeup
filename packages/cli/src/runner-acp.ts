@@ -60,6 +60,8 @@ export function pick(options: unknown[], category: string, want: string[]): Pick
     [v.value, v.name].some((s) => typeof s === "string" && s.toLowerCase() === w.toLowerCase());
   for (const w of want) {
     const v = values.find((x) => named(x, w));
+    if (v !== undefined && (typeof opt.id !== "string" || typeof v.value !== "string"))
+      throw new Error(`invalid ACP ${category} option`);
     if (v !== undefined && typeof opt.id === "string" && typeof v.value === "string") {
       return { kind: "set", id: opt.id, value: v.value };
     }
@@ -214,7 +216,8 @@ async function configure(
           ? `the agent offers no ${what} ${first}; its own ${what} stays`
           : `the agent has no ${what} setting; its own stays`;
     } else if (p.kind === "missing") {
-      return `the agent offers no ${what} ${first} (it offers ${p.offered.join(", ")})`;
+      const label = required && category === "model" ? "configured model" : what;
+      return `the agent offers no ${label} ${first} (it offers ${p.offered.join(", ")})`;
     } else if (required) {
       return `the agent has no ${what} setting`;
     } else {

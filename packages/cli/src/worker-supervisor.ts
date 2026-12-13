@@ -212,7 +212,7 @@ function router(env: Env, s: InstallSlot): Router {
         ? chosen
         : {
             ...chosen,
-            still: (argv: string[]) => still(env.configDir, name, argv),
+            still: (argv: string[]) => still(env.configDir, name, argv, chosen.route?.model),
             after: (argv: string[]) => after(env.configDir, argv, undefined, env.var),
             ...(agentOf(c, name)?.api_key === undefined
               ? {}

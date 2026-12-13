@@ -17,6 +17,7 @@
 // server's word that the Run is gone forgets it; a server that cannot be
 // reached fails the pass and keeps the record.
 
+import { pinRun, rememberNotOffered } from "./route-gone.ts";
 import type { Pass, Runner } from "./runner.ts";
 import { doRun } from "./runner-drive.ts";
 import { forget, renew } from "./runner-settle.ts";
@@ -46,8 +47,12 @@ export async function restartKept(r: Runner, k: kept.Kept): Promise<Pass | "kept
     await forget(r, k);
     return "ran";
   }
+  if (k.modelRetry) {
+    pinRun(id, k.modelRetry.agent);
+    for (const model of k.modelRetry.refused) rememberNotOffered(k.modelRetry.agent, model);
+  }
   delete k.restart;
   kept.keep(r.state, k);
-  r.say(`run ${id} of ${name}: let go by a drain before its agent started; it begins again`);
+  r.say(`run ${id} of ${name}: restarting the saved Run`);
   return doRun(r, k, new Watch(asked, r.lease(k.handoff)));
 }

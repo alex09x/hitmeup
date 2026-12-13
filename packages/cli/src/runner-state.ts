@@ -25,6 +25,7 @@ import { join } from "node:path";
 import { files } from "@hitmeup/client";
 import { maskRegistered } from "@hitmeup/proto";
 import { type FileLock, tryLock } from "./lock.ts";
+import { releasePin } from "./route-gone.ts";
 import { maskEndText } from "./runner-report.ts";
 
 /** One Run of this Runner, as kept. */
@@ -51,6 +52,7 @@ export interface Kept {
    * of it was saved: the next worker renews it and begins it again (runner-restart.ts).
    */
   restart?: boolean;
+  modelRetry?: { agent: string; refused: string[] };
 }
 
 const run = (k: Kept) => (k.handoff.run ?? {}) as Record<string, unknown>;
@@ -183,7 +185,10 @@ export const nextLeadClaim = (state: string) => files.remove(state, LEAD_ASKING)
 export const nextPlanLeadClaim = (state: string) => files.remove(state, PLAN_LEAD_ASKING);
 
 /** The Run with id `id` is settled: its record goes. */
-export const forget = (state: string, id: string) => files.remove(runs(state), `${id}.json`);
+export const forget = (state: string, id: string) => {
+  files.remove(runs(state), `${id}.json`);
+  releasePin(id);
+};
 
 /** Every Run kept here, by id; a record that cannot be read stops the Runner. */
 export function all(state: string): Kept[] {

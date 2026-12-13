@@ -36,7 +36,7 @@ import {
 } from "./runner-preserve.ts";
 import { carryLost, keepAsCarry, queueRunSalvage, stopAdopted } from "./runner-recover.ts";
 import { goneAfterRelease, renewReleased } from "./runner-release-gone.ts";
-import { repeatOff } from "./runner-repeat.ts";
+import { repeatNotOffered, repeatOff } from "./runner-repeat.ts";
 import { missingNote } from "./runner-rules.ts";
 import { resolveRulesFor } from "./runner-rules-source.ts";
 import { endOptions, forget, keepEnd, renew, settle, settleGone } from "./runner-settle.ts";
@@ -99,6 +99,10 @@ export async function doRun(
   } catch (e) {
     if (!(e instanceof RefusedError)) throw e;
     r.say(`run ${id} of ${name}: ${e.refused.said}`);
+    if (e.refused.capacity && k.modelRetry) {
+      kept.markRestart(r.state, k);
+      return "idle";
+    }
     if (e.refused.capacity && !resumed && kept.runKind(k) === "runs") {
       k.withdraw = true;
       kept.keep(r.state, k);
@@ -309,6 +313,15 @@ export async function doRun(
     }
     if (out.kind === "built" && job.switchedOff !== undefined)
       return repeatOff(r, k, job.switchedOff);
+    if (out.kind === "built" && job.notOffered !== undefined && chosen.route?.model !== undefined)
+      return repeatNotOffered(
+        r,
+        k,
+        chosen.route.tool,
+        chosen.route.model,
+        job.notOffered,
+        chosen.catalogRevision,
+      );
     if (out.kind === "preserve") {
       // No agent ever started and no resume record was written (the Run had no checkout yet):
       // nothing is saved, and the next worker begins the Run again rather than failing it.

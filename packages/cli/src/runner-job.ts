@@ -34,6 +34,7 @@ import { type BeforeAgent, keyProcess, waitForKeyGroup } from "./agent-key-proce
 import { at } from "./json.ts";
 import { CLAUDE_LIMIT, type LimitKey, limitOfProgram } from "./limit-key.ts";
 import { OutputBuffer } from "./output-buffer.ts";
+import { NOT_OFFERED } from "./route-gone.ts";
 import { claudeLine, claudeStream, type Seen, save as saveWeek } from "./route-quota.ts";
 import { Feed } from "./run-activity.ts";
 import { report, Spent } from "./run-usage.ts";
@@ -165,6 +166,9 @@ export class Job {
   }
   /** The reason the agent of this Run was switched off for (credit or key), once it was. */
   #off: string | undefined;
+  /** The agent's answer when it did not offer the model the Run asked for (the Run did not start). */
+  #notOffered: string | undefined;
+  #invoked = false;
   constructor(readonly j: JobInit) {
     if (j.adopted !== undefined) this.#launched = true;
   }
@@ -183,6 +187,11 @@ export class Job {
   /** Why the agent of this Run was switched off by the API's word; the Run is made again elsewhere. */
   get switchedOff(): string | undefined {
     return this.#off;
+  }
+
+  /** The agent's words when it offers no such model; the Run is made again with another model. */
+  get notOffered(): string | undefined {
+    return this.#notOffered;
   }
 
   /** Whether an agent of this Run was started or adopted. */
@@ -304,9 +313,18 @@ export class Job {
   ): Promise<Done> {
     try {
       if (this.cleanupPending) throw new Error("the API key cleanup is pending");
+      const first = !this.#invoked && !this.j.resumed && this.j.adopted === undefined;
+      this.#invoked = true;
       const done = await this.#agentRun(argv, cwd, stdin, timeoutMs, more, follow);
       requireInfrastructure(done, true);
       this.#noteCredit(done);
+      if (
+        first &&
+        this.j.want?.model?.length &&
+        done.stopped?.startsWith(NOT_OFFERED) === true &&
+        !this.preserving
+      )
+        this.#notOffered = done.stopped;
       return done;
     } finally {
       await this.#after(argv);

@@ -11,6 +11,7 @@
 import type { ReviewRouting } from "@hitmeup/proto";
 import { loadRouting, REVIEW_FALLBACK_SECONDS } from "./route-config.ts";
 import { floorHold, floorOf } from "./route-floor.ts";
+import { usable } from "./route-gone.ts";
 import { pool } from "./route-pool.ts";
 import type { Cached } from "./worker-catalog.ts";
 import type { Trust } from "./worker-policy.ts";
@@ -32,7 +33,7 @@ export function reviewRouting(config: string, c: Cached, trust: Trust, now: numb
         return {
           agent: a.name,
           family: a.family,
-          models: a.models.filter((m) => m.enabled).map((m) => m.id),
+          models: a.models.filter((m) => usable(a.name, m)).map((m) => m.id),
           free: free.has(a.name),
           ...(hold !== undefined && quota !== undefined
             ? {
@@ -48,7 +49,7 @@ export function reviewRouting(config: string, c: Cached, trust: Trust, now: numb
       ...p.shut.map(({ agent, why }) => ({
         agent: agent.name,
         family: agent.family,
-        models: agent.models.filter((m) => m.enabled).map((m) => m.id),
+        models: agent.models.filter((m) => usable(agent.name, m)).map((m) => m.id),
         free: false,
         closed: why.slice(0, 300),
       })),

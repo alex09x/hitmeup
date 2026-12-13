@@ -19,6 +19,7 @@
 
 import type { Agent, Effort } from "@hitmeup/proto";
 import { at } from "./json.ts";
+import { usable } from "./route-gone.ts";
 
 /** The route of the build that failed review, as far as its record says. */
 export interface Failed {
@@ -108,7 +109,7 @@ export function strongerOrder(
   const out: { at: number; model: string; price: number; same: boolean }[] = [];
   agents.forEach((a, i) => {
     for (const m of a.models) {
-      if (!m.enabled) continue;
+      if (!usable(a.name, m)) continue;
       const price = priceOf(m);
       const same = isFailed(a, m, f);
       if (same && effort0 >= topEffort(a)) continue;
@@ -138,7 +139,7 @@ export function leadOrder(agents: Agent[], catalog: Agent[], model: string): [nu
   if (model === "") return strongerOrder(agents, {}, catalog) ?? [];
   const out: [number, string][] = [];
   agents.forEach((a, i) => {
-    for (const m of a.models) if (m.enabled && named(m, model)) out.push([i, m.id]);
+    for (const m of a.models) if (usable(a.name, m) && named(m, model)) out.push([i, m.id]);
   });
   return out;
 }

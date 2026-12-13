@@ -28,6 +28,7 @@ import {
 } from "@hitmeup/proto";
 import { z } from "zod";
 import { markTold, noteCatalog, untold } from "./agent-budget.ts";
+import { changedAgents, usable } from "./route-gone.ts";
 import {
   approved,
   forgetAgent,
@@ -113,6 +114,19 @@ export function parseCatalog(v: unknown): Cached {
   return { rev: o.rev as number, catalog: parsed.data, awaiting, revs, unconnected };
 }
 
+/** Routing has already validated its catalog. Detect a refresh during the remote
+ * choice without re-parsing the whole snapshot or throwing on a failed read. */
+export function storedRevision(config: string): number | null | undefined {
+  try {
+    const raw = files.loadJson(stateDir(config), FILE);
+    if (raw === undefined) return undefined;
+    const result = z.object({ rev: z.number().int() }).safeParse(raw);
+    return result.success ? result.data.rev : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The kept copy, if the machine ever read one. */
 export function loadCatalog(config: string): Cached | undefined {
   const v = files.loadJson(stateDir(config), FILE);
@@ -139,8 +153,16 @@ export function activeCatalog(config: string): Cached | undefined {
   }
 }
 
-export const saveCatalog = (config: string, c: Cached) =>
+export function saveCatalog(config: string, c: Cached) {
+  let prior: Cached | undefined;
+  try {
+    prior = loadCatalog(config);
+  } catch {
+    /* A fresh response replaces the unreadable cache. */
+  }
   persist(config, FILE, JSON.stringify(c, null, 2));
+  if (prior) changedAgents(prior.catalog.agents, c.catalog.agents);
+}
 
 /** A hook the migration sets: an agent found without its adapter stays not connected until the server was told. */
 let hold: (config: string, c: Cached) => void = () => {};
@@ -339,7 +361,7 @@ export function eligible(c: Cached, t: Trust): Agent[] {
     const off = c.unconnected[a.name];
     if (off !== undefined)
       why ??= `the agent ${a.name} is not connected (${(REASON_TEXT[off] ?? off).replace(/\.+$/, "")})`;
-    else if (a.models.some((m) => m.enabled)) out.push(a);
+    else if (a.models.some((m) => usable(a.name, m))) out.push(a);
     else why ??= `the agent ${a.name} has no model switched on`;
   }
   if (out.length === 0) throw new Error(why ?? "the agent catalog of this machine has no agent");
@@ -347,12 +369,14 @@ export function eligible(c: Cached, t: Trust): Agent[] {
 }
 
 /** Just before `argv` starts for agent `name`: the catalog and the approvals now still launch exactly it. */
-export function still(config: string, name: string, cmd: string[]): void {
+export function still(config: string, name: string, cmd: string[], model?: string): void {
   const gone = () => new Error(`the agent ${name} is no longer in this machine's catalog`);
   const c = activeCatalog(config);
   if (c === undefined) throw gone();
   const a = agentOf(c, name);
   if (a === undefined) throw gone();
+  if (c.unconnected[name] || (model && !a.models.some((m) => m.id === model && usable(a.name, m))))
+    throw new Error(`the routed model of ${name} is unavailable`);
   const now = launch(loadPolicy(config).trust, a);
   if (now.some((x, i) => cmd[i] !== x))
     throw new Error(
