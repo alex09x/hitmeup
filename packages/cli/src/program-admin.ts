@@ -11,7 +11,7 @@
 // The grammar of `hmu agent`, `session`, `project`, `invite`, `join` and
 // `group` (crates/hmu/src/cli_actions.rs and commands.rs).
 
-import { admin, segment } from "@hitmeup/client";
+import { admin, messages, segment } from "@hitmeup/client";
 import { type Command, InvalidArgumentError } from "commander";
 import * as adm from "./admin.ts";
 import { open } from "./agent.ts";
@@ -144,6 +144,70 @@ export function adminCommands(
     .description("join a project with an invite link or token")
     .action(signedIn((c, invite: string) => adm.join(env, c, invite)));
   const group = root.command("group").description("groups of the project");
+  group
+    .command("urgent <group> <setting>")
+    .description("set or clear a waiting group's urgent mark (on or off)")
+    .action(
+      scoped(async (s, g: string, setting: string) => {
+        if (setting !== "on" && setting !== "off") throw fail("client.usage", "Use on or off.");
+        const p = workProject(s, env);
+        const result = await call(
+          admin.postJson(
+            s.client,
+            `/v1/projects/${segment(p)}/request-groups/${segment(g)}/urgent`,
+            { urgent: setting === "on" },
+          ),
+        );
+        if (s.json) printJson(env, result);
+        else env.out(`${g}: urgent ${setting}.\n`);
+      }),
+    );
+  const release = root.command("release").description("project release train");
+  release
+    .command("status")
+    .description("show the release train")
+    .action(
+      scoped(async (s) => {
+        const p = workProject(s, env);
+        const result = await call(
+          messages.getJson(s.client, `/v1/projects/${segment(p)}/release-train`),
+        );
+        if (s.json) printJson(env, result);
+        else {
+          const status = result as {
+            waiting: { code: string; requests: string[]; urgent: boolean }[];
+            due: { at: number; reason: string; label: string } | null;
+            train: { code: string; state: string; steps: unknown[] } | null;
+          };
+          env.out(
+            `Waiting groups: ${status.waiting.length ? status.waiting.map((g) => `${g.code} (${g.requests.join(", ")})${g.urgent ? " urgent" : ""}`).join(", ") : "none"}\n`,
+          );
+          env.out(
+            status.due
+              ? `Due: ${new Date(status.due.at).toISOString()} (${status.due.reason}; ${status.due.label})\n`
+              : "Due: none\n",
+          );
+          env.out(
+            status.train
+              ? `Open train: ${status.train.code} (${status.train.state})\nSteps: ${JSON.stringify(status.train.steps)}\n`
+              : "Open train: none\n",
+          );
+        }
+      }),
+    );
+  release
+    .command("now")
+    .description("start a release train now")
+    .action(
+      scoped(async (s) => {
+        const p = workProject(s, env);
+        const result = await call(
+          admin.postJson(s.client, `/v1/projects/${segment(p)}/release-train/now`),
+        );
+        if (s.json) printJson(env, result);
+        else env.out(`Release train ${maybeStr(result, "code") ?? ""} started.\n`);
+      }),
+    );
   group
     .command("merge <source> <target>")
     .description("merge a Request group into another open group")

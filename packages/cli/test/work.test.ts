@@ -228,6 +228,19 @@ describe("board commands", () => {
         body: text ? JSON.parse(text) : undefined,
       });
       if (u.pathname.endsWith("/board")) return Response.json(BOARD);
+      if (u.pathname.endsWith("/release-train"))
+        return Response.json({
+          waiting: [{ code: "g1", requests: ["site"], urgent: true }],
+          due: { at: 0, reason: "urgent", label: "urgent" },
+          train: { code: "t1", state: "releasing", steps: [{ name: "tag" }] },
+        });
+      if (u.pathname.endsWith("/release-train/now")) return Response.json({ code: "t1" });
+      if (u.pathname.endsWith("/request-groups/g1/urgent")) return Response.json({ code: "g1" });
+      if (u.pathname.endsWith("/request-groups/refused/urgent"))
+        return Response.json(
+          { error: { code: "forbidden", message: "Not allowed" } },
+          { status: 403 },
+        );
       if (u.pathname.endsWith("/request-groups/g2/merge"))
         return Response.json(
           { status: "pending", source: { code: "g2" }, target: { code: "g1" } },
@@ -277,6 +290,41 @@ describe("board commands", () => {
     });
     expect(out.slice(before)).toBe("Merge of g2 into g1 is pending.\n");
     out = "";
+  });
+
+  test("release status shows waiting groups, due time and open train", async () => {
+    const before = out.length;
+    expect(await run(["release", "status"], env)).toBe(EXIT_OK);
+    expect(seen.at(-1)?.path).toBe("/v1/projects/shop/release-train");
+    expect(out.slice(before)).toContain("g1 (site) urgent");
+    expect(out.slice(before)).toContain("1970-01-01T00:00:00.000Z (urgent; urgent)");
+    expect(out.slice(before)).toContain('Open train: t1 (releasing)\nSteps: [{"name":"tag"}]');
+    out = "";
+  });
+
+  test("release now and urgent set and clear call their routes", async () => {
+    const before = out.length;
+    expect(await run(["release", "now"], env)).toBe(EXIT_OK);
+    expect(seen.at(-1)?.path).toBe("/v1/projects/shop/release-train/now");
+    expect(out.slice(before)).toContain("Release train t1 started.");
+    for (const [setting, urgent] of [
+      ["on", true],
+      ["off", false],
+    ] as const) {
+      const start = out.length;
+      expect(await run(["group", "urgent", "g1", setting], env)).toBe(EXIT_OK);
+      expect(seen.at(-1)).toEqual({
+        method: "POST",
+        path: "/v1/projects/shop/request-groups/g1/urgent",
+        body: { urgent },
+      });
+      expect(out.slice(start)).toContain(`g1: urgent ${setting}.`);
+    }
+    const start = err.length;
+    expect(await run(["group", "urgent", "refused", "on"], env)).not.toBe(EXIT_OK);
+    expect(err.slice(start)).toContain("Not allowed");
+    out = "";
+    err = "";
   });
 
   test("ticket new, accept needs a revision, return goes back for a fix", async () => {
