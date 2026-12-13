@@ -8,17 +8,20 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-import { closeSync, openSync, writeSync } from "node:fs";
+import { openRotatingLog, type RotateOptions } from "./worker-log-rotate.ts";
 
-/** Own both pipes and the append descriptor. SIGUSR1 switches to the current path. */
-export async function writeWorkerLog(path: string, command: string[]): Promise<number> {
-  let fd = openSync(path, "a");
+/**
+ * Own both pipes and the rotating log (size and day, see worker-log-rotate.ts).
+ * SIGUSR1 switches to the current path.
+ */
+export async function writeWorkerLog(
+  path: string,
+  command: string[],
+  rotate: RotateOptions = {},
+): Promise<number> {
+  const log = openRotatingLog(path, rotate);
   const child = Bun.spawn(command, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  const reopen = () => {
-    const next = openSync(path, "a");
-    closeSync(fd);
-    fd = next;
-  };
+  const reopen = () => log.reopen();
   const readers = [child.stdout.getReader(), child.stderr.getReader()];
   let deadline: ReturnType<typeof setTimeout> | undefined;
   const boundShutdown = () => {
@@ -44,8 +47,7 @@ export async function writeWorkerLog(path: string, command: string[]): Promise<n
     while (true) {
       const { value: chunk, done } = await reader.read();
       if (done) break;
-      let offset = 0;
-      while (offset < chunk.length) offset += writeSync(fd, chunk, offset, chunk.length - offset);
+      log.write(chunk);
       if (chunk.length > 0) extendDrain();
     }
   };
@@ -64,6 +66,6 @@ export async function writeWorkerLog(path: string, command: string[]): Promise<n
     process.off("SIGUSR1", reopen);
     process.off("SIGTERM", stop);
     process.off("SIGINT", stop);
-    closeSync(fd);
+    log.close();
   }
 }

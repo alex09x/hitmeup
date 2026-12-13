@@ -490,6 +490,13 @@ hmu worker service uninstall
 
 The job gets only the `PATH` of the shell that ran `install` and, when it is set there, `HMU_CONFIG_DIR` (as an absolute path). No tokens or session variables are copied. The log is `worker.log` in the worker's config directory, and `install` and `status` print its absolute path.
 
+The installed worker's log writer rotates `worker.log` itself, so the active file keeps being written:
+
+- **Size:** when the active file has reached 10 MiB, the next write goes to a new `worker.log`. A file can pass the limit by at most the one chunk that was being written.
+- **Day:** the first write after UTC midnight starts a new file, whatever the size. A file left from an earlier day is closed when the writer starts.
+- **Archives:** a closed file is gzipped to `worker.log.<UTC time>-<nnn>.gz` (for example `worker.log.20261212T031500123Z-000.gz`) and the plain file is removed. `gunzip` restores the original records.
+- **Retention:** the newest 14 archives are kept; older ones are deleted at each rotation. With the size and day limits above, that is at least two weeks of history for a worker that logs a modest amount, and at most about 150 MiB on disk.
+
 On Linux a user unit stops when you log out unless lingering is on. `install` prints a hint; the command is `loginctl enable-linger $USER`.
 
 If the worker folders are on an external volume, macOS asks once for permission to access removable volumes for the program. The worker waits until that is answered, so answer the prompt after the first start.
