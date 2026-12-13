@@ -81,11 +81,6 @@ export interface KeyLaunch {
   /** The agent's own folder. */
   home: string;
   /**
-   * While the agent runs: the key masked in the files of the Run's own `folders`
-   * that the agent writes (its report); a file it has not finished is left for `after`.
-   */
-  mask(folders: string[]): Promise<void>;
-  /**
    * After the agent ended: the same masking for the last time, and the backstop
    * scan of its own folder. True once both scans have finished successfully.
    */
@@ -284,9 +279,6 @@ export function keyAgentOf(agent: string, setting: ApiKey, root: string, deps: K
         credential: key,
         set: entries(tool, key, home),
         home,
-        mask: async (folders) => {
-          await maskFiles(folders, key, false);
-        },
         after: (folders = []) => scrubKey(folders, home, key, (why) => deps.switchOff(agent, why)),
       };
     },

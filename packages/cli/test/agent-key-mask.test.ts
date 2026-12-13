@@ -43,7 +43,7 @@ function folder() {
   return dir;
 }
 
-test("c8: the key the agent writes into its report is masked on disk while the agent still runs", async () => {
+test("the agent's report stays unchanged while it runs", async () => {
   const t = stand();
   cleanup.push(() => rmSync(t.base, { recursive: true, force: true }));
   const k = t.keyAgent();
@@ -53,19 +53,22 @@ test("c8: the key the agent writes into its report is masked on disk while the a
   const running = t
     .job(k)
     .agent([t.programs.claude, "-p"], t.s.cwd, "x", 20_000, [["FAKE_HOLD", hold]]);
-  // The fake wrote the key and now waits: the report is masked before the agent ends.
-  const masked = `report ${"*".repeat(t.key.length)}\n`;
+  // The fake wrote the key and now waits; cleanup must wait for its exit.
+  const original = `report ${t.key}\n`;
   let seen = "";
   for (let i = 0; i < 80; i++) {
     seen = existsSync(report) ? readFileSync(report, "utf8") : "";
-    if (seen === masked) break;
+    if (seen === original) break;
     await Bun.sleep(50);
   }
   expect(existsSync(join(t.dump, "key-agent.txt"))).toBe(false);
-  expect(seen).toBe(masked);
+  expect(seen).toBe(original);
+  await Bun.sleep(600);
+  expect(readFileSync(report, "utf8")).toBe(original);
   writeFileSync(hold, "go");
   const done = await running;
   expect(done.exit).toBe(0);
+  expect(readFileSync(report, "utf8")).toBe(`report ${"*".repeat(t.key.length)}\nlater bytes\n`);
   expect(holding(t.state, t.key)).toEqual([]);
   expect(holding(dirname(t.s.cwd), t.key)).toEqual([]);
   expect(t.offs).toEqual([]);
@@ -84,15 +87,15 @@ test("a report is masked where it lies: a writer that still holds it open writes
   // One writer appends, the other keeps its own offset.
   const a = opened("report.md", "a");
   const w = opened("stdout.txt", "w");
-  expect(await maskFiles([dir], key, false)).toEqual([]);
   for (const x of [a, w]) {
     expect(statSync(x.path).ino).toBe(x.ino);
     expect(statSync(x.path).size).toBe(x.size);
     writeSync(x.fd, "later line\n");
     closeSync(x.fd);
-    expect(readFileSync(x.path, "utf8")).toBe(`key ${stars}\nlater line\n`);
+    expect(readFileSync(x.path, "utf8")).toBe(`key ${key}\nlater line\n`);
   }
   expect(await maskFiles([dir], key)).toEqual([]);
+  for (const x of [a, w]) expect(readFileSync(x.path, "utf8")).toBe(`key ${stars}\nlater line\n`);
 });
 
 test("a verdict is masked where it lies: the same file and length, still valid JSON", async () => {
@@ -102,7 +105,7 @@ test("a verdict is masked where it lies: the same file and length, still valid J
   const verdict = { criteria: [{ id: "c1", outcome: "met", reason: `fine, ${key} was seen` }] };
   writeFileSync(path, `${JSON.stringify(verdict, null, 2)}\n`);
   const before = statSync(path);
-  expect(await maskFiles([dir], key, false)).toEqual([]);
+  expect(await maskFiles([dir], key)).toEqual([]);
   const after = statSync(path);
   expect([after.ino, after.size]).toEqual([before.ino, before.size]);
   const text = readFileSync(path, "utf8");
@@ -114,7 +117,7 @@ test("a verdict is masked where it lies: the same file and length, still valid J
   });
 });
 
-test("the live beat preserves verdict structure and the final pass removes any remaining key", async () => {
+test("the final pass removes a verdict with a key in structural fields", async () => {
   const dir = folder();
   const verdict = {
     criteria: [{ id: "c1", outcome: "met", reason: "the key is i here" }],
@@ -132,20 +135,6 @@ test("the live beat preserves verdict structure and the final pass removes any r
   const path = join(dir, "verdict.json");
   writeFileSync(path, JSON.stringify(verdict));
   writeFileSync(join(dir, "report.md"), "a key i in the report\n");
-  expect(await maskFiles([dir], "i", false)).toEqual([]);
-  const got = JSON.parse(readFileSync(path, "utf8"));
-  expect(got.criteria[0].id).toBe("c1");
-  expect(Object.keys(got)).toEqual(["criteria", "findings"]);
-  expect(got.criteria[0].outcome).toBe("met");
-  expect(got.criteria[0].reason).not.toContain("i");
-  expect(got.findings[0]).toMatchObject({
-    path: "a/b.ts",
-    line: 3,
-    kind: "defect",
-    blocking: true,
-    severity: "critical",
-  });
-  expect(got.findings[0].text).not.toContain("i");
   expect(await maskFiles([dir], "i")).toEqual([]);
   expect(existsSync(path)).toBe(false);
   expect(readFileSync(join(dir, "report.md"), "utf8")).not.toContain("i");
@@ -161,13 +150,11 @@ test("a verdict that does not hold the key is not touched", async () => {
   expect(Bun.file(join(dir, "verdict.json")).lastModified).toBe(before);
 });
 
-test("a file the agent has not finished is left while it runs and removed after it, never half-masked", async () => {
+test("an incomplete file is removed after the agent ends", async () => {
   const dir = folder();
   const half = join(dir, "verdict.json");
   writeFileSync(half, '{"reason": "sk-secret-key-value and then');
-  expect(await maskFiles([dir], "sk-secret-key-value", false)).toEqual([]);
-  expect(existsSync(half)).toBe(true);
-  expect(await maskFiles([dir], "sk-secret-key-value", true)).toEqual([]);
+  expect(await maskFiles([dir], "sk-secret-key-value")).toEqual([]);
   expect(existsSync(half)).toBe(false);
 });
 

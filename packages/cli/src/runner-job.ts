@@ -66,8 +66,6 @@ import { Tail } from "./runner-tail.ts";
 
 /** How often new entries are sent while a program runs (ms). */
 export const EVERY_MS = 2000;
-/** How often the key of an agent on an API key is masked in the files the agent writes (ms). */
-export const MASK_EVERY_MS = 250;
 
 function readOutput(path: string): Buffer | undefined {
   try {
@@ -407,25 +405,10 @@ export class Job {
             this.#cleanupPending = true;
           }
         : undefined;
-    // While the agent runs, the key it writes into its report is masked at once and again
-    // every beat, so the raw text is on disk for a moment only, not until the agent ends.
-    let masking: Promise<void> | undefined;
-    const beat =
-      key &&
-      setInterval(() => {
-        masking ??= key
-          .mask(folders)
-          .catch(() => {})
-          .finally(() => {
-            masking = undefined;
-          });
-      }, MASK_EVERY_MS);
     try {
       const env = [...more, ...(key?.set ?? [])];
       return await this.#start(argv, cwd, stdin, timeoutMs, env, beforeAgent, follow);
     } finally {
-      clearInterval(beat);
-      await masking;
       if (key !== undefined && note !== undefined) await this.#scrub(key, note);
     }
   }

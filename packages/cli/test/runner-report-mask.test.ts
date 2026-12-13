@@ -182,7 +182,6 @@ exit 1
         credential: SECRET,
         set: [["FAKE_VALUE", SECRET]],
         home: "",
-        mask: async () => {},
         after: async () => true,
       }),
       forget: () => {},

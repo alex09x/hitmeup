@@ -270,57 +270,46 @@ async function maskInPlace(dir: CleanupDir, name: string, key: string): Promise<
   }
 }
 
-/** Keep the live beat on immediate outputs. The final scan detects leaks in the checkout
+/** The scan detects leaks in the checkout
  * and other nested files without altering them. A match keeps the Run quarantined. */
-export async function maskFiles(dirs: string[], key: string, last = true): Promise<string[]> {
+export async function maskFiles(dirs: string[], key: string): Promise<string[]> {
   const needle = Buffer.from(key);
   const blocked: string[] = [];
   for (const root of dirs) {
     const left = await walkFiles(
       root,
-      last,
+      true,
       async (dir, name, rel) => {
         const output = rel === name && OUTPUTS.has(name);
-        if (!last && !output) return;
         const decoded = RESULTS.has(name);
-        const links = await holds(
-          dir,
-          name,
-          needle,
-          last && output,
-          last ? Infinity : REWRITE_MAX,
-          decoded,
-        );
-        if (links === undefined && (!last || !name.includes(key))) return;
+        const links = await holds(dir, name, needle, output, Infinity, decoded);
+        if (links === undefined && !name.includes(key)) return;
         if (!output) throw new Error("key found outside the invocation outputs");
         if (links !== undefined && links !== 1)
           throw new Error("key-bearing output has other links");
-        if (!last || !name.includes(key)) {
+        if (!name.includes(key)) {
           try {
             await maskInPlace(dir, name, key);
-            if (!last || (await holds(dir, name, needle, true, Infinity, decoded)) === undefined)
-              return;
+            if ((await holds(dir, name, needle, true, Infinity, decoded)) === undefined) return;
           } catch {
             // Only explicit output entries may be removed.
           }
         }
-        if (last) dir.remove(name);
+        dir.remove(name);
       },
-      last,
+      true,
       dirs.includes(join(root, "agent")) ? "agent" : undefined,
-      last
-        ? (dir, name, rel, link) => {
-            const output = rel === name && OUTPUTS.has(name);
-            if (name.includes(key) && !output)
-              throw new Error("key found in a path outside the invocation outputs");
-            if (!link) return false;
-            if (name.includes(key) || dir.linkTarget(name).includes(needle)) {
-              if (!output) throw new Error("key found in a symlink outside the invocation outputs");
-              dir.remove(name);
-            }
-            return true;
-          }
-        : undefined,
+      (dir, name, rel, link) => {
+        const output = rel === name && OUTPUTS.has(name);
+        if (name.includes(key) && !output)
+          throw new Error("key found in a path outside the invocation outputs");
+        if (!link) return false;
+        if (name.includes(key) || dir.linkTarget(name).includes(needle)) {
+          if (!output) throw new Error("key found in a symlink outside the invocation outputs");
+          dir.remove(name);
+        }
+        return true;
+      },
     );
     blocked.push(...left);
   }
