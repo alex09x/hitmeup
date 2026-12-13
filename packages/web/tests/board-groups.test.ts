@@ -80,6 +80,30 @@ const two = () => [
 ];
 const labels = (root: any, sel = "button") => root.querySelectorAll(sel).map((b: any) => b.textContent);
 
+test("the next release lists waiting groups and offers authorised actions", async () => {
+  const train = { waiting: [{ code: "g1", urgent: false }], due: { at: 1700000000000, label: "in 3h" }, train: null };
+  const groups = [group("g1", "done", []), group("g2", "done", [])];
+  const m = mount(dataOf(groups, { release_train: train }));
+  const block = m.root.querySelector(".next-release");
+  expect(block.textContent).toContain("g1");
+  expect(block.textContent).not.toContain("g2");
+  expect(block.textContent).toContain("in 3h");
+  expect(block.textContent).toContain(new Date(train.due.at).toLocaleString());
+  expect(m.root.querySelector("[data-group='g1']").textContent).toContain("Waits for release");
+  block.querySelector("button").click();
+  await tick();
+  expect(m.calls[0].path).toBe("/projects/site/release-train/now");
+  const hidden = mount(dataOf(groups, { release_train: train, may_manage_groups: false }));
+  expect(hidden.root.querySelector(".next-release button")).toBeNull();
+});
+
+test("urgent toggle sends the new flag and revision", async () => {
+  const m = mount(dataOf(two(), { release_train: { waiting: [], due: null, train: null } }));
+  m.root.querySelector("[data-group='g1'] [data-act='urgent']").click();
+  await tick();
+  expect(m.calls[0]).toMatchObject({ path: "/projects/site/request-groups/g1/urgent", method: "POST", body: { urgent: true, if_rev: 4 } });
+});
+
 test("a group card lists its Requests with issue numbers, the reasons and the state", () => {
   const { root } = mount(dataOf(two()));
   const cards = root.querySelectorAll(".group");

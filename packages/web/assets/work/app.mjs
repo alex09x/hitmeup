@@ -150,7 +150,9 @@ async function draw(mode){
     if(local&&mode==="live"&&place.view==="settings"&&!place.project)return true;
     let data=null,detail=null;
     switch(place.view){
-      case "board":data=await api(ctx.scope+"/board",{signal});break;
+      case "board":
+        data=await api(ctx.scope+"/board",{signal});
+        data.release_train=await api(ctx.scope+"/release-train",{signal});break;
       case "new-project":
         detail=await newProject({...ctx,go:async loc=>{
           if(!visit.signal.aborted&&await discover())navigate(loc);
