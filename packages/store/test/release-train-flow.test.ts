@@ -15,6 +15,7 @@
 // with the next one.
 
 import { expect, test } from "bun:test";
+import { read } from "../src/conn.ts";
 import { awaitedReleaseTags, releaseTagReport } from "../src/project/request-groups-release-tag.ts";
 import { claimTrain, trainJobs } from "../src/project/request-groups-train-jobs.ts";
 import { retryTrain, trainReport } from "../src/project/request-groups-train-report.ts";
@@ -174,6 +175,31 @@ test("c4: the same failed run sent again after the retry and the next success ch
   expect(releaseTagReport(b.db, "web", red2).state).toBe("waiting_for_person");
   const good = { tag: "v1.4.0", ok: true, run_url: `${RUN}3`, release_url: REL };
   expect(releaseTagReport(b.db, "web", good)).toEqual({ applied: true, code: "t1", state: "done" });
+});
+
+test("a retry with a different tag clears the old workflow URL", () => {
+  const { b, codes } = threeDue("https://github.com/acme/web");
+  trainJobs(b.db);
+  released(b);
+  releaseTagReport(b.db, "web", { tag: "v1.4.0", ok: false, run_url: RUN, why: "red" });
+  retryTrain(b.db, "t1", null, "OWN");
+  expect(claimTrain(b.db, "t1", 2).applied).toBe(true);
+  expect(
+    trainReport(b.db, "t1", success(2, { version: "1.5.0", tag: "v1.5.0", changelog: LOG }))
+      .applied,
+  ).toBe(true);
+  expect(releaseTrain(b.db, "t1")?.tag).toBe("v1.5.0");
+  read(b.db, (c) => {
+    expect(
+      c
+        .query("SELECT run_url FROM release_trains WHERE id=?")
+        .get(releaseTrain(b.db, "t1")?.id ?? ""),
+    ).toEqual({ run_url: null });
+    for (const g of codes)
+      expect(
+        c.query("SELECT release_tag, release_run_url FROM request_groups WHERE code=?").get(g),
+      ).toEqual({ release_tag: "v1.5.0", release_run_url: null });
+  });
 });
 
 test("c4: a later green run of a failed tag publishes the train and restores released_at", () => {

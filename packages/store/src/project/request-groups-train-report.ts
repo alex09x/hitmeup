@@ -108,7 +108,7 @@ export function trainReport(
       const note = `Released ${ok.tag}${steps.length === 0 ? "" : `: ${names(steps)}`}.`;
       tx.query(
         `UPDATE release_trains SET state='done', steps=?2, started_at=NULL, released_at=?3,
-                failed_at=NULL, version=?4, tag=?5, changelog=?6,
+                failed_at=NULL, version=?4, run_url=CASE WHEN tag IS ?5 THEN run_url ELSE NULL END, tag=?5, changelog=?6,
                 workflow_why=NULL, end_note=?7, rev=rev+1, updated_at=?3 WHERE id=?1`,
       ).run(
         t.id,
@@ -121,6 +121,7 @@ export function trainReport(
       );
       tx.query(
         `UPDATE request_groups SET release_tag=?2, release_repo=?3, released_at=?4,
+                release_run_url=CASE WHEN release_tag IS ?2 THEN release_run_url ELSE NULL END,
                 release_workflow_why=NULL, rev=rev+1, updated_at=?4
           WHERE train_id=?1`,
       ).run(t.id, ok.tag, t.release_repo, at);
