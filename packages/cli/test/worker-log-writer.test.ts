@@ -78,3 +78,60 @@ test("writer drains both streams, reopens after rotation, and appends on restart
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("writer bounds shutdown for a child that ignores SIGTERM", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "hmu-writer-stuck-"));
+  const log = join(dir, "worker.log");
+  const writer = Bun.spawn(
+    [
+      process.execPath,
+      main,
+      "worker",
+      "service",
+      "write-log",
+      log,
+      "sh",
+      "-c",
+      "trap '' TERM; echo ready; while :; do sleep 1; done",
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  try {
+    await until(async () => (await contents(log)).includes("ready"));
+    writer.kill("SIGTERM");
+    expect(await Promise.race([writer.exited, Bun.sleep(6000).then(() => "timeout")])).not.toBe(
+      "timeout",
+    );
+  } finally {
+    if (writer.exitCode === null) writer.kill("SIGKILL");
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 10000);
+
+test("writer bounds draining when a descendant holds pipes open", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "hmu-writer-pipe-"));
+  const log = join(dir, "worker.log");
+  const writer = Bun.spawn(
+    [
+      process.execPath,
+      main,
+      "worker",
+      "service",
+      "write-log",
+      log,
+      "sh",
+      "-c",
+      "sleep 4 & echo ready",
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  try {
+    expect(await Promise.race([writer.exited, Bun.sleep(3500).then(() => "timeout")])).not.toBe(
+      "timeout",
+    );
+    expect(await contents(log)).toContain("ready");
+  } finally {
+    if (writer.exitCode === null) writer.kill("SIGKILL");
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 7000);
