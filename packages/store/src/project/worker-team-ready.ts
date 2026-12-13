@@ -229,7 +229,7 @@ export function readyMoreTx(
         admissionTx(c, a, repo) ??
         pendingBranchIn(c, repo, a.group) ??
         approvedGroupIn(c, repo, a.group) ??
-        behindBranchIn(c, repo, a.group)
+        behindBranchIn(c, repo, a.group, a.now)
       );
   }
 }

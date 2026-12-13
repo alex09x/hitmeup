@@ -17,13 +17,14 @@
 // two steps finishes them after a restart.
 
 import type { Database } from "bun:sqlite";
-import { groups } from "@hitmeup/proto";
+import { GROUP_BRANCH_RECHECK_MS, groups } from "@hitmeup/proto";
 import { read, write } from "../conn.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
-import { groupConflictClearedTx } from "./queue-group-conflict.ts";
+import { CONFLICT_NOTE, conflictWaitsSql, upToDateTx } from "./queue-group-conflict.ts";
 import { consolidationOf, freeToChange } from "./request-groups-consolidation.ts";
-import { mergeResetTx } from "./request-groups-merge.ts";
+import { journalTx } from "./request-groups-journal.ts";
+import { baseHead } from "./request-groups-refusal.ts";
 import { workingOr } from "./request-groups-wait.ts";
 
 /** A started group whose branch the Queue has still to make. */
@@ -54,6 +55,13 @@ export function groupRepoTx(c: Database, groupId: string): string | null {
 
 const sameRepo = (a: string | null, b: string) => a !== null && a.toLowerCase() === b.toLowerCase();
 
+const waitingOnRefusal = "(state='waiting_for_person' AND merge_refused IS NOT NULL)";
+
+// A refusal can also pause a merging group. Its branch still needs to follow the base.
+const followsBase = `(${workingOr("request_groups")}
+  OR (${waitingOnRefusal} AND merge_refused_merging IS NOT NULL AND wait_reason IS NOT NULL))
+  AND ${freeToChange("id")}`;
+
 /** The started groups of repository `repo` whose branch is not made yet, in the order they were made. */
 export function pendingBranches(db: ProjectDb, repo: string): PendingBranch[] {
   return read(db, (c) => pendingTx(c, repo).map(({ code, branch }) => ({ code, branch })));
@@ -65,8 +73,8 @@ export function madeBranches(db: ProjectDb, repo: string): PendingBranch[] {
     c
       .query<{ id: string; code: string; branch: string }, []>(
         `SELECT id, code, branch FROM request_groups
-          WHERE ${workingOr("request_groups")} AND branch IS NOT NULL AND branch_made_at IS NOT NULL
-            AND ${freeToChange("id")} ORDER BY seq`,
+          WHERE ${followsBase} AND branch IS NOT NULL AND branch_made_at IS NOT NULL
+          ORDER BY seq`,
       )
       .all()
       .filter((g) => sameRepo(groupRepoTx(c, g.id), repo))
@@ -96,22 +104,17 @@ export function pendingBranchIn(c: Database, repo: string, chat: string): string
 }
 
 /**
- * The code of the first started group of `repo` with a Request in chat group `chat` whose made
- * branch needs a Queue pass: it was reported behind the base, or the commit of the base it was
- * measured against is not known (a row from before the column, a Queue that does not send it),
- * or is not the base head the server knows (`ci_base`) now. A count of 0 measured at the current
- * head needs no pass; the base moving (or the count being above 0) wakes the Queue again. A repo
- * whose base head the server does not know (no CI report yet) cannot prove the measured commit
- * current, so its made branches keep waking the Queue, as before.
+ * The first group of `repo` in chat `chat` whose made branch needs a Queue pass. An unknown
+ * measurement or one that differs from the known base head (`ci_base`) wakes the Queue.
+ * A positive count at the current head also wakes it for ordinary working branches. For a
+ * merge-refused wait or a working group with conflict Tickets waiting for the lead, a
+ * current-head count is measured again once it is older than GROUP_BRANCH_RECHECK_MS at
+ * `at` (unix ms), including a count of zero. Ready merges can also need a Queue pass.
  */
-export function behindBranchIn(c: Database, repo: string, chat: string): string | null {
+export function behindBranchIn(c: Database, repo: string, chat: string, at: number): string | null {
   const has = inChat(c, chat);
-  const head =
-    c
-      .query<{ head_sha: string }, [string]>(
-        "SELECT head_sha FROM ci_base WHERE repo=?1 COLLATE NOCASE",
-      )
-      .get(repo)?.head_sha ?? null;
+  const head = baseHead(c, repo);
+  const due = at - GROUP_BRANCH_RECHECK_MS;
   return (
     c
       .query<
@@ -119,24 +122,29 @@ export function behindBranchIn(c: Database, repo: string, chat: string): string 
           id: string;
           code: string;
           behind: number | null;
+          behind_at: number | null;
           behind_commit: string | null;
           merge_state: string;
+          rechecks: number;
         },
-        []
+        [string]
       >(
-        `SELECT id, code, behind, behind_commit, merge_state FROM request_groups
-          WHERE branch_made_at IS NOT NULL AND ((${workingOr("request_groups")} AND ${freeToChange("id")})
+        `SELECT id, code, behind, behind_at, behind_commit, merge_state,
+                (${waitingOnRefusal}
+                  OR (state='working' AND ${conflictWaitsSql("request_groups", 1)})) AS rechecks
+           FROM request_groups
+          WHERE branch_made_at IS NOT NULL AND ((${followsBase})
             OR (merge_state='ready' AND id IN (SELECT target_id FROM request_group_consolidations)))
           ORDER BY seq`,
       )
-      .all()
+      .all(CONFLICT_NOTE)
       .find(
         (g) =>
           (g.merge_state === "ready" ||
             g.behind === null ||
-            g.behind > 0 ||
             g.behind_commit === null ||
-            g.behind_commit !== head) &&
+            g.behind_commit !== head ||
+            (g.rechecks === 1 ? g.behind_at === null || g.behind_at < due : g.behind > 0)) &&
           sameRepo(groupRepoTx(c, g.id), repo) &&
           has(g.id),
       )?.code ?? null
@@ -159,6 +167,10 @@ function inChat(c: Database, chat: string): (group: string) => boolean {
  * count, its base or the measured commit differs from what was kept (the revision of the group
  * does not move: a person may be acting on the card). `commit` is the commit of the base the
  * count was measured against; without it the Queue hint keeps waking for the branch.
+ * Only a count of 0 measured at the base head the server knows (`ci_base`) proves the branch up
+ * to date: its merge state and reason reset, so a group that waited on the reason goes on in its
+ * phase with no person, and its conflict Tickets go back to the Queue (a journal entry says so).
+ * A count above 0, or a 0 measured at another commit or at none, frees and lifts nothing.
  */
 export function branchBehind(
   db: ProjectDb,
@@ -175,31 +187,40 @@ export function branchBehind(
         .query<
           {
             id: string;
+            code: string;
             behind: number | null;
             behind_base: string | null;
             behind_commit: string | null;
           },
           [string]
         >(
-          `SELECT id, behind, behind_base, behind_commit FROM request_groups
+          `SELECT id, code, behind, behind_base, behind_commit FROM request_groups
             WHERE code=?1 COLLATE NOCASE AND branch IS NOT NULL AND branch_made_at IS NOT NULL`,
         )
         .get(code);
       if (g === null || !sameRepo(groupRepoTx(tx, g.id), repo)) return null;
       if (consolidationOf(tx, g.id) !== null) return false;
+      const at = now(db);
       tx.query(
         "UPDATE request_groups SET behind=?2, behind_at=?3, behind_base=?4, behind_commit=?5 WHERE id=?1",
-      ).run(g.id, behind, now(db), base, measured);
-      // Up to date with the base: a Ticket that waited for the lead on a conflict goes on, and
-      // the group's merge Run state and its failed attempts reset.
-      const freed = behind === 0 ? groupConflictClearedTx(tx, g.id, now(db)) : 0;
-      const reset = behind === 0 && mergeResetTx(tx, g.id, now(db));
+      ).run(g.id, behind, at, base, measured);
+      // Up to date with the current base head: a Ticket that waited for the lead on a conflict
+      // goes on, the group's merge Run state, its failed attempts and its merge reason reset.
+      const fresh = behind === 0 && measured !== null && measured === baseHead(tx, repo);
+      const up = fresh ? upToDateTx(tx, g.id, at) : { freed: 0, reset: false, left: false };
+      if (up.left || up.freed > 0) {
+        const state = tx
+          .query<{ state: string }, [string]>("SELECT state FROM request_groups WHERE id=?1")
+          .get(g.id)?.state;
+        const body = { group: g.code, behind: 0, commit: measured, freed: up.freed, state };
+        journalTx(tx, g.id, "group_released", null, body, at);
+      }
       return (
         g.behind !== behind ||
         g.behind_base !== base ||
         g.behind_commit !== measured ||
-        freed > 0 ||
-        reset
+        up.freed > 0 ||
+        up.reset
       );
     }),
   );

@@ -14,8 +14,10 @@
 // `accepted`, its acceptance kept), and a group merge Run is wanted
 // (request-groups-merge.ts); no Request is opened. The same conflict reported
 // again changes nothing. While the merge has failed, the note is the manual
-// one. A clean sync of the branch (the Queue reports it 0 behind the base,
-// see request-groups-branch.ts) ends the wait: the Ticket is admitted again.
+// one. A clean sync of the branch (the Queue reports it 0 behind the base
+// head the server knows, see request-groups-branch.ts) or a person's resume
+// on such a measurement (request-groups-resume.ts) ends the wait: the Ticket
+// is admitted again.
 
 import type { Database } from "bun:sqlite";
 import { read } from "../conn.ts";
@@ -23,7 +25,12 @@ import type { ProjectDb } from "./index.ts";
 import type { Entry } from "./queue.ts";
 import type { Applied } from "./queue-finish.ts";
 import { groupIdOfTx } from "./request-groups.ts";
-import { CONFLICT_NOTE, conflictNoteTx, mergeWantedTx } from "./request-groups-merge.ts";
+import {
+  CONFLICT_NOTE,
+  conflictNoteTx,
+  mergeResetTx,
+  mergeWantedTx,
+} from "./request-groups-merge.ts";
 import type { By, Ticket } from "./work.ts";
 import { coordinatorCandidates, coordinatorFrom } from "./work-shape.ts";
 
@@ -68,6 +75,38 @@ export function groupConflictTx(
   if (state === "failed") then = ` ${note.slice(CONFLICT_NOTE.length)}`;
   else if (state !== null) then = " A merge Run brings the base into the group branch.";
   return ["accepted", "retired", `The group branch conflicts with the base. ${why}${then}`];
+}
+
+/** SQL: group `t` (a table name or alias) has a Ticket that waits for the lead on its conflict; binds `?n` to CONFLICT_NOTE. */
+export const conflictWaitsSql = (t: string, n: number) =>
+  `EXISTS (SELECT 1 FROM request_group_items ci JOIN work_tickets ct ON ct.request_id=ci.request_id
+            WHERE ci.group_id=${t}.id AND ct.state='accepted' AND ct.waits='lead'
+              AND substr(ct.note,1,length(?${n}))=?${n})`;
+
+/** What bringing a group up to date changed. */
+export interface UpToDate {
+  /** The conflict Tickets that went back to waiting for admission. */
+  freed: number;
+  /** Whether the group's merge state, attempts or reason were reset. */
+  reset: boolean;
+  /** Whether the group left `waiting_for_person`. */
+  left: boolean;
+}
+
+const stateOf = (c: Database, id: string) =>
+  c.query<{ state: string }, [string]>("SELECT state FROM request_groups WHERE id=?1").get(id)
+    ?.state;
+
+/**
+ * The branch of group `groupId` was measured 0 behind the current base head: its merge state
+ * and reason reset, so a wait on the reason is lifted and the group goes on in the phase it
+ * stood in (working, or merging), and its conflict Tickets go back to the Queue.
+ */
+export function upToDateTx(c: Database, groupId: string, at: number): UpToDate {
+  const waited = stateOf(c, groupId) === "waiting_for_person";
+  const reset = mergeResetTx(c, groupId, at);
+  const freed = groupConflictClearedTx(c, groupId, at);
+  return { freed, reset, left: waited && stateOf(c, groupId) !== "waiting_for_person" };
 }
 
 /**

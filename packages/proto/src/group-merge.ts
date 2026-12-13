@@ -30,6 +30,13 @@ export const GROUP_MERGE_REFUSAL_LEAD_DELAY_MS = 20 * 60 * 1000;
 /** Time without a refusal report before the reason is withdrawn. */
 export const GROUP_MERGE_REFUSAL_EXPIRY_MS = 5 * 60 * 1000;
 
+/**
+ * Age after which the Queue's measurement of a group branch (how far it is behind the base) is
+ * stale: a group that waits on its branch (a merge reason, or Tickets that wait for the lead after
+ * a conflict) is measured again, and a person's resume does not count on an older measurement.
+ */
+export const GROUP_BRANCH_RECHECK_MS = 5 * 60 * 1000;
+
 const text = (max: number) => z.string().min(1).max(max);
 const sha = z
   .string()

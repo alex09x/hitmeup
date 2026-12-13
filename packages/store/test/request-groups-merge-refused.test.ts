@@ -168,10 +168,14 @@ test("c3: a merge result, a reset and the end of the group clear the reason and 
   expect(mergeReport(s.b.db, "g1", { status: "failed", ...report })?.applied).toBe(true);
   expect(s.group()).toMatchObject({ state: "working", wait_reason: null });
   expect(s.cols()).toEqual(CLEARED);
-  // A reset: the branch is up to date with its base.
+  // A reset: the branch is up to date with the base head the server knows.
   s.refuse("No place.", 2);
   expect(s.group()?.state).toBe("waiting_for_person");
-  expect(branchBehind(s.b.db, "web", "g1", 0, "main")).toBe(true);
+  write(s.b.db, (c) =>
+    c.run(`INSERT INTO ci_base(repo, branch, state, head_sha, changed_at, updated_at)
+           VALUES ('web','main','green','aaa',1,1)`),
+  );
+  expect(branchBehind(s.b.db, "web", "g1", 0, "main", "aaa")).toBe(true);
   expect(s.group()).toMatchObject({ state: "working", wait_reason: null, merge_state: "idle" });
   expect(s.cols()).toEqual(CLEARED);
   // The end of the group: its Requests all cancelled, or all done.

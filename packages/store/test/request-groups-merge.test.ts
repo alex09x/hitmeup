@@ -93,7 +93,18 @@ function stand() {
         )
         .get(t.id),
     );
-  return { b, r, later, group, conflict, claim, held, ok, fail, park, ticket };
+  /** The Queue reports the branch 0 behind, measured at the base head the server knows. */
+  const upToDate = () => {
+    write(b.db, (c) =>
+      c.run(
+        `INSERT INTO ci_base(repo, branch, state, head_sha, changed_at, updated_at)
+         VALUES ('web','main','green',?1,1,1) ON CONFLICT(repo) DO NOTHING`,
+        [BASE],
+      ),
+    );
+    return branchBehind(b.db, "web", "g1", 0, "main", BASE);
+  };
+  return { b, r, later, group, conflict, claim, held, ok, fail, park, ticket, upToDate };
 }
 
 test("c2: a sync conflict with no Ticket makes a merge wanted; repeats while wanted, running, ready or failed change nothing", () => {
@@ -350,12 +361,12 @@ test("c4: the turn to failed is kept until one line tells the lead, whoever repo
   expect(mergeTells(s.b.db)).toEqual([]);
   expect(mergeTold(s.b.db, "g1", line("TELL2"), 4_000)).toBeNull();
   // A reset before the line was written drops it.
-  branchBehind(s.b.db, "web", "g1", 0, "main");
+  s.upToDate();
   s.conflict();
   s.fail(s.held());
   s.fail(s.held());
   expect(mergeTells(s.b.db)).toHaveLength(1);
-  branchBehind(s.b.db, "web", "g1", 0, "main");
+  s.upToDate();
   expect(mergeTells(s.b.db)).toEqual([]);
 });
 
@@ -409,7 +420,11 @@ test("c6: the branch 0 behind its base frees the waiting Tickets and resets the 
   // Still behind: nothing resets.
   expect(branchBehind(s.b.db, "web", "g1", 2, "main")).toBe(true);
   expect(s.group()).toMatchObject({ merge_state: "failed", merge_attempts: 2 });
+  // 0 behind, but not measured at the base head the server knows: nothing resets.
   expect(branchBehind(s.b.db, "web", "g1", 0, "main")).toBe(true);
+  expect(s.group()).toMatchObject({ merge_state: "failed", merge_attempts: 2 });
+  expect(s.ticket()?.waits).toBe("lead");
+  expect(s.upToDate()).toBe(true);
   expect(s.group()).toMatchObject({ merge_state: "idle", merge_attempts: 0, merge_note: null });
   expect(s.ticket()).toEqual({ waits: null, note: null });
   // A new conflict starts again from attempt 1.
@@ -417,6 +432,6 @@ test("c6: the branch 0 behind its base frees the waiting Tickets and resets the 
   expect(wantedMerges(s.b.db).jobs[0]?.attempt).toBe(1);
   // A running claim is dropped by the reset: its report changes nothing.
   const h = s.held();
-  expect(branchBehind(s.b.db, "web", "g1", 0, "main")).toBe(true);
+  expect(s.upToDate()).toBe(true);
   expect(s.ok(h)).toMatchObject({ applied: false, state: "idle" });
 });

@@ -9,7 +9,8 @@
  */
 
 // The journal of a Request group (no Rust counterpart): what happened to the group, in order.
-// A refused merge is an entry with its reason. The log of a shared chat group (group-log.ts)
+// A refused merge is an entry with its reason; a person's resume and the release of a waiting
+// group by a fresh measurement of its branch are entries too (request-groups-resume.ts). The log of a shared chat group (group-log.ts)
 // is what linked projects replicate and takes message and directory entries only; a group with
 // board work is never shared, so the group's own events live here, one row per entry with the
 // next `seq` of the group, written in the transaction of the change they describe.
@@ -29,11 +30,14 @@ export interface JournalEntry {
   at: number;
 }
 
+/** What an entry records. */
+export type JournalKind = "merge_refused" | "group_merged" | "group_resumed" | "group_released";
+
 /** Append an entry to group `groupId`'s journal, inside the caller's transaction; its seq. */
 export function journalTx(
   c: Database,
   groupId: string,
-  kind: "merge_refused" | "group_merged",
+  kind: JournalKind,
   reason: string | null,
   body: unknown,
   at: number,

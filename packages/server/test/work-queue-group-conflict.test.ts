@@ -61,7 +61,20 @@ async function inQueue(t: Team) {
     },
     report: (body: Json) => call(t.srv, "POST", `${MERGE}/result`, machine, body),
   };
-  return { lander, lane };
+  /** The stand's main check reports the base head `head` (no GitHub link here). */
+  const baseHead = async (head: string) => {
+    const rule = { argv: ["prog", "check", "--full"], profile: "check" };
+    await ok(send(t, "PUT", t.alex, "/settings/main_check", { value: rule }));
+    return ok(
+      call(t.srv, "POST", "/v1/worker/projects/shop/repos/web/ci/base", machine, {
+        branch: "main",
+        source: "stand",
+        state: "green",
+        head_sha: head,
+      }),
+    );
+  };
+  return { lander, lane, baseHead };
 }
 
 const red = (paths: string[]): Json => ({
@@ -79,7 +92,7 @@ const group = (t: Team) => get(t, t.alex, "/request-groups/g1");
 
 test("c1: a conflict at the landing parks the Ticket for the lead, wants a merge and opens no Request; the merge lands and a clean sync frees it", async () => {
   const t = await team();
-  const { lander, lane } = await inQueue(t);
+  const { lander, lane, baseHead } = await inQueue(t);
   const before = await requests(t);
   const q = (await ok(take(t, lander, "take-1"))).entry as Json;
   expect(q.group_branch).toBe(BRANCH);
@@ -144,8 +157,21 @@ test("c1: a conflict at the landing parks the Ticket for the lead, wants a merge
     state: "idle",
   });
   expect(await land({ status: "landed", head_sha: HEAD })).toMatchObject({ applied: false });
-  // The branch is up to date: the Ticket is eligible again, nobody re-queues it.
-  await ok(post(t, lander, "/queue/branches/g1/behind", { repo: "web", behind: 0, base: "main" }));
+  // The branch is up to date with the base head the server knows: the Ticket is eligible
+  // again, nobody re-queues it. A 0 measured at no known head frees nothing.
+  const behind = (commit?: string) =>
+    ok(
+      post(t, lander, "/queue/branches/g1/behind", {
+        repo: "web",
+        behind: 0,
+        base: "main",
+        commit,
+      }),
+    );
+  await behind();
+  expect((await get(t, t.alex, "/requests/site/tickets/1")).waits).toBe("lead");
+  await baseHead(BASE);
+  await behind(BASE);
   expect((await get(t, t.alex, "/requests/site/tickets/1")).waits).toBeFalsy();
   const again = (await ok(take(t, lander, "take-3"))).entry as Json;
   expect(again.group_branch).toBe(BRANCH);

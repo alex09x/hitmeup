@@ -34,7 +34,7 @@ import type { Database } from "bun:sqlite";
 import { GROUP_MERGE_REFUSAL_EXPIRY_MS } from "@hitmeup/proto";
 import { freeToChange } from "./request-groups-consolidation.ts";
 
-interface Waiting {
+export interface Waiting {
   name: string;
   note: string | null;
   waits?: string;
@@ -81,7 +81,7 @@ export const mergingOr = (t: string) =>
     AND ${t}.merge_refused_merging IS NOT NULL))`;
 
 /** The Tickets of group `groupId` that wait for a person, in the group's order. */
-const waitingOf = (c: Database, groupId: string): Waiting[] =>
+export const waitingOf = (c: Database, groupId: string): Waiting[] =>
   c
     .query<Waiting, [string]>(
       `SELECT r.code || '#' || t.n AS name, t.note AS note, t.waits AS waits
