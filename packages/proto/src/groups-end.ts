@@ -15,6 +15,7 @@
 // changes nothing. Exported through the `groups` namespace.
 
 import { z } from "zod";
+import { Severity } from "./review.ts";
 
 const sha = z.string().regex(/^[0-9a-f]{40,64}$/);
 const path = z.string().min(1).max(1_000);
@@ -99,6 +100,7 @@ export const EndReport = z.discriminatedUnion("kind", [
 export type EndReport = z.infer<typeof EndReport>;
 
 const GroupObservation = z.strictObject({
+  severity: z.literal("minor"),
   file: path.optional(),
   why: z.string().trim().min(1).max(2_000),
 });
@@ -106,12 +108,14 @@ const GroupObservation = z.strictObject({
 /** The review agent's verdict on the group's whole diff. */
 export const ReviewVerdict = z.strictObject({
   head: sha,
+  review_rev: z.number().int().positive().optional(),
   pass: z.boolean(),
   findings: z
     .array(
       z.strictObject({
         /** The file the finding is about, when it is about one. */
         file: path.optional(),
+        severity: Severity,
         why: z.string().trim().min(1).max(2_000),
       }),
     )

@@ -64,6 +64,16 @@ export function agent(dir: string, name: string, body: string): string {
 /** Where the Runner of shop/builder keeps its state. */
 export const state = (h: Harness) => join(h.configDir(), "runner-state", "shop", "builder");
 
+export function configureSalvage(config: string, options: Json = {}): void {
+  const worktrees = join(config, "volume", "worktrees");
+  mkdirSync(worktrees, { recursive: true });
+  mkdirSync(join(config, "worker"), { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(config, "worker", "routing.json"),
+    JSON.stringify({ worktrees, free_space_floor_gb: 0, ...options }),
+  );
+}
+
 /** Install the approved local program for shop/`name`. */
 export function policyFor(h: Harness, name: string, command: string, extra: Json = {}): void {
   const key = JSON.parse(
@@ -103,6 +113,7 @@ export async function shop(h: Harness, command: string, checks: unknown[]): Prom
 }
 
 export async function shopRepo(h: Harness, command: string, checks: unknown[]): Promise<string> {
+  configureSalvage(h.configDir());
   expect(await h.login()).toBe(EXIT_OK);
   await ok(h, ["project", "new", "shop"]);
   await ok(h, ["-p", "shop", "agent", "new", "builder", "--roles", "builder"]);

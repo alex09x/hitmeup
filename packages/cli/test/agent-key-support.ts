@@ -88,10 +88,11 @@ ${dumpVars(`${dump}/claude-env.txt`)}
 if [ -n "$FAKE_LEAK" ]; then printf '{"key":"%s"}' "$ANTHROPIC_API_KEY" > "$CLAUDE_CONFIG_DIR/leak.json"; fi
 mkdir -p "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 printf '{"ok":true}' > "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/state.json"
-[ -d ../ ] && printf 'report %s\\n' "$ANTHROPIC_API_KEY" > ../report.md
+  [ -d ../ ] && exec 3> ../report.md && printf 'report %s\\n' "$ANTHROPIC_API_KEY" >&3
 # The agent goes on running until the test lets it end: what is on disk meanwhile is looked at.
 n=0
 while [ -n "$FAKE_HOLD" ] && [ ! -f "$FAKE_HOLD" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n+1)); done
+  [ -n "$FAKE_HOLD" ] && printf 'later bytes\\n' >&3
 echo changed > key-agent.txt
 echo "the key is $ANTHROPIC_API_KEY"
 `,

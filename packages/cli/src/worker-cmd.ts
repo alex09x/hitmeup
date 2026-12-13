@@ -108,11 +108,11 @@ export async function workerStatus(env: Env, text = false): Promise<void> {
       for (const r of [...drain.handed_over, ...drain.preserved, ...drain.stopped])
         lines.push(drainedLine(r));
     }
-    lines.push(...(await wrap(() => salvageLines(env.configDir))));
+    lines.push(...(await wrap(() => salvageLines(env))));
     env.out(`${lines.join("\n")}\n`);
     return;
   }
-  const salvaged = await wrap(() => salvageStatus(env.configDir));
+  const salvaged = await wrap(() => salvageStatus(env));
   const out = { machine: machineId, capabilities: report(p), ...salvaged };
   printJson(env, drain === undefined ? out : { ...out, draining: true, drain });
 }

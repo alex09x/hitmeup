@@ -12,8 +12,11 @@
 // (crates/hmu/src/runner_place.rs).
 
 import { rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { activity } from "@hitmeup/proto";
+import { syncDir } from "./agent-key-cleanup.ts";
+import { checkCleanupDir } from "./agent-key-path.ts";
 import { at } from "./json.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import type { EndCommandOptions } from "./runner-end-command.ts";
@@ -87,18 +90,40 @@ export async function clean(
   // cannot be read keeps the Run, and its ledger with it.
   const ended = await endAndRemove(dir, runsRoot(state), indexPath(state, id, "ended"), end);
   if (ended.kept) return;
-  for (const name of [
-    "ws",
-    "check",
-    "review",
-    "shape",
-    "lead",
-    "merge-output",
-    "marks",
-    "ended",
-    "kept-scopes",
-  ]) {
-    discard(indexPath(state, id, name));
+  for (const name of RUN_INDEXES) discard(indexPath(state, id, name));
+}
+
+const RUN_INDEXES = [
+  "ws",
+  "check",
+  "review",
+  "shape",
+  "lead",
+  "merge-output",
+  "marks",
+  "ended",
+  "kept-scopes",
+];
+
+/** Release Runner-owned state for a quarantined Run without opening the Run folder. */
+export async function cleanQuarantine(
+  git: Git,
+  cfg: Pick<RunnerConfig, "repos">,
+  state: string,
+  id: string,
+  repo: string | undefined,
+): Promise<void> {
+  // Coordinator questions have no store. Every repository Run must verify release of its hold.
+  if (repo !== undefined) await git.drop(storeOf(cfg, repo), id, true);
+  const indexes = join(state, "index");
+  checkCleanupDir(indexes);
+  for (const name of RUN_INDEXES) {
+    await rm(indexPath(state, id, name), { recursive: true, force: true });
+  }
+  try {
+    syncDir(indexes);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
   }
 }
 

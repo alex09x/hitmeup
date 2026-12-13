@@ -30,7 +30,7 @@ function candidateHead(): Promise<string> {
     writeFileSync(join(seed, "cand.html"), "<h1>cand</h1>\n");
     await sh(seed, ["add", "--all"]);
     await sh(seed, ["commit", "--quiet", "-m", "The page", "-m", "Ticket: web#1"]);
-    await sh(seed, ["push", "--quiet", "--", url, "HEAD:refs/heads/hmu/web-1/r1"]);
+    await sh(seed, ["push", "--quiet", "--", url, "HEAD:refs/heads/hmu/web-1/queue-fixture"]);
     return sh(seed, ["rev-parse", "HEAD"]);
   })();
   return candidate;
@@ -65,7 +65,7 @@ export async function queueJob(
     author: OWNER,
     repo: { name: "web", url, base: "main" },
     profile,
-    source: { base, head, ref: "refs/heads/hmu/web-1/r1", conflicts: [] },
+    source: { base, head, ref: "refs/heads/hmu/web-1/queue-fixture", conflicts: [] },
   };
   const cfg = cfgFor(["true"], checks);
   try {

@@ -54,7 +54,7 @@ export function verdict(h: Json, k: string, outcome: string): Json {
             reason: outcome === "not_met" ? "The main heading is missing" : null,
           },
         ],
-        findings: [{ path: "index.html", line: 1, text: "Check the heading" }],
+        findings: [],
       },
     },
   };

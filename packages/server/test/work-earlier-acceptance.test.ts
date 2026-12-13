@@ -27,10 +27,16 @@ test("a review after a person's acceptance carries it; a first review carries no
   const built = await build(t, builder, list, "build", "end");
   const first0 = await ok(claim(t, rev, "r0", list));
   const headBefore = (first0.candidate as Json).head_sha;
-  await ok(post(t, rev, finish(first0), verdict(first0, "v0", "cannot_check")));
+  const body = verdict(first0, "v0", "cannot_check");
+  ((body.review as Json).verdict as Json).findings = [
+    { path: "index.html", line: 1, text: "Check the heading", severity: "minor", blocking: false },
+  ];
+  await ok(post(t, rev, finish(first0), body));
   const path = "/requests/site/tickets/1";
   const at = (await get(t, t.alex, path)).rev;
+  expect((await get(t, t.alex, path)).review_rounds).toBe(1);
   await ok(post(t, t.alex, `${path}/move`, { to: "accepted", if_rev: at, note: NOTE }));
+  expect((await get(t, t.alex, path)).review_rounds).toBe(1);
   const q = await queueDevice(t, "lander", 3);
   const first = await entry(take(t, q, "take"));
   await ok(step(t, q, first, "intent", intent("a", "b", 0)));

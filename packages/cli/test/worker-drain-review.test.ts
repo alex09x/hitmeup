@@ -61,10 +61,11 @@ test("default drain: a Ticket review in flight is handed over, nothing is claime
   const origin = await setup(h, { stream: true });
   await team(h, "shop", origin, true);
   await total(h, 3);
+  for (const code of ["zero", "one", "two"]) await drafted(h, code);
+  // Planning a later Request can finish an earlier plan review and advance its revision.
   const revs = {
-    zero: await drafted(h, "zero"),
-    one: await drafted(h, "one"),
-    two: await drafted(h, "two"),
+    zero: String((await show(h, "shop", "request", "zero")).rev),
+    one: String((await show(h, "shop", "request", "one")).rev),
   };
   // Two Tickets built at once by one pass (a third slot for the plan review of Request two,
   // which a pass also takes before the Tickets): both wait for their review.

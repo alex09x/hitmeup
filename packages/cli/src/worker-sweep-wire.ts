@@ -15,10 +15,11 @@
 // Run folder, so no copy out of the folder is needed.
 
 import { existsSync } from "node:fs";
+import { hasKeyCleanup } from "./agent-key-cleanup.ts";
+import { installedLaneStates } from "./agent-key-fence.ts";
 import { loadRouting } from "./route-config.ts";
 import { indexPath } from "./runner-place.ts";
-import { existingLanes, type InstallSlot, installedSlots, roleState } from "./worker-install.ts";
-import { laneDir } from "./worker-lanes.ts";
+import type { InstallSlot } from "./worker-install.ts";
 import type { SweepEnd } from "./worker-sweep-end.ts";
 
 /** The `end` argument of sweep() for this worker. */
@@ -35,21 +36,25 @@ export function sweepEnd(
   }
   // Every installed role, not only the eligible ones: a Run of a role that is no
   // longer eligible still has its ledger in that role's state folder.
-  let installed: InstallSlot[] = [];
+  const discover = () => [...installedLaneStates(config, jobs).keys()];
+  let states: string[] | undefined;
   try {
-    installed = installedSlots(config);
-  } catch (e) {
-    out(`installed roles not read by the sweep: ${(e as Error).message}\n`);
+    states = discover();
+  } catch {
+    out("Run folders kept by the sweep: installed role state could not be verified\n");
   }
-  const states = [...jobs, ...installed].flatMap((s) => {
-    const base = roleState(config, s);
-    return existingLanes(base).map((l) => laneDir(base, l));
-  });
   const line = (l: string) => out(`${l}\n`);
   return {
     setting,
+    quarantined: (id) => {
+      try {
+        return discover().some((state) => hasKeyCleanup(state, id));
+      } catch {
+        return true;
+      }
+    },
     ledgerFor: (id) => {
-      const found = states.find((st) => existsSync(indexPath(st, id, "ended")));
+      const found = states?.find((st) => existsSync(indexPath(st, id, "ended")));
       return indexPath(found ?? config, id, "ended");
     },
     // The Run's own log is the worker's output; the worker log line adds the Run id.

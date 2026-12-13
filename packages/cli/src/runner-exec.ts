@@ -16,6 +16,7 @@
 
 import { spawn } from "node:child_process";
 import { maskRegistered } from "@hitmeup/proto";
+import { agentCommand, type BeforeAgent, openAgentGate } from "./agent-key-process.ts";
 import { childEnv, killGroup, stopGroup } from "./host-run.ts";
 
 /** What to run. */
@@ -35,6 +36,7 @@ export interface Exec {
   onStdout?: (bytes: Buffer) => void;
   /** Whether a cancellation should let the group flush its work before it is killed. */
   gentle?: () => boolean;
+  beforeAgent?: BeforeAgent;
   timeoutMs: number;
   /** The most bytes kept of each of its outputs; more stops it. */
   maxOutput: number;
@@ -138,11 +140,16 @@ function execute(x: Exec, cancel: Promise<string>, inherit: boolean): Promise<Do
       killGroup(child.pid);
       resolve(d);
     };
-    const child = spawn(program, args, {
+    const gate = agentCommand(program, args, x.beforeAgent);
+    const child = spawn(...gate.command, {
       cwd: x.cwd,
       env,
       detached: true,
-      stdio: [x.stdin !== undefined ? "pipe" : "ignore", x.stdoutFd ?? "pipe", "pipe"],
+      stdio: [
+        x.stdin !== undefined || x.beforeAgent ? "pipe" : "ignore",
+        x.stdoutFd ?? "pipe",
+        "pipe",
+      ],
     });
     const tooMuch = () =>
       finish(stopped(`${program} wrote more than ${x.maxOutput} bytes and was stopped`));
@@ -176,10 +183,16 @@ function execute(x: Exec, cancel: Promise<string>, inherit: boolean): Promise<Do
       const why = `cannot start ${program}: ${e.message}`;
       finish(new Done(undefined, "", "", why, secs(), undefined, why));
     });
-    if (child.stdin) {
-      child.stdin.on("error", () => {});
-      child.stdin.end(x.stdin);
-    }
+    child.stdin?.on("error", () => {});
+    const opened =
+      x.beforeAgent === undefined
+        ? Promise.resolve(undefined)
+        : openAgentGate(child, x.beforeAgent);
+    void opened.then((why) => {
+      if (settled) return;
+      if (why !== undefined) finish(new Done(undefined, "", "", why, secs(), undefined, why));
+      else child.stdin?.end(x.stdin);
+    });
     cancel.then((why) => finish(stopped(why), x.gentle?.()));
     child.on("exit", (code) => {
       if (settled) return;
@@ -187,9 +200,21 @@ function execute(x: Exec, cancel: Promise<string>, inherit: boolean): Promise<Do
       killGroup(child.pid);
       const drained = Promise.all([out.done, err.done]).then(() => "drained" as const);
       const late = Bun.sleep(5000).then(() => "late" as const);
-      Promise.race([drained, late]).then((how) => {
+      Promise.all([opened, Promise.race([drained, late])]).then(([, how]) => {
         if (how === "late") return finish(stopped(`${program} left its output open`));
-        finish(new Done(code ?? undefined, out.text(), err.text(), undefined, secs()));
+        const stderr = err.text();
+        const why = gate.failed(stderr) ? `cannot start ${program}` : undefined;
+        finish(
+          new Done(
+            code ?? undefined,
+            out.text(),
+            why === undefined ? stderr : "",
+            why,
+            secs(),
+            undefined,
+            why,
+          ),
+        );
       });
     });
   });

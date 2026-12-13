@@ -15,6 +15,8 @@
 
 import { expect, test } from "bun:test";
 import { createGroup } from "../src/project/groups.ts";
+import { routeReviewCapTx } from "../src/project/lead-route.ts";
+import { workLeadPending } from "../src/project/lead-runs.ts";
 import { setProjectPause } from "../src/project/pause.ts";
 import { workRequests } from "../src/project/work.ts";
 import { workerReadyHint } from "../src/project/worker-team.ts";
@@ -80,6 +82,20 @@ test("a lead Run of a group the lead has no seat in is no work for it", () => {
   // The same Run in a group where the lead and its owner sit is work.
   moveTo(l, "G3");
   expect(hint(l, "G3")).toBe(run.id);
+});
+
+test("the coordinator is offered the review-cap Run of a Done Ticket", () => {
+  const l = leadWorld();
+  l.sql((c) => {
+    c.run("UPDATE work_tickets SET state='done', review_rounds=3 WHERE id='T1'");
+    routeReviewCapTx(c, l.ticket(), l.b.by(20), false, "A critical finding remains.");
+  });
+  const [run] = workLeadPending(l.db);
+  if (!run) throw new Error("no lead Run");
+  expect(run.cause).toBe("review_cap");
+  expect(hint(l)).toBe(run.id);
+  l.claim(run);
+  expect(hint(l)).toBeNull();
 });
 
 test("a grant without the coordinator role is refused like the claim", () => {

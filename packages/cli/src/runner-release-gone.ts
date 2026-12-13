@@ -23,7 +23,7 @@ import { GONE, releaseGone } from "./runner-carry.ts";
 import { RECORD_FILE, readRecord } from "./runner-handover.ts";
 import { planLayout, scopesOf } from "./runner-plan-layout.ts";
 import { carryLost, folderOfKept, stopAdopted } from "./runner-recover.ts";
-import { forget, renew } from "./runner-settle.ts";
+import { renew, settleGone } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 
 /** What the last renewal of a released Run found: held, gone, or no answer from the server. */
@@ -49,5 +49,5 @@ export async function goneAfterRelease(r: Runner, k: kept.Kept): Promise<void> {
   if (rec !== undefined && rec.run === kept.keptId(k)) await stopAdopted(rec);
   releaseGone(r, k);
   await carryLost(r, k, GONE);
-  await forget(r, k);
+  await settleGone(r, k);
 }

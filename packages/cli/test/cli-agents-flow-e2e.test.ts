@@ -129,13 +129,23 @@ test("migrated agents are checked, routed by the catalog, and review crosses fam
     a.enabled = false;
   });
   await ok(h, ["-p", "shop", "request", "move", "site", "building", "--if-rev", String(draft.rev)]);
-  let tk: Json = {};
-  for (let i = 0; i < 40; i++) {
+  // Review eligibility is checked before a claim. The board carries the wait,
+  // while the Ticket has no refused Run and therefore no refusal reason.
+  const reviewWait = async () => {
+    const current = await web(h, "GET", "/v1/projects/shop/board");
+    const request = (current.requests as Json[]).find((r) => r.code === "site") as Json;
+    expect(request).toBeDefined();
+    const card = (request.tickets as Json[]).find((t) => t.name === "site#1") as Json;
+    expect(card).toBeDefined();
+    return card.limit_wait as Json | undefined;
+  };
+  let reason: unknown;
+  for (let i = 0; i < 10 && reason === undefined; i++) {
     await step(h);
-    tk = await ticketOf(h);
-    if (typeof tk.wait_reason === "string") break;
+    reason = (await reviewWait())?.reason;
   }
-  expect(String(tk.wait_reason)).toContain("no enabled agent of a family other than anthropic");
+  expect(reason).toContain("a different anthropic model can review after the 300s fallback delay");
+  expect((await ticketOf(h)).wait_reason ?? null).toBeNull();
   const build = runOf(await show(h, "ticket", "site#1"), "build").route as Json;
   expect([build.tool, build.model, build.family]).toEqual([
     "claude-code",
@@ -158,6 +168,7 @@ test("migrated agents are checked, routed by the catalog, and review crosses fam
   const review = runOf(shown, "review");
   expect([(review.route as Json).tool, (review.route as Json).family]).toEqual(["codex", "openai"]);
   expect((((review.verdict as Json).criteria as Json[])[0] as Json).outcome).toBe("met");
+  expect(await reviewWait()).toBeUndefined();
   expect((await ticketOf(h)).wait_reason ?? null).toBeNull();
   // Web edits stay through every pass; the old programs never ran.
   const [, c] = await catalog(h);

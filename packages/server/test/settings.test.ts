@@ -62,6 +62,7 @@ test("a project without overrides reports every documented default from the glob
     ["deploy_rule", null, "global"],
     ["main_check", null, "global"],
     ["lead_rounds_max", 2, "global"],
+    ["max_review_rounds", 3, "global"],
     ["group_reopens_max", 3, "global"],
     ["lead_model", "", "global"],
     ["queue_batch_max", 4, "global"],
@@ -217,6 +218,10 @@ test("wrong types and values out of range are invalid requests", async () => {
     ["grouping", 1],
     ["ticket_test_scope", "most"],
     [ESC, 11],
+    ["max_review_rounds", 0],
+    ["max_review_rounds", 11],
+    ["max_review_rounds", 2.5],
+    ["max_review_rounds", "3"],
     ["group_reopens_max", 0],
     ["group_reopens_max", 11],
     ["group_reopens_max", 2.5],
@@ -235,6 +240,18 @@ test("wrong types and values out of range are invalid requests", async () => {
   await expectError(await resetGlobal(t, t.alex, "colour"), 404, "address.not_found");
   expect((await rows(t, t.alex)).items?.every((r) => r.source === "global")).toBe(true);
   expect((await globals(t, t.alex)).items?.every((r) => r.set === false)).toBe(true);
+});
+
+test("max_review_rounds accepts both project bounds and resets to the default", async () => {
+  const t = await team();
+  for (const value of [1, 10]) {
+    expect(
+      row(await ok(setOwn(t, t.alex, "max_review_rounds", value)), "max_review_rounds"),
+    ).toMatchObject({ value, source: "project" });
+  }
+  expect(
+    row(await ok(resetOwn(t, t.alex, "max_review_rounds")), "max_review_rounds"),
+  ).toMatchObject({ value: 3, source: "global" });
 });
 
 test("group_reopens_max: 3 by default, a project value from 1 to 10 round-trips", async () => {

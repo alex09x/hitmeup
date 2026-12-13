@@ -96,6 +96,7 @@ export interface Ticket {
   /** The words of the last move. */
   note: string | null;
   fix_round: number;
+  review_rounds: number;
   /** Who holds it while it runs. */
   holder: string | null;
   rev: number;
@@ -179,7 +180,7 @@ export const TICKET = `t.id AS id, t.request_id AS request_id, r.code AS code, t
   t.created_seq AS created_seq, t.fence AS fence, t.failed_runs AS failed_runs, r.created_seq AS request_seq,
   t.candidate_id AS candidate_id, t.accepted_candidate_id AS accepted_candidate_id,
   t.failed_reviews AS failed_reviews, t.fix_source_id AS fix_source_id, t.queue_hold AS queue_hold,
-  t.escalated AS escalated`;
+  t.escalated AS escalated, t.review_rounds AS review_rounds`;
 
 export const TICKET_FROM = "work_tickets t JOIN work_requests r ON r.id=t.request_id";
 

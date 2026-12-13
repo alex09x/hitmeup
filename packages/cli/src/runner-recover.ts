@@ -20,8 +20,7 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { purposeOf, subjectOf } from "./carry-kind.ts";
-import { agentDone, BUILD_REPORT, BUILD_TREE, previousRun, ticketOf } from "./carry-over.ts";
+import { agentDone, BUILD_REPORT, BUILD_TREE, ticketOf } from "./carry-over.ts";
 import { stopGroup } from "./host-run.ts";
 import type { Runner } from "./runner.ts";
 import { conflict } from "./runner-conflict.ts";
@@ -32,8 +31,9 @@ import type { Job } from "./runner-job.ts";
 import { runDir, str } from "./runner-place.ts";
 import { isPlanKept, planLayout, planSave, scopesOf } from "./runner-plan-layout.ts";
 import { checkHandedOver, keepPreserved, keepsWork, Preserved } from "./runner-preserve.ts";
+import { queueSalvage } from "./runner-salvage.ts";
 import * as kept from "./runner-state.ts";
-import { type Salvaged, salvage, salvageRoot } from "./salvage.ts";
+import { destination, salvageSettings } from "./salvage-location.ts";
 import {
   checkManifest,
   type ResumeRead,
@@ -52,25 +52,6 @@ export interface Continue {
 /** The folder of kept Run `k` of Runner `r`. */
 export const folderOfKept = (r: Runner, k: kept.Kept): string =>
   runDir(r.state, str(k.handoff, "repo", "name"), kept.keptId(k));
-
-/** Move Run folder `folder` of Run `id` (hand-off `h`) untouched into salvage folder `root` as the carry-over of its subject. */
-export function salvageRun(
-  root: string,
-  h: unknown,
-  id: string,
-  folder: string,
-  start: string | null,
-  reason: string,
-): Salvaged {
-  return salvage(root, folder, {
-    run_id: id,
-    purpose: purposeOf(h),
-    subject: subjectOf(h),
-    start_commit: start,
-    reason,
-    previous_run: previousRun(h),
-  });
-}
 
 /** Why the folder `run` cannot continue from what `read` found, or undefined when it can. */
 export async function unusable(run: string, read: ResumeRead): Promise<string | undefined> {
@@ -95,12 +76,20 @@ export async function recoverFolder(job: Job, run: string, start: string): Promi
   if (why === undefined && read.kind === "readable")
     return { record: read.record, skipAgent: agentDone(run, read.record) };
   const reason = why ?? "its resume record cannot be used";
-  if (job.j.salvage === undefined)
-    throw new Error(`the Run cannot continue in its folder: ${reason}`);
-  const entry = salvageRun(job.j.salvage, job.handoff, job.id, run, start, reason);
-  throw new Error(
-    `the Run cannot continue in its folder: ${reason}; the folder was moved untouched to the salvage folder ${entry.dir} as a carry-over of the Ticket`,
-  );
+  job.j.saveForRecovery?.(run, start, reason);
+  throw new Error(`the Run cannot continue in its folder: ${reason}`);
+}
+
+export function queueRunSalvage(
+  r: Runner,
+  k: kept.Kept,
+  folder: string,
+  start: string | null,
+  why: string,
+) {
+  queueSalvage(r, folder, start, why);
+  k.salvage_folder = folder;
+  kept.keep(r.state, k);
 }
 
 /**
@@ -108,21 +97,23 @@ export async function recoverFolder(job: Job, run: string, start: string): Promi
  * Run goes on no more (its agent cannot be chosen, the server says it is gone);
  * the entry's folder, or undefined when the Run has no folder.
  */
-export function keepAsCarry(r: Runner, k: kept.Kept, why: string): string | undefined {
+export function keepAsCarry(r: Runner, k: kept.Kept, why: string): void {
   const folder = folderOfKept(r, k);
-  if (!existsSync(folder)) return undefined;
+  if (!existsSync(folder) && !offlineRun(r, folder)) return;
   const read = readResume(folder);
   const start = read.kind === "readable" ? read.record.start_commit : null;
-  const entry = salvageRun(
-    salvageRoot(r.env.configDir),
-    k.handoff,
-    kept.keptId(k),
-    folder,
-    start,
-    why,
-  );
-  r.say(`run ${kept.keptId(k)} of ${kept.keptName(k)}: its folder is kept in ${entry.dir}`);
-  return entry.dir;
+  queueRunSalvage(r, k, folder, start, why);
+}
+
+function offlineRun(r: Runner, folder: string): boolean {
+  const { worktrees } = salvageSettings(r.env);
+  if (!worktrees || !folder.startsWith(`${worktrees}/`)) return false;
+  try {
+    destination(r.env, worktrees);
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 /** Whether kept Run `k` is a build Run (a fix is one too) that may hold a resume record. */
@@ -139,12 +130,15 @@ export function isBuild(k: kept.Kept): boolean {
  * when the Run's end is no failure), so the next Run of the Ticket can take
  * the saved checkout. Undefined when the Run has no agent folder to keep.
  */
-export async function carryLost(r: Runner, k: kept.Kept, why: string): Promise<string | undefined> {
+export async function carryLost(r: Runner, k: kept.Kept, why: string): Promise<void> {
   if (isPlanKept(k)) return carryLostPlan(r, k, why);
   if (!isBuild(k)) return undefined;
   const folder = folderOfKept(r, k);
   // A Run whose agent folder was taken away at its build's end saved no work.
-  if (!existsSync(join(folder, "agent"))) return undefined;
+  if (!existsSync(join(folder, "agent"))) {
+    if (offlineRun(r, folder)) keepAsCarry(r, k, why);
+    return;
+  }
   const start = startOf(join(folder, "agent"));
   if (readResume(folder).kind === "missing" && start !== undefined) {
     try {
@@ -170,12 +164,15 @@ export async function carryLost(r: Runner, k: kept.Kept, why: string): Promise<s
  * its claim is lost: a resume record of what it wrote is written first when
  * there is none. Undefined when the Run has no scope folder left to keep.
  */
-async function carryLostPlan(r: Runner, k: kept.Kept, why: string): Promise<string | undefined> {
+async function carryLostPlan(r: Runner, k: kept.Kept, why: string): Promise<void> {
   const layout = planLayout(k.handoff);
   const folder = folderOfKept(r, k);
   const scope = layout === undefined ? undefined : scopesOf(folder, layout).at(-1);
   // A Run whose scope went at its end saved no work.
-  if (layout === undefined || scope === undefined) return undefined;
+  if (layout === undefined || scope === undefined) {
+    if (offlineRun(r, folder)) keepAsCarry(r, k, why);
+    return;
+  }
   const complete = k.end !== null && typeof k.end.failed !== "string";
   try {
     await refreshResume(

@@ -117,7 +117,7 @@ test("red again after the rerun returns the Ticket with the failing check names,
   expect(status).toBe(EXIT_OK);
   expect(said).not.toContain("site#1: done");
   const t = await info(h, "site#1");
-  expect(t.state).toBe("ready");
+  expect(t.state).toBe("review");
   expect(String(t.note)).toContain("lint");
   expect(((t.github as Json).why as string).includes("lint")).toBe(true);
   expect(fake.actions.reruns).toEqual([run.id]);
@@ -138,7 +138,7 @@ test("a Queue that restarts after the rerun does not rerun again and still retur
   // c1: still one rerun; c3: the Ticket is back with the check name.
   expect(fake.actions.reruns).toEqual([run.id]);
   const t = await info(h, "site#1");
-  expect(t.state).toBe("ready");
+  expect(t.state).toBe("review");
   expect(String(t.note)).toContain("lint");
   fake.stop();
 });

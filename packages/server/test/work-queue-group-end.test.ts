@@ -21,7 +21,7 @@ import { get, post } from "./board.ts";
 import { machineOf, sessionOf } from "./catalog.ts";
 import { queueDevice } from "./queue.ts";
 import { ready, runner } from "./runs.ts";
-import { call, type Json, ok, type Team, team } from "./team.ts";
+import { call, type Json, ok, team } from "./team.ts";
 
 const H1 = "a".repeat(40);
 const H2 = "b".repeat(40);
@@ -137,7 +137,7 @@ test("c3: a review finding goes back to the Ticket that landed the file and the 
   const r = await s.verdict({
     head: H1,
     pass: false,
-    findings: [{ file: "index.html", why: "The title is missing." }],
+    findings: [{ file: "index.html", severity: "critical", why: "The title is missing." }],
   });
   expect(r).toMatchObject({ applied: true, state: "working" });
   expect(ticketState(s)).toMatchObject({ state: "ready", purpose: "fix" });

@@ -43,7 +43,7 @@ import { str } from "./runner-place.ts";
 import { isPlanKept, planLayout, planSave } from "./runner-plan-layout.ts";
 import { folderOfKept, keepAsCarry, startOf } from "./runner-recover.ts";
 import { GONE, isBuild } from "./runner-resume.ts";
-import { forget, renew } from "./runner-settle.ts";
+import { renew, settleGone } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
 import { readResume, writeResume } from "./saved-work.ts";
@@ -115,7 +115,7 @@ export async function convertKept(r: Runner, k: kept.Kept): Promise<Pass | "kept
     if (renewed) return carryFailed(r, k, MISMATCH);
     r.say(`run ${id} of ${name}: gone; nothing is sent`);
     keepAsCarry(r, k, GONE);
-    await forget(r, k);
+    await settleGone(r, k);
     return "ran";
   }
   const read = readEnvelope(file);
@@ -135,7 +135,7 @@ export async function convertKept(r: Runner, k: kept.Kept): Promise<Pass | "kept
     r.say(`run ${id} of ${name}: gone; nothing is sent`);
     if (env !== undefined && seen !== undefined) await stopAgent(r, env, seen);
     keepAsCarry(r, k, GONE);
-    await forget(r, k);
+    await settleGone(r, k);
     return "ran";
   }
   // Nothing is signalled, nothing is deleted: the folder is kept untouched.

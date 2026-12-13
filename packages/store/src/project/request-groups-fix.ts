@@ -25,9 +25,12 @@ import type { Database } from "bun:sqlite";
 import type { groups } from "@hitmeup/proto";
 import { read } from "../conn.ts";
 import type { ProjectDb } from "./index.ts";
+import { routeReviewCapTx } from "./lead-route.ts";
 import { landingPathsTx } from "./review-landed.ts";
 import { effectiveTx } from "./settings.ts";
+import { ticketTx } from "./work.ts";
 import { reopenDoneTx } from "./work-reopen.ts";
+import { reviewRoundsMaxTx } from "./work-review-cap.ts";
 
 /** One thing wrong: in `file` when it is about a file. */
 export interface Problem {
@@ -92,7 +95,13 @@ export function returnedFromDone(db: ProjectDb, ticketId: string, sourceId: stri
 }
 
 /** The last Ticket of the group that is done: where a problem of no known owner goes. */
-function lastDone(c: Database, groupId: string): string | null {
+export function lastLandedTicket(
+  c: Database,
+  groupId: string,
+  landed: groups.LandedTicket[],
+): string | null {
+  const last = landed.at(-1);
+  if (last !== undefined) return last.ticket;
   return (
     c
       .query<{ name: string }, [string]>(
@@ -128,7 +137,7 @@ export function sendBackTx(
   actor: string,
   at: number,
 ): string[] {
-  const last = landed.at(-1)?.ticket ?? lastDone(c, group.id);
+  const last = lastLandedTicket(c, group.id, landed);
   const byTicket = new Map<string, { why: string[]; attributed: boolean }>();
   for (const p of problems) {
     const own = attribute(landed, p.file);
@@ -148,6 +157,24 @@ export function sendBackTx(
   for (const [name, { why, attributed }] of byTicket) {
     const t = ticketNamed(c, name);
     if (t === null) continue;
+    if (source === "review" && t.state === "done") {
+      const ticket = ticketTx(c, t.id);
+      const limit = reviewRoundsMaxTx(c);
+      if (ticket !== null && ticket.review_rounds >= limit) {
+        const detail = `${ticket.code}#${ticket.n} has a critical finding from group ${group.code} at ${ticket.review_rounds} of ${limit} review rounds. Found: ${why.join(" | ").slice(0, 2_000)}`;
+        let note: string;
+        if (ticket.waits !== "lead") {
+          note = routeReviewCapTx(c, ticket, { actor, role: null, now: at }, false, detail);
+        } else {
+          note = `${detail} A person decides after the lead's recommendation.`;
+          c.query(
+            "UPDATE work_tickets SET note=coalesce(note || char(10), '') || ?2 WHERE id=?1",
+          ).run(ticket.id, note);
+        }
+        refused.push(note);
+        continue;
+      }
+    }
     // Only group review counts against the limit; the CI's returns always reopen.
     if (source === "review" && t.state === "done" && t.group_reopens >= max) {
       refused.push(reopenLimitText(t.name, t.group_reopens, max, why.join(" | ")));

@@ -48,6 +48,12 @@ function panel(t,candidate=null){
 
 const moves=r=>r.buttons.map(b=>b.body?.to);
 
+test("the review counter reset is offered only when the Ticket permits it",()=>{
+  assert.deepEqual(panel({state:"done",actions:{reset_review_rounds:true}}).buttons,
+    [{label:"Reset review rounds",path:"/review-rounds/reset",body:{}}]);
+  assert.deepEqual(panel({state:"done",actions:{reset_review_rounds:false}}).buttons,[]);
+});
+
 test("every state that waits for a person has a button that moves it",()=>{
   const cases=[
     ["a Review that waits for a person",{state:"review",waits:"person",actions:{accept:true,return_local:true,cancel:true,supersede:true}},["accepted","ready","superseded","cancelled"]],

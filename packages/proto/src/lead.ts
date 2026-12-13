@@ -20,7 +20,7 @@
 import { z } from "zod";
 import { boundedText } from "./ask.ts";
 import { Provider } from "./provider.ts";
-import { Verdict } from "./review.ts";
+import { StoredVerdict } from "./review.ts";
 import { CRITERIA_MAX, CRITERION_MAX, PLAN_MAX, TEXT_MAX, TITLE_MAX } from "./shape-limits.ts";
 import { RequestState, TicketState } from "./work.ts";
 
@@ -93,7 +93,7 @@ export const HandoffRun = z.strictObject({
   /** The agent's last words, or why the Run failed. */
   note: maybe(z.string()),
   /** Of a review Run: the verdict per criterion. */
-  verdict: maybe(Verdict),
+  verdict: maybe(StoredVerdict),
   /** The candidate (a commit) the Run made or judged. */
   candidate: maybe(z.string()),
   at: int.nonnegative(),
@@ -160,7 +160,14 @@ export const Handoff = z.strictObject({
     blocked_by: z.array(z.string()).default(() => []),
     state: TicketState.optional(),
     /** Why the Ticket came to the lead. */
-    cause: z.enum(["stronger_failed", "no_stronger", "cannot_check", "failed_builds"]),
+    cause: z.enum([
+      "stronger_failed",
+      "no_stronger",
+      "cannot_check",
+      "failed_builds",
+      "review_cap",
+    ]),
+    note: z.string().nullable().optional(),
     /** The candidate now in Review, if any: the lead's `accept` names it. */
     candidate: maybe(z.string()),
   }),

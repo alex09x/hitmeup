@@ -82,7 +82,7 @@ describe("the same start commit: the saved folder is the Run's folder", () => {
       report: "half done\n",
     });
     const root = join(d, "salvage");
-    const entry = carryOver(root, saved, start);
+    const entry = await carryOver(root, saved, start);
     const r = await runOnce(d, url, "R2", root);
     const result = r.end.result as Result;
     expect(r.end.failed).toBeUndefined();
@@ -118,7 +118,7 @@ describe("the same start commit: the saved folder is the Run's folder", () => {
       report: "finished before the stop\n",
     });
     const root = join(d, "salvage");
-    carryOver(root, saved, start);
+    await carryOver(root, saved, start);
     const r = await runOnce(d, url, "R2", root);
     expect(r.at("prompt")).toBeUndefined();
     const result = r.end.result as Result;
@@ -133,7 +133,7 @@ describe("the same start commit: the saved folder is the Run's folder", () => {
     const [url] = origin(d);
     const saved = await savedRun(d, url, { files: { "earlier.txt": "written before\n" } });
     const root = join(d, "salvage");
-    carryOver(root, saved, head(url));
+    await carryOver(root, saved, head(url));
     const first = await runOnce(d, url, "R2", root);
     expect(first.at("prompt")).toContain("# Continue the earlier work");
     expect(carryOverFor(root, "build", "T1")).toBeUndefined();
@@ -153,7 +153,7 @@ describe("a saved folder that is not reused", () => {
     const old = head(url);
     const saved = await savedRun(d, url, { files: { "earlier.txt": "written before\n" } });
     const root = join(d, "salvage");
-    const entry = carryOver(root, saved, old);
+    const entry = await carryOver(root, saved, old);
     const now = moveBase(seed);
     const r = await runOnce(d, url, "R2", root);
     // c15: a fresh checkout of the base as it is now.
@@ -182,7 +182,7 @@ describe("a saved folder that is not reused", () => {
     // Changed after its record was written.
     writeFileSync(join(saved, "agent", "tree", "earlier.txt"), "changed after the record\n");
     const root = join(d, "salvage");
-    carryOver(root, saved, head(url));
+    await carryOver(root, saved, head(url));
     const r = await runOnce(d, url, "R2", root);
     expect(r.at("marker")).toBeUndefined();
     expect(r.at("earlier")).toBeUndefined();
@@ -198,7 +198,7 @@ describe("a saved folder that is not reused", () => {
     const start = head(url);
     const saved = await savedRun(d, url, { files: { "earlier.txt": "written before\n" } });
     const root = join(d, "salvage");
-    const entry = carryOver(root, saved, start);
+    const entry = await carryOver(root, saved, start);
     const r = await runOnce(d, url, "R3", root, {
       previous: { ref: "refs/heads/main", head_sha: start, run: "R-OTHER" },
     });

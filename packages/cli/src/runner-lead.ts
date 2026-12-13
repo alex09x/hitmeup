@@ -26,6 +26,7 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type lead, SHAPE_BYTES } from "@hitmeup/proto";
+import { safeAgentResult } from "./agent-key-result.ts";
 import { at } from "./json.ts";
 import type { RunnerConfig } from "./runner-config.ts";
 import type { Done } from "./runner-exec.ts";
@@ -117,12 +118,16 @@ class Refused extends ValidationFailure {
 }
 
 /** Read and parse one turn's decision; a refusal throws Refused, a missing result an Error. */
-function readDecision(h: unknown, read: () => string, said: string): lead.Decision {
+function readDecision(h: unknown, read: () => string, said: string, keyed = false): lead.Decision {
   const raw = decisionText(read, said);
   try {
-    return parseDecision(h, raw);
+    const decision = parseDecision(h, raw);
+    return keyed ? safeAgentResult(decision) : decision;
   } catch (e) {
-    if (e instanceof ValidationFailure) throw new Refused(e, raw);
+    if (e instanceof ValidationFailure) {
+      if (keyed) throw new Error(e.publicText);
+      throw new Refused(e, raw);
+    }
     throw e;
   }
 }
@@ -143,17 +148,18 @@ export function leadSession(
   repeat: ((req: Parameters<typeof runRepeats>[1]) => Promise<string>) | undefined,
   data = "",
   extra = "",
+  keyed = false,
 ): LeadSession {
   let asked = 0;
   let kept: lead.Decision | undefined;
   const check = async (said: string): Promise<string | undefined> => {
     try {
-      kept = parseDecision(h, decisionText(readResult, said));
+      kept = readDecision(h, readResult, said, keyed);
       return undefined;
     } catch (e) {
       if (asked >= CORRECTIONS) return undefined;
       asked++;
-      resetDecision();
+      if (!keyed) resetDecision();
       // Only the public text goes back: schema fields and positions, never the raw result.
       const why = e instanceof ValidationFailure ? e.publicText : (e as Error).message;
       return `\nYour decision was refused: ${why}\nWrite it again to ${file}, as one JSON object in one of the six forms. Then stop.\n`;
@@ -162,7 +168,7 @@ export function leadSession(
   return {
     words: leadWords(h, file, repeat !== undefined, data, extra),
     follow: repeat === undefined ? check : leadFollow(readRequest, repeat, check),
-    result: (said) => kept ?? readDecision(h, readResult, said),
+    result: (said) => kept ?? readDecision(h, readResult, said, keyed),
   };
 }
 
@@ -221,6 +227,7 @@ async function leadAgent(
     repeat,
     data,
     extra,
+    job.j.key !== undefined,
   );
   const [argv, stdin] = await withPrompt(job, s.words);
   const more: [string, string][] = [

@@ -174,6 +174,8 @@ export type ScopeOptions = {
    * folder is left as it is; a failure is logged and keeps the folder.
    */
   prepare?: (() => void) | undefined;
+  /** Recheck whether the folder can still be removed after the end commands. */
+  canRemove?: () => boolean;
 };
 
 /** What `endAndRemove` did. */
@@ -280,7 +282,7 @@ export async function endAndRemove(
   }
   for (const e of found.errors) say(`end-of-run scan failed for ${e.path}: ${e.reason}`);
   // A partial view, or a ledger that is not kept, deletes nothing.
-  if (found.errors.length > 0 || !ledgerOk) return { kept: true };
+  if (found.errors.length > 0 || !ledgerOk || scope.canRemove?.() === false) return { kept: true };
   // What a program left there that cannot be removed is no fault of the
   // settled Run.
   removeRun(dir, root, scope.spare);

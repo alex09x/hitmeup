@@ -174,7 +174,7 @@ test("c7: a coordinator job claimed again ends the copy its earlier claim left, 
   const state = join(root, `state-coord${next()}`);
   const configDir = join(state, "config");
   const f = fake(root);
-  mkdirSync(join(configDir, "worker"), { recursive: true });
+  mkdirSync(join(configDir, "worker"), { recursive: true, mode: 0o700 });
   writeFileSync(
     join(configDir, "worker", "routing.json"),
     JSON.stringify({ end_of_run: f.setting }),

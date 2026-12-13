@@ -13,6 +13,7 @@
 // the Runner's check evidence, and writes a verdict that is read strictly.
 
 import { review } from "@hitmeup/proto";
+import { safeAgentResult } from "./agent-key-result.ts";
 import { at } from "./json.ts";
 import { scopeNote } from "./runner-check-scope.ts";
 import { hasTestResult, RESULT_MARK } from "./runner-check-tests.ts";
@@ -73,10 +74,9 @@ const NEWEST_REPORT =
 
 /** What makes a finding block acceptance, and what a nonblocking one does. */
 export const FINDINGS_RULES =
-  'Every finding says whether it blocks acceptance: "blocking": true or false. Set kind to "defect", "test" or "contract". ' +
-  "Blocking (true): a criterion that is not met, a failing check or test, and a defect on the normal path: a crash, loss of data or work, corrupted state, a security hole, or a violation of the repository's rules. A blocking finding returns the Ticket for a fix. " +
-  "Nonblocking (false): rare edge cases, races and improvements. They do not return the Ticket and do not change a criterion outcome: when every criterion is met and no finding blocks, the Ticket is accepted and its nonblocking findings go to the Request's follow-up Ticket. " +
-  "Do not mark a finding blocking to have it addressed sooner, and do not mark a real normal-path defect nonblocking.\n";
+  'Every finding needs "severity": "critical" or "minor". ' +
+  review.SEVERITY_RULES +
+  ' Critical findings always return the Ticket for a fix or a decision. Minor findings can request a fix with "blocking": true, or go straight to follow-up work with "blocking": false. Give evidence for every finding.\n';
 
 /** The closing instructions of a review prompt: the verdict file, its shape and the ids to give. */
 export function verdictTail(file: string, ids: string[]): string {
@@ -84,7 +84,7 @@ export function verdictTail(file: string, ids: string[]): string {
     ids.length > 0 ? [{ id: ids[0], outcome: "not_met", reason: "The heading is missing." }] : [];
   return (
     `Write a JSON verdict to ${file}. If you cannot write that file, give the verdict as your last message: the JSON only, with no other text. Use this shape:\n` +
-    `{"criteria":${JSON.stringify(example)},"findings":[{"path":"index.html","line":1,"text":"Add the main heading.","kind":"contract","blocking":true}]}\n` +
+    `{"criteria":${JSON.stringify(example)},"findings":[{"path":"index.html","line":1,"text":"Add the main heading.","kind":"contract","severity":"critical","blocking":true}]}\n` +
     FINDINGS_RULES +
     `Give exactly these ids: ${ids.join(", ")}. Give one outcome per criterion: met, not_met (with reason), or cannot_check. Each reason is at most ${review.REASON_MAX} characters; a longer one makes the verdict invalid. Use repository-relative paths and positive line numbers. When the Ticket wants text in the commit message, do not return a Ticket and do not mark a criterion not_met only because of its commit message: write the text you want in the "landing_note" field of the verdict, as "landing_note": "<text>" (at most ${review.LANDING_NOTE_MAX} characters, no co-author, generated-with, Ticket, Fixes or Refs line). The Queue adds that text to the commit body at landing. Then stop.\n`
   );
@@ -271,6 +271,7 @@ export function verdictFollow(
   ids: string[],
   take: (said: string) => string,
   reset: () => void,
+  keyed = false,
 ): VerdictFollow {
   let asked = 0;
   let verdict: review.Verdict | undefined;
@@ -279,15 +280,16 @@ export function verdictFollow(
     let text = "";
     try {
       text = take(said);
-      verdict = readVerdict(h, text, ids);
+      const parsed = readVerdict(h, text, ids);
+      verdict = keyed ? safeAgentResult(parsed, "verdict") : parsed;
       return { v: verdict, why: "" };
     } catch (e) {
       const why = (e as Error).message;
       if (e instanceof VerdictRefused) text = e.text;
       if (asked >= CORRECTIONS) return { why };
       asked++;
-      reset();
-      return { why, next: correctionPrompt(why, text) };
+      if (!keyed) reset();
+      return { why, next: correctionPrompt(why, keyed ? "" : text) };
     }
   };
   return {

@@ -73,7 +73,8 @@ function leadRunTx(c: Database, a: Asker): string | null {
     .query<Item, [string, number]>(
       `SELECT l.id AS id, r.created_seq AS created FROM work_lead_runs l
          JOIN work_tickets t ON t.id=l.ticket_id JOIN work_requests r ON r.id=t.request_id
-        WHERE r.chat_id=?1 AND t.waits='lead' AND t.state NOT IN ('done','cancelled','superseded')
+         WHERE r.chat_id=?1 AND t.waits='lead' AND t.state NOT IN ('cancelled','superseded')
+           AND (t.state<>'done' OR l.review_cap=1)
           AND (l.state='open' OR (l.state='claimed' AND l.lease_until<=?2))
         ORDER BY l.created_at, l.id`,
     )

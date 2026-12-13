@@ -20,6 +20,7 @@ import { endAndRemove } from "./runner-end-ledger.ts";
 import { discard } from "./runner-place.ts";
 
 export type SweepEnd = {
+  quarantined?: (id: string) => boolean;
   /** The `end_of_run` setting of the worker file; without it no command runs (a scan error still keeps the folder). */
   setting?: EndOfRun | undefined;
   /** The Runner's ledger file of Run `id`, the one forget() uses. */
@@ -40,8 +41,10 @@ export async function endSweptRun(
   root: string,
   end: SweepEnd,
   prepare: () => void,
+  canRemove?: () => boolean,
 ): Promise<boolean> {
   const id = basename(run);
+  if (end.quarantined?.(id)) return false;
   const ledger = end.ledgerFor(id);
   const log = (line: string) => {
     try {
@@ -55,7 +58,16 @@ export async function endSweptRun(
       // Nor is this one.
     }
   };
-  const ended = await endAndRemove(run, root, ledger, { setting: end.setting, log }, { prepare });
+  const ended = await endAndRemove(
+    run,
+    root,
+    ledger,
+    { setting: end.setting, log },
+    {
+      prepare,
+      ...(canRemove === undefined ? {} : { canRemove }),
+    },
+  );
   if (ended.kept) return false;
   discard(ledger);
   return true;

@@ -85,6 +85,11 @@ test("the configured limit pauses automatic review and hands all verdicts to the
 
 /** Old databases can already have an escalated fix in flight. */
 function legacyFix(w: World) {
+  w.sql((c) =>
+    c.run(
+      "INSERT INTO settings(key,value,updated_at,updated_by) VALUES ('max_review_rounds','10',1,'O')",
+    ),
+  );
   failed(w, 2);
   rebuilt(w, "c");
   w.sql((c) =>
@@ -178,7 +183,9 @@ test("a revision with resolved findings is accepted and its minor observation op
     verdict: JSON.stringify(verdict),
     outcome,
   });
-  const findings = [{ path: "main.ts", line: 2, text: "Heading is absent", kind: "contract" }];
+  const findings = [
+    { path: "main.ts", line: 2, text: "Heading is absent", kind: "contract", severity: "critical" },
+  ];
   w.end(
     w.claim("review", w.reviewer, before.id),
     w.reviewer,
@@ -197,7 +204,14 @@ test("a revision with resolved findings is accepted and its minor observation op
     {
       criteria: [],
       findings: [],
-      observations: [{ path: "main.ts", line: 8, text: "Consider a more descriptive local name" }],
+      observations: [
+        {
+          path: "main.ts",
+          line: 8,
+          text: "Consider a more descriptive local name",
+          severity: "minor",
+        },
+      ],
     },
     "met",
   );
@@ -238,6 +252,11 @@ function group(w: World) {
 
 test("a group waits while a Ticket of it waits for a person, and goes on when none does", () => {
   const w = resubmitWorld();
+  w.sql((c) =>
+    c.run(
+      "INSERT INTO settings(key,value,updated_at,updated_by) VALUES ('max_review_rounds','10',1,'O')",
+    ),
+  );
   group(w);
   failed(w, 3);
   expect(sweepEnds(w.db)).toBeGreaterThan(0);

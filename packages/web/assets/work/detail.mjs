@@ -292,7 +292,8 @@ function ticket(ctx,t,path,candidate,link=null) {
   // could not be checked, or not reviewed yet for this candidate.
   const met=criteria.filter(c=>vals.get(c.id)?.outcome==="met").length;
   const head=rev?[rev.by,rev.family,met+" of "+criteria.length+" met"].filter(Boolean).join(" · "):"Not reviewed yet for this candidate.";
-  main.append(panel("Criteria and review",line(head),...criteria.map(c=>{
+  main.append(panel("Criteria and review",line(head),
+    line("Review rounds: "+(t.review_rounds??0)+" of "+(t.max_review_rounds??3)),...criteria.map(c=>{
     const v=vals.get(c.id),k=({met:"met",not_met:"no",cannot_check:"cannot"})[v?.outcome]||"none";
     const word=({met:"Met",no:"Not met",cannot:"Can't check",none:"To check"})[k];
     const box=el("span","criterion__box",({met:"✓",no:"✕",cannot:"?",none:""})[k]);
@@ -305,7 +306,7 @@ function ticket(ctx,t,path,candidate,link=null) {
   })));
   const findings=rev?.verdict?.findings||[];
   if(findings.length)main.append(panel("Findings",el("ul","list",...findings.map((f,i)=>el("li","",
-    [f.path,f.line].filter(Boolean).join(":")+" · ",comments.field("finding."+(i+1),f.text))))));
+    [f.severity,[f.path,f.line].filter(Boolean).join(":")].filter(Boolean).join(" · ")+" · ",comments.field("finding."+(i+1),f.text))))));
   if(t.delegation?.report)main.append(panel("Report from "+t.delegation.peer,line(t.delegation.report)));
   const act=actions(ctx,t,path);
   if(t.actions?.withdraw_ask&&t.ask?.open)act.add("Withdraw the ask","/ask/withdraw",{},"btn btn--line");

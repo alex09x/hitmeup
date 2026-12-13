@@ -114,7 +114,7 @@ test("no record, attempt 2 red: the Ticket is returned and nothing is rerun", as
   const [status, said] = await queue(h, fake);
   expect(status).toBe(EXIT_OK);
   expect(said).not.toContain("site#1: done");
-  expect((await info(h, "site#1")).state).toBe("ready");
+  expect(await info(h, "site#1")).toMatchObject({ state: "review", waits: "person" });
   expect(fake.actions.reruns).toEqual([]);
   expect(flakyRows(h)).toEqual({ marks: [], requests: [] });
   fake.stop();

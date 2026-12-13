@@ -26,6 +26,8 @@ interface Origin {
   profile?: string | null;
   /** The Ticket the review was written about; the follow-up waits for it to land. */
   ticket?: string | null;
+  /** Add new observations to the same follow-up while it can still take work. */
+  single?: boolean;
 }
 
 /** Whether the source Ticket still has to land: it exists and is not done, cancelled or superseded. */
@@ -72,6 +74,42 @@ export function followUpTx(
   const r = origin.request === null ? null : requestTx(c, origin.request);
   const text = `Review of ${origin.label}\n\n${observation}`;
   const title = `Follow up on ${origin.label}`;
+  const local =
+    r !== null &&
+    !r.cancel_pending &&
+    r.origin === null &&
+    (r.state === "building" || r.state === "shaping") &&
+    inbound(c, r.id) === null;
+  const destination = origin.single
+    ? c
+        .query<{ ticket_id: string | null; request_id: string | null }, [string, number]>(
+          `SELECT f.ticket_id, f.request_id FROM work_review_followups f
+             LEFT JOIN work_tickets t ON t.id=f.ticket_id
+             LEFT JOIN work_requests r ON r.id=f.request_id
+            WHERE f.source=?1
+              AND ((?2 AND t.state IN ('backlog','ready') AND t.waits IS NULL)
+                OR (r.state='inbox' AND NOT r.cancel_pending))
+            ORDER BY coalesce(t.created_at, r.created_at) DESC, coalesce(t.id, r.id) DESC
+            LIMIT 1`,
+        )
+        .get(origin.key, Number(local))
+    : null;
+  if (destination?.request_id) {
+    const request = requestTx(c, destination.request_id);
+    if (request !== null) {
+      c.query(
+        "UPDATE work_review_followups SET request_id=?3 WHERE source=?1 AND observation=?2",
+      ).run(origin.key, observation, request.id);
+      c.query("UPDATE work_requests SET text=text || ?2, rev=rev+1, updated_at=?3 WHERE id=?1").run(
+        request.id,
+        `\n\n${text}`,
+        at,
+      );
+      changedTx(c, "request", request.id, request.chat_id, request.state, request.rev + 1, at);
+      if (origin.ticket) recordSourceTx(c, request.id, origin.ticket);
+      return;
+    }
+  }
   const post: Post = {
     msg: {
       id,
@@ -100,16 +138,15 @@ export function followUpTx(
     limits: { fanout: 0, inbox_wake: 0, urgent_reserve: 0, sender_rate: null },
   };
   const by = { actor, role: null, now: at };
-  const local =
-    r !== null &&
-    !r.cancel_pending &&
-    r.origin === null &&
-    (r.state === "building" || r.state === "shaping") &&
-    inbound(c, r.id) === null;
   if (!local) {
     let code = `rev${id.slice(-9).toLowerCase()}`;
     while (requestTx(c, code) !== null) code = `rev${ulid().slice(-9).toLowerCase()}`;
     insertRequestTx(db, c, { id, code, title, text, chat_id: post.msg.chat_id }, by, post);
+    if (origin.single) {
+      c.query(
+        "UPDATE work_review_followups SET request_id=?3 WHERE source=?1 AND observation=?2",
+      ).run(origin.key, observation, id);
+    }
     // Its Tickets wait for a source that has not reached Done (cancelled or superseded too).
     if (origin.ticket) recordSourceTx(c, id, origin.ticket);
     return;
@@ -117,24 +154,38 @@ export function followUpTx(
 
   // One open follow-up Ticket per Request: while one is still in Backlog or
   // Ready, a new observation is appended to its text.
-  const open = c
-    .query<{ id: string; rev: number; text: string; state: string }, [string]>(
-      `SELECT t.id, t.rev, t.text, t.state
-         FROM work_review_followups f JOIN work_tickets t ON t.id=f.ticket_id
-        WHERE t.request_id=?1 AND t.state IN ('backlog','ready')
-        ORDER BY t.created_seq LIMIT 1`,
-    )
-    .get(r.id);
+  if (r === null) return;
+  const open = origin.single
+    ? c
+        .query<
+          { id: string; rev: number; text: string; state: string; waits: string | null },
+          [string]
+        >("SELECT id, rev, text, state, waits FROM work_tickets WHERE id=?1")
+        .get(destination?.ticket_id ?? "")
+    : c
+        .query<
+          { id: string; rev: number; text: string; state: string; waits: string | null },
+          [string]
+        >(
+          `SELECT t.id, t.rev, t.text, t.state, t.waits
+           FROM work_review_followups f JOIN work_tickets t ON t.id=f.ticket_id
+          WHERE t.request_id=?1 AND t.state IN ('backlog','ready')
+            AND f.source NOT LIKE 'review-cap:%'
+          ORDER BY t.created_seq LIMIT 1`,
+        )
+        .get(r.id);
   if (open !== null) {
     c.query("UPDATE work_review_followups SET ticket_id=?3 WHERE source=?1 AND observation=?2").run(
       origin.key,
       observation,
       open.id,
     );
-    c.query("UPDATE work_tickets SET text=?2, rev=rev+1, updated_at=?3 WHERE id=?1").run(
+    const rev = open.rev + 1;
+    c.query("UPDATE work_tickets SET text=?2, rev=?4, updated_at=?3 WHERE id=?1").run(
       open.id,
       `${open.text}\n\n${text}`,
       at,
+      rev,
     );
     const waits = blocks(c, origin.ticket) && addBlock(c, open.id, origin.ticket ?? "");
     let state = open.state;
@@ -143,25 +194,14 @@ export function followUpTx(
       retireTx(c, open.id, at);
       c.query("UPDATE work_tickets SET state='backlog' WHERE id=?1").run(open.id);
       state = "backlog";
-    } else if (open.state === "ready") {
+    } else if (open.state === "ready" && open.waits === null) {
       // A Ready Ticket's intent names the revision it hands out.
       retireTx(c, open.id, at);
-      openTx(c, open.id, open.rev + 1, "build", at);
+      openTx(c, open.id, rev, "build", at);
     }
     c.query("UPDATE work_requests SET rev=rev+1, updated_at=?2 WHERE id=?1").run(r.id, at);
-    logTx(
-      c,
-      "ticket",
-      open.id,
-      open.rev + 1,
-      "edited",
-      actor,
-      [open.state, state],
-      null,
-      open.id,
-      at,
-    );
-    changedTx(c, "ticket", open.id, r.chat_id, state, open.rev + 1, at);
+    logTx(c, "ticket", open.id, rev, "edited", actor, [open.state, state], null, open.id, at);
+    changedTx(c, "ticket", open.id, r.chat_id, state, rev, at);
     logTx(c, "request", r.id, r.rev + 1, "ticket", actor, [r.state, r.state], title, null, at);
     changedTx(c, "request", r.id, r.chat_id, r.state, r.rev + 1, at);
     return;

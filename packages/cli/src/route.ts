@@ -45,6 +45,7 @@ export interface Chosen {
   acp: boolean;
   /** The catalog agent `argv` starts, checked again just before it starts. */
   agent?: string;
+  catalogRevision?: number;
   /** An agent by API key: switches it off in the ledger with a plain reason. */
   off?: (reason: string) => void;
   /** Where that agent's weekly limits are kept and which parser reads them. */

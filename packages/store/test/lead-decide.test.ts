@@ -16,12 +16,71 @@
 import { expect, test } from "bun:test";
 import { lead } from "@hitmeup/proto";
 import { isKind } from "../src/error.ts";
+import { openRoundTx } from "../src/project/lead-core.ts";
 import { workLeadEnd } from "../src/project/lead-decide.ts";
+import { workLeadPending } from "../src/project/lead-runs.ts";
 import { workRequest, workTicketById } from "../src/project/work.ts";
+import { workKeepDoneAfterReview } from "../src/project/work-review-cap.ts";
 import { workShape, workShapePending } from "../src/project/work-shape.ts";
 import { type LeadWorld, leadWorld } from "./lead-support.ts";
+import { resubmitWorld } from "./resubmit-support.ts";
 
 const CRITERIA = ["index.html opens", "it names hitmeup"];
+
+test("a critical verdict at the cap asks for one recommendation without applying a lead rewrite", () => {
+  const l = leadWorld();
+  l.sql((c) => c.run("UPDATE work_tickets SET review_rounds=2 WHERE id='T1'"));
+  l.reviewed("not_met");
+  const [run] = workLeadPending(l.db);
+  if (!run) throw new Error("No lead Run for the capped critical finding");
+  expect(run.cause).toBe("review_cap");
+  expect(l.ticket()).toMatchObject({ state: "review", waits: "lead", review_rounds: 3 });
+  const result = l.end(l.claim(run), {
+    kind: "rewrite",
+    reason: "A person should approve new criteria.",
+    title: "Proposed rewrite",
+    text: "Change the scope.",
+    profile: "web",
+    criteria: CRITERIA,
+  });
+  expect(result.ticket).toMatchObject({ state: "review", waits: "person", review_rounds: 3 });
+  expect(result.ticket.title).not.toBe("Proposed rewrite");
+  expect(l.runs()).toHaveLength(1);
+  expect(workLeadPending(l.db)).toEqual([]);
+  expect(openIntents(l, "T1")).toBe(0);
+});
+
+test("a capped group lead Run can be claimed on a Done Ticket and a failure hands it to a person", () => {
+  const l = leadWorld();
+  l.sql((c) => c.run("UPDATE work_tickets SET state='done', review_rounds=3 WHERE id='T1'"));
+  const run = l.sql((c) => openRoundTx(c, l.ticket(), "review_cap", l.b.by(20)));
+  if (!run) throw new Error("No lead Run for the capped group review");
+  const result = l.end(l.claim(run), null, "The lead stopped.");
+  expect(result.ticket).toMatchObject({ state: "done", waits: "person", review_rounds: 3 });
+  const rev = result.ticket.rev;
+  expect(() =>
+    workKeepDoneAfterReview(l.db, "T1", rev, { ...l.b.by(30), actor: l.boss.agent }),
+  ).toThrow();
+  expect(workKeepDoneAfterReview(l.db, "T1", rev, l.b.by(30))).toMatchObject({
+    state: "done",
+    waits: null,
+    review_rounds: 3,
+    rev: rev + 1,
+  });
+  expect(() => workKeepDoneAfterReview(l.db, "T1", rev, l.b.by(30))).toThrow();
+  expect(l.runs()).toHaveLength(1);
+  expect(openIntents(l, "T1")).toBe(0);
+});
+
+test("a critical verdict at the cap goes straight to a person without an enrolled coordinator", () => {
+  const w = resubmitWorld();
+  w.sql((c) => c.run("UPDATE work_tickets SET review_rounds=2 WHERE id='T1'"));
+  w.built();
+  w.reviewed("not_met");
+  expect(w.ticket()).toMatchObject({ state: "review", waits: "person", review_rounds: 3 });
+  expect(w.ticket().note).toContain("No coordinator is available");
+  expect(workLeadPending(w.db)).toEqual([]);
+});
 
 /** The work_blocks rows of Ticket `id`: what it waits for. */
 const blocksOf = (l: LeadWorld, id: string) =>
@@ -56,7 +115,7 @@ test("c2 rewrite: new title, text, criteria and profile; Ready for a fresh build
   const l = leadWorld();
   l.sql((c) =>
     c.run(
-      "UPDATE work_tickets SET fix_round=2, failed_reviews=3, escalated=1, fix_source_id=candidate_id WHERE id='T1'",
+      "UPDATE work_tickets SET fix_round=2, review_rounds=2, failed_reviews=3, escalated=1, fix_source_id=candidate_id WHERE id='T1'",
     ),
   );
   const before = l.ticket();
@@ -82,6 +141,7 @@ test("c2 rewrite: new title, text, criteria and profile; Ready for a fresh build
     { id: "c2", text: "it names hitmeup" },
   ]);
   expect(t.criteria_rev).toBe(before.criteria_rev + 1);
+  expect(t.review_rounds).toBe(2);
   expect([t.fix_source_id, t.candidate_id, t.fix_round, t.failed_reviews, t.escalated]).toEqual([
     null,
     null,

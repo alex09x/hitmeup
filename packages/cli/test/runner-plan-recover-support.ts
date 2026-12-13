@@ -28,6 +28,7 @@ import * as kept from "../src/runner-state.ts";
 import { salvageRoot } from "../src/salvage.ts";
 import { within } from "../src/worker-scope.ts";
 import { cfgFor, root } from "./runner-end-kinds-support.ts";
+import { configureSalvage } from "./runner-support.ts";
 
 type Json = Record<string, unknown>;
 
@@ -102,6 +103,7 @@ export function machine(o: { acp?: boolean } = {}): Machine {
   const configDir = join(dir, "config");
   mkdirSync(state, { recursive: true });
   mkdirSync(configDir, { recursive: true });
+  configureSalvage(configDir);
   return {
     dir,
     state,
@@ -208,7 +210,7 @@ export interface Worker {
 }
 
 /** A new worker of `m` (the next one takes over the same state). */
-export function worker(m: Machine): Worker {
+export function worker(m: Machine, choose?: import("../src/route.ts").Router["choose"]): Worker {
   const cfg: RunnerConfig = { ...cfgFor([m.bin], []), ...(m.acp ? { protocol: "acp" } : {}) };
   const env: Env = {
     configDir: m.configDir,
@@ -236,7 +238,7 @@ export function worker(m: Machine): Worker {
     policy: join(m.configDir, "policy.json"),
     state: m.state,
     router: {
-      choose: async () => ({ argv: [m.bin], acp: m.acp }),
+      choose: choose ?? (async () => ({ argv: [m.bin], acp: m.acp })),
       blocked: async () => undefined,
     },
   };

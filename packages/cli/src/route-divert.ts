@@ -16,6 +16,7 @@
 // agent never takes a Run of another family: only the family's own counts.
 
 import type { Agent } from "@hitmeup/proto";
+import { usable } from "./route-gone.ts";
 import { ahead } from "./route-pace-choice.ts";
 
 interface Cand {
@@ -32,7 +33,7 @@ export function divert<T extends Cand>(
   cands: T[],
   now: number,
   /** Which API agents can take the Run; by default one with an enabled model. */
-  can: (x: T) => boolean = (x) => x.agent.models.some((m) => m.enabled),
+  can: (x: T) => boolean = (x) => x.agent.models.some((m) => usable(x.agent.name, m)),
 ): { cands: T[]; why?: string } {
   const cause = new Map<string, string>();
   for (const x of cands) {

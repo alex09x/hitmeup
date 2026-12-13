@@ -29,7 +29,7 @@ import { StoreError } from "../error.ts";
 import { sameBytes } from "../ops.ts";
 import { immediate } from "../tx.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
-import { afterLostTx, countRoundTx, findLead, type LeadRun } from "./lead-core.ts";
+import { afterLostTx, countRoundTx, findLead, handOverTx, type LeadRun } from "./lead-core.ts";
 import {
   buildingOf,
   criteriaJson,
@@ -93,7 +93,7 @@ function rewriteTx(c: Database, t: Ticket, d: Of<"rewrite">, by: By, line: strin
   c.query(
     `UPDATE work_tickets SET title=?2, text=?3, criteria=?4, criteria_rev=criteria_rev+1, profile=?5,
             state='ready', purpose='build', waits=NULL, holder=NULL, note=?6,
-            fix_source_id=NULL, candidate_id=NULL, accepted_candidate_id=NULL, fix_round=0,
+            fix_source_id=NULL, candidate_id=NULL, accepted_candidate_id=NULL, fix_round=0, review_cap_fix=0,
             review_returns=0, failed_reviews=0, escalated=0, failed_runs=0, rev=rev+1, updated_at=?7 WHERE id=?1`,
   ).run(t.id, d.title, d.text, criteriaJson(d.criteria), d.profile, d.reason, by.now);
   openTx(c, t.id, t.rev + 1, "build", by.now);
@@ -316,6 +316,10 @@ export function workLeadEnd(
           by.now,
         );
         afterLostTx(tx, now, by);
+        return ended(tx, now, []);
+      }
+      if (run.cause === "review_cap" && end.decision.kind !== "ask") {
+        handOverTx(tx, t, by);
         return ended(tx, now, []);
       }
       const created = applyTx(db, tx, run, t, end.decision, by, lines);

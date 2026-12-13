@@ -33,6 +33,7 @@ import { parseHostConfig } from "./host-config.ts";
 import { parseQueuePolicy } from "./queue-policy.ts";
 import { parseRunnerConfig } from "./runner-config.ts";
 import { linkOf } from "./worker-folder.ts";
+import { journalsAt } from "./worker-lane-journals.ts";
 import { laneDir } from "./worker-lanes.ts";
 import {
   allowRepo,
@@ -46,6 +47,8 @@ import { checkLegacy, retire } from "./worker-refresh.ts";
 import { stripObsolete } from "./worker-scope.ts";
 import { roleKey, sameSlot } from "./worker-slot-compare.ts";
 import { type Binding, bind, type Machine, protectedPath, stateDir } from "./worker-state.ts";
+
+export { journalsAt, recoveryOnlyAt } from "./worker-lane-journals.ts";
 
 export const Repo = z.object({
   name: z.string(),
@@ -365,30 +368,6 @@ export const statePath = (config: string, s: InstallSlot) =>
   s.role.role === "chat"
     ? join(roleState(config, s), `${s.role.agent_id}.answers`)
     : roleState(config, s);
-
-const hasFiles = (p: string) => {
-  try {
-    return readdirSync(p).length > 0;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return false;
-    throw e;
-  }
-};
-
-/** Whether the lane folder `d` holds unsettled work of `role`; a corrupt journal still counts. */
-export function recoveryOnlyAt(d: string, role: Role): boolean {
-  if (role === "chat") return answers.allAt(d).some((a) => a.parked === null);
-  if (role === "queue") return existsSync(join(d, "observed.json")) || hasFiles(join(d, "cleanup"));
-  return hasFiles(join(d, "runs"));
-}
-
-export function journalsAt(d: string, role: Role): boolean {
-  if (recoveryOnlyAt(d, role)) return true;
-  if (role === "chat") return false;
-  return ["claim.json", "shape-claim.json", "plan-review-claim.json"].some((n) =>
-    existsSync(join(d, n)),
-  );
-}
 
 /** The lanes a role has folders for: 0 and every `lanes/<k>`. */
 export function existingLanes(base: string): number[] {

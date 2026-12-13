@@ -440,7 +440,7 @@ async function work(
     // A preserved Run keeps its folder whole, with its resume record; any other Run's goes.
     // Decided here, once: a preserve that comes later finds the Run's end made and delivers it.
     // A handed-over Run's folder is its running agent's: nothing in it is touched.
-    const mine = !handedOverJob(job);
+    const mine = !job.cleanupPending && !handedOverJob(job);
     if (mine && keepsWork(job)) await keepPreserved(job, run, progress);
     // A Run that went on in its own folder (handed over, or preserved) keeps it until its end
     // is settled: the server may say at the end that the Run is gone, and its work is then

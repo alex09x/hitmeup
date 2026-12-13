@@ -27,9 +27,12 @@ import { type Limits, limitsBlocked, loadLimits, loadRouting } from "./route-con
 import { addLimits } from "./route-limits.ts";
 import { onSaved } from "./route-quota.ts";
 import { limitWait } from "./route-wait.ts";
+import { stopInstalledKeyAgents } from "./runner-key-recover.ts";
+import { maintainSalvage, pendingSalvage } from "./runner-salvage.ts";
 import { local, login, machine } from "./worker-auth.ts";
 import { active, type Cached, cap, eligible, refresh } from "./worker-catalog.ts";
 import { serveChecks } from "./worker-chat.ts";
+import { CHAT_CLEANUP_PENDING, hasChatCleanups, recoverChatKeys } from "./worker-chat-key.ts";
 import { CI_CHECK_MS, ciRepos, watchCi } from "./worker-ci.ts";
 import { admitsNew, recoveryAtClaim } from "./worker-claim-mode.ts";
 import { deploysDue, runDeploys } from "./worker-deploy.ts";
@@ -44,6 +47,7 @@ import { groupersDue, runGroupers } from "./worker-grouper-run.ts";
 import { address, InstallSlot, journals, pendingLanes } from "./worker-install.ts";
 import { serveIntakes } from "./worker-intake.ts";
 import { ISSUES_CHECK_MS, issueRepos, pollIssues } from "./worker-issues.ts";
+import { deferKeyCleanup } from "./worker-key-retry.ts";
 import { shortRole, spawnRoleLane } from "./worker-lane-drain.ts";
 import { LaneRuntime } from "./worker-lane-runtime.ts";
 import { Lanes } from "./worker-lane-set.ts";
@@ -272,6 +276,24 @@ export async function pass(
       if (n > 0) env.out(`merged the base into ${n} group branches\n`);
     });
   }
+  const chatCleanup = "key-chat-cleanup\0";
+  const chatCleanupPending = () => lanes.busy.has(chatCleanup) || hasChatCleanups(config);
+  const chatBusy = () =>
+    [...lanes.busy.keys()].some((key) => lanes.roles.get(key.split("\0")[0] ?? "") === "chat");
+  if (
+    !stop.isDraining &&
+    !chatBusy() &&
+    !lanes.busy.has(chatCleanup) &&
+    lanes.keyCleanup.ready(chatCleanup) &&
+    hasChatCleanups(config)
+  ) {
+    lanes.spawn(chatCleanup, undefined, () =>
+      lanes.keyCleanup.run(chatCleanup, async () => {
+        const clean = await recoverChatKeys(config).catch(() => false);
+        if (!clean && deferKeyCleanup(CHAT_CLEANUP_PENDING)) env.out(`${CHAT_CLEANUP_PENDING}\n`);
+      }),
+    );
+  }
   // The deploys the projects' rules made due: each waits for the quiet window, runs and is
   // reported. It is no agent Run and is not counted as one; a drain starts none.
   if (!stop.noNewWork && !lanes.busy.has("deploys\0") && deploysDue(config, Date.now())) {
@@ -353,11 +375,17 @@ export async function pass(
     lanes.swept = Date.now();
     const [root, days] = [limits.worktrees, limits.keepDays];
     lanes.spawn("sweep\0", undefined, async () => {
+      try {
+        maintainSalvage(env);
+      } catch (e) {
+        env.out(`salvage retention: ${(e as Error).message}\n`);
+      }
       const gone = await sweep(
         root,
         days,
         undefined,
         sweepEnd(config, jobs, (l) => env.out(l)),
+        (run) => pendingSalvage(config, run) !== undefined,
       );
       if (gone.length > 0) env.out(`swept ${gone.length} Run folders older than ${days} days\n`);
     });
@@ -464,6 +492,7 @@ export async function pass(
     const mode = () => recoveryAtClaim(recovering, stop, s.role.role, () => admits(s));
     const root = lanes.worktrees === undefined ? undefined : join(lanes.worktrees, s.grant.project);
     const key = `${address(s)}\0${lane}`;
+    if (recovering && !lanes.keyCleanup.ready(key)) return;
     // A new lane that finds no work tells the role's record, with the position it started in.
     const empty =
       position === undefined
@@ -475,7 +504,9 @@ export async function pass(
     // The lane's own Stop: the worker's drain hands over its Run (worker-lane-drain.ts).
     const named = (id: string | undefined) => lanes.name(key, id);
     spawnRoleLane(env, lanes, stop, key, s.role.role, tool, (own, drained) =>
-      drive(env, s, lane, root, mode, delegated, own, named, empty, drained, runtimeOf(s, lane)),
+      lanes.keyCleanup.run(key, () =>
+        drive(env, s, lane, root, mode, delegated, own, named, empty, drained, runtimeOf(s, lane)),
+      ),
     );
     started += 1;
   };
@@ -521,7 +552,7 @@ export async function pass(
       queues.push(s);
       if (idle(0) && pending.length > 0) start(s, 0, true, "*");
     } else if (s.role.role === "chat") {
-      if (idle(0) && pending.length > 0) start(s, 0, true, "*");
+      if (!chatCleanupPending() && idle(0) && pending.length > 0) start(s, 0, true, "*");
     } else {
       for (const k of pending.filter(idle)) start(s, k, true, "*");
     }
@@ -536,7 +567,11 @@ export async function pass(
     const one = () => (idle(0) ? 0 : undefined);
     if (s.role.role === "chat") {
       // Its claims do not check the pause; it answers when it is ready (its message wake).
-      if (ready && open(s)) candidates.push({ next: one, start: (k) => start(s, k, false, "*") });
+      if (ready && open(s) && !chatCleanupPending())
+        candidates.push({
+          next: () => (chatCleanupPending() ? undefined : one()),
+          start: (k) => start(s, k, false, "*"),
+        });
       continue;
     }
     if (!ready) clearDry(lanes, address(s));
@@ -701,6 +736,13 @@ export async function runWorker(
   timer.unref();
   let reportClient: Client | undefined;
   try {
+    if (!stop.isDraining && !stop.isSet) {
+      try {
+        await stopInstalledKeyAgents(env.configDir, loadLimits(env.configDir, env.var).worktrees);
+      } catch {
+        // The authenticated scheduler will surface discovery and configuration failures.
+      }
+    }
     while (!stop.isSet) {
       if (await drained()) return;
       let session: [Client, string];

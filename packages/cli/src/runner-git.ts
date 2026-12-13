@@ -35,6 +35,7 @@ import {
   FIXED,
   lacksCredentials,
   loginVars,
+  requiredChecksExpected,
 } from "./runner-git-opts.ts";
 import { copyTree, exportTree, scratchRepo, snapshotTree } from "./runner-git-tree.ts";
 import { isStore } from "./runner-store.ts";
@@ -53,6 +54,8 @@ export interface PushError {
   refused: boolean;
   /** The push failed for lack of GitHub credentials: trying again in this pass cannot help. */
   credentials?: true;
+  /** GitHub rejected the update because these status checks have yet to report. */
+  expectedChecks?: string[];
 }
 
 const TRANSPORT_COMMANDS = new Set(["push", "fetch", "ls-remote", "clone", "pull"]);
@@ -244,10 +247,9 @@ export class Git {
   }
 
   /** Let go of what the mirror held for Run `id`. */
-  async drop(mirror: string, id: string): Promise<void> {
-    await this.ok(mirror, ["update-ref", "-d", "--", `refs/hmu/run/${id.toLowerCase()}`]).catch(
-      () => {},
-    );
+  async drop(mirror: string, id: string, strict = false): Promise<void> {
+    const release = this.ok(mirror, ["update-ref", "-d", "--", `refs/hmu/run/${id.toLowerCase()}`]);
+    await (strict ? release : release.catch(() => {}));
   }
 
   /** Push with `lease`: a refusal by the remote is told apart from a failure. */
@@ -271,7 +273,12 @@ export class Git {
         (l) =>
           l.startsWith("!\t") && (l.includes("\t[remote rejected]") || l.includes("\t[rejected]")),
       );
-    return { why: done.why("git push"), refused };
+    const expectedChecks = refused ? requiredChecksExpected(done.masked().err) : undefined;
+    return {
+      why: done.why("git push"),
+      refused,
+      ...(expectedChecks !== undefined && { expectedChecks }),
+    };
   }
 
   /**

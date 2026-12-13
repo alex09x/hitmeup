@@ -56,6 +56,8 @@ export function writeLeadData(h: unknown, dir: string): void {
 }
 
 const CAUSES: Record<string, string> = {
+  review_cap:
+    "a critical finding remains at its cumulative review limit. Review the evidence and recommend a decision to a person",
   stronger_failed:
     "it reached the review return limit. Read the complete review history in runs.json and decide how the Ticket should proceed",
   no_stronger:
@@ -100,11 +102,15 @@ export function leadPrompt(h: unknown, data: string, result: string, extra = "")
       .map(([n, what]) => `- ${n}: ${what}`)
       .join("\n") +
     "\n";
-  if (typeof round === "number" && typeof max === "number")
+  const reviewCap = str(t, "cause") === "review_cap";
+  if (reviewCap)
+    p +=
+      'This is the only lead Run for this escalation. A person makes the decision. Read the Ticket note in ticket.json for the finding that triggered this Run. Give your recommendation using {"kind":"ask","reason":"…","question":"…","options":["A","B"],"recommended":1}.\n';
+  else if (typeof round === "number" && typeof max === "number")
     p += `This is lead round ${round} of at most ${max} for this Ticket. When the rounds are used, the Ticket waits for a person with a summary of your rounds.\n`;
   p +=
     "A person's answer to an earlier question of a lead (earlier.json) is their decision: follow it.\n" +
-    DECISIONS +
+    (reviewCap ? "" : DECISIONS) +
     CANNOT_CHECK_RULE +
     "A title has at most 120 characters; every criterion is one condition a reviewer can check, in a sentence or two; use a profile name the Ticket or the Request already uses.\n" +
     extra +

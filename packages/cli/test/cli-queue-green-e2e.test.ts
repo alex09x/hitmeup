@@ -236,9 +236,10 @@ test("a red required check returns the Ticket with the failing check's name and 
   const [status, said] = await queue(h, fake);
   expect(status).toBe(EXIT_OK);
   expect(said).not.toContain("site#1: done");
-  // c2: back to the builder with the name of the check, the base where it was.
+  // The Ticket waits for a person with the failed required check's name.
   const t = await info(h, "site#1");
-  expect(t.state).toBe("ready");
+  expect(t.state).toBe("review");
+  expect(t.waits).toBe("person");
   expect(String(t.note)).toContain("lint");
   expect(String(t.note)).not.toContain("build,");
   expect(g(h, fake.remote, "rev-parse", "main")).toBe(base);
@@ -253,7 +254,7 @@ test.skipIf(!writeTree)(
     const h = await Harness.start();
     const { fake, folder, head } = await accepted(h);
     fake.setRules("main", { contexts: ["build"], requirePullRequest: true });
-    // No check is reported yet: the first pass waits on the PR.
+    // A passing check on the first SHA cannot clear the wait for a rebuilt SHA.
     const first = queue(h, fake);
     await until("the PR", () => fake.pulls.length === 1);
     await until("the branch", () => tip(h, fake) === head);
@@ -273,6 +274,12 @@ test.skipIf(!writeTree)(
     await until("a new commit on the branch", () => tip(h, fake) !== head);
     const rebuilt = tip(h, fake);
     expect(g(h, fake.remote, "merge-base", "--is-ancestor", moved, rebuilt)).toBe("");
+    fake.setRuns(head, [...GREEN]);
+    await until(
+      "two reads of the rebuilt commit's checks",
+      () => fake.log.filter((l) => l.includes(`/commits/${rebuilt}/check-runs`)).length >= 2,
+    );
+    expect(g(h, fake.remote, "rev-parse", "main")).toBe(moved);
     fake.setRuns(rebuilt, [...GREEN]);
     const [status, said] = await second;
     expect(status).toBe(EXIT_OK);

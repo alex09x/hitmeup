@@ -47,7 +47,7 @@ export interface Setup {
   head: string;
 }
 
-async function setLanding(h: Harness, landing: string): Promise<void> {
+export async function setLanding(h: Harness, landing: string): Promise<void> {
   const r = await fetch(`${h.srv.url}/v1/projects/shop/repos/web/link`, {
     method: "PUT",
     headers: {

@@ -72,6 +72,11 @@ export const Routing = z.strictObject({
     .optional(),
   free_space_floor_gb: z.number().optional(),
   worktrees: z.string().optional(),
+  salvage_retry_minutes: z.number().positive().optional(),
+  salvage_max_attempts: z.number().int().positive().optional(),
+  salvage_keep_days: z.number().positive().optional(),
+  salvage_max_gib: z.number().positive().optional(),
+  salvage_warn_entries: z.number().int().nonnegative().optional(),
   worktrees_keep_days: z.number().int().optional(),
   queue_prune_minutes: z.number().int().optional(),
   drain_timeout_minutes: z

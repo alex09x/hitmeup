@@ -39,7 +39,7 @@ test("the next Run of the Ticket delivers the carry-over with its own end key an
     report: "half done\n",
     subject: String(t.id),
   });
-  carryOver(salvageRoot(h.configDir()), saved, start, String(t.id));
+  await carryOver(salvageRoot(h.configDir()), saved, start, String(t.id));
   const s = sniffer(h.srv.url);
   const server = point(h, s.url);
   try {
@@ -87,7 +87,7 @@ test("a Run that took the carry-over and crashed before its end is done again wi
     subject: String(t.id),
   });
   const root = salvageRoot(h.configDir());
-  carryOver(root, saved, start, String(t.id));
+  await carryOver(root, saved, start, String(t.id));
   const s = sniffer(h.srv.url);
   const server = point(h, s.url);
   try {

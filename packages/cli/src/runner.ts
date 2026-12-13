@@ -24,16 +24,15 @@
 import { segment } from "@hitmeup/client";
 import { delegation as delegationProto, maskRegistered } from "@hitmeup/proto";
 import { agentApi, type OwnSession } from "./agent.ts";
+import { SECURITY } from "./agent-key.ts";
 import type { Env } from "./env.ts";
 import { type Failure, fail } from "./failure.ts";
-import { failed, openHost, runnerEnrollment, signedIn } from "./host-lease.ts";
+import { failed, openHost, runnerEnrollment } from "./host-lease.ts";
 import { nextWait } from "./host-reply.ts";
 import { Stop } from "./host-stop.ts";
 import { at, list, str } from "./json.ts";
 import type { FileLock } from "./lock.ts";
 import { blocked, currentReviewRouting, heldFamilies } from "./route.ts";
-import { adoptKept } from "./runner-adopt.ts";
-import { resumeHeld } from "./runner-carry.ts";
 import {
   loadRunnerConfig,
   loadSlotConfig,
@@ -41,18 +40,14 @@ import {
   runnerConfigPath,
   runnerStateDir,
 } from "./runner-config.ts";
-import { convertKept } from "./runner-convert.ts";
 import { coordinatePass } from "./runner-coordinate.ts";
-import { answerJob } from "./runner-coordinate-answer.ts";
-import { coordinateKept } from "./runner-coordinate-keep.ts";
 import { doRun } from "./runner-drive.ts";
 import { firstRenewal } from "./runner-first-renew.ts";
+import { passAfterKeyCleanup } from "./runner-key-recover.ts";
 import { leadPass } from "./runner-lead-claim.ts";
 import { leadRouter } from "./runner-lead-route.ts";
 import { planLeadPass, planReviewPass } from "./runner-plan-claim.ts";
-import { restartKept } from "./runner-restart.ts";
-import { resumeKept } from "./runner-resume.ts";
-import { forget, runGone, settle } from "./runner-settle.ts";
+import { forget, runGone } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
 import {
@@ -67,13 +62,11 @@ import { current, policyPath } from "./worker-scope.ts";
 
 /** How often an idle Runner asks for work (ms). */
 const POLL_MS = 5000;
-
 export type Pass = "ran" | "idle" | "quit";
 
 export class Runner {
   down: number | undefined;
   why: string | undefined;
-
   constructor(
     readonly env: Env,
     readonly own: OwnSession,
@@ -85,6 +78,7 @@ export class Runner {
     readonly lock: FileLock,
     /** Whether this Runner is a reviewer's: it also takes plan reviews. */
     readonly reviews = false,
+    readonly keySecurity = SECURITY,
   ) {}
 
   /** What the last refused plan review claim said (said once). */
@@ -93,15 +87,12 @@ export class Runner {
   leadWhy: string | undefined;
   /** What the last refused plan lead claim said (said once). */
   planLeadWhy: string | undefined;
-
   say(text: string): void {
     this.env.out(`${maskRegistered(text)}\n`);
   }
-
   get project(): string {
     return `/v1/projects/${segment(this.own.key.project_id)}`;
   }
-
   /** The tool the recipe names, else its program's name. */
   tool(): string {
     if (this.cfg.provider !== undefined) return this.cfg.provider.tool;
@@ -163,39 +154,11 @@ export class Runner {
     }
   }
 
-  async pass(): Promise<Pass> {
-    noteWork(undefined);
-    // A preserve or a handover keeps every kept Run as it is: none is settled, nothing is claimed.
-    if (this.stop.isPreserving || this.stop.isHandingOver) return "quit";
-    await signedIn(this.env, this.own);
-    for (const k of kept.all(this.state)) {
-      noteWork(kept.keptId(k) || undefined);
-      if (k.withdraw) {
-        await settle(this, k);
-        return "idle";
-      }
-      // A preserved Run goes on in its folder, and a handed-over Run adopts its agent there,
-      // each with its own end key and fence.
-      // A handover record of another format is read by its envelope only and converted.
-      const preserved =
-        (await resumeKept(this, k)) ?? (await adoptKept(this, k)) ?? (await convertKept(this, k));
-      if (preserved === "kept") continue;
-      if (preserved !== undefined) return preserved;
-      // A Run interrupted with a carry-over it took is done again, not settled as interrupted.
-      const resumed = await resumeHeld(this, k);
-      if (resumed === "kept") continue;
-      if (resumed !== undefined) return resumed;
-      // A Run a drain let go before its agent started begins again, not settled as interrupted.
-      const again = await restartKept(this, k);
-      if (again === "kept") continue;
-      if (again !== undefined) return again;
-      await settle(this, k);
-    }
-    // A coordinator job an earlier worker handed over or preserved goes on the same way.
-    if (this.shape) {
-      const job = await coordinateKept(this, answerJob);
-      if (job !== undefined && job !== "kept") return job;
-    }
+  pass(): Promise<Pass> {
+    return passAfterKeyCleanup(this, () => this.#claim());
+  }
+
+  async #claim(): Promise<Pass> {
     noteWork(undefined);
     const recoveryOnly = this.env.var("HMU_WORKER_RECOVER_ONLY") === "1";
     const claimFile = this.shape ? "shape-claim.json" : "claim.json";

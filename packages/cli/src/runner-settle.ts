@@ -18,7 +18,7 @@
 
 import { ClientError, segment } from "@hitmeup/client";
 import { agentApi } from "./agent.ts";
-import { releaseHeld } from "./carry-over.ts";
+import { finishHeld, releaseHeld } from "./carry-over.ts";
 import { Failure, fail } from "./failure.ts";
 import { signedIn } from "./host-lease.ts";
 import { at } from "./json.ts";
@@ -30,12 +30,18 @@ import type { EndCommandOptions } from "./runner-end-command.ts";
 import { forCandidate, transport } from "./runner-git-author.ts";
 import { infrastructureReason } from "./runner-infrastructure.ts";
 import { clean } from "./runner-place.ts";
-import { carryLost } from "./runner-recover.ts";
+import { carryLost, folderOfKept } from "./runner-recover.ts";
 import { maskEndText } from "./runner-report.ts";
+import {
+  attemptSalvage,
+  clearSavedSalvage,
+  pendingSalvage,
+  sendSalvageNotices,
+} from "./runner-salvage.ts";
 import * as kept from "./runner-state.ts";
 import { useStore } from "./runner-store.ts";
 import { Watch } from "./runner-watch.ts";
-import { salvageRoot } from "./salvage.ts";
+import { salvageRoots } from "./salvage-location.ts";
 import { noteWork } from "./worker-lanes.ts";
 
 type End = Record<string, unknown>;
@@ -204,10 +210,27 @@ export function keepEnd(r: Runner, k: kept.Kept): void {
   }
 }
 
+/** A salvage in progress takes precedence over resuming the Run. */
+export async function settleQueuedSalvage(r: Runner, k: kept.Kept): Promise<boolean> {
+  if (
+    !k.gone &&
+    k.salvage_folder === undefined &&
+    pendingSalvage(r.env.configDir, folderOfKept(r, k)) === undefined
+  )
+    return false;
+  await settle(r, k);
+  return true;
+}
+
 /** Send the end of `k` (a Run with none had its Runner die under it), its result pushed first; then forget it. */
-export async function settle(r: Runner, k: kept.Kept, given?: string): Promise<void> {
+export async function settle(
+  r: Runner,
+  k: kept.Kept,
+  given?: string,
+  discard = false,
+): Promise<true | undefined> {
   if (r.stop.isSet) return;
-  if (k.withdraw) {
+  if (k.withdraw && !discard) {
     try {
       await r.own.client.call("POST", `${r.project}/runs/${segment(kept.keptId(k))}/withdraw`, {
         body: { fence: kept.keptFence(k) },
@@ -222,12 +245,13 @@ export async function settle(r: Runner, k: kept.Kept, given?: string): Promise<v
   const name = kept.keptName(k);
   if (k.gone === true) {
     // The server already said the Run is gone: no result push, no end; only the folder is left.
-    r.say(`run ${kept.keptId(k)} of ${name}: gone; keeping its folder`);
-    if (!(await keepGone(r, k))) return;
+    if (!discard && !(await keepGone(r, k))) return;
     r.endsAfter("ended");
-    await forget(r, k);
-    return;
+    if (discard) forgetDiscarded(r, k);
+    else await forget(r, k);
+    return true;
   }
+  if (!discard && !(await keepFolder(r, k))) return;
   let said = given;
   const shape = kept.isRequestRun(k);
   let end: End = k.end ?? { failed: "the Runner stopped during the Run" };
@@ -270,12 +294,14 @@ export async function settle(r: Runner, k: kept.Kept, given?: string): Promise<v
     // next pass keeps trying the folder only and never sends this end again.
     k.gone = true;
     kept.keep(r.state, k);
-    if (!(await keepGone(r, k))) return;
+    if (!discard && !(await keepGone(r, k))) return;
   } else {
     throw agentApi(answer.e);
   }
   r.endsAfter("ended");
-  await forget(r, k);
+  if (discard) forgetDiscarded(r, k);
+  else await forget(r, k);
+  return true;
 }
 
 /**
@@ -285,26 +311,47 @@ export async function settle(r: Runner, k: kept.Kept, given?: string): Promise<v
 async function keepGone(r: Runner, k: kept.Kept): Promise<boolean> {
   // Its delivery never comes: the carry-over it took stays used, with a note.
   try {
-    releaseHeld(
-      salvageRoot(r.env.configDir),
-      k.handoff,
-      kept.keptId(k),
-      "the server said the Run is gone",
-    );
+    releaseHeld(salvageRoots(r.env), k.handoff, kept.keptId(k), "the server said the Run is gone");
   } catch (e) {
     r.say(`run ${kept.keptId(k)}: its carry-over got no note (${(e as Error).message})`);
   }
-  // The folder a Run that went on in its own folder still holds is its work: kept for the Ticket's next Run.
-  try {
+  if (
+    k.salvage_folder === undefined &&
+    pendingSalvage(r.env.configDir, folderOfKept(r, k)) === undefined
+  )
     await carryLost(r, k, "the server said the Run is gone");
-  } catch (e) {
-    // Nothing is deleted; the next pass tries again.
-    r.say(
-      `run ${kept.keptId(k)}: its folder was not kept (${(e as Error).message}); the folder and the record stay`,
-    );
-    return false;
+  return keepFolder(r, k);
+}
+
+async function keepFolder(r: Runner, k: kept.Kept): Promise<boolean> {
+  const folder = k.salvage_folder ?? folderOfKept(r, k);
+  const transfer = pendingSalvage(r.env.configDir, folder);
+  if (transfer === undefined) return true;
+  const outcome = await attemptSalvage(r, folder, k.handoff, kept.keptId(k));
+  if ("waiting" in outcome) return false;
+  await sendSalvageNotices(r);
+  if (!k.gone) {
+    const where =
+      "saved" in outcome
+        ? `the folder was copied to the salvage folder ${outcome.saved}`
+        : outcome.failed;
+    const failed =
+      typeof k.end?.failed === "string"
+        ? k.end.failed
+        : `the Run cannot continue in its folder: ${transfer.why}`;
+    if (!failed.includes(where)) {
+      k.end = { ...k.end, failed: `${failed}; ${where}` };
+      kept.keep(r.state, k);
+    }
   }
   return true;
+}
+
+/** Record the server's decision before attempting to save the original folder. */
+export async function settleGone(r: Runner, k: kept.Kept): Promise<void> {
+  k.gone = true;
+  kept.keep(r.state, k);
+  if (await keepGone(r, k)) await forget(r, k);
 }
 
 /** The end-of-run options of Runner `r`: the setting from the worker file, the Run log as the sink. */
@@ -320,13 +367,26 @@ export function endOptions(r: Runner): EndCommandOptions {
   return { setting, log: (l) => r.say(l) };
 }
 
+/** The quarantined folder is removed by recovery. Finalize only the claim here. */
+function forgetDiscarded(r: Runner, k: kept.Kept): void {
+  finishHeld(salvageRoots(r.env), k.handoff, kept.keptId(k));
+  kept.forget(r.state, kept.keptId(k));
+}
+
 /** Drop the folder and the record of `k`. */
 export async function forget(r: Runner, k: kept.Kept): Promise<void> {
   // The outcome lines of the end commands belong to this Run's own log, found
   // from the record's Run id: the lane names the Run before anything is said.
   noteWork(kept.keptId(k) || undefined);
-  await clean(transport(r.cfg.git_env), r.cfg, r.state, k.handoff, endOptions(r));
+  const folder = k.salvage_folder ?? folderOfKept(r, k);
+  const transfer = pendingSalvage(r.env.configDir, folder);
+  if (transfer !== undefined && transfer.failed === undefined && transfer.saved === undefined)
+    return;
+  finishHeld(salvageRoots(r.env), k.handoff, kept.keptId(k));
+  if (transfer?.failed === undefined)
+    await clean(transport(r.cfg.git_env), r.cfg, r.state, k.handoff, endOptions(r));
   try {
+    clearSavedSalvage(r, folder);
     kept.forget(r.state, kept.keptId(k));
   } catch (e) {
     r.say(`run ${kept.keptId(k)}: its record was not removed (${(e as Error).message})`);

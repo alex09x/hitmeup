@@ -229,7 +229,7 @@ export const recheckKind: Kind = (ok, end) => {
 export const coordinateKind: Kind = async (ok, end) => {
   const state = fresh();
   const configDir = join(state, "config");
-  mkdirSync(join(configDir, "worker"), { recursive: true });
+  mkdirSync(join(configDir, "worker"), { recursive: true, mode: 0o700 });
   writeFileSync(
     join(configDir, "worker", "routing.json"),
     JSON.stringify({ end_of_run: end.setting }),

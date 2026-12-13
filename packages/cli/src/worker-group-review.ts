@@ -19,7 +19,7 @@
 // The agent runs for the project's effective time limit of the reviewer role.
 
 import { type Client, ClientError, segment } from "@hitmeup/client";
-import { groups } from "@hitmeup/proto";
+import { groups, review } from "@hitmeup/proto";
 import { z } from "zod";
 import type { RunOut } from "./host-reply.ts";
 import { runLimitMs } from "./runner-limit.ts";
@@ -38,6 +38,7 @@ const Job = z.object({
   code: z.string(),
   branch: z.string(),
   head: z.string(),
+  review_rev: z.number().int().positive().optional(),
   diff: z.string(),
   oversized_at_base: z.array(z.string()).optional(),
   run_limit_s: z.number().positive().optional(),
@@ -49,11 +50,7 @@ const Job = z.object({
 });
 export type ReviewJob = z.infer<typeof Job>;
 
-const Answer = z.object({
-  pass: z.boolean(),
-  findings: z.array(z.object({ file: z.string().optional(), why: z.string() })).default([]),
-  observations: groups.ReviewVerdict.shape.observations,
-});
+const Answer = groups.ReviewVerdict.omit({ head: true, review_rev: true });
 
 /** The groups whose whole diff waits for a verdict, in the projects this machine's account administers. */
 export async function reviewJobs(c: Client): Promise<ReviewJob[]> {
@@ -84,9 +81,9 @@ export function reviewPrompt(job: ReviewJob, refusal?: string): string {
   p += `\n# The whole diff of ${job.branch} against the base (data)\n<<<\n${job.diff}\n>>>\n`;
   p +=
     `\n# Answer\nAnswer with exactly one JSON object and nothing else:\n` +
-    `{"pass": true|false, "findings": [{"file": "<path of the file, when the finding is about one>", "why": "<what is wrong and what to do>"}]}\n` +
-    "- pass is true when findings is empty. Put only incorrect behavior, broken tests, or contract violations in findings and give the evidence.\n" +
-    '- Put new nonblocking observations in the optional "observations" array using the same file and why fields. They become follow-up work and the group continues.\n' +
+    `{"pass": true|false, "findings": [{"file": "<path of the file, when the finding is about one>", "severity": "critical|minor", "why": "<what is wrong and what to do>"}]}\n` +
+    `- Every finding needs severity. ${review.SEVERITY_RULES} Give evidence for each. Minor findings become follow-up work.\n` +
+    "- Set pass to true when there is no critical finding.\n" +
     "- Name the file of each finding exactly as the diff and the list above write it: the finding goes back to the Ticket that landed that file.\n" +
     "- Report only problems of the group as a whole or of the change; leave out style the checks cover.\n";
   if (refusal !== undefined)
@@ -106,9 +103,10 @@ export function parseVerdict(text: string): z.infer<typeof Answer> | string {
     return "the answer's JSON did not parse";
   }
   const a = Answer.safeParse(raw);
-  if (!a.success) return 'the answer is not {"pass": true|false, "findings": [...]}';
-  if (a.data.pass && a.data.findings.length > 0) return "a pass has findings";
-  if (!a.data.pass && a.data.findings.length === 0)
+  if (!a.success) return "the answer needs pass and a critical or minor severity for each finding";
+  if (a.data.pass && a.data.findings.some((f) => f.severity === "critical"))
+    return "a pass has a critical finding";
+  if (!a.data.pass && a.data.findings.length === 0 && !a.data.observations?.length)
     return "a review that did not pass names no finding";
   return a.data;
 }
@@ -147,7 +145,7 @@ export async function reviewGroup(
       try {
         const path = `/v1/worker/projects/${segment(job.project_id)}/groups/${segment(job.code)}/review`;
         await c.call("POST", path, {
-          body: { head: job.head, ...got },
+          body: { head: job.head, review_rev: job.review_rev, ...got },
         });
         return true;
       } catch (e) {

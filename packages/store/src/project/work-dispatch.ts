@@ -16,17 +16,22 @@ import type { Database } from "bun:sqlite";
 import { read } from "../conn.ts";
 import { now, type ProjectDb } from "./index.ts";
 import { heldByGroupTx } from "./request-groups-order.ts";
+import { effectiveTx } from "./settings.ts";
 
-/** When this revision of a Ticket became available for review. */
+/** When this revision became available for review. An open intent keeps its ID when its revision advances. */
 export function workReviewReadyAt(db: ProjectDb, id: string, rev: number): number | null {
   return read(
     db,
     (c) =>
       c
-        .query<{ created_at: number }, [string]>(
-          "SELECT created_at FROM work_dispatch WHERE id=?1 AND purpose='review'",
+        .query<{ created_at: number }, [string, number, string]>(
+          `SELECT created_at FROM work_dispatch
+            WHERE ticket_id=?1 AND state IN ('open','claimed') AND ticket_rev=?2 AND purpose='review'
+            UNION ALL
+            SELECT created_at FROM work_dispatch WHERE id=?3 AND ticket_rev=?2 AND purpose='review'
+            LIMIT 1`,
         )
-        .get(`${id}:${rev}`)?.created_at ?? null,
+        .get(id, rev, `${id}:${rev}`)?.created_at ?? null,
   );
 }
 
@@ -82,13 +87,15 @@ export function workDispatchSplit(db: ProjectDb): {
 } {
   return read(db, (c) => {
     const rows = c
-      .query<OpenRow, [number]>(
+      .query<OpenRow, [number, number]>(
         `SELECT d.ticket_id AS ticket_id, d.ticket_rev AS ticket_rev, d.purpose AS purpose,
                 t.request_id AS request_id
            FROM work_dispatch d JOIN work_tickets t ON t.id=d.ticket_id
-          WHERE d.state='open' AND d.created_at<=?1 ORDER BY d.created_at, d.id`,
+          WHERE d.state='open' AND d.created_at<=?1
+            AND (d.purpose<>'review' OR t.review_rounds<?2)
+          ORDER BY d.created_at, d.id`,
       )
-      .all(now(db));
+      .all(now(db), effectiveTx(c, "max_review_rounds"));
     const { workable, held } = splitHeldTx(c, rows);
     return {
       workable: workable.map(bare),

@@ -104,7 +104,7 @@ test("item 3 breaks the checks: it returns naming them, 1-2 land by one push, 4 
     "104:observed",
   ]);
   const back = out.steps[2]?.step ?? {};
-  expect(back.reason).toBe("checks");
+  expect(back.reason).toBe("required_checks");
   expect(String(back.why)).toContain("lint");
   expect(String(back.why)).toContain(hd(s, 2).slice(0, 12));
   expect(out.steps[3]?.step.contains_head).toBe(false);

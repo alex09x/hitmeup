@@ -18,7 +18,7 @@ import { actionsGithub } from "./github-actions.ts";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
 import type { BatchIo, BatchItem } from "./queue-batch-types.ts";
-import { type Checked, checksWhy, transient, waitChecks } from "./queue-checks.ts";
+import { type Checked, type CheckWait, transient, waitChecks } from "./queue-checks.ts";
 import { clientFor, publishTo, pullFor } from "./queue-green.ts";
 import { config, field, git_, noWord } from "./queue-job.ts";
 import { PR_LAST_LINE } from "./queue-pr-body.ts";
@@ -40,11 +40,6 @@ export const observed = (base: string): Obj => ({
   action: "observed",
   base,
   contains_head: false,
-});
-export const returned = (failing: string[], head: string): Obj => ({
-  action: "github_returned",
-  reason: "checks",
-  why: checksWhy(failing, head),
 });
 
 /** The Ticket's name: the hand-off's, else the one its staging ref holds, else its entry id. */
@@ -185,7 +180,12 @@ export async function batchContext(io: BatchIo, items: BatchItem[]) {
      * Every poll renews the leases: fewer kept than the chain ends the wait
      * with "cut"; a base that is no longer the chain's first `old` ends it with "moved".
      */
-    wait: (chain: BatchItem[], it: BatchItem, pr: PullRequest): Promise<Checked<"cut" | "moved">> =>
+    wait: (
+      chain: BatchItem[],
+      it: BatchItem,
+      pr: PullRequest,
+      wait: CheckWait,
+    ): Promise<Checked<"cut" | "moved">> =>
       waitChecks(
         io,
         {
@@ -204,6 +204,7 @@ export async function batchContext(io: BatchIo, items: BatchItem[]) {
           if ((await c.readBase()) !== (chain[0] as BatchItem).old) return "moved";
           return undefined;
         },
+        wait,
       ),
   };
   return c;

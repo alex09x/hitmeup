@@ -89,7 +89,7 @@ grep -q '"path":"index.html"' "$HMU_REVIEW_PATHS" || exit 34
 grep -q '^diff --git a/index.html b/index.html' "$HMU_REVIEW_DIFF" || exit 35
 if grep -q '"path":"extra.txt"' "$HMU_REVIEW_PATHS"; then
     grep -q '^diff --git a/extra.txt b/extra.txt' "$HMU_REVIEW_DIFF" || exit 36
-    printf '%s' '{"criteria":[{"id":"c1","outcome":"not_met","reason":"Add a heading"},{"id":"c2","outcome":"not_met","reason":"extra.txt also changed"}],"findings":[{"path":"index.html","line":1,"text":"The heading is missing"}]}' > "$HMU_RUN_VERDICT"
+printf '%s' '{"criteria":[{"id":"c1","outcome":"not_met","reason":"Add a heading"},{"id":"c2","outcome":"not_met","reason":"extra.txt also changed"}],"findings":[{"path":"index.html","line":1,"text":"The heading is missing","severity":"critical"}]}' > "$HMU_RUN_VERDICT"
 else
     test "$(wc -l < "$HMU_REVIEW_PATHS")" -eq 1 || exit 37
     grep -q '^+<h1>' "$HMU_REVIEW_DIFF" || exit 38

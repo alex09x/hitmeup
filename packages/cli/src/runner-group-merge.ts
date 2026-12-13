@@ -226,6 +226,8 @@ async function mergeOf(
     if (tree === undefined) return failed("Git names no conflict, yet the merge is not clean.");
     return git.ok(m, ["commit-tree", tree, "-p", head, "-p", base, "-m", message]);
   }
+  if (i.chosen.key !== undefined)
+    return failed("API-key agents are unavailable for group conflict resolution");
   await conflictFolder(git, m, ws, scope, c, [base, head], (name) => indexPath(state, id, name));
   const prompt = mergePrompt(i.addr, job, h, [head, base]);
   const [argv, stdin] = await withPrompt(run, prompt);

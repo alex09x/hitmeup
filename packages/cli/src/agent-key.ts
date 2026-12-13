@@ -48,10 +48,11 @@ import {
   storeOverride,
   writeCodexConfig,
 } from "./agent-key-codex.ts";
+import { checkCleanupDir } from "./agent-key-path.ts";
 import { type Starts, takesKey } from "./agent-key-probe.ts";
-import { maskFiles, scanFor } from "./agent-key-scan.ts";
+import { maskFiles, scrubHome } from "./agent-key-scan.ts";
 
-export { maskFiles, scanFor };
+export { maskFiles, scanFor } from "./agent-key-scan.ts";
 
 /** The tools that take an API key from the environment. */
 export type KeyTool = "claude" | "codex";
@@ -73,20 +74,17 @@ export interface KeyDeps {
 
 /** What one start of the agent gets, and the backstop after it. */
 export interface KeyLaunch {
+  /** Kept in memory for the final scrub and to identify the launch key on recovery. */
+  credential: string;
   /** The entries of the agent's process, and no others. */
   set: [string, string][];
   /** The agent's own folder. */
   home: string;
   /**
-   * While the agent runs: the key masked in the files of the Run's own `folders`
-   * that the agent writes (its report); a file it has not finished is left for `after`.
-   */
-  mask(folders: string[]): void;
-  /**
    * After the agent ended: the same masking for the last time, and the backstop
-   * scan of its own folder. Why the agent was switched off, if it was.
+   * scan of its own folder. True once both scans have finished successfully.
    */
-  after(folders?: string[]): string | undefined;
+  after(folders?: string[]): Promise<boolean>;
 }
 
 export interface Refused {
@@ -95,6 +93,7 @@ export interface Refused {
 
 /** An agent of the catalog that runs on an API key, for the Runs of one chosen place. */
 export interface KeyAgent {
+  readonly root: string;
   readonly agent: string;
   readonly service: string;
   /** Prepare the agent's folder and read the key for a start of `argv`, or why the Run is refused. */
@@ -147,8 +146,11 @@ function startsOf(argv: string[]): Starts {
 
 /** `<root>/agent-home/<agent>`, owner-only, made when missing; never a link. */
 export function ownFolder(root: string, agent: string): string {
+  if (agent === "" || agent === "." || agent === ".." || basename(agent) !== agent)
+    throw new Error("invalid agent home name");
   const homes = join(root, "agent-home");
   const home = join(homes, agent);
+  checkCleanupDir(home);
   mkdirSync(home, { recursive: true, mode: 0o700 });
   for (const d of [homes, home]) {
     const st = lstatSync(d);
@@ -159,16 +161,41 @@ export function ownFolder(root: string, agent: string): string {
 }
 
 /** The key of Keychain service `service` read with `security`: the value, or why none. */
-async function readKey(security: string, service: string): Promise<string | Refused> {
+export async function readKey(security: string, service: string): Promise<string | Refused> {
   const q = await runQuiet(
     security,
     ["find-generic-password", "-s", service, "-w"],
-    keylessEnv(),
+    { ...keylessEnv(), LC_ALL: "C" },
     SECURITY_MS,
   );
-  if (q.error !== undefined || q.code !== 0) return { refused: "missing" };
+  if (q.error !== undefined) return { refused: "unavailable" };
+  // security maps errSecItemNotFound (-25300) to exit status 44.
+  if (q.code === 44 && q.err.includes("The specified item could not be found in the keychain"))
+    return { refused: "missing" };
+  if (q.code !== 0) return { refused: "unavailable" };
   const key = q.out.endsWith("\n") ? q.out.slice(0, -1) : q.out;
   return key === "" ? { refused: "empty" } : key;
+}
+
+export async function scrubKey(
+  folders: string[],
+  home: string,
+  key: string,
+  off: (reason: string) => void,
+): Promise<boolean> {
+  const left = await maskFiles(folders, key);
+  let switchedOff = false;
+  const { found, blocked } = await scrubHome(home, key, (file) => {
+    if (switchedOff) return;
+    // If switching off fails, leave the evidence for the next cleanup attempt.
+    off(maskRegistered(`the CLI wrote the API key to a file in its own folder (${file})`));
+    switchedOff = true;
+  });
+  if (found.length === 0 && left.length > 0)
+    off("the API key could not be ruled out or removed from a file of the Run");
+  else if (found.length === 0 && blocked.length > 0)
+    off("the agent's own folder could not be checked for the API key");
+  return left.length === 0 && blocked.length === 0;
 }
 
 /** The environment entries of `tool` with key `key` and own folder `home`. */
@@ -210,6 +237,7 @@ export function keyAgentOf(agent: string, setting: ApiKey, root: string, deps: K
     return undefined;
   }
   return {
+    root,
     agent,
     service,
     async launch(argv) {
@@ -248,23 +276,10 @@ export function keyAgentOf(agent: string, setting: ApiKey, root: string, deps: K
       registerSecret(key);
       read.push(key);
       return {
+        credential: key,
         set: entries(tool, key, home),
         home,
-        mask: (folders) => {
-          maskFiles(folders, key, false);
-        },
-        after: (folders = []) => {
-          const stuck = maskFiles(folders, key, true);
-          const found = scanFor(home, key);
-          if (found.length === 0 && stuck.length === 0) return undefined;
-          const why = maskRegistered(
-            found.length > 0
-              ? `the CLI wrote the API key to a file in its own folder (${found.slice(0, 5).join(", ")}); the file was deleted`
-              : `the API key could not be removed from a file of the Run (${stuck.slice(0, 5).join(", ")})`,
-          );
-          deps.switchOff(agent, why);
-          return why;
-        },
+        after: (folders = []) => scrubKey(folders, home, key, (why) => deps.switchOff(agent, why)),
       };
     },
     forget() {

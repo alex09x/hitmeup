@@ -19,7 +19,7 @@
 // one format. A new format adds a reader here and keeps the envelope.
 
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { maskRegistered } from "@hitmeup/proto";
 import { z } from "zod";
@@ -118,6 +118,11 @@ export type Inspected =
   | { kind: "unknown" }
   | { kind: "found"; start: string; zombie: boolean };
 
+export const PS =
+  ["/bin/ps", "/usr/bin/ps", "/run/current-system/sw/bin/ps", "/run/wrappers/bin/ps"].find((path) =>
+    existsSync(path),
+  ) ?? "/usr/bin/ps";
+
 /**
  * Look at process `pid`: its start identity (an opaque text that is the same
  * for the same process and differs for another process that got the pid
@@ -125,6 +130,7 @@ export type Inspected =
  * system says there is no such process; a lookup that failed is `unknown`.
  */
 export function inspect(pid: number): Inspected {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return { kind: "unknown" };
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
     const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
@@ -136,10 +142,16 @@ export function inspect(pid: number): Inspected {
         zombie: fields[0] === "Z" || fields[0] === "X",
       };
   } catch {
-    // Not Linux, or no such process: ask ps.
+    // Fall back to the platform's process listing for a live PID.
   }
-  const r = spawnSync("ps", ["-o", "stat=", "-o", "lstart=", "-p", String(pid)], {
+  try {
+    process.kill(pid, 0);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ESRCH") return { kind: "gone" };
+  }
+  const r = spawnSync(PS, ["-o", "stat=", "-o", "lstart=", "-p", String(pid)], {
     encoding: "utf8",
+    timeout: 2000,
     env: { PATH: process.env.PATH ?? "/usr/bin:/bin", LC_ALL: "C" },
   });
   if (r.error !== undefined || r.status === null) return { kind: "unknown" };

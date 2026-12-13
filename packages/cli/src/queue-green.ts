@@ -35,7 +35,14 @@ import { type Github, github, type PullRequest } from "./github.ts";
 import { actionsGithub } from "./github-actions.ts";
 import { at } from "./json.ts";
 import { line } from "./msgfmt.ts";
-import { checksWhy, transient, waitChecks } from "./queue-checks.ts";
+import {
+  type CheckWait,
+  checksReturned,
+  checkWait,
+  pushChecked,
+  transient,
+  waitChecks,
+} from "./queue-checks.ts";
 import { config, field, git_, noWord } from "./queue-job.ts";
 import { pullBody } from "./queue-pr-body.ts";
 import type { RunnerConfig } from "./runner-config.ts";
@@ -103,18 +110,35 @@ export type Seen =
   | { kind: "landed"; base: string }
   | { kind: "moved"; base: string };
 
+/** An explicitly linked repository, or the GitHub origin of a direct landing. */
+export function landingGithub(
+  cfg: RunnerConfig,
+  name: string,
+  direct: boolean,
+): GitHubRepo | undefined {
+  const binding = cfg.repos[name];
+  const link = parseGitHubRepo(binding?.github ?? "");
+  if (link !== undefined || !direct || binding === undefined) return link;
+  const url = binding.url.replace(
+    /^(?:git@github\.com:|ssh:\/\/git@github\.com\/)/i,
+    "https://github.com/",
+  );
+  return url.startsWith("https://") ? parseGitHubRepo(url) : undefined;
+}
+
 /** What every GitHub landing starts from: the entry, the store, the client, the branch and what the base shows. */
-export async function context(io: GreenIo) {
+export async function context(io: GreenIo, direct = false) {
   const q = withTicket(io.state, io.landing);
   const repo = at(q, "repo");
   const [url, base, name] = [field(repo, "url"), field(repo, "base"), field(repo, "name")];
-  const link: GitHubRepo | undefined = parseGitHubRepo(io.cfg.repos[name]?.github ?? "");
+  const link = landingGithub(io.cfg, name, direct);
   if (link === undefined)
     throw config("This project has no GitHub link, so a PR landing cannot run.");
   const git = transport(io.cfg.git_env);
   const m = await git_(useStore(git, io.cfg, io.state, name));
   const [old, head, ref] = [field(q, "old"), field(q, "head"), field(q, "staging_ref")];
-  const branch = ticketBranch(field(q, "name"));
+  const ticketRef = ticketBranch(field(q, "name"));
+  const branch = direct ? ticketRef.replace("hitmeup/", "hitmeup/direct/") : ticketRef;
   const remote = await landingRemote(git, m, url);
   const client = clientFor(io.env, link);
   await git_(git.fetchCommit(m, m, ref, head));
@@ -131,11 +155,14 @@ export async function context(io: GreenIo) {
   /** The landing is on the base: the Ticket's branch goes; the PR is merged by GitHub itself. */
   const finished = async (b: string): Promise<Obj> => {
     try {
-      await client.deleteBranch(branch);
+      if (!direct || (await git.remote(m, remote, `refs/heads/${branch}`)) !== undefined)
+        await client.deleteBranch(branch);
     } catch (e) {
       io.say(`The branch ${branch} could not be deleted: ${(e as Error).message}`);
     }
-    return { action: "github_merged", base: b };
+    return direct
+      ? { action: "observed", base: b, contains_head: true }
+      : { action: "github_merged", base: b };
   };
 
   return {
@@ -198,65 +225,106 @@ export function clientFor(env: Env, link: GitHubRepo): Github {
   });
 }
 
-/** Land entry `io.landing` by its PR; the evidence the server records, or undefined when stopped. */
-export async function landGreen(io: GreenIo): Promise<Obj | undefined> {
-  const c = await context(io);
-  const { q, link, git, m, base, old, head, branch, remote, client } = c;
+/** Land a GitHub entry when its checks pass; the evidence to record, or undefined when stopped. */
+export async function landGreen(io: GreenIo, direct = false): Promise<Obj | undefined> {
+  const c = await context(io, direct);
+  const { q, link, base, head, branch, client } = c;
   const { seen, moved, finished } = c;
   const first = await seen();
   if (first.kind === "landed") return finished(first.base);
   if (first.kind === "moved") return moved(first.base);
-  await publish(c);
-
-  const pr = await pullFor(client, branch, base, q);
-  await io.report({
-    action: "github_waiting",
-    pr_number: pr.number,
-    pr_url: pr.url,
-    branch,
-    branch_url: `${link.link}/tree/${branch}`,
-  });
-  io.say(`${field(q, "name")}: waiting for the checks of ${head.slice(0, 12)} on ${pr.url}`);
-  if (io.env.var("HMU_QUEUE_ENDS_AFTER_WAIT") !== undefined)
-    throw fail("client.test", "ended while waiting for checks");
+  const ticket = field(q, "name");
+  let pr: PullRequest | undefined;
+  if (direct) {
+    if (at(q, "read_only") === true)
+      throw config(String(at(q, "hold_reason") ?? "The landing waits for a person."));
+  } else {
+    await publish(c);
+    pr = await pullFor(client, branch, base, q);
+    await io.report({
+      action: "github_waiting",
+      pr_number: pr.number,
+      pr_url: pr.url,
+      branch,
+      branch_url: `${link.link}/tree/${branch}`,
+    });
+    io.say(`${ticket}: waiting for the checks of ${head.slice(0, 12)} on ${pr.url}`);
+    if (io.env.var("HMU_QUEUE_ENDS_AFTER_WAIT") !== undefined)
+      throw fail("client.test", "ended while waiting for checks");
+  }
 
   const actions = actionsGithub(client, `${link.owner}/${link.name}`);
-  const of = { client, actions, base, head, ticket: field(q, "name"), prUrl: pr.url };
-  const w = await waitChecks(io, { ...of, repo: field(at(q, "repo"), "name") }, async () => {
+  const of = {
+    client,
+    actions,
+    base,
+    head,
+    ticket,
+    repo: c.name,
+    ...(pr === undefined
+      ? {
+          publishForChecks: async () => {
+            await publish(c);
+            io.say(`${ticket}: waiting for the required checks of ${head.slice(0, 12)}`);
+          },
+        }
+      : { prUrl: pr.url }),
+  };
+  const poll = async (): Promise<Obj | "stopped" | undefined> => {
     if (await io.renew()) return "stopped";
     const now = await seen();
     if (now.kind === "landed") return finished(now.base);
     if (now.kind === "moved") return moved(now.base);
     return undefined;
-  });
+  };
+  const wait = checkWait(io);
+  const check = (limit: CheckWait) => waitChecks(io, of, poll, limit);
+  const firstCheck = await check(wait);
+  const w =
+    firstCheck.kind === "green"
+      ? await pushChecked(io, ticket, wait, check, () => pushGreen(io, c, direct))
+      : firstCheck;
+  if (w.kind === "pushed") return w.value;
   if (w.kind === "stopped") return undefined;
   if (w.kind === "ended") return w.value;
-  // Red after the one rerun (or with nothing to rerun): the Ticket returns.
-  if (w.kind === "red")
-    return { action: "github_returned", reason: "checks", why: checksWhy(w.failing, head) };
+  return checksReturned(w, head);
+}
 
-  // Green: the same commit moves the base by fast-forward, only from the base it was built on.
-  if (await io.renew()) return undefined;
+/** Renew before each push and reconcile its result before interpreting a refusal. */
+async function pushGreen(
+  io: GreenIo,
+  c: Context,
+  direct: boolean,
+): Promise<{ value: Obj | undefined } | { expected: string[] }> {
+  const { git, m, remote, base, old, head, seen, moved, finished } = c;
+  const unknown = (why: string) => {
+    if (!direct) throw noWord(why);
+    return { value: { action: "unknown", why: line(why, 600) } };
+  };
+  if (await io.renew()) return { value: undefined };
   const last = await seen();
-  if (last.kind === "landed") return finished(last.base);
-  if (last.kind === "moved") return moved(last.base);
+  if (last.kind === "landed") return { value: await finished(last.base) };
+  if (last.kind === "moved") return { value: moved(last.base) };
   const pushed = await updateBase(git, m, remote, base, old, head);
+  if (direct && io.env.var("HMU_QUEUE_ENDS_AFTER_PUSH") !== undefined)
+    throw fail("client.test", "ended after the base update");
   // No credentials: the push is not run again, and nothing else asks the remote in this pass.
-  if (pushed?.credentials) throw noWord(pushed.why);
+  if (pushed?.credentials) return unknown(pushed.why);
   let after: Seen;
   try {
     after = await seen();
   } catch (e) {
-    throw noWord(
+    return unknown(
       pushed === undefined
         ? (e as Error).message
         : `${pushed.why} Read-back: ${(e as Error).message}`,
     );
   }
-  if (after.kind === "landed") return finished(after.base);
-  if (after.kind === "moved") return moved(after.base);
-  if (pushed?.refused) return { action: "refused", base: old, why: pushed.why };
-  throw noWord(pushed?.why ?? "The remote still holds the expected old SHA.");
+  if (after.kind === "landed") return { value: await finished(after.base) };
+  if (after.kind === "moved") return { value: moved(after.base) };
+  if (pushed?.expectedChecks !== undefined) return { expected: pushed.expectedChecks };
+  if (pushed?.refused) return { value: { action: "refused", base: old, why: pushed.why } };
+  return unknown(pushed?.why ?? "The remote still holds the expected old SHA.");
 }
 
 /** The open PR of `branch`, or the one opened now with `text` (else the Ticket's own); never two. */

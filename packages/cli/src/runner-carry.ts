@@ -22,7 +22,7 @@ import { isPlanKept } from "./runner-plan-layout.ts";
 import { forget, renew } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
-import { salvageRoot } from "./salvage.ts";
+import { salvageRoots } from "./salvage-location.ts";
 
 /** Why a gone Run's carry-over gets a note. */
 export const GONE = "the server said the Run is gone";
@@ -30,7 +30,7 @@ export const GONE = "the server said the Run is gone";
 /** Note on the carry-over kept Run `k` of Runner `r` holds that the server said the Run is gone. */
 export function releaseGone(r: Runner, k: kept.Kept): void {
   try {
-    releaseHeld(salvageRoot(r.env.configDir), k.handoff, kept.keptId(k), GONE);
+    releaseHeld(salvageRoots(r.env), k.handoff, kept.keptId(k), GONE);
   } catch (e) {
     r.say(`run ${kept.keptId(k)}: its carry-over got no note (${(e as Error).message})`);
   }
@@ -44,7 +44,7 @@ export function releaseGone(r: Runner, k: kept.Kept): void {
 export async function resumeHeld(r: Runner, k: kept.Kept): Promise<Pass | "kept" | undefined> {
   if (k.end !== null || !(kept.runKind(k) === "runs" || isPlanKept(k))) return undefined;
   const id = kept.keptId(k);
-  if (heldCarry(salvageRoot(r.env.configDir), k.handoff, id) === undefined) return undefined;
+  if (heldCarry(salvageRoots(r.env), k.handoff, id) === undefined) return undefined;
   if (r.stop.isSet) return "quit";
   const name = kept.keptName(k);
   if (r.stop.isDraining) {

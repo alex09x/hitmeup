@@ -17,6 +17,7 @@
 import type { Database } from "bun:sqlite";
 import type { Ticket } from "./work.ts";
 import { buildReady, candidateRunTx, type Finished, settleBuild } from "./work-review.ts";
+import { acceptCappedFixTx } from "./work-review-cap.ts";
 import type { End } from "./work-run-route.ts";
 import type { Run } from "./work-runs.ts";
 import { rule } from "./work-sender.ts";
@@ -74,6 +75,8 @@ export function resubmit(
   now: number,
 ): Finished {
   const candidate = fixCandidateTx(tx, t, run, end.head_sha);
+  const accepted = acceptCappedFixTx(tx, t, candidate.id, candidate.facts, now);
+  if (accepted !== null) return ["accepted", false, accepted, null];
   const [state] = settleBuild(tx, t, true, false, now);
   const waits = buildReady(tx, project, t, candidate, candidate.facts, now);
   return [state, waits, null, null];

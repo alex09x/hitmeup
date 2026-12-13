@@ -408,11 +408,12 @@ test("a pass and a finding are both sent with the head the diff was read at", as
     },
   ]);
   const bad = client();
-  const verdict = '{"pass": false, "findings": [{"file": "src/page.ts", "why": "No title."}]}';
+  const verdict =
+    '{"pass": false, "findings": [{"file": "src/page.ts", "severity": "critical", "why": "No title."}]}';
   await reviewGroup(bad.c, job, async () => ({ text: `Here: ${verdict}` }));
   expect(bad.posts[0]).toMatchObject({
     pass: false,
-    findings: [{ file: "src/page.ts", why: "No title." }],
+    findings: [{ file: "src/page.ts", severity: "critical", why: "No title." }],
   });
 });
 
@@ -427,7 +428,10 @@ test("an answer that is not a verdict is asked for again, and after three failur
     false,
   );
   expect(none.posts).toEqual([]);
-  expect(parseVerdict('{"pass": true, "findings": [{"why": "x"}]}')).toBe("a pass has findings");
+  expect(parseVerdict('{"pass": true, "findings": [{"why": "x"}]}')).toContain("severity");
+  expect(parseVerdict('{"pass": true, "findings": [{"why": "x","severity":"critical"}]}')).toBe(
+    "a pass has a critical finding",
+  );
 });
 
 test("a verdict the server refuses is asked again with the refusal told", async () => {

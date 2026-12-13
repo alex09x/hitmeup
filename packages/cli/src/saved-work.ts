@@ -17,7 +17,17 @@
 // unknown format, or unreadable. The manifest check tells whether a folder is
 // still the work the record describes.
 
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  fstatSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { files } from "@hitmeup/client";
@@ -77,7 +87,13 @@ export function readResume(folder: string): ResumeRead {
   const path = join(folder, RESUME_FILE);
   let text: string;
   try {
-    text = readFileSync(path, "utf8");
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      if (!fstatSync(fd).isFile()) return { kind: "unreadable", why: "not a regular file" };
+      text = readFileSync(fd, "utf8");
+    } finally {
+      closeSync(fd);
+    }
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" };
     return { kind: "unreadable", why: (e as Error).message };

@@ -95,20 +95,32 @@ export const Criterion = z.strictObject({
   outcome: Outcome,
   reason: z.string().nullable().default(null),
 });
-export const Finding = z.strictObject({
+export const Severity = z.enum(["critical", "minor"]);
+export const SEVERITY_RULES =
+  "Critical: broken behavior, data loss, a security vulnerability, a failing test, or violation of a direct Ticket requirement. " +
+  "Minor: edge cases without demonstrated critical impact, style, improvements, or insufficiently checked input.";
+
+const StoredFinding = z.strictObject({
   path: z.string(),
   line: z.number().int().min(0).max(0xffff_ffff),
   text: z.string(),
   kind: z.enum(["defect", "test", "contract"]).optional(),
   /** Whether the finding blocks acceptance; absent in older verdicts (see findingBlocks). */
   blocking: z.boolean().optional(),
+  severity: Severity.optional(),
 });
-export const Verdict = z.strictObject({
+export const Finding = StoredFinding.extend({ severity: Severity });
+const StoredObservation = StoredFinding.omit({ kind: true, blocking: true });
+export const StoredVerdict = z.strictObject({
   criteria: z.array(Criterion),
-  findings: z.array(Finding).default(() => []),
-  observations: z.array(Finding.omit({ kind: true, blocking: true })).optional(),
+  findings: z.array(StoredFinding).default(() => []),
+  observations: z.array(StoredObservation).optional(),
   /** Text for the body of the landing commit; see landingNoteError. */
   landing_note: z.string().optional(),
+});
+export const Verdict = StoredVerdict.extend({
+  findings: z.array(Finding).default(() => []),
+  observations: z.array(StoredObservation.extend({ severity: z.literal("minor") })).optional(),
 });
 export const ReviewOcr = z.strictObject({
   ran: z.boolean(),
@@ -131,10 +143,10 @@ export type Finding = z.infer<typeof Finding>;
 export type Verdict = z.infer<typeof Verdict>;
 
 /** Read a verdict from storage, including records written before observations. */
-export function storedVerdict(raw: string | null): Verdict | null {
+export function storedVerdict(raw: string | null): z.infer<typeof StoredVerdict> | null {
   if (raw === null) return null;
   try {
-    const parsed = Verdict.safeParse(JSON.parse(raw));
+    const parsed = StoredVerdict.safeParse(JSON.parse(raw));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
@@ -142,22 +154,12 @@ export function storedVerdict(raw: string | null): Verdict | null {
 }
 export type ReviewEnd = z.infer<typeof ReviewEnd>;
 
-/**
- * Whether finding `f` blocks acceptance. Its own flag decides. A finding
- * without one (a verdict from before the flag) reads as before: it blocks
- * when it names a kind.
- */
-export const findingBlocks = (f: Finding): boolean => f.blocking ?? f.kind !== undefined;
+/** Critical findings always block. A minor finding can request a fix or be an observation. */
+export const findingBlocks = (f: Finding): boolean =>
+  f.severity !== "minor" || f.blocking !== false;
 
-/**
- * The nonblocking remarks of `v` that become follow-up work, as `path:line
- * text`: the findings marked nonblocking, then the observations. A finding
- * without the flag keeps its old reading and opens no work.
- */
-export const followUps = (v: Verdict): string[] =>
-  [...v.findings.filter((f) => f.blocking === false), ...(v.observations ?? [])].map(
-    (f) => `${f.path}:${f.line} ${f.text}`,
-  );
+export const findingText = (f: { path: string; line: number; text: string }): string =>
+  `${f.path}:${f.line} ${f.text}`;
 
 /** The most characters of a criterion's reason in a verdict. */
 export const REASON_MAX = 2000;

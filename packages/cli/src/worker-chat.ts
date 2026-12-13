@@ -32,6 +32,7 @@ import {
   type Reason,
   textLine,
 } from "@hitmeup/proto";
+import type { BeforeAgent } from "./agent-key-process.ts";
 import type { HostConfig } from "./host-config.ts";
 import type { RunOut } from "./host-reply.ts";
 import { childEnv, killGroup } from "./host-run.ts";
@@ -43,6 +44,7 @@ import { type Seen, save as saveWeek } from "./route-quota.ts";
 import { Feed } from "./run-activity.ts";
 import { Peer, runAcp } from "./runner-acp.ts";
 import { activeCatalog, agentOf, forCheck, loadCatalog, refresh, still } from "./worker-catalog.ts";
+import { CHAT_CLEANUP_PENDING, keyedChat } from "./worker-chat-key.ts";
 import { loadPolicy } from "./worker-policy.ts";
 
 /** A new private temporary folder (0700, with `tmp` in it); call `drop` when done. */
@@ -102,38 +104,40 @@ export async function chatRun(
     } catch (e) {
       return { text: "", failed: (e as Error).message };
     }
-    // Said only once it really starts; a log that fails never changes the answer.
-    try {
-      if (chosen.route !== undefined) onChosen?.(startedWith(chosen.route));
-    } catch {}
-    const at = cwd ?? work.dir;
-    const feed = new Feed("acp", at);
+    if (chosen.key !== undefined && cwd !== undefined)
+      return { text: "", failed: "API-key agents are unavailable for chat in a project checkout" };
     const week: { seen?: Seen } = {};
     const claude: { seen?: Seen } = {};
-    // An agent on an API key gets its key in its own process only (agent-key.ts).
-    const key = await chosen.key?.launch(chosen.argv);
-    if (key !== undefined && "refused" in key) return { text: "", failed: key.refused };
-    let done: Awaited<ReturnType<typeof runAcp>>;
-    try {
-      done = await runAcp(
+    const want = chosen.want;
+    let feed: Feed | undefined;
+    const run = (at: string, set: [string, string][], gate?: BeforeAgent) => {
+      feed = new Feed("acp", at);
+      try {
+        if (chosen.route !== undefined) onChosen?.(startedWith(chosen.route));
+      } catch {}
+      return runAcp(
         chosen.argv,
-        [["TMPDIR", join(work.dir, "tmp")], ...(key?.set ?? [])],
-        { cwd: at, prompt, want: chosen.want, options: {}, feed, week, claude },
+        set,
+        { cwd: at, prompt, want, options: {}, feed, week, claude },
         cfg.timeout_s * 1000,
         cancel,
+        undefined,
+        gate,
       );
-    } finally {
-      key?.after();
-    }
-    // The week the agent reported is kept, and a Codex week read again, however it ended.
-    // An agent on an API key has no subscription week: it is neither kept nor read again, which
-    // for Codex would start a second Codex in the owner's own environment and sign-in.
-    if (key === undefined) {
+    };
+    const result =
+      chosen.key === undefined
+        ? { done: await run(cwd ?? work.dir, [["TMPDIR", join(work.dir, "tmp")]]), clean: true }
+        : await keyedChat(config, chosen.key, chosen.argv, run);
+    if ("refused" in result) return { text: "", failed: result.refused };
+    if (chosen.key === undefined) {
       if (claude.seen !== undefined) saveWeek(config, "claude", claude.seen);
       await after(config, chosen.argv, week.seen, v);
     }
-    if (!done.ok()) return { text: "", failed: done.stopped ?? "The chat agent failed." };
-    const text = maskRegistered(feed.lastMessage ?? "");
+    if (!result.done.ok())
+      return { text: "", failed: result.done.stopped ?? "The chat agent failed." };
+    if (!result.clean) return { text: "", failed: CHAT_CLEANUP_PENDING };
+    const text = maskRegistered(feed?.lastMessage ?? "");
     if (Buffer.byteLength(text) > cfg.max_output_bytes)
       return { text: "", failed: `the chat agent wrote more than ${cfg.max_output_bytes} bytes` };
     return { text: text.trim() };

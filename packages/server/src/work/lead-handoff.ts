@@ -173,6 +173,7 @@ export function leadHandoff(ip: InProject, snap: ClaimedLead, now: number): lead
       blocked_by: workBlockers(ip.db, t.id).map((b) => b.name),
       state: t.state,
       cause: run.cause,
+      ...(run.cause === "review_cap" ? { note: t.note } : {}),
       candidate: run.candidate_id,
     },
     runs: runs.flatMap((x) => handoffRun(x) ?? []),

@@ -24,7 +24,7 @@ import type { Pass, Runner } from "./runner.ts";
 import { doRun } from "./runner-drive.ts";
 import { isPlanKept } from "./runner-plan-layout.ts";
 import { folderOfKept, isBuild, keepAsCarry } from "./runner-recover.ts";
-import { forget, renew } from "./runner-settle.ts";
+import { renew, settleGone } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
 import { readResume } from "./saved-work.ts";
@@ -61,7 +61,7 @@ export async function resumeKept(r: Runner, k: kept.Kept): Promise<Pass | "kept"
     // Its delivery never comes, and its work is kept for the next Run of the Ticket.
     r.say(`run ${id} of ${name}: gone; nothing is sent`);
     keepAsCarry(r, k, GONE);
-    await forget(r, k);
+    await settleGone(r, k);
     return "ran";
   }
   r.say(`run ${id} of ${name}: preserved earlier; it continues in its folder`);

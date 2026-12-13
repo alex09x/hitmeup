@@ -17,7 +17,6 @@
 
 import { join } from "node:path";
 import { files, segment } from "@hitmeup/client";
-import type { LandingMode } from "@hitmeup/proto";
 import { agentApi, type OwnSession } from "./agent.ts";
 import type { Env } from "./env.ts";
 import type { Failure } from "./failure.ts";
@@ -30,10 +29,10 @@ import { asksBatch, batchPass, inBatch } from "./queue-batch.ts";
 import { groupBranches, groupEnds, pruneRuns, pruneRunsOnce } from "./queue-chores.ts";
 import { checkBinding, cleanRecovery, observation, readJson } from "./queue-cleanup.ts";
 import { confirmUnderLease, isAlreadyDone } from "./queue-confirm.ts";
-import { folderNote, landingMode } from "./queue-folder.ts";
-import { landGreen, withTicket } from "./queue-green.ts";
+import { folderNote } from "./queue-folder.ts";
+import { withTicket } from "./queue-green.ts";
 import { config, noWord, reconcile, staging } from "./queue-job.ts";
-import { landBranch, landPerson } from "./queue-person.ts";
+import { type GithubLanding, githubLanding, landingObserved } from "./queue-landing.ts";
 import { forChecks, queuePolicyPath, readQueuePolicy } from "./queue-policy.ts";
 import { preparedUnderLease, settled } from "./queue-prepare.ts";
 import type { RunnerConfig } from "./runner-config.ts";
@@ -242,7 +241,6 @@ class QueueWorker {
     noteTaken();
     checkBinding(this.cfg, q);
     if (inBatch(q)) return batchPass(this, [q, ...((reply.batch as Obj[] | undefined) ?? [])]);
-    const mode = landingMode(q);
     const begun = performance.now();
     if (await this.#renew(q)) return false;
     const leaseMs = at(q, "lease_ms");
@@ -274,7 +272,8 @@ class QueueWorker {
     const asked = performance.now();
     if (await this.#renew(q)) return false;
     watch.confirmed(asked);
-    if (mode !== "direct") return this.github(q, landing, mode);
+    const land = githubLanding(this.cfg, this.repo, q);
+    if (land !== undefined) return this.github(q, landing, land);
     const publish = reconcile(
       this.state,
       this.cfg,
@@ -303,7 +302,7 @@ class QueueWorker {
       await this.step(q, { action: "unknown", why });
       throw noWord(`Landing, result unknown. ${why}`);
     }
-    if (evidence.action === "observed" && evidence.contains_head === true) {
+    if (landingObserved(evidence)) {
       this.keepObservation(landing, evidence);
       return this.finishObservation();
     }
@@ -311,10 +310,8 @@ class QueueWorker {
   }
 
   /** A landing through GitHub (by green checks, a person's merge, or the Ticket's branch); a preserve reports nothing. */
-  async github(q: Obj, entry: Obj, mode: LandingMode): Promise<boolean> {
+  async github(q: Obj, entry: Obj, land: GithubLanding): Promise<boolean> {
     const landing = withTicket(this.state, entry);
-    const lands = { pr_green: landGreen, pr_person: landPerson, branch: landBranch };
-    const land = lands[mode as keyof typeof lands];
     const out = await land({
       env: this.env,
       state: this.state,
@@ -327,7 +324,7 @@ class QueueWorker {
       stopped: this.stop.halted().then(() => {}),
     });
     if (out === undefined || this.stop.isPreserving) return false;
-    if (out.action === "github_merged" || out.action === "github_branch") {
+    if (landingObserved(out)) {
       this.keepObservation(landing, out);
       return this.finishObservation();
     }
@@ -337,6 +334,8 @@ class QueueWorker {
   /** Report what a landing showed; the worker goes on with the next entry. */
   async settle(q: Obj, evidence: Obj): Promise<boolean> {
     const final = await this.step(q, evidence);
+    if (evidence.action === "unknown")
+      throw noWord(`Landing, result unknown. ${String(evidence.why)}`);
     if (evidence.action === "refused") {
       const n = typeof final.refusals === "number" ? final.refusals : 0;
       const why = line(

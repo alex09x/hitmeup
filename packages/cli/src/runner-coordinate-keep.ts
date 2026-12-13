@@ -24,6 +24,9 @@ import { existsSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { ClientError, files } from "@hitmeup/client";
 import { agentApi } from "./agent.ts";
+import { syncDir } from "./agent-key-cleanup.ts";
+import { isMissing } from "./agent-key-path.ts";
+import { finishHeld } from "./carry-over.ts";
 import { at } from "./json.ts";
 import type { Pass, Runner } from "./runner.ts";
 import { type Handover, RECORD_FILE, readEnvelope, readRecord } from "./runner-handover.ts";
@@ -35,8 +38,15 @@ import {
   questionOf,
   scopesOf,
 } from "./runner-plan-layout.ts";
-import { refreshResume, salvageRun, stopAdopted } from "./runner-recover.ts";
-import { salvageRoot } from "./salvage.ts";
+import { refreshResume, stopAdopted } from "./runner-recover.ts";
+import {
+  attemptSalvage,
+  clearSavedSalvage,
+  pendingSalvage,
+  queueSalvage,
+  sendSalvageNotices,
+} from "./runner-salvage.ts";
+import { salvageRoots } from "./salvage-location.ts";
 import { readResume, writeResume } from "./saved-work.ts";
 
 /** The folder of kept coordinator jobs in a Runner's state. */
@@ -93,8 +103,9 @@ export function keepJob(state: string, h: Record<string, unknown>): void {
 }
 
 /** The job of question `message` is over: its kept claim goes. */
-export function forgetJob(state: string, message: string): void {
-  files.remove(join(state, JOBS), fileOf(message));
+export function forgetJob(r: Runner, h: Record<string, unknown>): void {
+  finishHeld(salvageRoots(r.env), jobHandoff(h), claimOf(h));
+  files.remove(join(r.state, JOBS), fileOf(messageOf(h)));
 }
 
 /** Every kept claim; one that cannot be read is left where it is and said. */
@@ -120,6 +131,34 @@ function keptJobs(r: Runner): Record<string, unknown>[] {
 export const jobGone = (e: unknown) =>
   e instanceof ClientError &&
   (e.server?.code === "address.not_found" || e.server?.code === "work.run_gone");
+
+export const postJobEnd = (r: Runner, body: Record<string, unknown>) =>
+  r.own.client.call("POST", `${r.project}/ask-jobs/end`, { body });
+
+/** Fail a quarantined coordinator job without opening or carrying over its reply. */
+export async function discardCoordinateJob(
+  r: Runner,
+  id: string,
+  reason: string,
+): Promise<boolean> {
+  const h = files.loadJson(join(r.state, JOBS), fileOf(id));
+  if (h !== undefined) {
+    if (r.stop.isSet) return false;
+    try {
+      await postJobEnd(r, { ...keyOf(h), failed: reason });
+    } catch (e) {
+      if (!jobGone(e)) throw agentApi(e);
+    }
+    forgetJob(r, h as Record<string, unknown>);
+  }
+  try {
+    syncDir(join(r.state, JOBS));
+  } catch (e) {
+    if (!isMissing(e)) throw e;
+    syncDir(r.state);
+  }
+  return true;
+}
 
 /** Renew the claim `h`: whether the job is still this claim's; throws when the server gave no word. */
 export async function renewJob(r: Runner, h: unknown): Promise<boolean> {
@@ -170,7 +209,6 @@ export async function goneReleased(r: Runner, h: Record<string, unknown>): Promi
   const found = foundIn(runDir(r.state, "ask", message), message);
   if (found !== undefined && "adopted" in found) await stopAdopted(found.adopted);
   await carryJob(r, h, JOB_GONE);
-  forgetJob(r.state, message);
 }
 
 /** Why a job whose handover record names another job or folder is not continued. */
@@ -186,6 +224,7 @@ export interface CarryHow {
    * claim of the question takes only as a carried folder.
    */
   untouched?: boolean;
+  endFailed?: boolean;
 }
 
 /**
@@ -201,7 +240,10 @@ export async function carryJob(
 ) {
   const message = messageOf(h);
   const folder = runDir(r.state, "ask", message);
-  if (!existsSync(folder)) return undefined;
+  if (!existsSync(folder)) {
+    forgetJob(r, h);
+    return;
+  }
   const layout = layoutOf();
   const scope = scopesOf(folder, layout).at(-1);
   const start = questionOf(h);
@@ -216,10 +258,33 @@ export async function carryJob(
   }
   const read = readResume(folder);
   const from = read.kind === "readable" ? read.record.start_commit : start;
-  const root = salvageRoot(r.env.configDir);
-  const entry = salvageRun(root, jobHandoff(h), claimOf(h), folder, from, why);
-  r.say(`coordinator job ${message}: its folder is kept in ${entry.dir}`);
-  return entry.dir;
+  queueSalvage(r, folder, from, why, how.endFailed);
+  await settleJobSalvage(r, h, folder);
+}
+
+export async function settleJobSalvage(
+  r: Runner,
+  h: Record<string, unknown>,
+  folder: string,
+): Promise<boolean> {
+  const transfer = pendingSalvage(r.env.configDir, folder);
+  if (transfer === undefined) return false;
+  const outcome = await attemptSalvage(r, folder, jobHandoff(h), claimOf(h));
+  if ("waiting" in outcome) return true;
+  await sendSalvageNotices(r);
+  if (transfer.endJob) {
+    const where =
+      "saved" in outcome ? `copied to the salvage folder ${outcome.saved}` : outcome.failed;
+    const failed = `${where}. The job cannot continue in its folder: ${transfer.why}`;
+    try {
+      await postJobEnd(r, { ...keyOf(h), failed: failed.slice(0, 300) });
+    } catch (e) {
+      r.say(`coordinator job ${messageOf(h)}: the end was not taken: ${(e as Error).message}`);
+    }
+  }
+  clearSavedSalvage(r, folder);
+  forgetJob(r, h);
+  return true;
 }
 
 /**
@@ -234,10 +299,11 @@ export async function coordinateKept(
   for (const h of keptJobs(r)) {
     const message = messageOf(h);
     const folder = runDir(r.state, "ask", message);
+    if (await settleJobSalvage(r, h, folder)) continue;
     const found = foundIn(folder, message);
     // Nothing to go on from: the job is left to its lease, as before.
     if (found === undefined) {
-      forgetJob(r.state, message);
+      forgetJob(r, h);
       continue;
     }
     if (r.stop.isSet) return "quit";
@@ -263,7 +329,6 @@ export async function coordinateKept(
         else untouched = true;
       }
       await carryJob(r, h, JOB_GONE, { untouched });
-      forgetJob(r.state, message);
       return "ran";
     }
     if ("mismatch" in found) {
@@ -319,15 +384,5 @@ async function convertJob(r: Runner, h: Record<string, unknown>, file: string): 
  * carried folder), and the job ends failed with a text naming it.
  */
 async function failJob(r: Runner, h: Record<string, unknown>, why: string): Promise<void> {
-  const message = messageOf(h);
-  const dir = await carryJob(r, h, why, { untouched: true });
-  const failed = `the job cannot continue in its folder: ${why}; the folder was moved untouched to the salvage folder ${dir ?? "(none)"} as a carry-over of the question`;
-  r.say(`coordinator job ${message}: ${failed}`);
-  try {
-    const body = { ...keyOf(h), failed: failed.slice(0, 300) };
-    await r.own.client.call("POST", `${r.project}/ask-jobs/end`, { body });
-  } catch (e) {
-    r.say(`coordinator job ${message}: the end was not taken: ${(e as Error).message}`);
-  }
-  forgetJob(r.state, message);
+  await carryJob(r, h, why, { untouched: true, endFailed: true });
 }

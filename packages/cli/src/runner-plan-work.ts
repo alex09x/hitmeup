@@ -55,7 +55,7 @@ import {
   PRESERVED,
   Preserved,
 } from "./runner-preserve.ts";
-import { noteStart, salvageRun, startOf } from "./runner-recover.ts";
+import { noteStart, startOf } from "./runner-recover.ts";
 import { closeDir, openDir, type Pinned } from "./runner-report.ts";
 import { RESUME_FILE, type ResumeRecord, readResume } from "./saved-work.ts";
 
@@ -104,13 +104,9 @@ export async function recoverPlan(
     return { record, skip };
   }
   const reason = why ?? "its resume record cannot be used";
-  if (job.j.salvage === undefined)
-    throw new Error(`the Run cannot continue in its folder: ${reason}`);
   const start = read.kind === "readable" ? read.record.start_commit : null;
-  const entry = salvageRun(job.j.salvage, job.handoff, claimIdOf(job.handoff), run, start, reason);
-  throw new Error(
-    `the Run cannot continue in its folder: ${reason}; the folder was moved untouched to the salvage folder ${entry.dir} as a carry-over of ${layout.noun}`,
-  );
+  job.j.saveForRecovery?.(run, start, reason);
+  throw new Error(`the Run cannot continue in its folder: ${reason}`);
 }
 
 /** The place of a planning Run that is not handed over: preserved, a carry-over's, or fresh. */
@@ -202,7 +198,7 @@ export async function planWork<T>(job: Job, layout: PlanLayout, steps: PlanSteps
     if (open !== undefined) closeDir(open);
     // A handed-over Run's folder is its running agent's: nothing in it is touched,
     // and its kept record stays with no end for the next worker to adopt the agent.
-    if (!handedOverJob(job)) {
+    if (!job.cleanupPending && !handedOverJob(job)) {
       if (scope !== undefined) steps.after?.(scope);
       await settleScope(job, layout, { scope, start, complete });
     }

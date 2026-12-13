@@ -32,6 +32,7 @@ import {
 import { effortFor, fallback, urlHost } from "./route-catalog-util.ts";
 import { type Jev, loadRouting } from "./route-config.ts";
 import { divert } from "./route-divert.ts";
+import { pinnedAgent, usable } from "./route-gone.ts";
 import { JevError, type Judged, jevBody, judge } from "./route-jev.ts";
 import { corrections, type Entry, note, preferred, reorder } from "./route-pace-choice.ts";
 import { pool } from "./route-pool.ts";
@@ -39,7 +40,7 @@ import type { Quota } from "./route-quota.ts";
 import { reviewRouting } from "./route-review.ts";
 import { record } from "./route-runs.ts";
 import { escalationOf, type Failed, leadOf, leadOrder, strongerOrder } from "./route-stronger.ts";
-import { type Cached, cap, modelNames, total } from "./worker-catalog.ts";
+import { type Cached, cap, modelNames, storedRevision, total } from "./worker-catalog.ts";
 import { takeSeat } from "./worker-lanes-util.ts";
 import { loadPolicy, type Role } from "./worker-policy.ts";
 
@@ -102,7 +103,21 @@ export function chooseRun(
     role === "review" && avoid !== "" && typeof ready === "number"
       ? { family: avoid ?? null, model: typeof model === "string" ? model : null, ready_at: ready }
       : undefined;
-  return pick(config, c, role, workText(h), avoid, v, now, stronger, leadOf(h), journal, origin);
+  const pin = pinnedAgent(at(at(h, "run"), "id"));
+  return pick(
+    config,
+    c,
+    role,
+    workText(h),
+    avoid,
+    v,
+    now,
+    stronger,
+    leadOf(h),
+    journal,
+    origin,
+    pin,
+  );
 }
 
 /** The order of a lead Run's choices, or the refusal when nothing can run it. */
@@ -142,17 +157,31 @@ async function pick(
   lead?: { model: string },
   journal: { role: string; project?: string | undefined } = { role },
   origin?: ReviewOrigin,
+  pin?: string,
 ): Promise<Chosen> {
   const began = performance.now();
+  const previousRevision = storedRevision(config);
+  // Apply the retry pin before capacity, review and escalation decisions.
+  const offered =
+    pin === undefined
+      ? c
+      : { ...c, catalog: { ...c.catalog, agents: c.catalog.agents.filter((a) => a.name === pin) } };
   const selected =
     origin === undefined
       ? undefined
       : reviewSelection(reviewRouting(config, c, loadPolicy(config).trust, now), origin, now);
+  if (pin && selected?.why === "a free reviewer slot") throw capacityRefused(selected.why);
   if (selected?.why !== undefined) throw refused(selected.why);
   let cands =
     selected === undefined
-      ? candidates(config, c, now, avoid, role)
-      : reviewCandidates(config, c, selected.agents);
+      ? candidates(config, offered, now, avoid, role)
+      : reviewCandidates(config, offered, selected.agents);
+  // A Run whose agent offered no such model stays with that agent: another model of it, or a wait.
+  if (pin !== undefined) {
+    if (!cands.some((x) => x.agent.models.some((m) => usable(x.agent.name, m)))) {
+      throw refused(`the agent ${pin} has no model switched on that it offers`);
+    }
+  }
   // A lead Run's model is a rule too: the setting's model, else the strongest.
   let strongest: [number, string][] | undefined;
   if (lead !== undefined) strongest = leadRule(cands, c, lead.model);
@@ -163,7 +192,7 @@ async function pick(
       c.catalog.agents,
     );
   if (stronger !== undefined && (strongest === undefined || strongest.length === 0)) {
-    const available = pool(config, c, loadPolicy(config).trust, avoid, now);
+    const available = pool(config, offered, loadPolicy(config).trust, avoid, now);
     const full = available.kept.filter((agent) => !available.open.includes(agent));
     if (strongerOrder(full, stronger, c.catalog.agents)?.length) {
       throw capacityRefused("the stronger agents have reached their limits of parallel Runs");
@@ -203,7 +232,7 @@ async function pick(
     cand.held
       ? []
       : cand.agent.models
-          .filter((m) => m.enabled)
+          .filter((m) => usable(cand.agent.name, m))
           .map((m) => {
             const what = m.description.trim() === "" ? `the model ${m.id}` : m.description;
             const price =
@@ -322,6 +351,9 @@ async function pick(
   let full = false;
   let taken: [number, string, () => void, Quota | undefined] | undefined;
   let at = 0;
+  const latest = storedRevision(config);
+  if (latest === null || latest !== previousRevision || (latest !== undefined && latest !== c.rev))
+    throw capacityRefused("The agent catalog changed during model selection; choose again.");
   for (; at < order.length; at++) {
     const [i, m] = order[at] as [number, string];
     const a = (cands[i] as Candidate).agent;
@@ -330,6 +362,8 @@ async function pick(
       low ??= q;
       continue;
     }
+    // Another session may have refused the model while Jev was answering.
+    if (!a.models.some((model) => model.id === m && usable(a.name, model))) continue;
     const seat = takeSeat(config, a.name, cap(c, a.name), total(c));
     if (seat !== undefined) {
       taken = [i, m, seat, q];
@@ -389,6 +423,7 @@ async function pick(
       ? { model: modelNames(cand.agent, model), effort: e }
       : { model: modelNames(cand.agent, model) };
   return withKey(config, cand.agent, {
+    catalogRevision: c.rev,
     argv: cand.argv,
     route,
     want,
