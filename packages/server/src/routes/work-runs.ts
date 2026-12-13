@@ -13,6 +13,7 @@
 // - `POST /v1/projects/{p}/runs/claim`: take the oldest Ready Ticket this
 //   Runner may take; the answer is the hand-off, or `"run": null`;
 // - `POST …/runs/{id}/renew` `{fence}`: keep the claim;
+// - `POST …/runs/{id}/withdraw` `{fence}`: give back an unstarted claim;
 // - `GET …/runs/{id}`: a Run, for who may see its Ticket.
 // The server never takes the word of what runs for its mode, its commands
 // or its right: the commands are the profile's at the revision claimed, the
@@ -25,6 +26,7 @@ import type { By } from "@hitmeup/store/src/project/work.ts";
 import { workTicketById } from "@hitmeup/store/src/project/work.ts";
 import { workDispatchSplit } from "@hitmeup/store/src/project/work-dispatch.ts";
 import { workRenewRun } from "@hitmeup/store/src/project/work-run-end.ts";
+import { workWithdrawRun } from "@hitmeup/store/src/project/work-run-withdraw.ts";
 import {
   type Run,
   workClaim,
@@ -199,6 +201,17 @@ export async function renew(c: Context, st: AppState): Promise<Response> {
     throw e;
   }
   return c.json({ lease_until: rfc3339(until) });
+}
+
+/** `POST /v1/projects/{p}/runs/{id}/withdraw`. */
+export async function withdraw(c: Context, st: AppState): Promise<Response> {
+  const req = await jsonBody(c, z.object({ fence: z.number().int() }));
+  const ip = inProjectAs(c, st);
+  const [session, by] = runner(ip, stNow(st));
+  const id = (c.req.param("id") ?? "").toUpperCase();
+  workWithdrawRun(ip.db, id, req.fence, session, by);
+  notify(st.hub, ip.project.id);
+  return c.body(null, 204);
 }
 
 /** `GET /v1/projects/{p}/runs/{id}`. */

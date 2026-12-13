@@ -78,6 +78,8 @@ export interface Refused {
   kept: string;
   /** An escalated build found no stronger agent: its Ticket goes to a person, not to wait. */
   stronger?: true;
+  /** An eligible agent has no place for another parallel Run. */
+  capacity?: true;
 }
 
 export class RefusedError extends Error {

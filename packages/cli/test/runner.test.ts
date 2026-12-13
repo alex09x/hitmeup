@@ -13,13 +13,17 @@
 // its key; and what a restart after the push finds.
 
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { work } from "@hitmeup/proto";
 import * as keys from "../src/agentkey.ts";
 import { type Env, run } from "../src/index.ts";
+import { catalogBlocked, chooseRun } from "../src/route-catalog.ts";
 import { Git } from "../src/runner-git.ts";
+import { takeSeat } from "../src/worker-lanes-util.ts";
+import { within } from "../src/worker-scope.ts";
+import { catalogAgent, machineOf, program } from "./runner-limits-support.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "hmu-runner-"));
 
@@ -38,7 +42,14 @@ async function origin(dir: string): Promise<string> {
 }
 
 function fakeServer(handoff: () => Record<string, unknown>) {
-  const state = { claimed: 0, ended: [] as Record<string, unknown>[], activity: 0, renewals: 0 };
+  const state = {
+    claimed: 0,
+    ended: [] as Record<string, unknown>[],
+    withdrawn: [] as unknown[],
+    activity: 0,
+    renewals: 0,
+    onClaim: () => {},
+  };
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -56,6 +67,7 @@ function fakeServer(handoff: () => Record<string, unknown>) {
         return Response.json({ items: [{ agent_id: "A1", device_id: "D1" }] });
       if (p === "/v1/projects/P1/runs/claim") {
         state.claimed += 1;
+        state.onClaim();
         return Response.json(
           state.ended.length > 0 || state.claimed > 1 ? { run: null } : handoff(),
         );
@@ -67,6 +79,10 @@ function fakeServer(handoff: () => Record<string, unknown>) {
       if (p.endsWith("/activity")) {
         state.activity += 1;
         return Response.json({ ok: true });
+      }
+      if (p.endsWith("/withdraw")) {
+        state.withdrawn.push(await req.json());
+        return new Response(null, { status: 204 });
       }
       if (p.endsWith("/end")) {
         state.ended.push((await req.json()) as Record<string, unknown>);
@@ -158,6 +174,45 @@ describe("a Runner", () => {
       return done.out.split("\t")[0];
     });
   };
+
+  for (const fill of ["before claim", "during claim"] as const) {
+    test(`a full catalog agent place ${fill} starts no agent Run`, async () => {
+      const { dir, env } = await setup();
+      const marker = join(dir, "agent-started");
+      const agent = catalogAgent("agent", "claude", [program("agent", `touch "${marker}"`)]);
+      const { config, c } = machineOf(agent);
+      c.catalog.concurrency.per_agent[agent.name] = 1;
+      let release: (() => void) | undefined;
+      const fillPlace = () => {
+        release ??= takeSeat(config, agent.name, 1);
+        expect(release).toBeDefined();
+      };
+      if (fill === "before claim") fillPlace();
+      else srv.state.onClaim = fillPlace;
+      try {
+        const code = await within(
+          {
+            agentId: "A1",
+            policy: join(dir, "runner", "shop", "builder.json"),
+            state: join(dir, "worker-runner"),
+            router: {
+              blocked: async (now) => catalogBlocked(config, c, now),
+              choose: (h, now) => chooseRun(config, c, "build", h, env.var, now),
+            },
+          },
+          () => run(["--as", "shop/builder", "runner", "--once"], env),
+        );
+        expect(code).toBe(0);
+        expect(srv.state.claimed).toBe(fill === "before claim" ? 0 : 1);
+        expect(srv.state.withdrawn).toEqual(fill === "before claim" ? [] : [{ fence: 4 }]);
+        expect(srv.state.ended).toEqual([]);
+        expect(srv.state.activity).toBe(0);
+        expect(existsSync(marker)).toBe(false);
+      } finally {
+        release?.();
+      }
+    });
+  }
 
   test("one Run: claimed, built, pushed to its own ref, its end sent with its key", async () => {
     const { env, out } = await setup();

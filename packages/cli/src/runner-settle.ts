@@ -207,6 +207,18 @@ export function keepEnd(r: Runner, k: kept.Kept): void {
 /** Send the end of `k` (a Run with none had its Runner die under it), its result pushed first; then forget it. */
 export async function settle(r: Runner, k: kept.Kept, given?: string): Promise<void> {
   if (r.stop.isSet) return;
+  if (k.withdraw) {
+    try {
+      await r.own.client.call("POST", `${r.project}/runs/${segment(kept.keptId(k))}/withdraw`, {
+        body: { fence: kept.keptFence(k) },
+      });
+    } catch (e) {
+      if (!runGone(e)) throw agentApi(e);
+    }
+    kept.forget(r.state, kept.keptId(k));
+    noteWork(undefined);
+    return;
+  }
   const name = kept.keptName(k);
   if (k.gone === true) {
     // The server already said the Run is gone: no result push, no end; only the folder is left.

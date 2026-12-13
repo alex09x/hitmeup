@@ -170,6 +170,10 @@ export class Runner {
     await signedIn(this.env, this.own);
     for (const k of kept.all(this.state)) {
       noteWork(kept.keptId(k) || undefined);
+      if (k.withdraw) {
+        await settle(this, k);
+        return "idle";
+      }
       // A preserved Run goes on in its folder, and a handed-over Run adopts its agent there,
       // each with its own end key and fence.
       // A handover record of another format is read by its envelope only and converted.

@@ -30,6 +30,7 @@ import {
 import { INFRASTRUCTURE_NOTE } from "@hitmeup/store/src/project/work-dispatch.ts";
 import { workMaxFixRounds, workOpenCriteria } from "@hitmeup/store/src/project/work-fix-rounds.ts";
 import { workPlanCall } from "@hitmeup/store/src/project/work-plan-review-end.ts";
+import { workCapacityWait } from "@hitmeup/store/src/project/work-run-withdraw.ts";
 import { workRunsOf } from "@hitmeup/store/src/project/work-runs.ts";
 import type { Blocker } from "@hitmeup/store/src/project/work-sender.ts";
 import type { Shape } from "@hitmeup/store/src/project/work-shape.ts";
@@ -243,6 +244,7 @@ export function ticketView(db: ProjectDb, t: Ticket, floor: number): Json {
     wait_reason:
       dependencyWait(t, all, floor) ??
       askWait(db, t.id) ??
+      workCapacityWait(db, t) ??
       refusalWait(db, t) ??
       (t.note?.startsWith(INFRASTRUCTURE_NOTE) ? t.note : null),
     ask: askView(db, t.id),

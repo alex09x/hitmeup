@@ -45,6 +45,7 @@ import { pin, pinned } from "./work-git-authors.ts";
 import { noteReviewPolicy } from "./work-review-policy.ts";
 import { assignmentTx, ROLE_BUILDER, ROLE_REVIEWER } from "./work-run-assignment.ts";
 import { liveTx } from "./work-run-end.ts";
+import { WITHDRAWN_CLAIM } from "./work-run-withdraw.ts";
 import { rule, senderTx } from "./work-sender.ts";
 import { repoTx, runnerTx } from "./work-setup.ts";
 import { journal, saveSource } from "./work-sources.ts";
@@ -326,7 +327,13 @@ function replayedTx(
   const made = c
     .query<Run, [string, string]>(`SELECT ${RUN} FROM work_runs WHERE agent_id=?1 AND claim_key=?2`)
     .get(by.actor, k.key);
-  if (made === null) return null;
+  if (made === null) {
+    const withdrawn = c
+      .query("SELECT 1 FROM operations WHERE principal=?1 AND endpoint=?2 AND key=?3")
+      .get(by.actor, WITHDRAWN_CLAIM, k.key);
+    if (withdrawn !== null) throw new StoreError({ kind: "run_gone" });
+    return null;
+  }
   if (deviceTx(c, by.actor, session, by.now) !== made.device_id)
     throw new StoreError({ kind: "run_gone" });
   const live = liveTx(c, made.id, by.now);

@@ -16,22 +16,22 @@
 // catalog's order, its fallback model, effort medium. A review goes to
 // another family than the build.
 
-import { type Agent, type Effort, label, routeError } from "@hitmeup/proto";
+import { type Effort, label, routeError } from "@hitmeup/proto";
 import { withKey } from "./agent-key-route.ts";
 import { at } from "./json.ts";
 import { limitKey } from "./limit-key.ts";
 import { type Chosen, RefusedError, type Route } from "./route.ts";
+import { type Candidate, candidates, capacityRefused, refused, under } from "./route-candidates.ts";
 import { effortFor, fallback, urlHost } from "./route-catalog-util.ts";
 import { type Jev, loadRouting } from "./route-config.ts";
 import { divert } from "./route-divert.ts";
-import { floorHold } from "./route-floor.ts";
 import { JevError, type Judged, jevBody, judge } from "./route-jev.ts";
 import { corrections, type Entry, note, preferred, reorder } from "./route-pace-choice.ts";
 import { pool } from "./route-pool.ts";
 import type { Quota } from "./route-quota.ts";
 import { record } from "./route-runs.ts";
 import { escalationOf, type Failed, leadOf, leadOrder, strongerOrder } from "./route-stronger.ts";
-import { type Cached, cap, launch, modelNames, total } from "./worker-catalog.ts";
+import { type Cached, cap, modelNames, total } from "./worker-catalog.ts";
 import { takeSeat } from "./worker-lanes-util.ts";
 import { loadPolicy, type Role } from "./worker-policy.ts";
 
@@ -42,69 +42,7 @@ const EFFORT_TEXT: Record<Effort, string> = {
   high: "Subtle or risky work: careful reasoning.",
 };
 
-const refused = (why: string) => new RefusedError({ said: why, kept: why });
-
-/** The stored week of `a`'s provider, or why its own threshold refuses it (route-floor.ts). */
-function under(config: string, a: Agent, now: number): Quota | undefined | RefusedError {
-  // An API agent has no weekly threshold: floorHold gives it no week and no hold.
-  const f = floorHold(config, a, now);
-  return f.hold === undefined
-    ? f.quota
-    : new RefusedError({ said: f.hold.said, kept: f.hold.kept });
-}
-
-interface Candidate {
-  agent: Agent;
-  argv: string[];
-  /** Below its threshold when the choice began: not offered to Jev, but a fallback. */
-  held: boolean;
-}
-
-/** Every agent that may take a Run now, none of the family `avoid`; else why none may. */
-function candidates(config: string, c: Cached, now: number, avoid?: string): Candidate[] {
-  const trust = loadPolicy(config).trust;
-  // The pool the report of the limits reads too (route-pool.ts).
-  let p: ReturnType<typeof pool>;
-  try {
-    p = pool(config, c, trust, avoid, now);
-  } catch (e) {
-    throw refused((e as Error).message);
-  }
-  const out: Candidate[] = [];
-  let low: RefusedError | undefined;
-  const full = p.full;
-  for (const a of p.open) {
-    const u = under(config, a, now);
-    if (u instanceof RefusedError) {
-      low ??= u;
-      try {
-        out.push({ agent: a, argv: launch(trust, a), held: true });
-      } catch {
-        // Not launchable: no fallback either.
-      }
-    } else out.push({ agent: a, argv: launch(trust, a), held: false });
-  }
-  if (out.some((x) => !x.held)) return out;
-  if (low !== undefined) throw low;
-  if (full !== undefined) {
-    throw refused(
-      `every agent that may take this work runs as many Runs as the limits allow (the agent ${full}; the limits of parallel Runs in all or per agent)`,
-    );
-  }
-  if (p.shut.length > 0) throw refused(p.shut.map((x) => x.why).join("; "));
-  throw refused("no agent of this machine's catalog may take this work");
-}
-
-/** Why no work is taken now: no agent of the catalog may take it. */
-export function catalogBlocked(config: string, c: Cached, now: number): string | undefined {
-  try {
-    candidates(config, c, now);
-    return undefined;
-  } catch (e) {
-    if (e instanceof RefusedError) return `${e.refused.said}; no work is taken`;
-    throw e;
-  }
-}
+export { catalogBlocked } from "./route-candidates.ts";
 
 /** The work as Jev reads it: what the Ticket (or the Request) asks. */
 export function workText(h: unknown): string {
@@ -202,6 +140,11 @@ async function pick(
       c.catalog.agents,
     );
   if (stronger !== undefined && (strongest === undefined || strongest.length === 0)) {
+    const available = pool(config, c, loadPolicy(config).trust, avoid, now);
+    const full = available.kept.filter((agent) => !available.open.includes(agent));
+    if (strongerOrder(full, stronger, c.catalog.agents)?.length) {
+      throw capacityRefused("the stronger agents have reached their limits of parallel Runs");
+    }
     const was = [stronger.tool, stronger.model, stronger.effort && `effort ${stronger.effort}`]
       .filter((x) => x !== undefined && x !== "")
       .join(" ");
@@ -350,6 +293,7 @@ async function pick(
   // A newer week may have come meanwhile: the threshold is checked again on the store as it is now.
   const later = now + Math.round(performance.now() - began);
   let low: RefusedError | undefined;
+  let full = false;
   let taken: [number, string, () => void, Quota | undefined] | undefined;
   let at = 0;
   for (; at < order.length; at++) {
@@ -365,11 +309,15 @@ async function pick(
       taken = [i, m, seat, q];
       break;
     }
+    full = true;
   }
-  if (taken === undefined)
-    throw (
-      low ?? refused("every agent that may take this work just reached its limit of parallel Runs")
-    );
+  if (taken === undefined) {
+    if (full)
+      throw capacityRefused(
+        "every agent that may take this work just reached its limit of parallel Runs",
+      );
+    throw low ?? refused("no agent of this machine's catalog may take this work");
+  }
   const [i, model, release, quota] = taken;
   const cand = cands[i] as Candidate;
   // None of Jev's choices could run (a limit or every seat taken): a fallback model is no choice of Jev.

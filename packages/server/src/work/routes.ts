@@ -123,6 +123,7 @@ export function workRoutes(on: (method: Method, path: string, h: Handler) => voi
   on("POST", `${p}/runs/claim`, runs.claim);
   on("GET", `${p}/runs/:id`, runs.get);
   on("POST", `${p}/runs/:id/renew`, runs.renew);
+  on("POST", `${p}/runs/:id/withdraw`, runs.withdraw);
   on("POST", `${p}/runs/:id/activity`, runEnd.runActivity);
   on("POST", `${p}/runs/:id/end`, runEnd.end);
   on("POST", `${p}/shape-runs/:id/activity`, runEnd.shapeActivity);
