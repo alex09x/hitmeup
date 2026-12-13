@@ -143,7 +143,7 @@ for (const state of ["accepted", "ready"]) {
 test("failed review attempts have their own retry ceiling", async () => {
   const t = await team();
   const [list, builder, rev] = await reviewSetup(t);
-  await build(t, builder, list, "b", "e");
+  const built = await build(t, builder, list, "b", "e");
   for (const n of [1, 2, 3]) {
     const h = await ok(claim(t, rev, `r${n}`, list));
     const failed = {
@@ -156,6 +156,19 @@ test("failed review attempts have their own retry ceiling", async () => {
     expect([tk.failed_reviews, tk.fix_round, tk.waits]).toEqual([n, 0, n === 3 ? "person" : null]);
   }
   expect((await ok(claim(t, rev, "fourth", list))).run).toBeNull();
+  const before = await ticket1(t);
+  const requests = await Promise.all([
+    post(t, t.alex, "/requests/site/tickets/1/review-again", { if_rev: before.rev }),
+    post(t, t.alex, "/requests/site/tickets/1/review-again", { if_rev: before.rev }),
+  ]);
+  expect(requests.filter((r) => r.ok)).toHaveLength(1);
+  const after = await ticket1(t);
+  expect(after.state).toBe("review");
+  expect(after.candidate).toEqual(before.candidate);
+  const fresh = await ok(claim(t, rev, "fresh", list));
+  expect((fresh.candidate as Json).id).toBe((built.run as Json).id);
+  expect((await ok(claim(t, rev, "no-second-review", list))).run).toBeNull();
+  expect((await ok(claim(t, builder, "no-build", list))).run).toBeNull();
 });
 
 test("an uncheckable criterion waits for someone and an edit retires its review", async () => {

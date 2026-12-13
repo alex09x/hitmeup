@@ -16,6 +16,7 @@
 import { work as proto } from "@hitmeup/proto";
 import { StoreError } from "@hitmeup/store";
 import { workRequeueTicket } from "@hitmeup/store/src/project/queue-group-requeue.ts";
+import { workReviewAgain } from "@hitmeup/store/src/project/work-ticket-review.ts";
 import type { Context } from "hono";
 import { z } from "zod";
 import { jsonBody } from "../body.ts";
@@ -48,6 +49,21 @@ export async function requeue(c: Context, st: AppState): Promise<Response> {
   );
   workRequeueTicket(ip.db, t.id, req.if_rev, work.by(ip, now), post);
   maintain(ip.project.id, "admit Queue", () => admit(ip.project, ip.db, st.msgLimits, now));
+  notify(st.hub, ip.project.id);
+  return c.json(whole(ip, r.id, n));
+}
+
+/** Ask for a fresh review of the current candidate. */
+export async function reviewAgain(c: Context, st: AppState): Promise<Response> {
+  const req = await jsonBody(c, RequeueReq);
+  const n = number(c);
+  const ip = inProjectAs(c, st);
+  const now = stNow(st);
+  const [t, r, chat] = work.ticket(ip, c.req.param("r") ?? "", n);
+  if (work.mover(ip) !== "person") throw work.refused("Only a person schedules another review.");
+  const name = proto.ticketName(t.code, t.n);
+  const post = work.line(ip, chat, t.thread_id, `${name}: review again.`, st.msgLimits, now);
+  workReviewAgain(ip.db, t.id, req.if_rev, work.by(ip, now), post);
   notify(st.hub, ip.project.id);
   return c.json(whole(ip, r.id, n));
 }

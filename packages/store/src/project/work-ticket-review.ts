@@ -14,16 +14,17 @@
 // of that candidate the way a green build does. The fix round is not changed.
 
 import type { Database } from "bun:sqlite";
-import { read } from "../conn.ts";
+import { read, write } from "../conn.ts";
 import { StoreError } from "../error.ts";
+import { immediate } from "../tx.ts";
 import type { ProjectDb } from "./index.ts";
 import { writeTx } from "./messages.ts";
-import { type By, changedTx, logTx, type Post, type Ticket, ticketTx } from "./work.ts";
+import { atRev, type By, changedTx, logTx, type Post, type Ticket, ticketTx } from "./work.ts";
 import { checksGreen } from "./work-resubmit.ts";
 import { buildReady, candidateRunTx, settleBuild } from "./work-review.ts";
 import { conflictUnavailable } from "./work-run-end.ts";
 import type { Run } from "./work-runs.ts";
-import { rule } from "./work-sender.ts";
+import { rule, senderTx } from "./work-sender.ts";
 
 const NO_CANDIDATE =
   "A candidate with a green check is needed to move this Ticket to Review: it has none that fits its inputs and passed every check.";
@@ -83,4 +84,60 @@ export function readyToReviewTx(
   const out = ticketTx(tx, t.id);
   if (out === null) throw new StoreError({ kind: "not_found" });
   return out;
+}
+
+/** Schedule another review of the exact current candidate. */
+export function workReviewAgain(
+  db: ProjectDb,
+  id: string,
+  ifRev: number,
+  by: By,
+  post: Post,
+): Ticket {
+  return write(db, (c) =>
+    immediate(c, (tx) => {
+      const t = ticketTx(tx, id);
+      if (t === null) throw new StoreError({ kind: "not_found" });
+      atRev(t.rev, ifRev);
+      senderTx(tx, db.projectId, t.chat_id, by, t.request_seq);
+      if (t.state !== "review") throw rule("Only a Ticket in Review can be reviewed again.");
+      const candidate = t.candidate_id === null ? null : candidateRunTx(tx, t, t.candidate_id);
+      if (candidate === null || !checksGreen(tx, candidate.facts)) throw rule(NO_CANDIDATE);
+      if (
+        tx
+          .query(
+            "SELECT 1 FROM work_dispatch WHERE ticket_id=?1 AND purpose='review' AND state IN ('open','claimed')",
+          )
+          .get(id) !== null ||
+        tx
+          .query(
+            "SELECT 1 FROM work_runs WHERE ticket_id=?1 AND purpose='review' AND state='claimed'",
+          )
+          .get(id) !== null
+      )
+        throw rule("A review is already outstanding.");
+      writeTx(db, tx, post.msg, [], post.recipients, post.limits);
+      tx.query("UPDATE work_tickets SET rev=rev+1, updated_at=?2, holder=NULL WHERE id=?1").run(
+        id,
+        by.now,
+      );
+      buildReady(tx, db.projectId, t, candidate, candidate.facts, by.now);
+      logTx(
+        tx,
+        "ticket",
+        id,
+        t.rev + 1,
+        "review_again",
+        by.actor,
+        ["review", "review"],
+        null,
+        post.msg.id,
+        by.now,
+      );
+      changedTx(tx, "ticket", id, t.chat_id, "review", t.rev + 1, by.now);
+      const out = ticketTx(tx, id);
+      if (out === null) throw new StoreError({ kind: "not_found" });
+      return out;
+    }),
+  );
 }
