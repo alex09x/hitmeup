@@ -30,11 +30,13 @@ export function infrastructureReason(error: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * Machine interruptions are read from the stopped text and the failure text (lead, stderr) only.
+ * Stdout is never scanned: a test that prints "ENOSPC" is not a disk failure.
+ */
 export function requireInfrastructure(done: Done, agent = false): void {
   if (done.ok()) return;
-  const reason = infrastructureReason(
-    [done.stopped, done.lead, done.err, agent ? "" : done.out].join("\n"),
-  );
+  const reason = infrastructureReason([done.stopped, done.lead, done.err].join("\n"));
   if (reason !== undefined) throw new InfrastructureFailure(reason);
   if (agent && done.startup !== undefined) throw new InfrastructureFailure(done.startup);
 }

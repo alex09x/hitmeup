@@ -49,17 +49,24 @@ test("a missing ACP executable and an adapter that exits before initialization i
 });
 
 test("check diagnostics distinguish exhausted disks and unavailable nodes from a red check", () => {
-  for (const [diagnostic, reason] of [
+  const cases: [string, string][] = [
     ["write: ENOSPC", "Insufficient disk space"],
     ["CHECK: FAILED at: no build node answered", "No build node"],
-  ]) {
-    expect(() => requireInfrastructure(new Done(1, diagnostic ?? "", "", undefined, 0))).toThrow(
-      reason,
-    );
+  ];
+  for (const [diagnostic, reason] of cases) {
+    expect(() => requireInfrastructure(new Done(1, "", diagnostic, undefined, 0))).toThrow(reason);
   }
   expect(() =>
     requireInfrastructure(new Done(1, "2 tests failed", "", undefined, 0)),
   ).not.toThrow();
+});
+
+test("a check's stdout that only mentions a disk error is a red check, not a machine interruption", () => {
+  const stdout = "expect(err).toBe('no space left on device')\n2 tests failed";
+  expect(() => requireInfrastructure(new Done(1, stdout, "", undefined, 0))).not.toThrow();
+  expect(() => requireInfrastructure(new Done(1, "", "write: ENOSPC", undefined, 0))).toThrow(
+    "Insufficient disk space",
+  );
 });
 
 async function failing(error: unknown, extra: [string, string][] = []) {
