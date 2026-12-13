@@ -31,7 +31,7 @@ const agent = (name: string, api: Agent["api_key"]): Agent => ({
   description: "an agent",
   enabled: true,
   position: 0,
-  models: [{ id: "m", enabled: true, description: "", aliases: [] }],
+  models: [{ id: "m", enabled: true, description: "", aliases: [], gone: false }],
   efforts: ["low", "medium", "high"],
   fallback_model: "m",
   api_key: api,

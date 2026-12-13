@@ -24,7 +24,7 @@ const TITLES: Record<ApiAgent["tool"], string> = { "claude-code": "Claude Code",
 
 function modelsOf(a: ApiAgent): AgentModel[] {
   return a.models.map((m) => {
-    const out: AgentModel = { id: m.id, enabled: true, description: "", aliases: [] };
+    const out: AgentModel = { id: m.id, enabled: true, description: "", aliases: [], gone: false };
     const p = m.price;
     if (p?.input_usd !== undefined && p.output_usd !== undefined)
       out.price = { input_usd: p.input_usd, output_usd: p.output_usd };

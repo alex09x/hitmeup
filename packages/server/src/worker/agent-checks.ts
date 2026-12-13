@@ -140,7 +140,7 @@ export async function apply(c: Context, st: AppState): Promise<Response> {
     if (a === undefined) throw missing(name);
     for (const id of added) {
       if (!a.models.some((m) => m.id === id))
-        a.models.push({ id, enabled: false, description: "", aliases: [] });
+        a.models.push({ id, enabled: false, description: "", aliases: [], gone: false });
     }
   });
   return c.json({ ...v, added });

@@ -85,7 +85,7 @@ export const catalogAgent = (name: string, family: string, command: string[]): A
   enabled: true,
   position: 0,
   weekly_threshold: 0.2,
-  models: [{ id: `${name}-small`, enabled: true, description: "", aliases: [] }],
+  models: [{ id: `${name}-small`, enabled: true, description: "", aliases: [], gone: false }],
   efforts: ["medium"],
   fallback_model: `${name}-small`,
 });

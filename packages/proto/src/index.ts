@@ -16,6 +16,7 @@ export * from "./agent-catalog.ts";
 export * from "./agent-check.ts";
 export * from "./agent-limits.ts";
 export * from "./agent-model.ts";
+export * from "./agent-offered.ts";
 export * from "./agent-secret.ts";
 export * from "./agent-text.ts";
 export * as ask from "./ask.ts";

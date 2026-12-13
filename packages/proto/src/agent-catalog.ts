@@ -89,6 +89,7 @@ const dropEmpty = <T extends Record<string, unknown>>(o: T, keys: (keyof T)[]) =
     const empty =
       v === undefined ||
       v === "" ||
+      v === false ||
       (Array.isArray(v) && v.length === 0) ||
       (typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v).length === 0);
     if (empty) delete out[k as string];
@@ -105,7 +106,7 @@ export function catalogToWire(c: Catalog): unknown {
           {
             ...a,
             command: dropEmpty(a.command, ["args"]),
-            models: a.models.map((m) => dropEmpty(m, ["description", "aliases", "price"])),
+            models: a.models.map((m) => dropEmpty(m, ["description", "aliases", "price", "gone"])),
           },
           ["weekly_threshold", "fallback_model", "models", "api_key"],
         ),

@@ -25,6 +25,7 @@ import {
   commandError,
   concurrencyError,
   DESCRIPTION_MAX,
+  matchOffered,
 } from "../src/index.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: the fixtures are free-form JSON that the tests change in place
@@ -381,5 +382,60 @@ describe("api_key setting", () => {
     }
     expect(msgs.size).toBe(3);
     expect(why({ keychain: "hitmeup-a", budget_usd: 100000 })).toBeUndefined();
+  });
+});
+
+describe("gone mark", () => {
+  test("defaults to false, survives parse and the wire form", () => {
+    const c = parsed();
+    expect(c.agents[0]?.models[0]?.gone).toBe(false);
+    const w = catalogToWire(c) as Json;
+    expect("gone" in w.agents[0].models[0]).toBe(false);
+    const a = agent();
+    a.models[0].gone = true;
+    const g = CatalogSchema.parse(catalog(a));
+    expect(g.agents[0]?.models[0]?.gone).toBe(true);
+    const gw = catalogToWire(g) as Json;
+    expect(gw.agents[0].models[0].gone).toBe(true);
+    expect(CatalogSchema.parse(gw).agents[0]?.models[0]?.gone).toBe(true);
+  });
+});
+
+describe("matchOffered", () => {
+  const cat = [
+    { id: "claude-opus-5-5", aliases: [] },
+    { id: "claude-opus-4-1", aliases: [] },
+    { id: "claude-fable-5-2", aliases: [] },
+    { id: "m1", aliases: ["short"] },
+  ];
+  test("equal ids, catalog aliases and suffixes match", () => {
+    const r = matchOffered(cat, [
+      { id: "claude-opus-5-5" },
+      { id: "short" },
+      { id: "claude-fable-5-2[1m]" },
+    ]);
+    expect(r.offered).toEqual(["claude-opus-5-5", "claude-fable-5-2", "m1"]);
+    expect(r.gone).toEqual(["claude-opus-4-1"]);
+    expect(r.new).toEqual([]);
+  });
+  test("an alias marks only the model it stands for", () => {
+    const r = matchOffered(cat, [{ id: "opus[1m]", full: "claude-opus-4-1" }]);
+    expect(r.offered).toEqual(["claude-opus-4-1"]);
+    expect(r.gone).toContain("claude-opus-5-5");
+  });
+  test("the missing version is gone", () => {
+    const r = matchOffered(cat.slice(0, 2), [{ id: "opus", full: "claude-opus-4-1" }]);
+    expect(r.gone).toEqual(["claude-opus-5-5"]);
+    expect(r.offered).toEqual(["claude-opus-4-1"]);
+  });
+  test("an unresolved alias matches no versioned model; unmatched ids are new", () => {
+    const r = matchOffered(cat, [{ id: "opus" }, { id: "zzz" }]);
+    expect(r.offered).toEqual([]);
+    expect(r.new).toEqual(["opus", "zzz"]);
+    const e = matchOffered(
+      [{ id: "opus" }, { id: "x", aliases: ["sonnet"] }],
+      [{ id: "opus" }, { id: "sonnet" }],
+    );
+    expect(e.offered).toEqual(["opus", "x"]);
   });
 });

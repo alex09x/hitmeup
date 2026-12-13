@@ -35,8 +35,22 @@ const agent = (name: string, family: string, position: number, big: number): Age
   enabled: true,
   position,
   models: [
-    { id: `${name}-small`, enabled: true, description: "", aliases: [], price: price(5) },
-    { id: `${name}-big`, enabled: true, description: "", aliases: [], price: price(big) },
+    {
+      id: `${name}-small`,
+      enabled: true,
+      description: "",
+      aliases: [],
+      gone: false,
+      price: price(5),
+    },
+    {
+      id: `${name}-big`,
+      enabled: true,
+      description: "",
+      aliases: [],
+      gone: false,
+      price: price(big),
+    },
   ],
   efforts: ["low", "medium", "high"],
   fallback_model: `${name}-small`,
@@ -173,6 +187,7 @@ const real = (): Agent[] => [
         enabled: true,
         description: "",
         aliases: ["sonnet"],
+        gone: false,
         price: price(15),
       },
     ],
@@ -181,7 +196,14 @@ const real = (): Agent[] => [
   {
     ...agent("codex", "openai", 1, 40),
     models: [
-      { id: "gpt-6.1-terra", enabled: true, description: "", aliases: ["terra"], price: price(40) },
+      {
+        id: "gpt-6.1-terra",
+        enabled: true,
+        description: "",
+        aliases: ["terra"],
+        gone: false,
+        price: price(40),
+      },
     ],
     fallback_model: "gpt-6.1-terra",
   },

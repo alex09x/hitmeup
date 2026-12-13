@@ -34,7 +34,7 @@ const agent = (name: string, family: string, threshold: number, program = "codex
   description: `${name} agent`,
   enabled: true,
   position: 0,
-  models: [{ id: "gpt-6-luna", enabled: true, description: "", aliases: [] }],
+  models: [{ id: "gpt-6-luna", enabled: true, description: "", aliases: [], gone: false }],
   efforts: ["low", "medium", "high"],
   fallback_model: "gpt-6-luna",
   weekly_threshold: threshold,

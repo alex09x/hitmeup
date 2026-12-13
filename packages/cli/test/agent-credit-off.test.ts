@@ -38,7 +38,7 @@ const api = (name: string): Agent => ({
   description: "api agent",
   enabled: true,
   position: 0,
-  models: [{ id: "m", enabled: true, description: "", aliases: [] }],
+  models: [{ id: "m", enabled: true, description: "", aliases: [], gone: false }],
   efforts: ["low", "medium", "high"],
   fallback_model: "m",
   api_key: { keychain: `hitmeup-${name}`, budget_usd: 200 },

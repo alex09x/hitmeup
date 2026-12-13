@@ -45,12 +45,20 @@ const catalogAgent = (name: string, family: string, position: number, big: numbe
   enabled: true,
   position,
   models: [
-    { id: `${name}-small`, enabled: true, description: "", aliases: [], price: price(5) },
+    {
+      id: `${name}-small`,
+      enabled: true,
+      description: "",
+      aliases: [],
+      gone: false,
+      price: price(5),
+    },
     {
       id: `${name}-big`,
       enabled: true,
       description: "",
       aliases: [`${name}-large`],
+      gone: false,
       price: price(big),
     },
   ],

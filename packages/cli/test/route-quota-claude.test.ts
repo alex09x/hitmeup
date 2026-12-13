@@ -113,7 +113,7 @@ const agent = (name: string, program: string): Agent => ({
   description: name,
   enabled: true,
   position: 0,
-  models: [{ id: "m", enabled: true, description: "", aliases: [] }],
+  models: [{ id: "m", enabled: true, description: "", aliases: [], gone: false }],
   efforts: ["low"],
   fallback_model: "m",
   weekly_threshold: 0.05,

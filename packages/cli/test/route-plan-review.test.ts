@@ -28,7 +28,7 @@ const agent = (name: string, family: string, position: number): Agent => ({
   description: `${name} agent`,
   enabled: true,
   position,
-  models: [{ id: `${name}-small`, enabled: true, description: "", aliases: [] }],
+  models: [{ id: `${name}-small`, enabled: true, description: "", aliases: [], gone: false }],
   efforts: ["low", "medium", "high"],
   fallback_model: `${name}-small`,
 });

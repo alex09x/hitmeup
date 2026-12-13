@@ -34,7 +34,7 @@ const agent = (name: string, family: string): Agent => ({
   description: `${name} agent`,
   enabled: true,
   position: 0,
-  models: [{ id: "m", enabled: true, description: "", aliases: [] }],
+  models: [{ id: "m", enabled: true, description: "", aliases: [], gone: false }],
   efforts: ["low", "medium", "high"],
   fallback_model: "m",
   weekly_threshold: 0.1,

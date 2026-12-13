@@ -39,7 +39,7 @@ const agent = (name = "api-a", enabled = true): Agent => ({
   description: "api agent",
   enabled,
   position: 0,
-  models: [{ id: "m", enabled: true, description: "", aliases: [] }],
+  models: [{ id: "m", enabled: true, description: "", aliases: [], gone: false }],
   efforts: [],
   api_key: setting,
 });

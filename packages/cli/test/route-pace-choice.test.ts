@@ -42,8 +42,8 @@ const agent = (
   enabled: true,
   position,
   models: [
-    { id: `${name}-small`, enabled: true, description: "", aliases: [] },
-    { id: `${name}-big`, enabled: true, description: "", aliases: [] },
+    { id: `${name}-small`, enabled: true, description: "", aliases: [], gone: false },
+    { id: `${name}-big`, enabled: true, description: "", aliases: [], gone: false },
   ],
   efforts: ["low", "medium", "high"],
   fallback_model: `${name}-small`,

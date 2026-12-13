@@ -249,6 +249,7 @@ function modelsOf(m: Models | undefined, tool: string): AgentModel[] {
       enabled: true,
       description: model.description,
       aliases: alias !== undefined ? [alias] : [],
+      gone: false,
     };
     if (model.usd_per_million_tokens !== undefined)
       am.price = {
@@ -273,7 +274,7 @@ function agentOfProvider(
     const id = m?.tools[p.tool]?.models[o.recipe.model]?.id ?? o.recipe.model;
     if (!modelId(id)) continue;
     if (!list.some((x) => x.id === id))
-      list.push({ id, enabled: true, description: "", aliases: [] });
+      list.push({ id, enabled: true, description: "", aliases: [], gone: false });
     fallback ??= id;
   }
   fallback ??= list[0]?.id;

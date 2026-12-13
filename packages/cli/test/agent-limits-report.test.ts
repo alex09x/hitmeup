@@ -41,7 +41,7 @@ const agent = (name: string, family: string, position: number, more: Partial<Age
     description: `${name} agent`,
     enabled: true,
     position,
-    models: [{ id: `${name}-small`, enabled: true, description: "", aliases: [] }],
+    models: [{ id: `${name}-small`, enabled: true, description: "", aliases: [], gone: false }],
     efforts: ["medium"],
     fallback_model: `${name}-small`,
     ...more,

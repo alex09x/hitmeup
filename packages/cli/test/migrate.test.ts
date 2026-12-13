@@ -105,6 +105,7 @@ describe("the migration into the catalog", () => {
         description: "the middle one",
         price: { input_usd: 3, output_usd: 15 },
         aliases: ["sonnet"],
+        gone: false,
       },
     ]);
     expect(codex).toMatchObject({

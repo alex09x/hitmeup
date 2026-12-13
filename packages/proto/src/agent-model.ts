@@ -36,6 +36,8 @@ export const AgentModelShape = z.strictObject({
   price: AgentPrice.optional(),
   /** Other names the agent's model switch takes for this model. */
   aliases: z.array(z.string()).default(() => []),
+  /** The agent no longer offers this model (set by the connection check). */
+  gone: z.boolean().default(false),
 });
 export type AgentModel = z.infer<typeof AgentModelShape>;
 

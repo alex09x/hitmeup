@@ -207,7 +207,7 @@ describe("hmu worker run --once", () => {
       description: "a fake agent",
       enabled: true,
       position: 0,
-      models: [{ id: "gpt-small", enabled: true, description: "", aliases: [] }],
+      models: [{ id: "gpt-small", enabled: true, description: "", aliases: [], gone: false }],
       efforts: [],
       fallback_model: "gpt-small",
     };
