@@ -28,6 +28,11 @@ export interface ServiceSpec {
   environment: ServiceEnvironment;
   /** Absolute path; stdout and stderr both go here. */
   logPath: string;
+  /**
+   * The program itself writes logPath (a log writer named in programArguments):
+   * the manager is given no output directive, so it never opens the file.
+   */
+  logByProgram?: boolean;
   /** Absolute directory the job starts in; none when absent. */
   workingDirectory?: string;
   /** One line for the systemd unit; the label when absent. */

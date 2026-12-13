@@ -12,10 +12,10 @@
 // fake executor and a temporary home; no real job is installed.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { ServiceContext } from "@hitmeup/service";
+import { dirname, join } from "node:path";
+import { renderPlist, renderUnit, type ServiceContext } from "@hitmeup/service";
 import { Command } from "commander";
 import { type Env, run } from "../src/index.ts";
 import { workerJob, workerServiceCommands } from "../src/worker-service.ts";
@@ -70,15 +70,27 @@ describe("workerJob", () => {
     const job = workerJob(envWith({ PATH: "/usr/bin:/bin", TOKEN: "secret" }), ["/opt/hmu"]);
     expect(job.spec.label).toBe("sh.hitmeup.worker");
     expect(job.unitName).toBe("hmu-worker.service");
-    expect(job.spec.programArguments).toEqual(["/opt/hmu", "worker", "run"]);
+    const log = join(home, ".config", "hmu", "worker.log");
+    expect(job.spec.programArguments).toEqual([
+      "/opt/hmu",
+      "worker",
+      "service",
+      "write-log",
+      log,
+      "/opt/hmu",
+      "worker",
+      "run",
+    ]);
     expect(job.spec.environment).toEqual({ PATH: "/usr/bin:/bin" });
-    expect(job.spec.logPath).toBe(join(home, ".config", "hmu", "worker.log"));
+    expect(job.spec.logPath).toBe(log);
+    expect(job.spec.logByProgram).toBe(true);
   });
 
   test("HMU_CONFIG_DIR is carried when set, and the log lives in it", () => {
     const dir = join(home, "cfg");
     const job = workerJob(envWith({ PATH: "/usr/bin", HMU_CONFIG_DIR: dir }), ["/bun", "/m.ts"]);
-    expect(job.spec.programArguments).toEqual(["/bun", "/m.ts", "worker", "run"]);
+    expect(job.spec.programArguments.slice(0, 4)).toEqual(["/bun", "/m.ts", "worker", "service"]);
+    expect(job.spec.programArguments.slice(-4)).toEqual(["/bun", "/m.ts", "worker", "run"]);
     expect(job.spec.environment).toEqual({ PATH: "/usr/bin", HMU_CONFIG_DIR: dir });
     expect(job.spec.logPath).toBe(join(dir, "worker.log"));
   });
@@ -100,6 +112,22 @@ describe("hmu worker service", () => {
     const text = readFileSync(plist, "utf8");
     expect(text).toContain("<string>sh.hitmeup.worker</string>");
     expect(text).toContain("<string>worker</string>");
+    expect(text).toContain("<string>write-log</string>");
+    expect(text).toContain(`<string>${join(home, "cfg", "worker.log")}</string>`);
+    const strings = (text.match(/<string>[^<]*<\/string>/g) ?? []).map((s) => s.slice(8, -9));
+    const at = strings.indexOf("write-log");
+    expect(strings.slice(at - 3, at + 5)).toEqual([
+      "/opt/hmu",
+      "worker",
+      "service",
+      "write-log",
+      join(home, "cfg", "worker.log"),
+      "/opt/hmu",
+      "worker",
+      "run",
+    ]);
+    expect(text).not.toContain("StandardOutPath");
+    expect(text).not.toContain("StandardErrorPath");
     expect(text).toContain("HMU_CONFIG_DIR");
     expect(calls).toContain(`launchctl bootstrap gui/501 ${plist}`);
     expect(out.join("")).toContain(join(home, "cfg", "worker.log"));
@@ -117,7 +145,12 @@ describe("hmu worker service", () => {
     const { ctx, calls } = fake("linux", []);
     await service(["install"], envWith({ PATH: "/usr/bin" }), ctx);
     const unit = readFileSync(join(home, ".config/systemd/user/hmu-worker.service"), "utf8");
-    expect(unit).toContain('ExecStart="/opt/hmu" "worker" "run"');
+    const log = join(home, ".config", "hmu", "worker.log");
+    expect(unit).toContain(
+      `ExecStart="/opt/hmu" "worker" "service" "write-log" "${log}" "/opt/hmu" "worker" "run"`,
+    );
+    expect(unit).not.toContain("StandardOutput");
+    expect(unit).not.toContain("StandardError");
     expect(calls).toContain("systemctl --user enable --now hmu-worker.service");
   });
 
@@ -165,6 +198,39 @@ describe("hmu worker service", () => {
       await service(["status"], other, ctx);
       expect(out.join("")).toContain(`log: ${join(first, "worker.log")}`);
       expect(out.join("")).not.toContain(join(home, "other"));
+    }
+  });
+
+  test("status reads the log path of a previous direct-output definition", async () => {
+    for (const platform of ["darwin", "linux"]) {
+      const out: string[] = [];
+      const { ctx } = fake(platform, out);
+      const old = join(home, "old cfg", "worker.log");
+      const spec = {
+        label: "sh.hitmeup.worker",
+        programArguments: ["/opt/hmu", "worker", "run"],
+        environment: { PATH: "/usr/bin" },
+        logPath: old,
+      };
+      const file =
+        platform === "darwin"
+          ? join(home, "Library/LaunchAgents/sh.hitmeup.worker.plist")
+          : join(home, ".config/systemd/user/hmu-worker.service");
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, platform === "darwin" ? renderPlist(spec) : renderUnit(spec));
+      const other = envWith({ PATH: "/usr/bin", HMU_CONFIG_DIR: join(home, "x") }, out);
+      await service(["status"], other, ctx);
+      expect(out.join("")).toContain(`log: ${old}`);
+    }
+  });
+
+  test("install reports the configured log path on both platforms", async () => {
+    for (const platform of ["darwin", "linux"]) {
+      const out: string[] = [];
+      const { ctx } = fake(platform, out);
+      const dir = join(home, "cfg-report");
+      await service(["install"], envWith({ PATH: "/usr/bin", HMU_CONFIG_DIR: dir }, out), ctx);
+      expect(out.join("")).toContain(`log: ${join(dir, "worker.log")}`);
     }
   });
 

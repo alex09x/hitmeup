@@ -58,10 +58,14 @@ export function renderPlist(spec: ServiceSpec): string {
     "    <key>NumberOfFiles</key>",
     "    <integer>65536</integer>",
     "  </dict>",
-    "  <key>StandardOutPath</key>",
-    str("  ", spec.logPath),
-    "  <key>StandardErrorPath</key>",
-    str("  ", spec.logPath),
+    ...(spec.logByProgram === true
+      ? []
+      : [
+          "  <key>StandardOutPath</key>",
+          str("  ", spec.logPath),
+          "  <key>StandardErrorPath</key>",
+          str("  ", spec.logPath),
+        ]),
     "</dict>",
     "</plist>",
   ];

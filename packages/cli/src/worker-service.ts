@@ -42,16 +42,27 @@ export interface WorkerServiceDeps {
   target?: () => string[];
 }
 
-/** The job: this executable running `worker run`, logging into the config directory. */
+/** The job: this executable running `worker run` under the log writer, which appends to the log in the config directory. */
 export function workerJob(env: Env, target: string[] = resolveRunTarget()): ServiceJob {
+  const logPath = resolve(env.configDir, WORKER_LOG);
   const vars = { PATH: env.var("PATH"), HMU_CONFIG_DIR: env.var("HMU_CONFIG_DIR") };
   return {
     unitName: WORKER_UNIT,
     spec: {
       label: WORKER_LABEL,
-      programArguments: [...target, "worker", "run"],
+      programArguments: [
+        ...target,
+        "worker",
+        "service",
+        "write-log",
+        logPath,
+        ...target,
+        "worker",
+        "run",
+      ],
       environment: serviceEnvironment(vars),
-      logPath: resolve(env.configDir, WORKER_LOG),
+      logPath,
+      logByProgram: true,
       description: "hitmeup worker",
     },
   };

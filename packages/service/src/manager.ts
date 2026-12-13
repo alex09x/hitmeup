@@ -228,14 +228,39 @@ function xmlUnescape(text: string): string {
     .replaceAll("&amp;", "&");
 }
 
-/** The log path written into an installed job file, or undefined when it has none. */
+/** The path after `worker service write-log` in a command line: a job whose program writes its log. */
+function writerLogPath(args: string[]): string | undefined {
+  const i = args.findIndex(
+    (a, k) => a === "write-log" && args[k - 1] === "service" && args[k - 2] === "worker",
+  );
+  return i < 0 ? undefined : args[i + 1];
+}
+
+/** The words of a rendered ExecStart line, unquoted and unescaped. */
+function unitWords(line: string): string[] {
+  return [...line.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) =>
+    (m[1] ?? "").replace(/\\(.)/g, "$1").replaceAll("%%", "%").replaceAll("$$", "$"),
+  );
+}
+
+/**
+ * The log path written into an installed job file, or undefined when it has
+ * none: an output directive, or else the log writer named in the command.
+ */
 export function parseLogPath(text: string, kind: Kind): string | undefined {
   if (kind === "macos") {
     const m = /<key>StandardOutPath<\/key>\s*<string>([^<]*)<\/string>/.exec(text);
-    return m?.[1] === undefined ? undefined : xmlUnescape(m[1]);
+    if (m?.[1] !== undefined) return xmlUnescape(m[1]);
+    const block = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(text)?.[1] ?? "";
+    const args = [...block.matchAll(/<string>([^<]*)<\/string>/g)].map((s) =>
+      xmlUnescape(s[1] ?? ""),
+    );
+    return writerLogPath(args);
   }
   const m = /^StandardOutput=append:(.*)$/m.exec(text);
-  return m?.[1] === undefined ? undefined : m[1].replaceAll("%%", "%");
+  if (m?.[1] !== undefined) return m[1].replaceAll("%%", "%");
+  const exec = /^ExecStart=(.*)$/m.exec(text)?.[1];
+  return exec === undefined ? undefined : writerLogPath(unitWords(exec));
 }
 
 export async function status(job: ServiceJob, ctx: ServiceContext): Promise<ServiceStatus> {
