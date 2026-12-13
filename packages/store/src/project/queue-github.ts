@@ -24,6 +24,8 @@ import { type Applied, before, finishTicket, red } from "./queue-finish.ts";
 import { queueEffectiveLandingTx } from "./queue-landing.ts";
 import type { Ticket } from "./work.ts";
 
+type ReturnReason = "closed" | "checks" | "required_checks" | "conflict";
+
 export type GithubStep =
   | {
       kind: "gh_waiting";
@@ -33,7 +35,7 @@ export type GithubStep =
       pr_url: string;
     }
   | { kind: "gh_merged"; base: string }
-  | { kind: "gh_returned"; reason: "closed" | "checks" | "conflict"; why: string }
+  | { kind: "gh_returned"; reason: ReturnReason; why: string }
   | { kind: "gh_branch"; branch: string; branch_url: string }
   | { kind: "folder_note"; note: string };
 
@@ -66,8 +68,8 @@ const recorded = (c: Database, id: number): Recorded => {
 };
 
 /** The state a returned PR leaves on the entry: a red GitHub check is `red`. */
-const returned = (reason: "closed" | "checks" | "conflict") =>
-  reason === "checks" ? "red" : reason;
+const returned = (reason: ReturnReason) =>
+  reason === "checks" || reason === "required_checks" ? "red" : reason;
 
 const gone = () => new StoreError({ kind: "run_gone" });
 
@@ -153,7 +155,8 @@ export function githubApply(
     }
     case "gh_returned": {
       if (!intent(q)) throw gone();
-      const out = red(c, project, q, t, step.why, step.reason === "closed", null, now, true);
+      const person = step.reason === "closed" || step.reason === "required_checks";
+      const out = red(c, project, q, t, step.why, person, null, now, true);
       c.query("UPDATE work_queue SET gh_state=?2,gh_why=?3 WHERE id=?1").run(
         q.id,
         returned(step.reason),

@@ -13,6 +13,10 @@
 // each call (`gh auth token`); it is never stored, written or sent anywhere
 // but to the GitHub API base.
 
+import { githubChecks } from "./github-checks.ts";
+
+export type { BranchRules, CheckState } from "./github-checks.ts";
+
 export class GithubError extends Error {
   constructor(
     message: string,
@@ -30,12 +34,6 @@ export interface GithubOptions {
   apiBase?: string;
   /** The gh program; default `gh`. */
   gh?: string;
-}
-
-export interface BranchRules {
-  protected: boolean;
-  requiredChecks: string[];
-  requiredPullRequest: boolean;
 }
 
 export interface PullRequest {
@@ -90,15 +88,9 @@ interface IssueJson {
 
 export type PullState = "open" | "merged" | "closed";
 
-export type CheckState =
-  | { state: "pending"; failing: string[] }
-  | { state: "green"; failing: string[] }
-  | { state: "red"; failing: string[] };
-
 const TIMEOUT_MS = 30_000;
 const PER_PAGE = 100;
 const MAX_PAGES = 100;
-const OK_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
 
 /** The machine's gh login, read now. */
 export async function ghToken(gh = "gh"): Promise<string> {
@@ -143,23 +135,6 @@ function toPull(p: PullJson): PullRequest {
 function stateOf(p: PullJson): PullState {
   if (p.merged === true || (p.merged_at ?? null) !== null) return "merged";
   return p.state === "open" ? "open" : "closed";
-}
-
-interface Rules {
-  required_status_checks?: { contexts?: string[]; checks?: { context: string }[] } | null;
-  required_pull_request_reviews?: unknown;
-}
-
-interface RuleJson {
-  type: string;
-  parameters?: { required_status_checks?: { context: string }[] };
-}
-
-interface RunsJson {
-  check_runs?: { name: string; status: string; conclusion: string | null }[];
-}
-interface StatusJson {
-  statuses?: { context: string; state: string }[];
 }
 
 export function github(opts: GithubOptions) {
@@ -229,44 +204,7 @@ export function github(opts: GithubOptions) {
     /** A raw call with the machine's login, for the modules that add to this client (github-group.ts). */
     request: call,
 
-    /** Required status checks and the required-PR rule of a branch. */
-    async branchRules(branch: string): Promise<BranchRules> {
-      // Classic protection and the rulesets that apply to the branch, together.
-      const names = new Set<string>();
-      let isProtected = false;
-      let requiredPullRequest = false;
-      const prot = await call(
-        "GET",
-        `/repos/${repo}/branches/${enc(branch)}/protection`,
-        undefined,
-        [404],
-      );
-      if (prot.status !== 404) {
-        const j = prot.json as Rules;
-        isProtected = true;
-        for (const c of j.required_status_checks?.contexts ?? []) names.add(c);
-        for (const c of j.required_status_checks?.checks ?? []) names.add(c.context);
-        requiredPullRequest = j.required_pull_request_reviews != null;
-      }
-      const eff = await call(
-        "GET",
-        `/repos/${repo}/rules/branches/${enc(branch)}?per_page=100`,
-        undefined,
-        [404],
-      );
-      if (eff.status !== 404 && Array.isArray(eff.json)) {
-        for (const r of eff.json as RuleJson[]) {
-          if (r.type === "required_status_checks") {
-            isProtected = true;
-            for (const c of r.parameters?.required_status_checks ?? []) names.add(c.context);
-          } else if (r.type === "pull_request") {
-            isProtected = true;
-            requiredPullRequest = true;
-          }
-        }
-      }
-      return { protected: isProtected, requiredChecks: [...names], requiredPullRequest };
-    },
+    ...githubChecks(call, repo),
 
     /**
      * Open issues of the repository (pull requests dropped). With the ETag of
@@ -362,78 +300,6 @@ export function github(opts: GithubOptions) {
       const r = await call("GET", `/repos/${repo}/pulls/${number}`);
       const p = r.json as PullJson;
       return { state: stateOf(p), base: p.base.ref };
-    },
-
-    /**
-     * Check runs and commit statuses of one commit, together. With `required`
-     * (the base branch's required check names, when it has any) only those
-     * count, and one that is not reported yet is still pending.
-     */
-    async checkState(sha: string, required: string[] = []): Promise<CheckState> {
-      const failing: string[] = [];
-      let pending = false;
-      let seen = 0;
-      const names = new Set<string>();
-      const counts = (name: string) => {
-        names.add(name);
-        return required.length === 0 || required.includes(name);
-      };
-      for (let page = 1; page <= MAX_PAGES; page++) {
-        const r = await call(
-          "GET",
-          `/repos/${repo}/commits/${enc(sha)}/check-runs?per_page=${PER_PAGE}&page=${page}`,
-        );
-        const list = (r.json as RunsJson).check_runs ?? [];
-        for (const c of list) {
-          if (!counts(c.name)) continue;
-          seen++;
-          if (c.status !== "completed") pending = true;
-          else if (!OK_CONCLUSIONS.has(c.conclusion ?? "")) failing.push(c.name);
-        }
-        if (list.length < PER_PAGE) break;
-      }
-      for (let page = 1; page <= MAX_PAGES; page++) {
-        const r = await call(
-          "GET",
-          `/repos/${repo}/commits/${enc(sha)}/status?per_page=${PER_PAGE}&page=${page}`,
-        );
-        const list = (r.json as StatusJson).statuses ?? [];
-        for (const s of list) {
-          if (!counts(s.context)) continue;
-          seen++;
-          if (s.state === "pending") pending = true;
-          else if (s.state !== "success") failing.push(s.context);
-        }
-        if (list.length < PER_PAGE) break;
-      }
-      if (failing.length > 0) return { state: "red", failing };
-      if (required.some((r) => !names.has(r))) return { state: "pending", failing };
-      if (pending || seen === 0) return { state: "pending", failing };
-      return { state: "green", failing };
-    },
-
-    /** The names of every check run and commit status a commit has reported so far. */
-    async checkNames(sha: string): Promise<string[]> {
-      const names = new Set<string>();
-      for (let page = 1; page <= MAX_PAGES; page++) {
-        const r = await call(
-          "GET",
-          `/repos/${repo}/commits/${enc(sha)}/check-runs?per_page=${PER_PAGE}&page=${page}`,
-        );
-        const list = (r.json as RunsJson).check_runs ?? [];
-        for (const c of list) names.add(c.name);
-        if (list.length < PER_PAGE) break;
-      }
-      for (let page = 1; page <= MAX_PAGES; page++) {
-        const r = await call(
-          "GET",
-          `/repos/${repo}/commits/${enc(sha)}/status?per_page=${PER_PAGE}&page=${page}`,
-        );
-        const list = (r.json as StatusJson).statuses ?? [];
-        for (const s of list) names.add(s.context);
-        if (list.length < PER_PAGE) break;
-      }
-      return [...names];
     },
 
     /** Delete a branch; a branch that is already gone is not an error. */

@@ -108,3 +108,12 @@ export function lacksCredentials(err: string, args: string[]): boolean {
     err,
   );
 }
+
+/** Check names from a GitHub rejection. An empty list means GitHub only gave a count. */
+export function requiredChecksExpected(err: string): string[] | undefined {
+  const lines =
+    /^remote: +(?:error: +|- +)?(?:Required status check "([^"\r\n]+)" is expected|\d+ of \d+ required status checks are expected)\./gim;
+  const matches = [...err.matchAll(lines)];
+  if (matches.length === 0) return undefined;
+  return matches.flatMap((match) => (match[1] === undefined ? [] : [match[1]]));
+}

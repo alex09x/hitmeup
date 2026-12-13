@@ -87,6 +87,7 @@ test("a merged PR makes the Ticket Done", async () => {
 for (const [reason, state] of [
   ["closed", "review"],
   ["checks", "ready"],
+  ["required_checks", "review"],
   ["conflict", "ready"],
 ] as const) {
   test(`a PR that came back (${reason}) returns the Ticket with the reported reason`, async () => {
@@ -99,7 +100,7 @@ for (const [reason, state] of [
     const view = await ticket1(t);
     expect(view.state).toBe(state);
     expect(view.note).toBe(why);
-    expect((view.github as Json).state).toBe(reason === "checks" ? "red" : reason);
+    expect((view.github as Json).state).toBe(reason.endsWith("checks") ? "red" : reason);
     expect((view.github as Json).why).toBe(why);
   });
 }

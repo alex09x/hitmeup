@@ -31,9 +31,16 @@ import {
   batchPull,
   merged,
   observed,
-  returned,
+  ticketOf,
 } from "./queue-batch-context.ts";
 import type { BatchIo, BatchItem, BatchSettled } from "./queue-batch-types.ts";
+import {
+  type CheckFailure,
+  type CheckWait,
+  checksReturned,
+  checkWait,
+  pushChecked,
+} from "./queue-checks.ts";
 import { git_, noWord } from "./queue-job.ts";
 import { updateBase } from "./runner-git-merge.ts";
 
@@ -136,32 +143,40 @@ async function land(c: BatchContext, start: BatchItem[]): Promise<Ended> {
     if (c.io.env.var("HMU_QUEUE_ENDS_AFTER_WAIT") !== undefined)
       throw fail("client.test", "ended while waiting for checks");
 
-    const w = await c.wait(chain, last(chain), pr);
+    const wait = checkWait(c.io);
+    const w = await c.wait(chain, last(chain), pr, wait);
     if (w.kind === "stopped") return "stopped";
     if (w.kind === "ended" && w.value === "cut") continue;
     if (w.kind === "ended") return { again: chain };
     if (w.kind === "green") {
-      const p = await push(c, chain);
+      const p = await push(c, chain, pr, wait);
       if (p === "cut") continue;
       return p;
     }
+    if (w.kind === "timeout") return checksFailed(c, chain, w);
 
     // Red: bisect over prefixes. Prefix g is known green, prefix r known red.
-    let [g, r, failing] = [0, chain.length, w.failing];
+    let [g, r, failure] = [0, chain.length, w];
+    let greenWait = wait;
     while (r - g > 1) {
       const mid = Math.floor((g + r) / 2);
       const probe = chain[mid - 1] as BatchItem;
       await c.publish(probe.head);
       c.io.say(`batch ${c.io.batchId}: checking the first ${mid} of ${chain.length}`);
-      const v = await c.wait(chain, probe, pr);
+      const probeWait = checkWait(c.io);
+      const v = await c.wait(chain, probe, pr, probeWait);
       if (v.kind === "stopped") return "stopped";
       if (v.kind === "ended" && v.value === "cut") continue outer;
       if (v.kind === "ended") return { again: chain };
-      if (v.kind === "green") g = mid;
-      else [r, failing] = [mid, v.failing];
+      // A missing answer cannot narrow the search for a red prefix.
+      if (v.kind === "timeout") return checksFailed(c, chain, v, probe);
+      if (v.kind === "green") {
+        g = mid;
+        greenWait = probeWait;
+      } else [r, failure] = [mid, v];
     }
     const bad = chain[r - 1] as BatchItem;
-    c.settle(bad, returned(failing, bad.head));
+    c.settle(bad, checksReturned(failure, bad.head));
     for (const it of chain.slice(r)) c.settle(it, observed(c.b));
     chain = chain.slice(0, g);
     if (chain.length === 0) {
@@ -171,10 +186,42 @@ async function land(c: BatchContext, start: BatchItem[]): Promise<Ended> {
     // The branch goes back to the red head, so that the push of the green
     // prefix does not merge the PR: a replay after a crash finds it open.
     await c.publish(bad.head);
-    const p = await push(c, chain);
+    const p = await push(c, chain, pr, greenWait);
     if (p === "cut") continue;
     return p;
   }
+}
+
+async function checksFailed(
+  c: BatchContext,
+  chain: BatchItem[],
+  failure: CheckFailure,
+  tip = last(chain),
+): Promise<Ended> {
+  for (const it of chain)
+    c.settle(it, it === tip ? checksReturned(failure, tip.head) : observed(c.b));
+  await c.dropBranch();
+  return "done";
+}
+
+async function push(
+  c: BatchContext,
+  chain: BatchItem[],
+  pr: PullRequest,
+  wait: CheckWait,
+): Promise<Ended | "cut"> {
+  const tip = last(chain);
+  const answer = await pushChecked(
+    c.io,
+    ticketOf(tip),
+    wait,
+    (limit) => c.wait(chain, tip, pr, limit),
+    () => pushBatch(c, chain),
+  );
+  if (answer.kind === "pushed") return answer.value;
+  if (answer.kind === "stopped") return "stopped";
+  if (answer.kind === "ended") return answer.value === "cut" ? "cut" : { again: chain };
+  return checksFailed(c, chain, answer);
 }
 
 /**
@@ -182,13 +229,16 @@ async function land(c: BatchContext, start: BatchItem[]): Promise<Ended> {
  * green, only while every item of it still holds its lease and the base is
  * the chain's first `old`; read back.
  */
-async function push(c: BatchContext, chain: BatchItem[]): Promise<Ended | "cut"> {
+async function pushBatch(
+  c: BatchContext,
+  chain: BatchItem[],
+): Promise<{ value: Ended | "cut" } | { expected: string[] }> {
   const k = await c.io.renew();
-  if (k === "stopped") return "stopped";
-  if (c.held(k.kept, chain) < chain.length) return "cut";
+  if (k === "stopped") return { value: "stopped" };
+  if (c.held(k.kept, chain) < chain.length) return { value: "cut" };
   const old = first(chain).old;
   const head = last(chain).head;
-  if ((await c.readBase()) !== old) return { again: chain };
+  if ((await c.readBase()) !== old) return { value: { again: chain } };
   const pushed = await updateBase(c.git, c.m, c.remote, c.base, old, head);
   if (c.io.env.var("HMU_QUEUE_ENDS_AFTER_BATCH_PUSH") !== undefined)
     throw fail("client.test", "ended after the batch push");
@@ -207,15 +257,16 @@ async function push(c: BatchContext, chain: BatchItem[]): Promise<Ended | "cut">
   if (await git_(c.onBase(head, after))) {
     for (const it of chain) c.settle(it, merged(after));
     await c.dropBranch();
-    return "done";
+    return { value: "done" };
   }
   // Moved by someone else: decided again from the base.
-  if (after !== old) return { again: chain };
+  if (after !== old) return { value: { again: chain } };
+  if (pushed?.expectedChecks !== undefined) return { expected: pushed.expectedChecks };
   if (pushed?.refused) {
     c.settle(first(chain), { action: "refused", base: old, why: pushed.why });
     for (const it of chain.slice(1)) c.settle(it, { action: "unknown", why: pushed.why });
     await c.dropBranch();
-    return "done";
+    return { value: "done" };
   }
   throw noWord(pushed?.why ?? "The remote still holds the expected old SHA.");
 }

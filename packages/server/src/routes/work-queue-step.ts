@@ -120,7 +120,7 @@ export const Action = z.discriminatedUnion("action", [
   z.object({ action: z.literal("github_merged"), base: z.string() }),
   z.object({
     action: z.literal("github_returned"),
-    reason: z.enum(["closed", "checks", "conflict"]),
+    reason: z.enum(["closed", "checks", "required_checks", "conflict"]),
     why: z.string(),
   }),
   z.object({

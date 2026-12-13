@@ -71,6 +71,7 @@ export interface FakeGithub {
   /** `answered` runs right after an answer is built and before it is sent: a test puts a merge exactly there. */
   hooks: {
     answered?: (request: string) => void;
+    rules?: (branch: string) => Response | undefined;
     /** The check runs of a commit `setRuns` gave none (a test decides them from the commit itself). */
     runs?: (sha: string) => FakeRun[] | undefined;
   };
@@ -209,6 +210,8 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
     }
     const rs = at("GET", /^\/rules\/branches\/(.+)$/);
     if (rs) {
+      const override = hooks.rules?.(rs[1] ?? "");
+      if (override !== undefined) return override;
       const r = rulesets.get(rs[1] ?? "");
       if (!r) return json([]);
       const list: unknown[] = [];
@@ -218,7 +221,7 @@ export function startFakeGithub(repo = "acme/widgets"): FakeGithub {
           parameters: { required_status_checks: r.contexts.map((context) => ({ context })) },
         });
       if (r.requirePullRequest) list.push({ type: "pull_request", parameters: {} });
-      return json(list);
+      return json(page(list, url));
     }
     if (req.method === "GET" && path === "/pulls") {
       const head = (url.searchParams.get("head") ?? "").split(":").pop();

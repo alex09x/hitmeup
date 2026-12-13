@@ -68,7 +68,8 @@ test("c2: a Ticket that breaks the checks returns with the failing check's name;
   expect(status).toBe(EXIT_OK);
   expect(said).toContain("batch of 4: landed 1, returned 1, rebuilt 2");
   const back = await info(h, "site#2");
-  expect(back.state).toBe("ready");
+  expect(back.state).toBe("review");
+  expect(back.waits).toBe("person");
   expect(String(back.note)).toContain("lint");
   // The ones after it go to the next round, on the new base.
   expect(await states(h, ["site#1", "site#3", "site#4"])).toEqual(["done", "queue", "queue"]);
@@ -89,7 +90,25 @@ test("c2: a Ticket that conflicts with an earlier member leaves by the rebase Ru
   expect(await states(h, SITE)).toEqual(["done", "done", "ready", "done"]);
   const out = await info(h, "site#3");
   expect(String(out.note)).toContain("A rebase Run was started to resolve the conflict.");
-  expect(((out.queue_refusal as Json).conflict as Json[])[0]?.files).toEqual(["site-2.txt"]);
+  // Older Git can detect a merge conflict but cannot produce the merge-tree path listing.
+  const names = Bun.spawnSync([
+    "git",
+    "--git-dir",
+    s.fake.remote,
+    "merge-tree",
+    "--write-tree",
+    "--name-only",
+    "--no-messages",
+    "-z",
+    s.base,
+    s.base,
+  ]);
+  if (names.exitCode === 129) {
+    expect(out.queue_refusal).toBeNull();
+  } else {
+    expect(names.exitCode).toBe(0);
+    expect(out.queue_refusal).toMatchObject({ conflict: [{ files: ["site-2.txt"] }] });
+  }
   expect(landed(h, s.fake, s.base)).toEqual(["site#1", "site#2", "site#4"]);
   expect(pushes(s.fake)).toBe(1);
   expect(s.fake.pulls).toHaveLength(1);
