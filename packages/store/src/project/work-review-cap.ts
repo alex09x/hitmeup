@@ -178,11 +178,10 @@ export function workKeepDoneAfterReview(
       const t = humanReviewTicketTx(tx, db, id, ifRev, by);
       if (!canKeepDoneAfterReview(t)) throw rule("The Done Ticket is not waiting for a decision.");
       const rev = t.rev + 1;
-      tx.query("UPDATE work_tickets SET waits=NULL, rev=?2, updated_at=?3 WHERE id=?1").run(
-        id,
-        rev,
-        by.now,
-      );
+      const note = "A person kept the Ticket Done after review.";
+      tx.query(
+        "UPDATE work_tickets SET waits=NULL, note=?2, rev=?3, updated_at=?4 WHERE id=?1",
+      ).run(id, note, rev, by.now);
       logTx(
         tx,
         "ticket",
@@ -191,7 +190,7 @@ export function workKeepDoneAfterReview(
         "review_keep_done",
         by.actor,
         ["done", "done"],
-        "A person kept the Ticket Done after review.",
+        note,
         null,
         by.now,
       );

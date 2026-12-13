@@ -10,6 +10,7 @@
 
 import { expect, test } from "bun:test";
 import { write } from "@hitmeup/store/src/conn.ts";
+import { workReviewReadyAt } from "@hitmeup/store/src/project/work-dispatch.ts";
 import { getProjectDb } from "../src/projects.ts";
 import { get, post } from "./board.ts";
 import { intent, observed, queueDevice, step, take } from "./queue.ts";
@@ -94,4 +95,34 @@ test("an authorized person can keep a landed Ticket Done without resetting its r
     actions: { review_keep_done: false },
   });
   expect((await post(t, t.alex, choice, body)).status).toBe(409);
+});
+
+test("resetting review rounds preserves the delayed retry's review-ready time", async () => {
+  const t = await team();
+  const [list, builder, reviewer] = await reviewSetup(t);
+  const db = getProjectDb(t.srv.state.projects, t.pid);
+  const path = "/requests/site/tickets/1";
+  await build(t, builder, list, "build", "built");
+  write(db, (c) => c.run("UPDATE work_tickets SET review_rounds=1"));
+  const h = await ok(claim(t, reviewer, "review", list));
+  await ok(
+    post(t, reviewer, finish(h), {
+      key: "interrupted",
+      fence: (h.run as Json).fence,
+      infrastructure: "No build node is available.",
+    }),
+  );
+  const retry = await get(t, t.alex, path);
+  const readyAt = workReviewReadyAt(db, String(retry.id), Number(retry.rev));
+  expect(readyAt).toBeNumber();
+  expect(readyAt).not.toBe(h.review_ready_at);
+
+  expect(
+    await ok(post(t, t.alex, `${path}/review-rounds/reset`, { if_rev: retry.rev })),
+  ).toMatchObject({ state: "review", review_rounds: 0 });
+  expect((await ok(claim(t, reviewer, "too-early", list))).run).toBeNull();
+  t.srv.clock.advance(30_000);
+  const recovered = await ok(claim(t, reviewer, "retry", list));
+  expect(recovered.run).not.toBeNull();
+  expect(recovered.review_ready_at).toBe(readyAt);
 });
