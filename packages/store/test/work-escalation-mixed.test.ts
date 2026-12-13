@@ -78,6 +78,12 @@ test("a mixed review goes to Ready as a fix with the cannot-check criteria in th
 
 test("the Nth failed mixed review escalates and keeps the note", () => {
   const w = resubmitWorld();
+  // Exercise the return policy before the independent cumulative review cap.
+  w.sql((c) =>
+    c.run(
+      "INSERT INTO settings(key,value,updated_at,updated_by) VALUES ('max_review_rounds','5',1,'O')",
+    ),
+  );
   w.built();
   review(w, MIXED, "not_met");
   rebuilt(w, "b");

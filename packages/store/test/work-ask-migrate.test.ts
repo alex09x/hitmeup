@@ -79,6 +79,8 @@ test("a project of v81 migrates to the ask tables without loss", () => {
             delete r.lead_rounds;
             delete r.review_returns;
             delete r.group_reopens;
+            delete r.review_rounds;
+            delete r.review_cap_fix;
           }
           return r;
         }),
@@ -90,6 +92,11 @@ test("a project of v81 migrates to the ask tables without loss", () => {
   closeProject(db);
   const raw = new Database(path);
   expect(dump(raw)).toEqual(before);
+  expect(
+    raw
+      .query("SELECT count(*) AS n FROM work_tickets WHERE review_rounds<>0 OR review_cap_fix<>0")
+      .get(),
+  ).toEqual({ n: 0 });
   for (const t of ASK) {
     // The migration creates each ask table, and it starts empty.
     expect(

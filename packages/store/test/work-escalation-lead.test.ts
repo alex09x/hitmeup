@@ -52,6 +52,12 @@ function review(w: World, outcome: "not_met" | "cannot_check") {
 
 /** An existing Ticket already marked for a stronger fix under the old policy. */
 function escalated(w: World) {
+  // Exercise the return policy before the independent cumulative review cap.
+  w.sql((c) =>
+    c.run(
+      "INSERT INTO settings(key,value,updated_at,updated_by) VALUES ('max_review_rounds','5',1,'O')",
+    ),
+  );
   w.built();
   review(w, "not_met");
   rebuilt(w, "b");

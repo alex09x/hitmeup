@@ -73,6 +73,12 @@ test("an unchanged end sends the same candidate back to Review with no new check
 test("an unchanged end resets the failed Runs and never leaves the Ticket waiting in Ready", () => {
   const w = resubmitWorld();
   workSetMaxFixRounds(w.db, 4, "O");
+  // Exercise the return policy before the independent cumulative review cap.
+  w.sql((c) =>
+    c.run(
+      "INSERT INTO settings(key,value,updated_at,updated_by) VALUES ('max_review_rounds','5',1,'O')",
+    ),
+  );
   w.built();
   for (const round of [1, 2, 3]) {
     w.reviewed("not_met");
