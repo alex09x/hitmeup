@@ -134,15 +134,18 @@ test("migrated agents are checked, routed by the catalog, and review crosses fam
   const reviewWait = async () => {
     const current = await web(h, "GET", "/v1/projects/shop/board");
     const request = (current.requests as Json[]).find((r) => r.code === "site") as Json;
-    const card = (request.tickets as Json[])[0];
-    return (card?.limit_wait as Json | undefined)?.reason;
+    expect(request).toBeDefined();
+    const card = (request.tickets as Json[]).find((t) => t.name === "site#1") as Json;
+    expect(card).toBeDefined();
+    return card.limit_wait as Json | undefined;
   };
   let reason: unknown;
   for (let i = 0; i < 10 && reason === undefined; i++) {
     await step(h);
-    reason = await reviewWait();
+    reason = (await reviewWait())?.reason;
   }
   expect(reason).toContain("a different anthropic model can review after the 300s fallback delay");
+  expect((await ticketOf(h)).wait_reason ?? null).toBeNull();
   const build = runOf(await show(h, "ticket", "site#1"), "build").route as Json;
   expect([build.tool, build.model, build.family]).toEqual([
     "claude-code",
