@@ -66,7 +66,11 @@ export function checkResultToWire(r: CheckResult): Record<string, unknown> {
     ...(r.models.length === 0
       ? {}
       : {
-          models: r.models.map((m) => (m.name === "" ? { id: m.id } : { id: m.id, name: m.name })),
+          models: r.models.map((m) => ({
+            id: m.id,
+            ...(m.name === "" ? {} : { name: m.name }),
+            ...(m.full === undefined ? {} : { full: m.full }),
+          })),
         }),
     ...(r.efforts.length === 0 ? {} : { efforts: r.efforts }),
     ...(r.reason === undefined ? {} : { reason: r.reason }),

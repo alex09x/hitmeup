@@ -45,7 +45,12 @@ export const CheckRequest = z
 export type CheckRequest = z.infer<typeof CheckRequest>;
 
 /** A model the agent offered. */
-export const Offered = z.strictObject({ id: z.string(), name: z.string().default("") });
+export const Offered = z.strictObject({
+  id: z.string(),
+  name: z.string().default(""),
+  /** The full model name an alias (opus, sonnet, ...) stands for, when the agent says it. */
+  full: z.string().optional(),
+});
 
 export const CheckResultShape = z.strictObject({
   answered: z.boolean(),
@@ -66,7 +71,9 @@ export function checkResultError(r: CheckResult): string | undefined {
   }
   if (
     r.models.length > MODELS_MAX ||
-    r.models.some((m) => !modelId(m.id) || !textLine(m.name, 120))
+    r.models.some(
+      (m) => !modelId(m.id) || !textLine(m.name, 120) || (m.full !== undefined && !modelId(m.full)),
+    )
   ) {
     return "The offered models are bounded.";
   }

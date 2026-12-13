@@ -37,9 +37,10 @@ async function approved(
   s: TestServer,
   owner: string,
   seed: number,
+  body: Json = agent("claude-code", ACP, []),
 ): Promise<[Machine, string, Json]> {
   const m = await machineOf(s, owner, seed);
-  const c0 = await create(s, m, owner, 0, agent("claude-code", ACP, []));
+  const c0 = await create(s, m, owner, 0, body);
   const machine = await sessionOf(s, m);
   const c = await ok(
     call(s, "POST", "/v1/worker/agents/claude-code/approve", machine, {
@@ -262,4 +263,82 @@ test("applying a check adds only new models, disabled", async () => {
   expect(named(again, "claude-code").models).toEqual(named(v, "claude-code").models);
   const unknown = { if_rev: v.rev, check: "01ARZ3NDEKTSV4RRFFQ69G5FAV" };
   expect((await call(s, "POST", apply, owner, unknown)).status).toBe(404);
+});
+
+/** A catalog agent holding the two Opus models, the newer one the fallback. */
+const opuses = (): Json => ({
+  ...agent("claude-code", ACP, []),
+  fallback_model: "claude-opus-5-5",
+  models: [
+    { id: "claude-opus-5-5", enabled: true, description: "new" },
+    { id: "claude-opus-4-1", enabled: true, description: "old" },
+  ],
+});
+
+const modelsOf = (v: Json) =>
+  Object.fromEntries(
+    (named(v, "claude-code").models as Json[]).map((m) => [m.id, [m.enabled, m.gone ?? false]]),
+  );
+
+test("applying a check marks the models the agent no longer offers as gone", async () => {
+  const s = testServer();
+  const [owner] = login(s, "owner");
+  const [m, machine, c] = await approved(s, owner, 35, opuses());
+  const apply = agentsPath(m, "/claude-code/models/apply");
+  // The alias opus stands for claude-opus-4-1: the newer model is gone, off, and no longer the fallback.
+  let made = (await (await ask(s, m, owner, c)).json()) as Json;
+  await ok(call(s, "POST", TAKE, machine));
+  const offer = { id: "opus", full: "claude-opus-4-1" };
+  await ok(call(s, "PUT", checkPath(made.id), machine, { ...answer([]), models: [offer] }));
+  let v = await ok(call(s, "POST", apply, owner, { if_rev: c.rev }));
+  expect(v.rev).toBe(Number(c.rev) + 1);
+  expect(modelsOf(v)).toEqual({
+    "claude-opus-5-5": [false, true],
+    "claude-opus-4-1": [true, false],
+  });
+  expect(named(v, "claude-code").fallback_model).toBeUndefined();
+  // A check that lists both again clears the mark, but the model stays off.
+  made = (await (await ask(s, m, owner, v)).json()) as Json;
+  await ok(call(s, "POST", TAKE, machine));
+  await ok(
+    call(s, "PUT", checkPath(made.id), machine, answer(["claude-opus-5-5", "claude-opus-4-1"])),
+  );
+  v = await ok(call(s, "POST", apply, owner, { if_rev: v.rev }));
+  expect(modelsOf(v)).toEqual({
+    "claude-opus-5-5": [false, false],
+    "claude-opus-4-1": [true, false],
+  });
+});
+
+test("an alias with no known full name matches no versioned model", async () => {
+  const s = testServer();
+  const [owner] = login(s, "owner");
+  const [m, machine, c] = await approved(s, owner, 36, opuses());
+  const made = (await (await ask(s, m, owner, c)).json()) as Json;
+  await ok(call(s, "POST", TAKE, machine));
+  await ok(call(s, "PUT", checkPath(made.id), machine, answer(["opus"])));
+  const v = await ok(
+    call(s, "POST", agentsPath(m, "/claude-code/models/apply"), owner, { if_rev: c.rev }),
+  );
+  expect(v.added).toEqual(["opus"]);
+  expect(modelsOf(v)).toMatchObject({
+    "claude-opus-5-5": [false, true],
+    "claude-opus-4-1": [false, true],
+    opus: [false, false],
+  });
+});
+
+test("a check that did not answer changes no model", async () => {
+  const s = testServer();
+  const [owner] = login(s, "owner");
+  const [m, machine, c] = await approved(s, owner, 37, opuses());
+  const apply = agentsPath(m, "/claude-code/models/apply");
+  const made = (await (await ask(s, m, owner, c)).json()) as Json;
+  await ok(call(s, "POST", TAKE, machine));
+  await ok(call(s, "PUT", checkPath(made.id), machine, { answered: false, reason: "timeout" }));
+  const r = await call(s, "POST", apply, owner, { if_rev: c.rev, check: made.id });
+  expect(r.status).toBe(400);
+  const after = await catalog(s, m, owner);
+  expect([after.rev, modelsOf(after)]).toEqual([c.rev, modelsOf(c)]);
+  expect(named(after, "claude-code").fallback_model).toBe("claude-opus-5-5");
 });

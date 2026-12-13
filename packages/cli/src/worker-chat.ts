@@ -174,16 +174,36 @@ const values = (options: unknown[], category: string) =>
     .flatMap((v) => (Array.isArray(o(v).options) ? arr(o(v).options) : [v]))
     .map(o);
 
+const FAMILIES = ["opus", "sonnet", "haiku", "default"];
+
+/** A versioned model name (word-hyphen-digits...) written in `text`. */
+const VERSIONED = /[A-Za-z][A-Za-z0-9.]*(?:-[A-Za-z0-9.]+)*-\d[A-Za-z0-9.-]*/;
+
+/**
+ * The full model name a family alias (opus, sonnet, ...) stands for, when the agent
+ * writes it in the option's description or name; nothing when it does not say.
+ */
+function fullOf(id: string, v: J): string | undefined {
+  if (!FAMILIES.includes(id.replace(/\[[^\]]*\]$/, ""))) return undefined;
+  for (const text of [v.description, v.name]) {
+    if (typeof text !== "string") continue;
+    const hit = VERSIONED.exec(text)?.[0].replace(/[.-]+$/, "");
+    if (hit !== undefined && hit !== "" && modelId(hit)) return hit;
+  }
+  return undefined;
+}
+
 /** What `initialize` and `session/new` said. */
 export function readCheck(init: unknown, session: unknown): CheckResult {
   const options = arr(o(session).configOptions);
-  const models: { id: string; name: string }[] = [];
+  const models: { id: string; name: string; full?: string }[] = [];
   for (const v of values(options, "model")) {
     const id = v.value;
     if (typeof id !== "string" || !modelId(id)) continue;
     if (models.length < MODELS_MAX && !models.some((m) => m.id === id)) {
       const name = typeof v.name === "string" ? v.name.trim() : "";
-      models.push({ id, name: textLine(name, 120) ? name : "" });
+      const full = fullOf(id, v);
+      models.push({ id, name: textLine(name, 120) ? name : "", ...(full ? { full } : {}) });
     }
   }
   const offered = values(options, "thought_level").map((v) => v.value);

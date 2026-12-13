@@ -40,6 +40,7 @@ import { jsonBody } from "../body.ts";
 import { invalid } from "../errors.ts";
 import { notify } from "../hub.ts";
 import { type AppState, now as stNow } from "../state.ts";
+import { mergeCheck, planMerge } from "./agent-check-merge.ts";
 import { checkView } from "./agent-check-view.ts";
 import {
   BODY_MAX,
@@ -130,18 +131,13 @@ export async function apply(c: Context, st: AppState): Promise<Response> {
   if (k.state !== "done" || k.result === null || !k.result.answered) {
     throw invalid("This check did not answer, so it found no models.");
   }
-  const added: string[] = [];
-  for (const m of k.result.models) {
-    if (!agent.models.some((h) => h.id === m.id) && !added.includes(m.id)) added.push(m.id);
-  }
-  if (added.length === 0) return c.json({ ...view(st.db, s), added: [] });
+  const result = k.result;
+  const { added, changed } = planMerge(agent, result);
+  if (!changed) return c.json({ ...view(st.db, s), added: [] });
   const v = change(st, who, workerId, req.if_rev, (cat) => {
     const a = cat.agents.find((x) => x.name === name);
     if (a === undefined) throw missing(name);
-    for (const id of added) {
-      if (!a.models.some((m) => m.id === id))
-        a.models.push({ id, enabled: false, description: "", aliases: [], gone: false });
-    }
+    mergeCheck(a, result);
   });
   return c.json({ ...v, added });
 }
