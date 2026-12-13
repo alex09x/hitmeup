@@ -18,32 +18,12 @@ import { closeProject, openProject } from "../src/project/index.ts";
 import { PROJECT } from "../src/schema/index.ts";
 import { projectBelow } from "./migrate-support.ts";
 
-interface Column {
-  name: string;
-  type: string;
-  notnull: number;
-  dflt_value: string | null;
-}
-
-/** One work_tickets row of the schema before v138: every required column gets a plain value. */
 function seedTicket(c: Database): void {
-  c.run("PRAGMA foreign_keys=OFF");
-  const cols = c
-    .query<Column, []>("PRAGMA table_info(work_tickets)")
-    .all()
-    .filter((col) => col.notnull === 1 && col.dflt_value === null);
-  const value = (col: Column): string | number => {
-    if (col.name === "id") return "T1";
-    if (col.name === "state") return "done";
-    if (col.name === "purpose") return "build";
-    if (col.name === "criteria") return "[]";
-    return col.type.toUpperCase() === "INTEGER" ? 1 : "x";
-  };
-  c.query(
-    `INSERT INTO work_tickets(${cols.map((col) => col.name).join(",")})
-       VALUES (${cols.map((_, i) => `?${i + 1}`).join(",")})`,
-  ).run(...cols.map(value));
-  c.run("UPDATE work_tickets SET lead_rounds=2 WHERE id='T1'");
+  c.run("INSERT INTO principals(id,name,kind,created_at) VALUES ('A','Alex','human',1)");
+  c.run(`INSERT INTO work_requests(id,code,title,state,chat_id,thread_id,created_by,created_at,updated_at)
+         VALUES ('R1','r1','Request','done','P','R1','A',1,1)`);
+  c.run(`INSERT INTO work_tickets(id,request_id,n,title,state,thread_id,created_by,created_at,updated_at,lead_rounds)
+         VALUES ('T1','R1',1,'Ticket','done','T1','A',1,1,2)`);
 }
 
 test("v138: a database written before it opens and its Tickets start with no group-review reopening", () => {
@@ -80,4 +60,25 @@ test("v139: existing groups start with no pending group-review reopen refusal", 
     db.query("SELECT state, end_note, pending_reopen_refusal FROM request_groups").get(),
   ).toEqual({ state: "working", end_note: "A fix is open.", pending_reopen_refusal: null });
   db.close();
+});
+
+test("v141 preserves consecutive returns and existing lead Runs, with a fresh cumulative count", () => {
+  const path = projectBelow(141, (c) => {
+    seedTicket(c);
+    c.run("UPDATE work_tickets SET review_returns=2 WHERE id='T1'");
+    c.run(`INSERT INTO work_lead_runs(id,ticket_id,ticket_rev,round,cause,state,created_at)
+           VALUES ('L1','T1',1,1,'cannot_check','done',1)`);
+  });
+  closeProject(openProject(path));
+  const db = new Database(path);
+  try {
+    expect(
+      db.query("SELECT state,review_returns,review_rounds FROM work_tickets WHERE id='T1'").get(),
+    ).toEqual({ state: "done", review_returns: 2, review_rounds: 0 });
+    expect(db.query("SELECT id,cause,state FROM work_lead_runs").all()).toEqual([
+      { id: "L1", cause: "cannot_check", state: "done" },
+    ]);
+  } finally {
+    db.close();
+  }
 });

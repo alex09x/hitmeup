@@ -80,7 +80,7 @@ export function reopenDoneTx(c: Database, id: string, r: Reopening): OldCycle | 
     `UPDATE work_tickets SET state='ready', waits=NULL, holder=NULL, rev=rev+1, updated_at=?2,
             fix_source_id=COALESCE(accepted_candidate_id, candidate_id),
             accepted_candidate_id=NULL, candidate_id=NULL, purpose='fix', note=?3,
-            lead_rounds=0, failed_runs=0, review_returns=0, failed_reviews=0, escalated=0
+            lead_rounds=0, failed_runs=0, review_returns=0, failed_reviews=0, escalated=0, review_cap_fix=0
       WHERE id=?1`,
   ).run(id, r.at, r.reason);
   retireTx(c, id, r.at);

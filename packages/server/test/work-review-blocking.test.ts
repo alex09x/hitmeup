@@ -19,9 +19,21 @@ import { claim } from "./runs.ts";
 import { type Json, ok, type Team, team } from "./team.ts";
 
 const at = { path: "index.html", line: 2 };
-const RACE = { ...at, text: "A rare race on a double submit.", kind: "defect", blocking: false };
-const TIP = { ...at, line: 3, text: "Name the constant.", blocking: false };
-const CRASH = { ...at, text: "The page crashes on load.", kind: "defect", blocking: true };
+const RACE = {
+  ...at,
+  text: "A rare race on a double submit.",
+  kind: "defect",
+  severity: "minor",
+  blocking: false,
+};
+const TIP = { ...at, line: 3, text: "Name the constant.", severity: "minor", blocking: false };
+const CRASH = {
+  ...at,
+  text: "The page crashes on load.",
+  kind: "defect",
+  severity: "critical",
+  blocking: false,
+};
 
 /** A built site#1 reviewed as `outcome` with `findings`: the end body and the hand-off. */
 async function reviewed(t: Team, outcome: string, findings: Json[]) {
@@ -67,16 +79,17 @@ test("an unmet criterion returns the Ticket whatever its findings say", async ()
   expect((await ok(post(t, rev, finish(h), v))).ticket_state).toBe("ready");
 });
 
-test("a verdict without the flag keeps its old reading", async () => {
-  // A typed finding blocks, as before.
+test("missing and invalid severities cannot accept or consume a review round", async () => {
   const t = await team();
-  const typed = { ...at, text: "Old typed finding.", kind: "contract" };
-  const { h, v, rev } = await reviewed(t, "met", [typed]);
-  expect((await ok(post(t, rev, finish(h), v))).ticket_state).toBe("ready");
-  // A plain finding neither blocks nor opens follow-up work, as before.
-  const u = await team();
-  const plain = await reviewed(u, "met", [{ ...at, text: "Old plain finding." }]);
-  const ended = await ok(post(u, plain.rev, finish(plain.h), plain.v));
-  expect(ended.ticket_state).toBe("accepted");
-  expect((await send(u, "GET", u.alex, "/requests/site/tickets/2", undefined)).status).toBe(404);
+  const missing = { ...at, text: "Missing severity", blocking: false };
+  const { h, v, rev } = await reviewed(t, "met", [missing]);
+  expect((await post(t, rev, finish(h), v)).status).toBe(400);
+  ((v.review as Json).verdict as Json).findings = [{ ...missing, severity: "other" }];
+  expect((await post(t, rev, finish(h), v)).status).toBe(400);
+  expect(await get(t, t.alex, "/requests/site/tickets/1")).toMatchObject({
+    state: "review",
+    review_rounds: 0,
+    max_review_rounds: 3,
+  });
+  expect((await send(t, "GET", t.alex, "/requests/site/tickets/2", undefined)).status).toBe(404);
 });

@@ -22,7 +22,12 @@ import { effectiveTx } from "./settings.ts";
 import { type By, changedTx, logTx, type Ticket, ticketTx } from "./work.ts";
 
 /** Why a Ticket came to the lead. */
-export type LeadCause = "stronger_failed" | "no_stronger" | "cannot_check" | "failed_builds";
+export type LeadCause =
+  | "stronger_failed"
+  | "no_stronger"
+  | "cannot_check"
+  | "failed_builds"
+  | "review_cap";
 
 /** A lead Run (one lead round of a Ticket). */
 export interface LeadRun {
@@ -68,7 +73,8 @@ export interface LeadRound {
   at: number;
 }
 
-const COLUMNS = `id,ticket_id,ticket_rev,round,cause,state,agent_id,device_id,lease_until,fence,
+const COLUMNS = `id,ticket_id,ticket_rev,round,CASE review_cap WHEN 1 THEN 'review_cap' ELSE cause END AS cause,
+  state,agent_id,device_id,lease_until,fence,
   candidate_id,decision,why,answer,answered_by,answered_at,created_at,claimed_at,ended_at`;
 
 /** Why an expired Run ended: its reason in the rounds and the summary. */
@@ -190,6 +196,7 @@ export const causeText: Record<LeadCause, string> = {
   no_stronger: "no stronger agent is available",
   cannot_check: "a review could not check the criteria",
   failed_builds: "its builds ended with no green result several times in a row",
+  review_cap: "a critical finding remains at the cumulative review limit",
 };
 
 /** The Ticket's intent to be handed out ends: no Runner takes it while the lead or a person decides. */
@@ -203,9 +210,15 @@ function retireIntent(c: Database, ticket: string, now: number): void {
  * The lead rounds of Ticket `t` are used: it waits for a person with a
  * summary note of the rounds, and the journal says so (`lead_limit`).
  */
-export function handOverTx(c: Database, t: Ticket, by: By, bumped = false): Ticket {
+export function handOverTx(
+  c: Database,
+  t: Ticket,
+  by: By,
+  bumped = false,
+  detail: string | null = null,
+): Ticket {
   const used = leadRoundsTx(c, t.id);
-  const note = summaryNote(roundsTx(c, t.id), used, leadRoundsMaxTx(c));
+  const note = detail ?? summaryNote(roundsTx(c, t.id), used, leadRoundsMaxTx(c));
   retireIntent(c, t.id, by.now);
   c.query(
     "UPDATE work_tickets SET waits='person', holder=NULL, note=?2, rev=rev+?4, updated_at=?3 WHERE id=?1",
@@ -244,7 +257,7 @@ export function openRoundTx(
 ): LeadRun | null {
   const used = leadRoundsTx(c, t.id);
   const max = leadRoundsMaxTx(c);
-  if (used >= max) {
+  if (used >= max && cause !== "review_cap") {
     handOverTx(c, t, by, bumped);
     return null;
   }
@@ -252,18 +265,28 @@ export function openRoundTx(
     "UPDATE work_lead_runs SET state='retired', ended_at=?2 WHERE ticket_id=?1 AND state IN ('open','claimed')",
   ).run(t.id, by.now);
   const round = used + 1;
-  const note = `Waits for the lead (round ${round} of ${max}): ${causeText[cause]}.${
-    detail === null ? "" : ` ${detail}`
-  }`;
+  const prefix =
+    cause === "review_cap"
+      ? "Waits for one lead recommendation"
+      : `Waits for the lead (round ${round} of ${max})`;
+  const note = `${prefix}: ${causeText[cause]}.${detail === null ? "" : ` ${detail}`}`;
   retireIntent(c, t.id, by.now);
   c.query(
     "UPDATE work_tickets SET waits='lead', holder=NULL, note=?2, rev=rev+?4, updated_at=?3 WHERE id=?1",
   ).run(t.id, note, by.now, bumped ? 0 : 1);
   const id = ulid();
   c.query(
-    `INSERT INTO work_lead_runs(id,ticket_id,ticket_rev,round,cause,state,created_at)
-       VALUES (?1,?2,?3,?4,?5,'open',?6)`,
-  ).run(id, t.id, t.rev + 1, round, cause, by.now);
+    `INSERT INTO work_lead_runs(id,ticket_id,ticket_rev,round,cause,state,created_at,review_cap)
+       VALUES (?1,?2,?3,?4,?5,'open',?6,?7)`,
+  ).run(
+    id,
+    t.id,
+    t.rev + 1,
+    round,
+    cause === "review_cap" ? "stronger_failed" : cause,
+    by.now,
+    Number(cause === "review_cap"),
+  );
   logTx(
     c,
     "ticket",
@@ -288,5 +311,6 @@ export function openRoundTx(
 export function afterLostTx(c: Database, run: LeadRun, by: By): void {
   const t = ticketTx(c, run.ticket_id);
   if (t === null || t.waits !== "lead") return;
-  openRoundTx(c, t, run.cause, by);
+  if (run.cause === "review_cap") handOverTx(c, t, by);
+  else openRoundTx(c, t, run.cause, by);
 }

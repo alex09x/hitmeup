@@ -27,6 +27,7 @@ import {
 import { createGroupsTx } from "../src/project/request-groups-write.ts";
 import { workRequest, workTicketById } from "../src/project/work.ts";
 import { workDispatchOpen } from "../src/project/work-dispatch.ts";
+import { publishMinorTx, rememberMinorTx } from "../src/project/work-review-cap.ts";
 import { type Board, newBoard } from "./board-support.ts";
 
 const H1 = "a".repeat(40);
@@ -125,7 +126,9 @@ test("c1: the PR is opened only after the review of that diff passed", () => {
   expect(() => report(b, PR)).toThrow("only after its review passed");
   // A verdict on another head changes nothing; the right one lets the PR open.
   expect(verdict(b, { head: H2 }).applied).toBe(false);
-  expect(verdict(b).applied).toBe(true);
+  const reviewRev = reviewJobs(b.db)[0]?.review_rev ?? 0;
+  expect(verdict(b, { review_rev: reviewRev - 1 }).applied).toBe(false);
+  expect(verdict(b, { review_rev: reviewRev }).applied).toBe(true);
   expect(verdict(b).applied).toBe(false);
   expect(job(b)).toMatchObject({ action: "pr", head: H1 });
   // A PR for a head the review did not pass on is not recorded.
@@ -161,18 +164,57 @@ test("c2: the merge waits for a green CI, happens once, and the issues are close
 
 test("a nonblocking observation leaves Done Tickets alone and the group can open its PR", () => {
   const b = stand();
+  write(b.db, (c) => rememberMinorTx(c, "T1", ["Already fixed in an individual round."]));
   landAll(b);
   sweepEnds(b.db);
   diff(b);
-  const answer = { observations: [{ file: "a.txt", why: "Consider a clearer example." }] };
+  expect(() =>
+    verdict(b, {
+      findings: [
+        { file: "a.txt", why: "Invalid or missing severity", severity: "other" as "minor" },
+      ],
+    }),
+  ).toThrow("severity");
+  expect(workTicketById(b.db, "T1")?.review_rounds).toBe(0);
+  const answer = {
+    findings: [{ file: "a.txt", severity: "minor" as const, why: "Consider a clearer example." }],
+  };
   expect(verdict(b, answer).applied).toBe(true);
   expect(verdict(b, answer).applied).toBe(false);
   expect(job(b)?.action).toBe("pr");
-  expect(workTicketById(b.db, "T1")?.state).toBe("done");
-  expect(workTicketById(b.db, "T2")?.state).toBe("done");
+  expect(workTicketById(b.db, "T1")).toMatchObject({ state: "done", review_rounds: 1 });
+  expect(workTicketById(b.db, "T2")).toMatchObject({ state: "done", review_rounds: 0 });
   expect(
     write(b.db, (c) => c.query("SELECT text FROM work_requests WHERE state='inbox'").all()),
-  ).toEqual([{ text: "Review of group g1\n\na.txt: Consider a clearer example." }]);
+  ).toEqual([{ text: "Review of r1#1\n\na.txt: Consider a clearer example." }]);
+});
+
+test("group minor findings create fresh work when the existing follow-up has landed", () => {
+  const b = stand();
+  const original = workTicketById(b.db, "T1");
+  if (!original) throw new Error("No source Ticket");
+  write(b.db, (c) => publishMinorTx(b.db, c, original, "A", 80, ["Individual observation"]));
+  landAll(b);
+  write(b.db, (c) => c.run("UPDATE work_tickets SET review_rounds=3 WHERE id='T1'"));
+  sweepEnds(b.db);
+  diff(b);
+  const v = { findings: [{ file: "a.txt", severity: "minor" as const, why: "Group observation" }] };
+  expect(verdict(b, v).applied).toBe(true);
+  expect(verdict(b, v).applied).toBe(false);
+  expect(workTicketById(b.db, "T1")).toMatchObject({ state: "done", review_rounds: 4 });
+  expect(
+    write(b.db, (c) =>
+      c.query("SELECT state,text FROM work_tickets WHERE title LIKE 'Follow up on %'").all(),
+    ),
+  ).toEqual([
+    {
+      state: "done",
+      text: "Review of r1#1\n\nIndividual observation",
+    },
+  ]);
+  expect(
+    write(b.db, (c) => c.query("SELECT text FROM work_requests WHERE state='inbox'").all()),
+  ).toEqual([{ text: "Review of r1#1\n\na.txt: Group observation" }]);
 });
 
 test("c3: an observation on a Request in Building gives a Ready follow-up with a build intent", () => {
@@ -186,7 +228,11 @@ test("c3: an observation on a Request in Building gives a Ready follow-up with a
     tickets: [{ ticket: "r2#1", files: ["b.txt"] }],
   });
   write(b.db, (c) => c.run("UPDATE work_requests SET state='building' WHERE code='r2'"));
-  const answer = { observations: [{ file: "b.txt", why: "Consider a clearer footer." }] };
+  const answer = {
+    observations: [
+      { file: "b.txt", severity: "minor" as const, why: "Consider a clearer footer." },
+    ],
+  };
   expect(verdict(b, answer).applied).toBe(true);
   const rows = write(b.db, (c) =>
     c
@@ -233,7 +279,7 @@ test("c3: a finding of the review goes back to the Ticket that landed the file, 
   diff(b);
   const sent = verdict(b, {
     pass: false,
-    findings: [{ file: "b.txt", why: "The footer ignores the header." }],
+    findings: [{ file: "b.txt", severity: "critical", why: "The footer ignores the header." }],
   });
   expect(sent).toEqual({ applied: true, state: "working" });
   const t2 = workTicketById(b.db, "T2");
@@ -266,8 +312,11 @@ test("a finding that no landed file explains goes to the group's last Ticket and
   landAll(b);
   sweepEnds(b.db);
   diff(b);
-  verdict(b, { pass: false, findings: [{ file: "elsewhere.txt", why: "Wrong." }] });
-  expect(workTicketById(b.db, "T2")?.state).toBe("ready");
+  verdict(b, {
+    pass: false,
+    findings: [{ file: "elsewhere.txt", severity: "critical", why: "Wrong." }],
+  });
+  expect(workTicketById(b.db, "T2")).toMatchObject({ state: "ready", review_rounds: 1 });
   expect(requestGroup(b.db, "g1")?.end_note).toContain("could not be attributed");
   expect(requestGroup(b.db, "g1")?.end_note).toContain("A person should look at it");
 });

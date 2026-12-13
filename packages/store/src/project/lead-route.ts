@@ -24,7 +24,7 @@ import {
   leadRoundsTx,
   openRoundTx,
 } from "./lead-core.ts";
-import type { Ticket } from "./work.ts";
+import type { By, Ticket } from "./work.ts";
 import { senderTx } from "./work-sender.ts";
 import { runnerTx } from "./work-setup.ts";
 import { ROLE } from "./work-shape.ts";
@@ -72,4 +72,25 @@ export function routeToLeadTx(
   if (!leadAvailable(c, project, t, now)) return false;
   openRoundTx(c, t, cause, by, true);
   return true;
+}
+
+/** A capped critical finding gets one recommendation, or goes straight to a person. */
+export function routeReviewCapTx(
+  c: Database,
+  t: Ticket,
+  by: By,
+  bumped: boolean,
+  detail: string,
+): string {
+  const project = c
+    .query<{ value: string }, []>("SELECT value FROM meta WHERE key='project_id'")
+    .get();
+  if (project !== null && leadAvailable(c, project.value, t, by.now)) {
+    const note = `${detail} A person decides after the lead's recommendation.`;
+    openRoundTx(c, t, "review_cap", by, bumped, note);
+    return note;
+  }
+  const note = `${detail} No coordinator is available. A person decides.`;
+  handOverTx(c, t, by, bumped, note);
+  return note;
 }

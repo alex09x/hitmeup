@@ -86,8 +86,11 @@ export function workLeadOpen(
 }
 
 /** Whether Ticket `t` still waits for the lead. */
-const waitsFor = (t: Ticket | null): t is Ticket =>
-  t !== null && t.waits === "lead" && proto.ticketOpen(t.state as proto.TicketState);
+const waitsFor = (t: Ticket | null, run: LeadRun): t is Ticket =>
+  t !== null &&
+  t.waits === "lead" &&
+  (proto.ticketOpen(t.state as proto.TicketState) ||
+    (t.state === "done" && run.cause === "review_cap"));
 
 /** The open lead Runs whose Ticket waits for the lead, the oldest first. */
 export function workLeadPending(db: ProjectDb): LeadRun[] {
@@ -158,7 +161,7 @@ export function liveLeadTx(
 ): Ticket {
   heldLeadTx(c, run, fence, by, session);
   const t = ticketTx(c, run.ticket_id);
-  if (run.state !== "claimed" || (run.lease_until ?? 0) <= by.now || !waitsFor(t)) {
+  if (run.state !== "claimed" || (run.lease_until ?? 0) <= by.now || !waitsFor(t, run)) {
     throw gone();
   }
   lost(() => leadDevice(c, by, session));
@@ -233,7 +236,7 @@ export function workLeadClaim(
       if (run === null) throw new StoreError({ kind: "not_found" });
       if (run.state !== "open") return null;
       const t = ticketTx(tx, run.ticket_id);
-      if (!waitsFor(t)) {
+      if (!waitsFor(t, run)) {
         tx.query("UPDATE work_lead_runs SET state='retired', ended_at=?2 WHERE id=?1").run(
           id,
           by.now,
@@ -309,7 +312,7 @@ export function workLeadExpire(db: ProjectDb, id: string): boolean {
       const run = findLead(tx, id);
       if (run === null || run.state !== "claimed" || (run.lease_until ?? 0) > now) return false;
       const t = ticketTx(tx, run.ticket_id);
-      if (!waitsFor(t)) {
+      if (!waitsFor(t, run)) {
         tx.query("UPDATE work_lead_runs SET state='retired', ended_at=?2 WHERE id=?1").run(id, now);
         return true;
       }

@@ -125,6 +125,8 @@ export const SCHEMAS = {
     .min(LEAD_ROUNDS_LIMITS.min)
     .max(LEAD_ROUNDS_LIMITS.max)
     .default(LEAD_ROUNDS_LIMITS.default),
+  /** Cumulative individual and attributed group reviews per Ticket (1 to 10; 3). */
+  max_review_rounds: z.number().int().min(1).max(10).default(3),
   /**
    * How many times group review may reopen one done Ticket (1 to 10; 3). Only
    * group-review reopenings count; a reopening by the group's CI does not.

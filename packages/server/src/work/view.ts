@@ -30,6 +30,7 @@ import {
 import { INFRASTRUCTURE_NOTE } from "@hitmeup/store/src/project/work-dispatch.ts";
 import { workMaxFixRounds, workOpenCriteria } from "@hitmeup/store/src/project/work-fix-rounds.ts";
 import { workPlanCall } from "@hitmeup/store/src/project/work-plan-review-end.ts";
+import { workReviewRoundsMax } from "@hitmeup/store/src/project/work-review-cap.ts";
 import { workCapacityWait } from "@hitmeup/store/src/project/work-run-withdraw.ts";
 import { workRunsOf } from "@hitmeup/store/src/project/work-runs.ts";
 import type { Blocker } from "@hitmeup/store/src/project/work-sender.ts";
@@ -253,6 +254,8 @@ export function ticketView(db: ProjectDb, t: Ticket, floor: number): Json {
     note: t.note,
     fix_round: t.fix_round,
     max_fix_rounds: max,
+    review_rounds: t.review_rounds,
+    max_review_rounds: workReviewRoundsMax(db),
     escalated: t.escalated,
     lead: leadView(db, t.id),
     open_criteria: openCriteria(db, t),

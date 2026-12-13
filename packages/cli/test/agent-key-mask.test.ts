@@ -116,7 +116,16 @@ test("a short key masks the text of a verdict, never its field names or fixed wo
   const dir = folder();
   const verdict = {
     criteria: [{ id: "c1", outcome: "met", reason: "the key is i here" }],
-    findings: [{ path: "a/b.ts", line: 3, text: "see i", kind: "defect", blocking: true }],
+    findings: [
+      {
+        path: "a/b.ts",
+        line: 3,
+        text: "see i",
+        kind: "defect",
+        severity: "critical",
+        blocking: true,
+      },
+    ],
   };
   writeFileSync(join(dir, "verdict.json"), JSON.stringify(verdict));
   writeFileSync(join(dir, "report.md"), "a key i in the report\n");
@@ -131,6 +140,7 @@ test("a short key masks the text of a verdict, never its field names or fixed wo
     line: 3,
     kind: "defect",
     blocking: true,
+    severity: "critical",
   });
   expect(got.findings[0].text).not.toContain("i");
   expect(readFileSync(join(dir, "report.md"), "utf8")).not.toContain("i");

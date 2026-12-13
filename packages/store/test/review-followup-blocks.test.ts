@@ -24,7 +24,7 @@ const verdict = (text: string) =>
   JSON.stringify({
     criteria: [],
     findings: [],
-    observations: [{ path: "main.ts", line: 8, text }],
+    observations: [{ path: "main.ts", line: 8, text, severity: "minor" }],
   });
 
 /** Ticket `id` is built green and its review accepts it with one remark. */
@@ -110,7 +110,7 @@ test("c1: a remark on a Ticket that has not landed gives a Backlog follow-up wit
   expect(intents(w, f?.id ?? "")).toBe(1);
 });
 
-test("c2: a second review remark appends, adds a block, keeps the old one and takes a Ready follow-up to Backlog", () => {
+test("each source Ticket has one follow-up with its own block", () => {
   const w = twoTickets();
   acceptWithRemark(w, "T1", "first remark");
   land(w, "T1");
@@ -119,15 +119,15 @@ test("c2: a second review remark appends, adds a block, keeps the old one and ta
   expect(intents(w, f?.id ?? "")).toBe(1);
   acceptWithRemark(w, "T2", "second remark");
   const rows = followups(w);
-  expect(rows.length).toBe(1);
-  expect(rows[0]?.text).toContain("second remark");
-  expect(rows[0]?.state).toBe("backlog");
-  expect(rows[0]?.rev).toBe((f?.rev ?? 0) + 1);
-  expect(blocksOf(w, f?.id ?? "")).toEqual(["T1", "T2"]);
-  expect(intents(w, f?.id ?? "")).toBe(0);
-  land(w, "T2");
-  expect(followups(w)[0]?.state).toBe("ready");
+  expect(rows.length).toBe(2);
+  const second = rows.find((x) => x.text.includes("second remark"));
+  expect(second?.state).toBe("backlog");
+  expect(blocksOf(w, second?.id ?? "")).toEqual(["T2"]);
+  expect(intents(w, second?.id ?? "")).toBe(0);
   expect(intents(w, f?.id ?? "")).toBe(1);
+  land(w, "T2");
+  expect(followups(w).every((row) => row.state === "ready")).toBe(true);
+  expect(intents(w, second?.id ?? "")).toBe(1);
 });
 
 function direct() {

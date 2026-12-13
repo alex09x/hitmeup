@@ -125,7 +125,12 @@ describe("review", () => {
 
   test("a verdict covers the criteria once and points inside the repository", () => {
     const c1 = { id: "c1", outcome: "not_met" as const, reason: "No heading" };
-    const finding = { path: "src/index.html", line: 1, text: "Add a heading" };
+    const finding = {
+      path: "src/index.html",
+      line: 1,
+      text: "Add a heading",
+      severity: "critical",
+    };
     const v = (criteria: unknown[], findings: unknown[] = [finding]) =>
       Verdict.parse({ criteria, findings });
     expect(verdictError(v([c1]), ["c1"])).toBeUndefined();
@@ -139,39 +144,29 @@ describe("review", () => {
     expect(review.outcomeLabel("cannot_check")).toBe("cannot check");
   });
 
-  test("each finding says whether it blocks; one without the flag reads as before", () => {
+  test("new findings require a severity and stored verdicts remain readable", () => {
     const at = { path: "src/a.ts", line: 3 };
     const v = Verdict.parse({
       criteria: [{ id: "c1", outcome: "met" }],
       findings: [
-        { ...at, text: "Crash on save", kind: "defect", blocking: true },
-        { ...at, text: "Race on a rare retry", kind: "defect", blocking: false },
-        { ...at, text: "Rename for clarity", blocking: false },
-        { ...at, text: "Old typed finding", kind: "test" },
-        { ...at, text: "Old plain finding" },
+        { ...at, text: "Crash on save", severity: "critical", blocking: false },
+        { ...at, text: "Race on a rare retry", severity: "minor", blocking: false },
+        { ...at, text: "Rename for clarity", severity: "minor" },
       ],
-      observations: [{ ...at, line: 4, text: "Old observation" }],
+      observations: [{ ...at, line: 4, text: "Observation", severity: "minor" }],
     });
     expect(verdictError(v, ["c1"])).toBeUndefined();
-    expect(v.findings.map(review.findingBlocks)).toEqual([true, false, false, true, false]);
-    // Nonblocking findings and observations become follow-ups; unflagged findings do not.
-    expect(review.followUps(v)).toEqual([
-      "src/a.ts:3 Race on a rare retry",
-      "src/a.ts:3 Rename for clarity",
-      "src/a.ts:4 Old observation",
-    ]);
-    // A stored verdict from before the flag reads the same way.
-    const old = review.storedVerdict(
-      JSON.stringify({ criteria: [{ id: "c1", outcome: "met", reason: null }], findings: [] }),
-    );
-    expect(old === null ? null : review.followUps(old)).toEqual([]);
+    expect(v.findings.map(review.findingBlocks)).toEqual([true, false, true]);
+    const historical = { ...at, text: "Old finding" };
+    const old = review.storedVerdict(JSON.stringify({ criteria: [], findings: [historical] }));
+    expect(old?.findings).toEqual([historical]);
     for (const bad of [
-      { ...at, text: "x", blocking: "no" },
-      { ...at, text: "x", blocking: null },
+      historical,
+      { ...at, text: "x", severity: "other" },
+      { ...at, text: "x", severity: "minor", blocking: "no" },
     ])
       expect(Verdict.safeParse({ criteria: [], findings: [bad] }).success).toBe(false);
-    // Observations stay nonblocking: they carry no flag.
-    const flagged = { criteria: [], observations: [{ ...at, text: "x", blocking: true }] };
+    const flagged = { criteria: [], observations: [{ ...at, text: "x", severity: "critical" }] };
     expect(Verdict.safeParse(flagged).success).toBe(false);
   });
 });

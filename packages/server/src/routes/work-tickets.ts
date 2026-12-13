@@ -38,6 +38,12 @@ import { profileForNew } from "@hitmeup/store/src/project/work-default-profile.t
 import { workPeerPart } from "@hitmeup/store/src/project/work-delegate-parts.ts";
 import { workDelegationCheck } from "@hitmeup/store/src/project/work-delegate-runner.ts";
 import { workAcceptsCandidate } from "@hitmeup/store/src/project/work-review.ts";
+import {
+  canKeepDoneAfterReview,
+  canResetReviewRounds,
+  workKeepDoneAfterReview,
+  workResetReviewRounds,
+} from "@hitmeup/store/src/project/work-review-cap.ts";
 import { workRunsOf } from "@hitmeup/store/src/project/work-runs.ts";
 import { workItemSources } from "@hitmeup/store/src/project/work-sources.ts";
 import { workEditTicket } from "@hitmeup/store/src/project/work-ticket-edit.ts";
@@ -121,6 +127,8 @@ export function whole(ip: InProject, key: string, n: number): Json {
   markBlocker(ip, v);
   v.chat = `#${chat.name}`;
   v.actions = {
+    reset_review_rounds: post && canResetReviewRounds(t),
+    review_keep_done: post && canKeepDoneAfterReview(t),
     accept:
       post &&
       t.state === "review" &&
@@ -259,6 +267,21 @@ export async function create(c: Context, st: AppState): Promise<Response> {
 /** `GET /v1/projects/{p}/requests/{r}/tickets/{n}`. */
 export const get = (c: Context, st: AppState): Response =>
   c.json(whole(inProjectAs(c, st), c.req.param("r") ?? "", number(c)));
+
+const ReviewAction = z.strictObject({ if_rev: z.number().int() });
+
+export async function reviewAction(c: Context, st: AppState, keepDone = false): Promise<Response> {
+  const req = await jsonBody(c, ReviewAction);
+  const ip = inProjectAs(c, st);
+  if (ip.me.kind !== "human") throw ApiError.scopeForbidden();
+  const n = number(c);
+  const [t, r, chat] = work.ticket(ip, c.req.param("r") ?? "", n);
+  checkPost(ip, chat);
+  const act = keepDone ? workKeepDoneAfterReview : workResetReviewRounds;
+  act(ip.db, t.id, req.if_rev, work.by(ip, stNow(st)));
+  notify(st.hub, ip.project.id);
+  return c.json(whole(ip, r.id, n));
+}
 
 const EditReq = z.object({
   if_rev: z.number().int(),

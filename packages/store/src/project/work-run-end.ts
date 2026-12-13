@@ -33,7 +33,7 @@
 //   what it did is kept with the Run: a repeat answers as the first did.
 
 import type { Database } from "bun:sqlite";
-import { delegation, review as reviewProto } from "@hitmeup/proto";
+import { delegation } from "@hitmeup/proto";
 import { write } from "../conn.ts";
 import { isKind, StoreError } from "../error.ts";
 import type { Once } from "../ops.ts";
@@ -41,14 +41,13 @@ import { immediate } from "../tx.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
 import { openFailedBuildsTx } from "./lead-failed-builds.ts";
 import { writeTx } from "./messages.ts";
-import { followUpTx } from "./review-followup.ts";
 import { type By, changedTx, logTx, type Post, type Ticket, ticketTx } from "./work.ts";
 import { checkAlreadyDone } from "./work-already-done.ts";
 import { finish as finishComments } from "./work-comment-outcomes.ts";
 import { finishRun, liveGuard, verifyHead } from "./work-delegate.ts";
 import { pinBuilt } from "./work-git-authors.ts";
 import { retryInfrastructure } from "./work-infrastructure.ts";
-import { finishReview } from "./work-review.ts";
+import { finishReview } from "./work-review-end.ts";
 import { endRunAskTx } from "./work-run-ask.ts";
 import { retireRunTx } from "./work-run-retire.ts";
 import { type End, type EndLines, endAgain, routeTx, type Said } from "./work-run-route.ts";
@@ -279,18 +278,21 @@ export function workEndRun(
       if (base !== null && head !== null) verifyHead(tx, run, t, base, head);
       // A build of a repository without an author: the identity it committed with is the candidate's.
       if (end.kind === "result") pinBuilt(tx, id, end.author);
+      const hasUnfinishedComments = said.answers.some((a) => a.disposition === "not_done");
       let [state, waits, explain, verdict] =
         end.kind === "infrastructure"
           ? retryInfrastructure(tx, t, run, end, as.now)
-          : finishReview(tx, db.projectId, t, run, end, green, as.now);
-      if (end.kind === "result" && said.answers.some((a) => a.disposition === "not_done")) {
+          : finishReview(db, tx, t, run, end, green, as.now, !hasUnfinishedComments);
+      if (end.kind === "result" && hasUnfinishedComments) {
         waits = true;
         explain = "An open comment was not done. A person decides.";
         state = "review";
         tx.query(
           "UPDATE work_dispatch SET state='retired',ended_at=?2 WHERE ticket_id=?1 AND state IN ('open','claimed')",
         ).run(t.id, as.now);
-        tx.query("UPDATE work_tickets SET state='review',waits='person' WHERE id=?1").run(t.id);
+        tx.query(
+          "UPDATE work_tickets SET state='review',waits='person',review_cap_fix=0 WHERE id=?1",
+        ).run(t.id);
       }
       // Builds with no green result in a row: the lead gets a Run, in this transaction.
       if (run.purpose !== "review" && state === "ready" && waits) {
@@ -304,8 +306,12 @@ export function workEndRun(
       }
       // An unchanged end keeps the candidate's own result with the Run.
       const kept = end.kind === "unchanged" ? runTx(tx, t.fix_source_id ?? "") : null;
-      const body =
-        explain !== null && lines.post !== null ? `${lines.post.msg.body} ${explain}` : null;
+      const lineBody = lines.post?.msg.body ?? "";
+      const transition =
+        state === "accepted" && run.purpose !== "review"
+          ? lineBody.replace("Running → Review.", "Running → Accepted.")
+          : lineBody;
+      const body = explain !== null && lines.post !== null ? `${transition} ${explain}` : null;
       const stuck = body ?? (state === "ready" && waits ? lines.stuck_body : null);
       const line = lines.post === null ? null : lineTx(db, tx, lines.post, stuck, lines.body_chars);
       let runState = "done";
@@ -364,28 +370,6 @@ export function workEndRun(
       if (done === null) throw new StoreError({ kind: "not_found" });
       if (end.kind !== "infrastructure")
         finishRun(db, tx, t, done, green || kept !== null, waits, as, lines.post);
-      if (end.kind === "review") {
-        // Some older verdicts are plain text. Only structured nonblocking remarks open work;
-        // a repeated remark of this Run is recorded once (work_review_followups).
-        const v = reviewProto.storedVerdict(verdict);
-        for (const remark of v === null ? [] : reviewProto.followUps(v)) {
-          followUpTx(
-            db,
-            tx,
-            {
-              key: `ticket:${run.id}`,
-              label: `${t.code}#${t.n}`,
-              request: t.request_id,
-              chat: t.chat_id,
-              profile: t.profile,
-              ticket: t.id,
-            },
-            remark,
-            as.actor,
-            as.now,
-          );
-        }
-      }
       return { done };
     }),
   );

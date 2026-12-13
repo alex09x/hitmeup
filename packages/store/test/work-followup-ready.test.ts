@@ -14,10 +14,12 @@
 
 import { expect, test } from "bun:test";
 import { write } from "../src/conn.ts";
+import { now } from "../src/project/index.ts";
 import { finishTicket } from "../src/project/queue-finish.ts";
 import { followUpTx } from "../src/project/review-followup.ts";
 import { ticketTx, workRequest, workTicketById } from "../src/project/work.ts";
 import { workDispatchSplit } from "../src/project/work-dispatch.ts";
+import { publishMinorTx } from "../src/project/work-review-cap.ts";
 import { workClaim } from "../src/project/work-runs.ts";
 import { releaseDependents } from "../src/project/work-shape.ts";
 import { immediate } from "../src/tx.ts";
@@ -36,7 +38,9 @@ function acceptedWithObservation(w: World) {
     verdict: JSON.stringify({
       criteria: [],
       findings: [],
-      observations: [{ path: "main.ts", line: 8, text: "Consider a clearer name" }],
+      observations: [
+        { path: "main.ts", line: 8, text: "Consider a clearer name", severity: "minor" },
+      ],
     }),
     outcome: "met",
   });
@@ -50,6 +54,32 @@ const followup = (w: World) =>
       )
       .all(),
   );
+
+test("a running follow-up keeps its revision and new findings share one claimable Ticket", () => {
+  const w = resubmitWorld();
+  acceptedWithObservation(w);
+  land(w, "T1");
+  const [first] = followup(w);
+  if (!first) throw new Error("No first follow-up");
+  claimBuild(w, first.id);
+  const running = workTicketById(w.db, first.id);
+  const source = w.ticket();
+  write(w.db, (c) => {
+    const observations = ["One new observation", "Another new observation"];
+    publishMinorTx(w.db, c, source, "A", now(w.db), observations);
+    publishMinorTx(w.db, c, source, "A", now(w.db), observations);
+  });
+  expect(workTicketById(w.db, first.id)).toEqual(running);
+  const fresh = followup(w).filter((row) => row.id !== first.id);
+  expect(fresh).toHaveLength(1);
+  const [next] = fresh;
+  if (!next) throw new Error("No replacement follow-up");
+  expect(next.state).toBe("ready");
+  expect(nextBuild(w)).toBe(next.id);
+  expect(workTicketById(w.db, next.id)?.text).toBe(
+    "Review of R-1#1\n\nOne new observation\n\nReview of R-1#1\n\nAnother new observation",
+  );
+});
 
 const intents = (w: World, id: string) =>
   w.sql((c) =>
@@ -112,10 +142,11 @@ function land(w: World, id: string) {
   if (t === null) throw new Error("no ticket");
   write(w.db, (c) =>
     immediate(c, (tx) => {
-      finishTicket(tx, t, "done", 5000);
+      const at = now(w.db);
+      finishTicket(tx, t, "done", at);
       const done = ticketTx(tx, id);
       if (done === null) throw new Error("no ticket");
-      releaseDependents(w.db, tx, done, w.b.by(5000), null, 0, "done", null);
+      releaseDependents(w.db, tx, done, w.b.by(at), null, 0, "done", null);
     }),
   );
 }

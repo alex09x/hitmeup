@@ -64,6 +64,8 @@ export function decisionPanel(ctx,t,candidate,act,side,more={}){
   if(a.release)act.add("Move to Ready","/move",{to:"ready"});
   if(a.supersede)act.add("Supersede","/move",{to:"superseded"},"btn btn--line");
   if(a.cancel)act.add("Cancel","/move",{to:"cancelled"},"btn btn--line");
+  if(a.review_keep_done)act.add("Keep Ticket Done","/review-keep-done",{});
+  if(a.reset_review_rounds)act.add("Reset review rounds","/review-rounds/reset",{},"btn btn--line");
   if(ctx.comments?.controlsAvailable)act.box.append(ctx.comments.returnControls());
   if(!act.box.children.length)return;
   side.classList.add("panel--you");

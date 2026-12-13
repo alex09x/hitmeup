@@ -22,6 +22,7 @@ import { StoreError } from "../error.ts";
 import { immediate } from "../tx.ts";
 import { now as clock, type ProjectDb } from "./index.ts";
 import {
+  handOverTx,
   type LeadRound,
   type LeadRun,
   latestLeadOf,
@@ -148,7 +149,8 @@ export function workLeadAnswer(
         line,
         by.now,
       );
-      openRoundTx(tx, t, run.cause, by);
+      if (run.cause === "review_cap") handOverTx(tx, t, by);
+      else openRoundTx(tx, t, run.cause, by);
       const out = ticketTx(tx, t.id);
       if (out === null) throw new StoreError({ kind: "not_found" });
       return out;

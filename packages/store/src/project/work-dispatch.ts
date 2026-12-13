@@ -16,6 +16,7 @@ import type { Database } from "bun:sqlite";
 import { read } from "../conn.ts";
 import { now, type ProjectDb } from "./index.ts";
 import { heldByGroupTx } from "./request-groups-order.ts";
+import { effectiveTx } from "./settings.ts";
 
 /** When this revision of a Ticket became available for review. */
 export function workReviewReadyAt(db: ProjectDb, id: string, rev: number): number | null {
@@ -82,13 +83,15 @@ export function workDispatchSplit(db: ProjectDb): {
 } {
   return read(db, (c) => {
     const rows = c
-      .query<OpenRow, [number]>(
+      .query<OpenRow, [number, number]>(
         `SELECT d.ticket_id AS ticket_id, d.ticket_rev AS ticket_rev, d.purpose AS purpose,
                 t.request_id AS request_id
            FROM work_dispatch d JOIN work_tickets t ON t.id=d.ticket_id
-          WHERE d.state='open' AND d.created_at<=?1 ORDER BY d.created_at, d.id`,
+          WHERE d.state='open' AND d.created_at<=?1
+            AND (d.purpose<>'review' OR t.review_rounds<?2)
+          ORDER BY d.created_at, d.id`,
       )
-      .all(now(db));
+      .all(now(db), effectiveTx(c, "max_review_rounds"));
     const { workable, held } = splitHeldTx(c, rows);
     return {
       workable: workable.map(bare),

@@ -42,6 +42,7 @@ import { bind } from "./work-comment-outcomes.ts";
 import { claimGuard, peerClaimed, peerRef } from "./work-delegate.ts";
 import { INFRASTRUCTURE_NOTE } from "./work-dispatch.ts";
 import { pin, pinned } from "./work-git-authors.ts";
+import { reviewRoundsMaxTx } from "./work-review-cap.ts";
 import { noteReviewPolicy } from "./work-review-policy.ts";
 import { assignmentTx, ROLE_BUILDER, ROLE_REVIEWER } from "./work-run-assignment.ts";
 import { liveTx } from "./work-run-end.ts";
@@ -207,6 +208,8 @@ export function workClaim(
       // intent is on record for it.
       if (intent === null) throw new StoreError({ kind: "stale", rev: t.rev });
       const review = intent.purpose === "review";
+      if (review && t.review_rounds >= reviewRoundsMaxTx(tx))
+        throw rule("The cumulative review round limit is reached. A person decides.");
       const [from, to, role] = review
         ? ["review", "review", ROLE_REVIEWER]
         : ["ready", "running", ROLE_BUILDER];

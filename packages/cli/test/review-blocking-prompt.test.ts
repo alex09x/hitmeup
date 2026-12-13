@@ -15,24 +15,23 @@ import { expect, test } from "bun:test";
 import { review } from "@hitmeup/proto";
 import { FINDINGS_RULES, verdictTail } from "../src/runner-review.ts";
 
-test("the reviewer marks each finding blocking or nonblocking by the rules", () => {
+test("the reviewer classifies every finding using the severity rules", () => {
   const tail = verdictTail("/r/verdict.json", ["c1"]);
   expect(tail).toContain(FINDINGS_RULES);
   for (const blocking of [
-    "a criterion that is not met",
-    "a failing check or test",
-    "a crash",
-    "loss of data or work",
-    "corrupted state",
-    "a security hole",
-    "a violation of the repository's rules",
+    "broken behavior",
+    "a failing test",
+    "data loss",
+    "a security vulnerability",
+    "violation of a direct Ticket requirement",
   ])
     expect(FINDINGS_RULES).toContain(blocking);
-  expect(FINDINGS_RULES).toContain("Nonblocking (false): rare edge cases, races and improvements");
-  expect(FINDINGS_RULES).toContain("follow-up Ticket");
+  expect(FINDINGS_RULES).toContain("insufficiently checked input");
+  expect(FINDINGS_RULES).toContain("follow-up work");
   // The example in the prompt is a valid verdict with the flag.
   const shape = tail.split("\n")[1] ?? "";
   const v = review.Verdict.parse(JSON.parse(shape));
   expect(v.findings[0]?.blocking).toBe(true);
+  expect(v.findings[0]?.severity).toBe("critical");
   expect(review.verdictError(v, ["c1"])).toBeUndefined();
 });

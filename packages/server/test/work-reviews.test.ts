@@ -138,7 +138,13 @@ test("the run end accepts a valid verdict bigger than the ordinary envelope", as
     outcome: "cannot_check",
     reason: long,
   }));
-  v.findings = Array(20).fill({ path: "index.html", line: 1, text: long });
+  v.findings = Array(20).fill({
+    path: "index.html",
+    line: 1,
+    text: long,
+    severity: "minor",
+    blocking: false,
+  });
   expect(new TextEncoder().encode(JSON.stringify(body)).length).toBeGreaterThan(65_536);
   expect((await ok(post(t, rev, finish(h), body))).waits).toBe("person");
 });

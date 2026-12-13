@@ -112,6 +112,7 @@ test("the built-in defaults are the documented ones", () => {
     deploy_rule: null,
     main_check: null,
     lead_rounds_max: 2,
+    max_review_rounds: 3,
     group_reopens_max: 3,
     lead_model: "",
     queue_batch_max: 4,

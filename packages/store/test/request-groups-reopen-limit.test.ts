@@ -17,18 +17,20 @@
 import { expect, test } from "bun:test";
 import type { groups } from "@hitmeup/proto";
 import { write } from "../src/conn.ts";
+import { workLeadPending } from "../src/project/lead-runs.ts";
 import { groupTx, requestGroup } from "../src/project/request-groups.ts";
 import { transferGroupTx } from "../src/project/request-groups-consolidation.ts";
 import { endJobs, endReport, reviewVerdict, sweepEnds } from "../src/project/request-groups-end.ts";
 import { createGroupsTx } from "../src/project/request-groups-write.ts";
 import { workLog, workTicketById } from "../src/project/work.ts";
+import { workDispatchOpen } from "../src/project/work-dispatch.ts";
 import { type Board, newBoard } from "./board-support.ts";
 
 const H1 = "a".repeat(40);
 const PR = { kind: "pr", head: H1, number: 7, url: "https://example.test/pull/7" } as const;
 
 /** Requests r1 and r2 with a Ticket each (T1, T2) in the working group g1; `max` is group_reopens_max. */
-function stand(max?: number): Board {
+function stand(max?: number, cap = 10): Board {
   const b = newBoard();
   for (const n of [1, 2]) {
     const r = b.building(`R${n}`, `r${n}`);
@@ -49,6 +51,10 @@ function stand(max?: number): Board {
         "INSERT INTO settings(key, value, updated_at, updated_by) VALUES ('group_reopens_max',?1,1,'A')",
         [String(max)],
       );
+    c.run(
+      "INSERT INTO settings(key, value, updated_at, updated_by) VALUES ('max_review_rounds',?1,1,'A')",
+      [String(cap)],
+    );
   });
   return b;
 }
@@ -84,7 +90,11 @@ function reviewReturns(b: Board) {
   return reviewVerdict(
     b.db,
     "g1",
-    { head: H1, pass: false, findings: [{ file: "b.txt", why: "The footer ignores the header." }] },
+    {
+      head: H1,
+      pass: false,
+      findings: [{ file: "b.txt", severity: "critical", why: "The footer ignores the header." }],
+    },
     "A",
   );
 }
@@ -113,6 +123,68 @@ const RESET = {
   failed_reviews: 0,
   escalated: 0,
 };
+
+test.each([0, 2, 3])(
+  "a group review with %i prior rounds counts once and respects the cumulative limit",
+  (prior) => {
+    const b = stand(undefined, 3);
+    landAll(b);
+    write(b.db, (c) =>
+      c.query("UPDATE work_tickets SET review_rounds=?1 WHERE id='T1'").run(prior),
+    );
+    sweepEnds(b.db);
+    diff(b);
+    const v: groups.ReviewVerdict = {
+      head: H1,
+      pass: false,
+      findings: [
+        { file: "a.txt", severity: "critical", why: "The combined changes break the heading." },
+        { file: "a.txt", severity: "critical", why: "The combined changes fail the test." },
+      ],
+    };
+    expect(reviewVerdict(b.db, "g1", v, "A")).toEqual({
+      applied: true,
+      state: prior === 0 ? "working" : "waiting_for_person",
+    });
+    expect(reviewVerdict(b.db, "g1", v, "A").applied).toBe(false);
+    expect(workTicketById(b.db, "T1")).toMatchObject({
+      review_rounds: prior + 1,
+      state: prior === 0 ? "ready" : "done",
+      waits: prior === 0 ? null : "person",
+    });
+    expect(workTicketById(b.db, "T2")?.review_rounds).toBe(0);
+    expect(workDispatchOpen(b.db).some((d) => d.ticket_id === "T1")).toBe(prior === 0);
+    expect(workLeadPending(b.db)).toEqual([]);
+    if (prior > 0)
+      expect(workTicketById(b.db, "T1")?.note).toContain("No coordinator is available");
+  },
+);
+
+test("an unattributed critical group finding counts against the fallback Ticket before routing", () => {
+  const b = stand(undefined, 3);
+  landAll(b);
+  write(b.db, (c) => c.run("UPDATE work_tickets SET review_rounds=2 WHERE id='T2'"));
+  sweepEnds(b.db);
+  diff(b);
+  const v: groups.ReviewVerdict = {
+    head: H1,
+    pass: false,
+    findings: [
+      { file: "elsewhere.txt", severity: "critical", why: "A test failed." },
+      { file: "b.txt", severity: "minor", why: "Consider clearer wording." },
+    ],
+  };
+  expect(reviewVerdict(b.db, "g1", v, "A")).toEqual({ applied: true, state: "waiting_for_person" });
+  expect(reviewVerdict(b.db, "g1", v, "A").applied).toBe(false);
+  expect(workTicketById(b.db, "T1")?.review_rounds).toBe(0);
+  expect(workTicketById(b.db, "T2")).toMatchObject({
+    state: "done",
+    waits: "person",
+    review_rounds: 3,
+  });
+  expect(reopens(b, "T2")).toBe(0);
+  expect(workTicketById(b.db, "T2")?.note).toContain("A test failed.");
+});
 
 test("c7: the last allowed group-review reopening works and raises the count; the next is refused for a person", () => {
   const b = stand(2);
@@ -161,8 +233,8 @@ test("a mixed group review hands capped findings to a person after the other fix
         head: H1,
         pass: false,
         findings: [
-          { file: "b.txt", why: "The footer still ignores the header." },
-          { file: "a.txt", why: "The title is missing." },
+          { file: "b.txt", severity: "critical", why: "The footer still ignores the header." },
+          { file: "a.txt", severity: "critical", why: "The title is missing." },
         ],
       },
       "A",
