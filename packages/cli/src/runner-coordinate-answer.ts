@@ -36,6 +36,7 @@ import {
   type Kept,
   keyOf,
   messageOf,
+  postJobEnd,
   renewJob,
   settleJobSalvage,
 } from "./runner-coordinate-keep.ts";
@@ -131,7 +132,7 @@ export async function answerJob(
   const end = async (body: Record<string, unknown>): Promise<boolean | "gone"> => {
     for (let n = 1; ; n++) {
       try {
-        await r.own.client.call("POST", `${r.project}/ask-jobs/end`, { body: { ...key, ...body } });
+        await postJobEnd(r, { ...key, ...body });
         return true;
       } catch (e) {
         if (jobGone(e)) return "gone";
@@ -231,6 +232,10 @@ export async function answerJob(
     } catch (e) {
       if (e instanceof HandedOver) outcome = "handed-over";
       else outcome = e instanceof Preserved ? "preserved" : { failed: (e as Error).message };
+    }
+    if (job.cleanupPending) {
+      r.say(`coordinator job ${message}: API key cleanup is pending`);
+      return true;
     }
     // A preserve that comes after the job ended its work changes nothing: its end is delivered.
     if (preserving && !endedWork(job) && !gone && outcome !== "handed-over") outcome = "preserved";

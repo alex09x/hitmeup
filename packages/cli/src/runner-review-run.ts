@@ -136,13 +136,14 @@ function field(v: unknown, name: string): string {
 }
 
 /** The verdict of the reviewer of hand-off `h`: its file in the scope pinned as `open`, else its last message. */
-function verdictOf(h: unknown, open: Pinned, scope: string): VerdictFollow {
+function verdictOf(h: unknown, open: Pinned, scope: string, keyed = false): VerdictFollow {
   const max = 8 * review.VERDICT_BYTES;
   return verdictFollow(
     h,
     criterionIds(h),
     (said) => verdictTaken(() => readNamed(open, VERDICT, max), said, max),
     () => rmSync(join(scope, VERDICT), { force: true }),
+    keyed,
   );
 }
 
@@ -267,7 +268,7 @@ function candidateSteps(job: Job): PlanSteps<review.ReviewEnd> {
       if (ocr.file !== undefined) more.push(["HMU_REVIEW_OCR", ocr.file]);
       // A refused verdict goes back to the reviewer in the same session of this
       // Run (same candidate, checkout and fences); the old file is removed first.
-      fix = verdictOf(h, open, scope);
+      fix = verdictOf(h, open, scope, job.j.key !== undefined);
       dropKept(scope);
       const host = jobHost(job, git, s, c.commit);
       const follow = job.continues(argv)
@@ -329,7 +330,7 @@ function doneSteps(job: Job): PlanSteps<review.ReviewEnd> {
     agent: async (scope, extra, open) => {
       const main = startOf(scope) ?? (await start());
       const file = join(scope, VERDICT);
-      fix = verdictOf(h, open, scope);
+      fix = verdictOf(h, open, scope, job.j.key !== undefined);
       dropKept(scope);
       const words = alreadyDonePrompt(h, file, main, criterionIds(h), askPrompt(h) + extra);
       const [argv, stdin] = await withPrompt(job, words);

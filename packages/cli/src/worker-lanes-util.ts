@@ -15,7 +15,7 @@
 // that wakes the worker for new work.
 
 import { chmodSync, existsSync, readdirSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { files } from "@hitmeup/client";
 import { parseAddress } from "./agentkey.ts";
 import type { Stop } from "./host-stop.ts";
@@ -256,6 +256,8 @@ export async function sweep(
   end?: SweepEnd,
   protectedRun: (dir: string) => boolean = () => false,
 ): Promise<string[]> {
+  const protectedFolder = (run: string) =>
+    protectedRun(run) || end?.quarantined?.(basename(run)) === true;
   const keep = days * 24 * 60 * 60 * 1000;
   const now = Date.now();
   const gone: string[] = [];
@@ -263,7 +265,7 @@ export async function sweep(
   for (const project of folders(root)) {
     for (const repo of folders(project)) {
       for (const run of folders(join(repo, "runs"))) {
-        if (protectedRun(run)) continue;
+        if (protectedFolder(run)) continue;
         let old = false;
         try {
           old = now - statSync(run).mtimeMs > keep;
@@ -281,13 +283,13 @@ export async function sweep(
               root,
               end,
               () => unlock(run),
-              () => !protectedRun(run),
+              () => !protectedFolder(run),
             )
           ) {
             // The command ran once per copy, through the ledger, before the removal.
             if (existsSync(run)) throw new Error("something was left in the folder");
             gone.push(run);
-          } else if (!protectedRun(run)) {
+          } else if (!protectedFolder(run)) {
             kept.push(`${run}: kept, the end-of-run step could not see or end all of it`);
           }
         } catch (e) {

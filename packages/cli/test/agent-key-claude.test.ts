@@ -182,7 +182,7 @@ test("c9: an agent without the api_key setting is launched exactly as before", a
   expect(logged(t.bin, "security.log")).toEqual([]);
 });
 
-test("the backstop finds a key that straddles its pieces, in a file of any size", () => {
+test("the backstop finds a key that straddles its pieces, in a file of any size", async () => {
   const t = fresh();
   const dir = join(t.own, "deep");
   mkdirSync(dir, { recursive: true });
@@ -192,7 +192,7 @@ test("the backstop finds a key that straddles its pieces, in a file of any size"
     Buffer.concat([Buffer.alloc(piece - 5, "a"), Buffer.from(t.key), Buffer.alloc(9, "b")]),
   );
   writeFileSync(join(dir, "clean.bin"), Buffer.alloc(3 * piece, "x"));
-  expect(scanFor(t.own, t.key)).toEqual(["deep/straddle.bin"]);
+  expect(await scanFor(t.own, t.key)).toEqual(["deep/straddle.bin"]);
   expect(existsSync(join(dir, "straddle.bin"))).toBe(false);
   expect(existsSync(join(dir, "clean.bin"))).toBe(true);
 });

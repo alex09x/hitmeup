@@ -22,6 +22,15 @@ import type { RunUsage } from "./agent-cost-calc.ts";
 import { streamUsage } from "./agent-cost-stream.ts";
 import { creditFailure } from "./agent-credit.ts";
 import type { KeyAgent, KeyLaunch } from "./agent-key.ts";
+import {
+  clearKeyCleanup,
+  hasKeyCleanup,
+  identifyKey,
+  type KeyCleanup,
+  saveKeyCleanup,
+} from "./agent-key-cleanup.ts";
+import { lockAgentHome } from "./agent-key-fence.ts";
+import { type BeforeAgent, keyProcess, waitForKeyGroup } from "./agent-key-process.ts";
 import { at } from "./json.ts";
 import { CLAUDE_LIMIT, type LimitKey, limitOfProgram } from "./limit-key.ts";
 import { OutputBuffer } from "./output-buffer.ts";
@@ -151,7 +160,11 @@ export class Job {
   #early = false;
   /** Released at all: the `after` hook waits for the worker that goes on with the Run. */
   #let = false;
-  #inPipes = false;
+  #cleanupPending = false;
+
+  get cleanupPending(): boolean {
+    return this.#cleanupPending;
+  }
   /** The reason the agent of this Run was switched off for (credit or key), once it was. */
   #off: string | undefined;
   constructor(readonly j: JobInit) {
@@ -266,7 +279,7 @@ export class Job {
   }
 
   canHandOver(argv: string[]): boolean {
-    return !this.#inPipes && !this.continues(argv);
+    return this.j.key === undefined && !this.continues(argv);
   }
 
   /** The limit key of the agent that runs `argv`: the catalog's, else its program's. */
@@ -292,6 +305,7 @@ export class Job {
     follow?: Follow,
   ): Promise<Done> {
     try {
+      if (this.cleanupPending) throw new Error("the API key cleanup is pending");
       const done = await this.#agentRun(argv, cwd, stdin, timeoutMs, more, follow);
       requireInfrastructure(done, true);
       this.#noteCredit(done);
@@ -349,10 +363,14 @@ export class Job {
     if (this.preserving) throw new Preserved();
     // The one place the agent's own environment is made, for ACP and a detached start alike:
     // the key's entries go to the agent's process, never to the checks, Git or hooks.
+    const agent = this.j.key;
+    using fence = agent === undefined ? undefined : lockAgentHome(agent.root, agent.agent);
     let key: KeyLaunch | undefined;
-    if (this.j.key !== undefined) {
+    if (agent !== undefined) {
+      if (fence === undefined || fence.pending())
+        return new Done(undefined, "", "", "the API key agent home is busy or needs cleanup", 0);
       this.j.still?.(argv);
-      const k = await this.j.key.launch(argv);
+      const k = await agent.launch(argv);
       if ("refused" in k) return new Done(undefined, "", "", k.refused, 0);
       key = k;
       // The key was read with a wait: looked at again, with none before the start.
@@ -361,18 +379,73 @@ export class Job {
     this.#launched = true;
     this.j.still?.(argv);
     const folders = [dirname(cwd), agentDir(cwd)];
+    let note: KeyCleanup | undefined;
+    const beforeAgent =
+      agent && key && fence
+        ? (pid: number) => {
+            const record: KeyCleanup = {
+              run: this.id,
+              agent: agent.agent,
+              repo: str(this.j.handoff, "repo", "name"),
+              home: key.home,
+              folder: this.folder,
+              folders,
+              service: agent.service,
+              ...identifyKey(key.credential),
+              process: keyProcess(pid),
+              discard: false,
+            };
+            try {
+              fence.mark(this.j.state, this.id);
+              saveKeyCleanup(this.j.state, record);
+            } catch (e) {
+              // The gate stays shut. A failed directory sync can still have installed the note.
+              this.#cleanupPending = hasKeyCleanup(this.j.state, this.id);
+              throw e;
+            }
+            note = record;
+            this.#cleanupPending = true;
+          }
+        : undefined;
     // While the agent runs, the key it writes into its report is masked at once and again
     // every beat, so the raw text is on disk for a moment only, not until the agent ends.
-    const beat = key ? setInterval(() => key.mask(folders), MASK_EVERY_MS) : undefined;
+    let masking: Promise<void> | undefined;
+    const beat =
+      key &&
+      setInterval(() => {
+        masking ??= key
+          .mask(folders)
+          .catch(() => {})
+          .finally(() => {
+            masking = undefined;
+          });
+      }, MASK_EVERY_MS);
     try {
       const env = [...more, ...(key?.set ?? [])];
-      return await this.#start(argv, cwd, stdin, timeoutMs, env, key !== undefined, follow);
+      return await this.#start(argv, cwd, stdin, timeoutMs, env, beforeAgent, follow);
     } finally {
       clearInterval(beat);
-      // The backstop, also after a failed or stopped agent; and the key masked in the Run's
-      // own files (the agent's report and output), so that none of them keeps it.
-      key?.after(folders);
+      await masking;
+      if (key !== undefined && note !== undefined) await this.#scrub(key, note);
     }
+  }
+
+  async #scrub(key: KeyLaunch, note: KeyCleanup): Promise<void> {
+    try {
+      if (note.process !== null) {
+        if (!(await waitForKeyGroup(note.process.pgid))) throw new Error("agent group still live");
+        note.process = null;
+        saveKeyCleanup(this.j.state, note);
+      }
+      if (await key.after(note.folders)) {
+        clearKeyCleanup(this.j.state, this.id);
+        this.#cleanupPending = false;
+        return;
+      }
+    } catch {
+      // The record is kept for a later pass.
+    }
+    throw new Error("the API key cleanup is pending");
   }
 
   async #start(
@@ -381,14 +454,15 @@ export class Job {
     stdin: string | undefined,
     timeoutMs: number,
     more: [string, string][],
-    protect: boolean,
+    beforeAgent: BeforeAgent | undefined,
     follow?: Follow,
   ): Promise<Done> {
     const kind = driverOf(this.cfg.protocol, argv);
     this.send(kind, []);
     // The invocation's own key in the ledger: when it began (a detached agent: its record's start).
     const began = { at: Date.now() };
-    if (kind === "acp") return this.#acp(argv, cwd, stdin, timeoutMs, more, follow, began.at);
+    if (kind === "acp")
+      return this.#acp(argv, cwd, stdin, timeoutMs, more, follow, began.at, beforeAgent);
     const dir = agentDir(cwd);
     const stdout =
       kind === "none" ? join(dir, "stdout.txt") : join(dirname(cwd), "agent-output.jsonl");
@@ -404,8 +478,7 @@ export class Job {
     // in the worker's pipes and preserve the Run on a drain, as with ACP.
     // Only the agent that holds a key stays in pipes: a subscription agent of another
     // Run keeps its detached start and its handover, whatever is registered meanwhile.
-    this.#inPipes = protect;
-    if (this.#inPipes) {
+    if (this.j.key !== undefined) {
       const output = new OutputBuffer();
       const done = await this.#observe(
         kind,
@@ -414,7 +487,12 @@ export class Job {
         () => output.view(),
         () =>
           local(
-            { ...x, onStdout: (bytes) => output.push(bytes), gentle: () => this.preserving },
+            {
+              ...x,
+              ...(beforeAgent === undefined ? {} : { beforeAgent }),
+              onStdout: (bytes) => output.push(bytes),
+              gentle: () => this.preserving,
+            },
             this.j.cancel,
           ),
         this.j.billing,
@@ -561,6 +639,7 @@ export class Job {
     more: [string, string][],
     follow?: Follow,
     began = Date.now(),
+    beforeAgent?: BeforeAgent,
   ): Promise<Done> {
     let program = argv;
     let prompt = stdin;
@@ -606,7 +685,15 @@ export class Job {
     }, EVERY_MS);
     let done: Done;
     try {
-      done = await runAcp(program, set, s, timeoutMs, this.j.cancel, this.j.preserving);
+      done = await runAcp(
+        program,
+        set,
+        s,
+        timeoutMs,
+        this.j.cancel,
+        this.j.preserving,
+        beforeAgent,
+      );
     } finally {
       clearInterval(tick);
     }

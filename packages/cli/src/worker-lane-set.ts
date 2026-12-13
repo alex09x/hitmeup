@@ -16,11 +16,13 @@ import type { Failure } from "./failure.ts";
 import type { Unsent } from "./worker-deploy-report.ts";
 import type { DrainedRun } from "./worker-drain.ts";
 import type { Dry } from "./worker-dry.ts";
+import { KeyCleanupRetries } from "./worker-key-retry.ts";
 import { shortRole } from "./worker-lane-drain.ts";
 import type { Drained } from "./worker-lanes.ts";
 
 /** The lanes that run now. */
 export class Lanes {
+  readonly keyCleanup = new KeyCleanupRetries();
   /** Each running lane (`addr\0lane`), with its tool ("*") when it is an agent Run. */
   readonly busy = new Map<string, string | undefined>();
   /** The Run or Ticket id each running lane works on now, where it knows one (set from the Runner or Queue). */

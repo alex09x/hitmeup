@@ -223,9 +223,14 @@ export async function settleQueuedSalvage(r: Runner, k: kept.Kept): Promise<bool
 }
 
 /** Send the end of `k` (a Run with none had its Runner die under it), its result pushed first; then forget it. */
-export async function settle(r: Runner, k: kept.Kept, given?: string): Promise<void> {
+export async function settle(
+  r: Runner,
+  k: kept.Kept,
+  given?: string,
+  discard = false,
+): Promise<true | undefined> {
   if (r.stop.isSet) return;
-  if (k.withdraw) {
+  if (k.withdraw && !discard) {
     try {
       await r.own.client.call("POST", `${r.project}/runs/${segment(kept.keptId(k))}/withdraw`, {
         body: { fence: kept.keptFence(k) },
@@ -240,12 +245,13 @@ export async function settle(r: Runner, k: kept.Kept, given?: string): Promise<v
   const name = kept.keptName(k);
   if (k.gone === true) {
     // The server already said the Run is gone: no result push, no end; only the folder is left.
-    if (!(await keepGone(r, k))) return;
+    if (!discard && !(await keepGone(r, k))) return;
     r.endsAfter("ended");
-    await forget(r, k);
-    return;
+    if (discard) forgetDiscarded(r, k);
+    else await forget(r, k);
+    return true;
   }
-  if (!(await keepFolder(r, k))) return;
+  if (!discard && !(await keepFolder(r, k))) return;
   let said = given;
   const shape = kept.isRequestRun(k);
   let end: End = k.end ?? { failed: "the Runner stopped during the Run" };
@@ -288,12 +294,14 @@ export async function settle(r: Runner, k: kept.Kept, given?: string): Promise<v
     // next pass keeps trying the folder only and never sends this end again.
     k.gone = true;
     kept.keep(r.state, k);
-    if (!(await keepGone(r, k))) return;
+    if (!discard && !(await keepGone(r, k))) return;
   } else {
     throw agentApi(answer.e);
   }
   r.endsAfter("ended");
-  await forget(r, k);
+  if (discard) forgetDiscarded(r, k);
+  else await forget(r, k);
+  return true;
 }
 
 /**
@@ -357,6 +365,12 @@ export function endOptions(r: Runner): EndCommandOptions {
     r.say(`end-of-run commands not run: ${(e as Error).message}`);
   }
   return { setting, log: (l) => r.say(l) };
+}
+
+/** The quarantined folder is removed by recovery. Finalize only the claim here. */
+function forgetDiscarded(r: Runner, k: kept.Kept): void {
+  finishHeld(salvageRoots(r.env), k.handoff, kept.keptId(k));
+  kept.forget(r.state, kept.keptId(k));
 }
 
 /** Drop the folder and the record of `k`. */

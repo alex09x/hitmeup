@@ -198,7 +198,7 @@ export async function planWork<T>(job: Job, layout: PlanLayout, steps: PlanSteps
     if (open !== undefined) closeDir(open);
     // A handed-over Run's folder is its running agent's: nothing in it is touched,
     // and its kept record stays with no end for the next worker to adopt the agent.
-    if (!handedOverJob(job)) {
+    if (!job.cleanupPending && !handedOverJob(job)) {
       if (scope !== undefined) steps.after?.(scope);
       await settleScope(job, layout, { scope, start, complete });
     }

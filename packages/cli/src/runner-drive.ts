@@ -303,6 +303,10 @@ export async function doRun(
         : undefined;
     if (refused !== undefined)
       r.say(`run ${id}: the activity list was not fully taken (${refused}); the Run goes on`);
+    if (job.cleanupPending) {
+      r.say(`run ${id}: API key cleanup is pending`);
+      return out.kind === "quit" || out.kind === "preserve" ? "quit" : "idle";
+    }
     if (out.kind === "built" && job.switchedOff !== undefined)
       return repeatOff(r, k, job.switchedOff);
     if (out.kind === "preserve") {

@@ -93,6 +93,7 @@ test("a failed agent's registered value is masked in the Done, activity, Run rep
 
     let sent: unknown;
     const runner = {
+      env: { configDir: s.state },
       state: s.state,
       project: "/v1/projects/test",
       stop: { isSet: false, stopped: () => never },
@@ -174,13 +175,15 @@ exit 1
     // Only a Run whose agent holds a key stays in pipes (a subscription agent of another Run
     // keeps its detached start): the key agent is a stand-in that hands out the secret.
     const key: KeyAgent = {
+      root: s.state,
       agent: "api-stand-in",
       service: "hitmeup-stand-in",
       launch: async () => ({
+        credential: SECRET,
         set: [["FAKE_VALUE", SECRET]],
         home: "",
-        mask: () => {},
-        after: () => undefined,
+        mask: async () => {},
+        after: async () => true,
       }),
       forget: () => {},
     };

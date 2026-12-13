@@ -13,6 +13,7 @@
 // the Runner's check evidence, and writes a verdict that is read strictly.
 
 import { review } from "@hitmeup/proto";
+import { safeAgentResult } from "./agent-key-result.ts";
 import { at } from "./json.ts";
 import { scopeNote } from "./runner-check-scope.ts";
 import { hasTestResult, RESULT_MARK } from "./runner-check-tests.ts";
@@ -270,6 +271,7 @@ export function verdictFollow(
   ids: string[],
   take: (said: string) => string,
   reset: () => void,
+  keyed = false,
 ): VerdictFollow {
   let asked = 0;
   let verdict: review.Verdict | undefined;
@@ -278,15 +280,16 @@ export function verdictFollow(
     let text = "";
     try {
       text = take(said);
-      verdict = readVerdict(h, text, ids);
+      const parsed = readVerdict(h, text, ids);
+      verdict = keyed ? safeAgentResult(parsed, "verdict") : parsed;
       return { v: verdict, why: "" };
     } catch (e) {
       const why = (e as Error).message;
       if (e instanceof VerdictRefused) text = e.text;
       if (asked >= CORRECTIONS) return { why };
       asked++;
-      reset();
-      return { why, next: correctionPrompt(why, text) };
+      if (!keyed) reset();
+      return { why, next: correctionPrompt(why, keyed ? "" : text) };
     }
   };
   return {

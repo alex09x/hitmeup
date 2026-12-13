@@ -247,10 +247,9 @@ export class Git {
   }
 
   /** Let go of what the mirror held for Run `id`. */
-  async drop(mirror: string, id: string): Promise<void> {
-    await this.ok(mirror, ["update-ref", "-d", "--", `refs/hmu/run/${id.toLowerCase()}`]).catch(
-      () => {},
-    );
+  async drop(mirror: string, id: string, strict = false): Promise<void> {
+    const release = this.ok(mirror, ["update-ref", "-d", "--", `refs/hmu/run/${id.toLowerCase()}`]);
+    await (strict ? release : release.catch(() => {}));
   }
 
   /** Push with `lease`: a refusal by the remote is told apart from a failure. */

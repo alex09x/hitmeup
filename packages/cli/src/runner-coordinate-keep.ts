@@ -24,6 +24,8 @@ import { existsSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { ClientError, files } from "@hitmeup/client";
 import { agentApi } from "./agent.ts";
+import { syncDir } from "./agent-key-cleanup.ts";
+import { isMissing } from "./agent-key-path.ts";
 import { finishHeld } from "./carry-over.ts";
 import { at } from "./json.ts";
 import type { Pass, Runner } from "./runner.ts";
@@ -129,6 +131,34 @@ function keptJobs(r: Runner): Record<string, unknown>[] {
 export const jobGone = (e: unknown) =>
   e instanceof ClientError &&
   (e.server?.code === "address.not_found" || e.server?.code === "work.run_gone");
+
+export const postJobEnd = (r: Runner, body: Record<string, unknown>) =>
+  r.own.client.call("POST", `${r.project}/ask-jobs/end`, { body });
+
+/** Fail a quarantined coordinator job without opening or carrying over its reply. */
+export async function discardCoordinateJob(
+  r: Runner,
+  id: string,
+  reason: string,
+): Promise<boolean> {
+  const h = files.loadJson(join(r.state, JOBS), fileOf(id));
+  if (h !== undefined) {
+    if (r.stop.isSet) return false;
+    try {
+      await postJobEnd(r, { ...keyOf(h), failed: reason });
+    } catch (e) {
+      if (!jobGone(e)) throw agentApi(e);
+    }
+    forgetJob(r, h as Record<string, unknown>);
+  }
+  try {
+    syncDir(join(r.state, JOBS));
+  } catch (e) {
+    if (!isMissing(e)) throw e;
+    syncDir(r.state);
+  }
+  return true;
+}
 
 /** Renew the claim `h`: whether the job is still this claim's; throws when the server gave no word. */
 export async function renewJob(r: Runner, h: unknown): Promise<boolean> {
@@ -247,9 +277,7 @@ export async function settleJobSalvage(
       "saved" in outcome ? `copied to the salvage folder ${outcome.saved}` : outcome.failed;
     const failed = `${where}. The job cannot continue in its folder: ${transfer.why}`;
     try {
-      await r.own.client.call("POST", `${r.project}/ask-jobs/end`, {
-        body: { ...keyOf(h), failed: failed.slice(0, 300) },
-      });
+      await postJobEnd(r, { ...keyOf(h), failed: failed.slice(0, 300) });
     } catch (e) {
       r.say(`coordinator job ${messageOf(h)}: the end was not taken: ${(e as Error).message}`);
     }

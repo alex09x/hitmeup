@@ -8,117 +8,179 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// What is done about a key in files: the backstop scan of the agent's own
-// folder (a file with the key is deleted), and the masking of the key in the
-// text files the agent writes for the Run (its report). Masking never touches
-// the shape of a structured file: in a JSON file only the strings of the
-// free-text fields are masked, so a short key cannot break its field names
-// or its fixed words (a verdict the Runner reads stays valid).
-
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  readSync,
-  rmSync,
-  writeSync,
-} from "node:fs";
+import { closeSync, fstatSync, fsyncSync, read, write } from "node:fs";
 import { extname, join, relative } from "node:path";
+import { promisify } from "node:util";
+import { CleanupDir, isMissing } from "./agent-key-path.ts";
+import { redactResultText, resultMatches } from "./agent-key-result.ts";
+
+const readAt = promisify(read);
+const writeAt = promisify(write);
+
+/** Structured files the Runner reads from an invocation's result folders. */
+const RESULTS = new Set([
+  "agent-output.jsonl",
+  "ask.json",
+  "plan-review.json",
+  "plan-lead.json",
+  "lead-decision.json",
+  "rerun.json",
+  "question-review.json",
+  "shape.json",
+  "verdict.json",
+]);
 
 /** The backstop reads a file in pieces of this size, so no file is too large for it. */
 const CHUNK = 1024 * 1024;
 /** The largest file whose content is rewritten with the key masked; a larger one is deleted. */
 const REWRITE_MAX = 64 * 1024 * 1024;
-/** The fields of a structured file that hold free text written for a reader (a reason, a finding). */
-const FREE_TEXT = new Set([
-  "reason",
-  "text",
-  "tail",
-  "summary",
-  "note",
-  "message",
-  "report",
-  "why",
-  "detail",
-  "description",
-  "title",
-]);
+const OUTPUTS = new Set([...RESULTS, "report.md", "reply.txt", "stdout.txt", "stderr.txt"]);
 
-/** Delete every file under `home` that holds `key` (links are not followed); their paths in it. */
-export function scanFor(home: string, key: string): string[] {
-  const needle = Buffer.from(key);
-  const found: string[] = [];
-  const walk = (dir: string) => {
-    let names: string[];
+async function walkFiles(
+  root: string,
+  deep: boolean,
+  visit: (dir: CleanupDir, name: string, rel: string) => Promise<void>,
+  durable: boolean,
+  skip?: string,
+  metadata?: (dir: CleanupDir, name: string, rel: string, link: boolean) => boolean,
+): Promise<string[]> {
+  const blocked: string[] = [];
+  const walk = async (dir: CleanupDir) => {
     try {
-      names = readdirSync(dir);
+      for (const entry of dir.entries()) {
+        const path = join(dir.path, entry.name);
+        const rel = relative(openPath, path);
+        try {
+          if (metadata?.(dir, entry.name, rel, entry.isSymbolicLink())) continue;
+          if (entry.name === skip && dir.path === openPath) continue;
+          if (entry.isFile()) await visit(dir, entry.name, rel);
+          else if (deep && entry.isDirectory()) {
+            using child = dir.child(entry.name);
+            await walk(child);
+          } else if (durable && !entry.isSymbolicLink() && !entry.isDirectory()) {
+            blocked.push(path);
+          }
+        } catch (e) {
+          if (!isMissing(e)) blocked.push(path);
+        }
+      }
+      dir.assertCurrent();
+      if (durable) dir.sync();
     } catch {
-      return;
-    }
-    for (const name of names) {
-      const path = join(dir, name);
-      let st: ReturnType<typeof lstatSync>;
-      try {
-        st = lstatSync(path);
-      } catch {
-        continue;
-      }
-      if (st.isDirectory()) walk(path);
-      else if (st.isFile() && holds(path, needle)) {
-        rmSync(path, { force: true });
-        found.push(relative(home, path));
-      }
+      blocked.push(dir.path);
     }
   };
-  walk(home);
+  let openPath = root;
+  try {
+    using dir = CleanupDir.open(root);
+    openPath = dir.path;
+    await walk(dir);
+  } catch (e) {
+    if (!isMissing(e)) blocked.push(root);
+  }
+  return blocked.map((path) => relative(openPath, path) || ".");
+}
+
+/** Delete key-bearing files from the agent's home, recording findings even if unlink fails. */
+export async function scrubHome(home: string, key: string, beforeDelete?: (file: string) => void) {
+  const needle = Buffer.from(key);
+  const found: string[] = [];
+  const blocked = await walkFiles(
+    home,
+    true,
+    async (dir, name, rel) => {
+      const links = await holds(dir, name, needle);
+      if (links === undefined) return;
+      found.push(rel);
+      try {
+        beforeDelete?.(rel);
+      } catch {
+        throw new Error("could not persist the agent switch-off");
+      }
+      if (links !== 1) throw new Error("the key-bearing home file has other links");
+      dir.remove(name);
+    },
+    true,
+    undefined,
+    (dir, name, _, link) => {
+      if (name.includes(key) || (link && dir.linkTarget(name).includes(needle)))
+        throw new Error("key found in agent home path or link target");
+      return false;
+    },
+  );
+  return { found, blocked };
+}
+
+export async function scanFor(home: string, key: string): Promise<string[]> {
+  const { found, blocked } = await scrubHome(home, key);
+  if (blocked.length > 0) throw new Error("the agent's own folder could not be scrubbed");
   return found;
 }
 
-/** Whether the regular file `path` holds `needle`, read in bounded pieces that overlap. */
-export function holds(path: string, needle: Buffer): boolean {
-  let fd: number;
+/** Read only up to the size seen when opening the fd, even if the agent appends continuously. */
+async function holds(
+  dir: CleanupDir,
+  name: string,
+  needle: Buffer,
+  durable = false,
+  limit = Infinity,
+  decoded = false,
+): Promise<number | undefined> {
+  const fd = dir.openFile(name);
   try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch {
-    return false;
-  }
-  try {
-    const keep = needle.length - 1;
-    const buf = Buffer.alloc(CHUNK + keep);
+    const st = fstatSync(fd);
+    if (!st.isFile()) throw new Error("not a regular file");
+    if (st.size > limit) return;
+    if (durable) fsyncSync(fd);
+    if (decoded) {
+      if (st.size > REWRITE_MAX) throw new Error("structured output is too large to inspect");
+      const data = await readStable(fd, st.size);
+      const matched = data.includes(needle) || decodedMatch(name, data, needle.toString());
+      return matched ? fstatSync(fd).nlink : undefined;
+    }
+    const buf = Buffer.alloc(CHUNK + needle.length - 1);
     let have = 0;
-    for (;;) {
-      const got = readSync(fd, buf, have, CHUNK, null);
-      if (got === 0) return false;
-      have += got;
-      if (buf.subarray(0, have).includes(needle)) return true;
-      // The last bytes may begin the key: they head the next piece.
-      const tail = Math.min(keep, have);
+    for (let at = 0; at < st.size; ) {
+      const { bytesRead } = await readAt(fd, buf, have, Math.min(CHUNK, st.size - at), at);
+      if (bytesRead === 0) throw new Error("file shortened during scan");
+      at += bytesRead;
+      have += bytesRead;
+      if (buf.subarray(0, have).includes(needle)) return fstatSync(fd).nlink;
+      const tail = Math.min(needle.length - 1, have);
       buf.copy(buf, 0, have - tail, have);
       have = tail;
     }
-  } catch {
-    return false;
   } finally {
     closeSync(fd);
   }
 }
 
-/** `value` with the key replaced by `fill` in the strings of its free-text fields only. */
-function maskFields(value: unknown, key: string, fill: string, free: boolean): unknown {
-  if (typeof value === "string") return free ? value.split(key).join(fill) : value;
-  if (Array.isArray(value)) return value.map((v) => maskFields(v, key, fill, free));
-  if (value !== null && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) {
-      out[k] = maskFields(v, key, fill, FREE_TEXT.has(k));
+function decodedMatch(name: string, data: Buffer, key: string): boolean {
+  const text = data.toString("utf8");
+  const lines = name.endsWith(".jsonl") ? text.split("\n") : [text];
+  return lines.some((line) => {
+    let value: unknown;
+    try {
+      value = JSON.parse(line);
+    } catch {
+      // The full object (or this JSONL line) cannot be consumed as JSON.
+      return false;
     }
-    return out;
+    return resultMatches(value, (word) => word.includes(key));
+  });
+}
+
+/** Bound the read and detect a concurrent writer extending or shortening the file. */
+async function readStable(fd: number, length: number): Promise<Buffer> {
+  const data = Buffer.alloc(length + 1);
+  let size = 0;
+  while (size < data.length) {
+    const { bytesRead } = await readAt(fd, data, size, data.length - size, size);
+    if (bytesRead === 0) break;
+    size += bytesRead;
   }
-  return value;
+  if (size !== length) throw new Error("file changed during scan");
+  return data.subarray(0, size);
 }
 
 /**
@@ -149,7 +211,13 @@ function masked(name: string, data: Buffer, key: string): Buffer | undefined {
   const out = (ext === ".jsonl" ? text.split("\n") : [text]).map((l) => {
     if (l.trim() === "") return l;
     const v = JSON.parse(l);
-    const next = JSON.stringify(maskFields(v, key, fill, false));
+    const next = JSON.stringify(
+      redactResultText(
+        v,
+        (word) => word.split(key).join(fill),
+        name === "verdict.json" ? "verdict" : "",
+      ),
+    );
     if (next === JSON.stringify(v)) return l;
     changed = true;
     const pad = Buffer.byteLength(l) - Buffer.byteLength(next);
@@ -163,7 +231,7 @@ function masked(name: string, data: Buffer, key: string): Buffer | undefined {
 }
 
 /** Write into `fd` the stretches where `after` differs from `before` (same length), nothing else. */
-function overwrite(fd: number, before: Buffer, after: Buffer): void {
+async function overwrite(fd: number, before: Buffer, after: Buffer): Promise<void> {
   for (let i = 0; i < before.length; ) {
     if (before[i] === after[i]) {
       i++;
@@ -171,8 +239,11 @@ function overwrite(fd: number, before: Buffer, after: Buffer): void {
     }
     let j = i;
     while (j < before.length && before[j] !== after[j]) j++;
-    writeSync(fd, after, i, j - i, i);
-    i = j;
+    while (i < j) {
+      const { bytesWritten } = await writeAt(fd, after, i, j - i, i);
+      if (bytesWritten === 0) throw new Error("the masked file could not be written");
+      i += bytesWritten;
+    }
   }
 }
 
@@ -181,60 +252,77 @@ function overwrite(fd: number, before: Buffer, after: Buffer): void {
  * same length, only the bytes of the key changed. The file is never replaced, so
  * a writer that holds it open writes into the file that is read.
  */
-function maskInPlace(path: string, name: string, key: string): void {
-  const fd = openSync(path, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+async function maskInPlace(dir: CleanupDir, name: string, key: string): Promise<void> {
+  const fd = dir.openFile(name, true);
   try {
-    if (!fstatSync(fd).isFile()) throw new Error("not a regular file");
-    const data = readFileSync(fd);
-    const next = masked(name, data, key);
-    if (next !== undefined) overwrite(fd, data, next);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.nlink !== 1 || st.size > REWRITE_MAX)
+      throw new Error("file cannot be masked in place");
+    const before = await readStable(fd, st.size);
+    if (fstatSync(fd).nlink !== 1) throw new Error("file gained another link before masking");
+    const next = masked(name, before, key);
+    if (next !== undefined) {
+      await overwrite(fd, before, next);
+      fsyncSync(fd);
+    }
   } finally {
     closeSync(fd);
   }
 }
 
-/**
- * Mask `key` in the regular files directly inside each of `dirs` (the Run's own
- * folders: the agent's report and the files it writes), so that no file of the
- * Run keeps what the agent wrote as the key. Each file is masked where it lies
- * (the same inode and length, see `masked`), never replaced by another file,
- * because the agent may still hold it open. Text is masked as it is; a JSON
- * file only in its free-text fields. A file that cannot be masked (too large,
- * not readable as its kind, not writable) is deleted; the paths of those that
- * hold the key still are returned. While the agent runs (`last` false) a file
- * that cannot be masked is left for the pass after it.
- */
-export function maskFiles(dirs: string[], key: string, last = true): string[] {
+/** Keep the live beat on immediate outputs. The final scan detects leaks in the checkout
+ * and other nested files without altering them. A match keeps the Run quarantined. */
+export async function maskFiles(dirs: string[], key: string, last = true): Promise<string[]> {
   const needle = Buffer.from(key);
-  const left: string[] = [];
-  for (const dir of dirs) {
-    let names: string[];
-    try {
-      names = readdirSync(dir);
-    } catch {
-      continue;
-    }
-    for (const name of names) {
-      const path = join(dir, name);
-      try {
-        const st = lstatSync(path);
-        if (!st.isFile() || !holds(path, needle)) continue;
-        if (st.size <= REWRITE_MAX) {
+  const blocked: string[] = [];
+  for (const root of dirs) {
+    const left = await walkFiles(
+      root,
+      last,
+      async (dir, name, rel) => {
+        const output = rel === name && OUTPUTS.has(name);
+        if (!last && !output) return;
+        const decoded = RESULTS.has(name);
+        const links = await holds(
+          dir,
+          name,
+          needle,
+          last && output,
+          last ? Infinity : REWRITE_MAX,
+          decoded,
+        );
+        if (links === undefined && (!last || !name.includes(key))) return;
+        if (!output) throw new Error("key found outside the invocation outputs");
+        if (links !== undefined && links !== 1)
+          throw new Error("key-bearing output has other links");
+        if (!last || !name.includes(key)) {
           try {
-            // A structured file with the key only outside its free text stays as it is.
-            maskInPlace(path, name, key);
-            continue;
+            await maskInPlace(dir, name, key);
+            if (!last || (await holds(dir, name, needle, true, Infinity, decoded)) === undefined)
+              return;
           } catch {
-            // A file the agent is still writing may not be whole yet: the last pass decides.
-            if (!last) continue;
-            // Not what its kind says, or not writable: removed below.
+            // Only explicit output entries may be removed.
           }
         }
-        rmSync(path, { force: true });
-      } catch {
-        left.push(join(relative(dir, path)));
-      }
-    }
+        if (last) dir.remove(name);
+      },
+      last,
+      dirs.includes(join(root, "agent")) ? "agent" : undefined,
+      last
+        ? (dir, name, rel, link) => {
+            const output = rel === name && OUTPUTS.has(name);
+            if (name.includes(key) && !output)
+              throw new Error("key found in a path outside the invocation outputs");
+            if (!link) return false;
+            if (name.includes(key) || dir.linkTarget(name).includes(needle)) {
+              if (!output) throw new Error("key found in a symlink outside the invocation outputs");
+              dir.remove(name);
+            }
+            return true;
+          }
+        : undefined,
+    );
+    blocked.push(...left);
   }
-  return left;
+  return blocked;
 }

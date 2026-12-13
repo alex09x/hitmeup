@@ -16,6 +16,7 @@
 // is refused and shown; nothing is granted silently.
 
 import { spawn } from "node:child_process";
+import { agentCommand, type BeforeAgent, openAgentGate } from "./agent-key-process.ts";
 import { childEnv, killGroup, stopGroup } from "./host-run.ts";
 import {
   claudeErrorWeek,
@@ -284,6 +285,7 @@ export function runAcp(
   cancel: Promise<string>,
   /** Whether a cancel stops the group cleanly (TERM, then KILL) and waits for it: a preserve. */
   gentle?: () => boolean,
+  beforeAgent?: BeforeAgent,
 ): Promise<Done> {
   const started = performance.now();
   const secs = () => (performance.now() - started) / 1000;
@@ -303,7 +305,8 @@ export function runAcp(
       s.feed.flush(now());
       resolve(d.masked());
     };
-    const child = spawn(program, args, {
+    const gate = agentCommand(program, args, beforeAgent);
+    const child = spawn(...gate.command, {
       cwd: s.cwd,
       env,
       detached: true,
@@ -321,6 +324,8 @@ export function runAcp(
       finish(new Done(undefined, "", "", why, secs(), undefined, why));
     });
     child.stdin.on("error", () => {});
+    const opened =
+      beforeAgent === undefined ? Promise.resolve(undefined) : openAgentGate(child, beforeAgent);
     const stderr = collectStderr(child.stderr);
     // A gentle cancel ends only once the whole group is gone; the session's own end waits for it.
     let halting = false;
@@ -382,14 +387,32 @@ export function runAcp(
       killGroup(child.pid);
       return stderr.settled(STDERR_WAIT_MS).then(() => finish(build()));
     };
-    session(peer, s, progress).then(
-      (ended) =>
-        ending(() => {
-          if ("notOffered" in ended) return stopped(ended.notOffered);
-          if (ended.turn === "end_turn") return new Done(0, "", stderr.text(), undefined, secs());
-          return stopped(`the agent stopped its turn: ${ended.turn}`);
-        }),
-      (e) => ending(() => acpEnd(e, stderr.text(), secs(), progress)),
-    );
+    opened
+      .then((why) => {
+        if (settled) return;
+        if (why !== undefined) {
+          finish(new Done(undefined, "", "", why, secs(), undefined, why));
+          return;
+        }
+        return session(peer, s, progress);
+      })
+      .then(
+        (ended) =>
+          ended === undefined
+            ? undefined
+            : ending(() => {
+                if ("notOffered" in ended) return stopped(ended.notOffered);
+                if (ended.turn === "end_turn")
+                  return new Done(0, "", stderr.text(), undefined, secs());
+                return stopped(`the agent stopped its turn: ${ended.turn}`);
+              }),
+        (e) =>
+          ending(() => {
+            const text = stderr.text();
+            if (!gate.failed(text)) return acpEnd(e, text, secs(), progress);
+            const why = `cannot start ${program}`;
+            return new Done(undefined, "", "", why, secs(), undefined, why);
+          }),
+      );
   });
 }
