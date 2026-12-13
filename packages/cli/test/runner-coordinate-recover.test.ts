@@ -15,11 +15,13 @@
 // next claim of the question.
 
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CARRIED, CARRIED_FILES } from "../src/carry-over.ts";
 import { coordinatePass } from "../src/runner-coordinate.ts";
+import { carryJob, keepJob } from "../src/runner-coordinate-keep.ts";
 import { RECORD_FILE } from "../src/runner-handover.ts";
+import { pendingSalvage } from "../src/runner-salvage.ts";
 import { carryOverFor, FOLDER } from "../src/salvage.ts";
 import { RESUME_FILE } from "../src/saved-work.ts";
 import {
@@ -40,6 +42,7 @@ import {
   type Worker,
   worker,
 } from "./runner-plan-recover-support.ts";
+import { configureSalvage } from "./runner-support.ts";
 
 afterEach(killAll);
 
@@ -60,6 +63,42 @@ const keptJob = (m: M) => join(m.state, "coordinate-jobs", "m1.json");
 
 /** One pass of the Coordinator `w` that takes a job, as its worker runs it. */
 const take = (w: Worker) => w.as(() => coordinatePass(w.r));
+
+test("a new coordinator claim can answer after the previous claim exhausted salvage", async () => {
+  const m = machine();
+  configureSalvage(m.configDir, { worktrees: undefined, salvage_max_attempts: 1 });
+  const first = worker(m);
+  const oldClaim = claim();
+  const folder = folderOf(m, "ask", "M1");
+  try {
+    keepJob(m.state, oldClaim);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "precious"), "earlier work");
+    await first.as(() => carryJob(first.r, oldClaim, "could not continue", { endFailed: true }));
+  } finally {
+    first.close();
+  }
+  const failed = pendingSalvage(m.configDir, folder);
+  if (failed?.failed === undefined) throw new Error("expected an exhausted transfer");
+  expect(failed.failed).toContain("configure an absolute worktrees directory");
+  expect(existsSync(keptJob(m))).toBe(false);
+  expect(readFileSync(join(folder, "precious"), "utf8")).toBe("earlier work");
+  expect(endsOf(m)[0]?.[1]).toMatchObject({ fence: 1, failed: expect.any(String) });
+
+  m.claims.push(claim(2));
+  program(m, "second", `echo '${REPLY}' > "$HMU_COORDINATE_REPLY"`);
+  const second = worker(m);
+  try {
+    expect(await take(second)).toBe(true);
+  } finally {
+    second.close();
+  }
+  expect(endsOf(m).at(-1)?.[1]).toMatchObject({ message: "M1", fence: 2, reply: REPLY });
+  const retained = `${folder}.retained-${failed.id}`;
+  expect(readFileSync(join(retained, "precious"), "utf8")).toBe("earlier work");
+  expect(pendingSalvage(m.configDir, retained)?.failed).toBe(failed.failed);
+  expect(pendingSalvage(m.configDir, folder)).toBeUndefined();
+});
 
 /** Preserve job M1 on a first worker whose Coordinator wrote its notes and made `held`. */
 async function preserved(m: M) {

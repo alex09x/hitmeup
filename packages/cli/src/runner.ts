@@ -52,7 +52,8 @@ import { leadRouter } from "./runner-lead-route.ts";
 import { planLeadPass, planReviewPass } from "./runner-plan-claim.ts";
 import { restartKept } from "./runner-restart.ts";
 import { resumeKept } from "./runner-resume.ts";
-import { forget, runGone, settle } from "./runner-settle.ts";
+import { sendSalvageNotices } from "./runner-salvage.ts";
+import { forget, runGone, settle, settleQueuedSalvage } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
 import {
@@ -67,13 +68,11 @@ import { current, policyPath } from "./worker-scope.ts";
 
 /** How often an idle Runner asks for work (ms). */
 const POLL_MS = 5000;
-
 export type Pass = "ran" | "idle" | "quit";
 
 export class Runner {
   down: number | undefined;
   why: string | undefined;
-
   constructor(
     readonly env: Env,
     readonly own: OwnSession,
@@ -93,15 +92,12 @@ export class Runner {
   leadWhy: string | undefined;
   /** What the last refused plan lead claim said (said once). */
   planLeadWhy: string | undefined;
-
   say(text: string): void {
     this.env.out(`${maskRegistered(text)}\n`);
   }
-
   get project(): string {
     return `/v1/projects/${segment(this.own.key.project_id)}`;
   }
-
   /** The tool the recipe names, else its program's name. */
   tool(): string {
     if (this.cfg.provider !== undefined) return this.cfg.provider.tool;
@@ -168,12 +164,14 @@ export class Runner {
     // A preserve or a handover keeps every kept Run as it is: none is settled, nothing is claimed.
     if (this.stop.isPreserving || this.stop.isHandingOver) return "quit";
     await signedIn(this.env, this.own);
+    await sendSalvageNotices(this);
     for (const k of kept.all(this.state)) {
       noteWork(kept.keptId(k) || undefined);
       if (k.withdraw) {
         await settle(this, k);
         return "idle";
       }
+      if (await settleQueuedSalvage(this, k)) continue;
       // A preserved Run goes on in its folder, and a handed-over Run adopts its agent there,
       // each with its own end key and fence.
       // A handover record of another format is read by its envelope only and converted.

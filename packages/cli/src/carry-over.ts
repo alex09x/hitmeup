@@ -44,8 +44,9 @@ import {
   carryOverFor,
   FOLDER,
   markUsed,
-  release,
   type Salvaged,
+  type SalvageRoots,
+  salvageLock,
   saveNote,
   takenBy,
 } from "./salvage.ts";
@@ -76,6 +77,7 @@ export type Carry =
   | { mode: "reuse"; entry: Salvaged; record: ResumeRecord; skipAgent: boolean }
   | { mode: "carried"; entry: Salvaged; why: string };
 
+export { finishHeld, heldCarry, releaseHeld } from "./carry-held.ts";
 export { ticketOf };
 
 /** The Run whose delivery a hand-off starts from, or null. */
@@ -95,7 +97,7 @@ export const BUILD_KIND: CarryKind = {
  * a delivery from another Run (the carry-over stays, with a note).
  */
 export async function takeCarry(
-  root: string,
+  root: SalvageRoots,
   h: unknown,
   runId: string,
   start: string,
@@ -106,21 +108,34 @@ export async function takeCarry(
   const purpose = purposeOf(h);
   const ticket = subjectOf(h);
   // The same Run asking again (it was interrupted) gets its own entry back first; no other Run does.
-  const entry = takenBy(root, purpose, ticket, runId) ?? carryOverFor(root, purpose, ticket);
-  if (entry?.note === undefined) return undefined;
-  const again = entry.note.used_by === runId;
-  if (!again) {
-    const prev = previousRun(h);
-    if (prev !== null && prev !== entry.note.previous_run) {
-      entry.note.superseded_by = prev;
-      saveNote(entry.dir, entry.note);
-      addNote(
-        entry,
-        `not taken by Run ${runId}: the Ticket already has a delivery from Run ${prev}; the saved work stays here`,
-      );
-      return undefined;
+  const pick = () => takenBy(root, purpose, ticket, runId) ?? carryOverFor(root, purpose, ticket);
+  let entry: Salvaged;
+  let again: boolean;
+  for (;;) {
+    const candidate = pick();
+    if (candidate === undefined) return undefined;
+    const dir = dirname(candidate.dir);
+    using _guard = salvageLock(dir);
+    const picked = pick();
+    if (picked?.note === undefined) return undefined;
+    // A claim or prune could have changed the first choice while we waited.
+    if (dirname(picked.dir) !== dir) continue;
+    entry = picked;
+    again = picked.note.used_by === runId;
+    if (!again) {
+      const prev = previousRun(h);
+      if (prev !== null && prev !== picked.note.previous_run) {
+        picked.note.superseded_by = prev;
+        saveNote(entry.dir, picked.note);
+        addNote(
+          entry,
+          `not taken by Run ${runId}: the Ticket already has a delivery from Run ${prev}; the saved work stays here`,
+        );
+        return undefined;
+      }
     }
-    markUsed(entry, runId);
+    if (picked.note.active !== true) markUsed(picked, runId);
+    break;
   }
   const saved = join(entry.dir, FOLDER);
   const read = readResume(saved);
@@ -156,18 +171,6 @@ export async function takeCarry(
 export function agentDone(folder: string, record: ResumeRecord): boolean {
   const committed = record.head_commit !== null && record.head_commit !== record.start_commit;
   return record.agent_complete === true || (committed && existsSync(join(folder, BUILD_REPORT)));
-}
-
-/** The carry-over Run `runId` of hand-off `h` took and still holds in salvage folder `root`, or undefined. */
-export function heldCarry(root: string, h: unknown, runId: string): Salvaged | undefined {
-  if (runId === "") return undefined;
-  return takenBy(root, purposeOf(h), subjectOf(h), runId);
-}
-
-/** Note on the carry-over Run `runId` of hand-off `h` holds that it is gone and never delivers; it stays used. */
-export function releaseHeld(root: string, h: unknown, runId: string, why: string): void {
-  const held = heldCarry(root, h, runId);
-  if (held !== undefined) release(held, runId, why);
 }
 
 /** `path` renamed beside itself to `<path>-earlier` (a number after it when that is taken), when there is one. */

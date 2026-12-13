@@ -379,7 +379,11 @@ const hasFiles = (p: string) => {
 export function recoveryOnlyAt(d: string, role: Role): boolean {
   if (role === "chat") return answers.allAt(d).some((a) => a.parked === null);
   if (role === "queue") return existsSync(join(d, "observed.json")) || hasFiles(join(d, "cleanup"));
-  return hasFiles(join(d, "runs"));
+  return (
+    hasFiles(join(d, "runs")) ||
+    (role === "shape" && hasFiles(join(d, "coordinate-jobs"))) ||
+    hasFiles(join(d, "salvage-notices"))
+  );
 }
 
 export function journalsAt(d: string, role: Role): boolean {

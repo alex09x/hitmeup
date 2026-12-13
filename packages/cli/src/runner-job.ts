@@ -111,8 +111,9 @@ export interface JobInit {
   preserving?: () => boolean;
   /** The end-of-run setting and the Run log, for the scopes discarded while the Run runs. */
   end?: EndCommandOptions;
-  /** The salvage folder of the worker state, whose carry-over of its Ticket a build Run takes. */
-  salvage?: string;
+  /** Current and legacy carry-over directories. */
+  salvage?: import("./salvage.ts").SalvageRoots;
+  saveForRecovery?: (folder: string, start: string | null, why: string) => void;
   /** The Run was preserved earlier and goes on in its own folder (its resume record, not a fresh start). */
   resumed?: boolean;
   /**

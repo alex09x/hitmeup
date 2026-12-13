@@ -28,6 +28,7 @@ import * as kept from "../src/runner-state.ts";
 import { salvageRoot } from "../src/salvage.ts";
 import { within } from "../src/worker-scope.ts";
 import { cfgFor, root } from "./runner-end-kinds-support.ts";
+import { configureSalvage } from "./runner-support.ts";
 
 type Json = Record<string, unknown>;
 
@@ -102,6 +103,7 @@ export function machine(o: { acp?: boolean } = {}): Machine {
   const configDir = join(dir, "config");
   mkdirSync(state, { recursive: true });
   mkdirSync(configDir, { recursive: true });
+  configureSalvage(configDir);
   return {
     dir,
     state,

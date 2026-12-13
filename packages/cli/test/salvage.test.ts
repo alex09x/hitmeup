@@ -68,11 +68,11 @@ const run = (d: string) => {
 const when = new Date("2026-12-01T10:20:30.000Z");
 
 describe("moving a Run's folder to the salvage folder", () => {
-  test("keeps every file byte for byte", () => {
+  test("keeps every file byte for byte", async () => {
     const d = tmp();
     const folder = run(d);
     const before = snapshot(folder);
-    const s = salvage(join(d, "salvage"), folder, {
+    const s = await salvage(join(d, "salvage"), folder, {
       run_id: "R-OLD",
       purpose: "build",
       subject: "T1",
@@ -84,9 +84,9 @@ describe("moving a Run's folder to the salvage folder", () => {
     expect(snapshot(join(s.dir, FOLDER))).toEqual(before);
   });
 
-  test("the note names run id, purpose, subject, start commit, reason and time", () => {
+  test("the note names run id, purpose, subject, start commit, reason and time", async () => {
     const d = tmp();
-    const s = salvage(join(d, "salvage"), run(d), {
+    const s = await salvage(join(d, "salvage"), run(d), {
       run_id: "R-OLD",
       purpose: "build",
       subject: "T1",
@@ -106,10 +106,10 @@ describe("moving a Run's folder to the salvage folder", () => {
     expect(statSync(join(s.dir, NOTE_FILE)).mode & 0o777).toBe(0o600);
   });
 
-  test("a carry-over is keyed by purpose and subject and taken once", () => {
+  test("a carry-over is keyed by purpose and subject and taken once", async () => {
     const d = tmp();
     const root = join(d, "salvage");
-    salvage(root, run(d), {
+    await salvage(root, run(d), {
       run_id: "R-OLD",
       purpose: "build",
       subject: "T1",
@@ -143,10 +143,10 @@ function statusEnv(c: string, out: string[]): Env {
 }
 
 describe("hmu worker status", () => {
-  const config = () => {
+  const config = async () => {
     const c = tmp();
     const d = tmp();
-    salvage(salvageRoot(c), run(d), {
+    await salvage(salvageRoot(c), run(d), {
       run_id: "R-OLD",
       purpose: "build",
       subject: "T1",
@@ -159,7 +159,7 @@ describe("hmu worker status", () => {
 
   test("lists a carry-over with its subject and reason", async () => {
     const out: string[] = [];
-    await workerStatus(statusEnv(config(), out), true);
+    await workerStatus(statusEnv(await config(), out), true);
     const text = out.join("");
     expect(text).toContain("carry-overs: 1");
     expect(text).toContain("build T1: run R-OLD");
@@ -169,7 +169,7 @@ describe("hmu worker status", () => {
 
   test("its JSON form includes the carry-overs", async () => {
     const out: string[] = [];
-    const c = config();
+    const c = await config();
     await workerStatus(statusEnv(c, out));
     const v = JSON.parse(out.join("")) as Record<string, unknown>;
     const carry = v.carry_overs as Record<string, unknown>[];
@@ -187,7 +187,7 @@ describe("hmu worker status", () => {
   });
 
   test("a taken carry-over is listed as salvaged only", async () => {
-    const c = config();
+    const c = await config();
     const [s] = listSalvaged(salvageRoot(c));
     markUsed(s ?? { dir: "" }, "R-NEW");
     const out: string[] = [];

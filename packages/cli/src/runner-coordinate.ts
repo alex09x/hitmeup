@@ -23,10 +23,12 @@ import { at, list } from "./json.ts";
 import { line } from "./msgfmt.ts";
 import type { Runner } from "./runner.ts";
 import { answerJob } from "./runner-coordinate-answer.ts";
-import { keepJob } from "./runner-coordinate-keep.ts";
+import { keepJob, messageOf } from "./runner-coordinate-keep.ts";
+import { runDir } from "./runner-place.ts";
 import { REPLY, REPLY_BYTES } from "./runner-plan-layout.ts";
 import { closeDir, openDir, readNamed } from "./runner-report.ts";
 import { missingNote, reportWithRules, rulesSection, runRulesLast } from "./runner-rules.ts";
+import { vacateExhaustedSalvage } from "./runner-salvage.ts";
 
 /** The most the reply file may hold (bytes). */
 export { REPLY_BYTES };
@@ -123,6 +125,8 @@ export async function coordinatePass(r: Runner): Promise<boolean> {
   }
   const job = at(h, "job");
   if (job === null || job === undefined) return false;
+  // A pending transfer still belongs to the kept claim. Leave this new claim to its lease.
+  if (!vacateExhaustedSalvage(r, runDir(r.state, "ask", messageOf(h)))) return false;
   keepJob(r.state, h);
   return answerJob(r, h);
 }

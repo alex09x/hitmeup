@@ -254,6 +254,7 @@ export async function sweep(
   days: number,
   remove: (dir: string) => void = removeTree,
   end?: SweepEnd,
+  protectedRun: (dir: string) => boolean = () => false,
 ): Promise<string[]> {
   const keep = days * 24 * 60 * 60 * 1000;
   const now = Date.now();
@@ -262,6 +263,7 @@ export async function sweep(
   for (const project of folders(root)) {
     for (const repo of folders(project)) {
       for (const run of folders(join(repo, "runs"))) {
+        if (protectedRun(run)) continue;
         let old = false;
         try {
           old = now - statSync(run).mtimeMs > keep;
@@ -273,11 +275,19 @@ export async function sweep(
           if (end === undefined) {
             remove(run);
             gone.push(run);
-          } else if (await endSweptRun(run, root, end, () => unlock(run))) {
+          } else if (
+            await endSweptRun(
+              run,
+              root,
+              end,
+              () => unlock(run),
+              () => !protectedRun(run),
+            )
+          ) {
             // The command ran once per copy, through the ledger, before the removal.
             if (existsSync(run)) throw new Error("something was left in the folder");
             gone.push(run);
-          } else {
+          } else if (!protectedRun(run)) {
             kept.push(`${run}: kept, the end-of-run step could not see or end all of it`);
           }
         } catch (e) {

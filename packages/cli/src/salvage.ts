@@ -8,22 +8,24 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-// The salvage folder of the worker state (`<config>/worker/salvage`): a Run's
-// folder that cannot continue where it is moved there untouched, one entry
-// per folder: `folder/` (the Run's folder as it was) and `note.json` (run id,
-// purpose, subject, start commit, reason, time). An entry is a carry-over for
-// the next Run of the same purpose and subject: that Run takes it once
-// (`used_by`). One whose subject already got a delivery from another Run stays
-// with a note (`superseded_by`). Nothing here is ever deleted.
-
-import { cpSync, existsSync, readdirSync, renameSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { files } from "@hitmeup/client";
 import { z } from "zod";
-import { stateDir } from "./worker-state.ts";
+import type { Env } from "./env.ts";
+import { lockSync } from "./lock.ts";
+import { legacySalvageRoot, salvageRoots } from "./salvage-location.ts";
 
-/** The salvage folder of the worker state of config `config`. */
-export const salvageRoot = (config: string) => join(stateDir(config), "salvage");
+/** The intended location, including the legacy directory on older configs. */
+export function salvageRoot(config: string): string {
+  return (
+    salvageRoots({ configDir: config, var: (key) => process.env[key] })[0] ??
+    legacySalvageRoot(config)
+  );
+}
+export { salvage } from "./salvage-transfer.ts";
+export type SalvageRoots = string | readonly string[];
 
 export const NOTE_FILE = "note.json";
 export const FOLDER = "folder";
@@ -40,6 +42,9 @@ export const SalvageNote = z.object({
   /** The Run that took it, and when. */
   used_by: z.string().nullable().default(null),
   used_at: z.string().nullable().default(null),
+  active: z.boolean().optional(),
+  source_pending: z.boolean().optional(),
+  bytes: z.number().nonnegative().optional(),
   /** The Run whose delivery the subject already has: the carry-over stays. */
   superseded_by: z.string().nullable().default(null),
   notes: z.array(z.object({ at: z.string(), text: z.string() })).default([]),
@@ -56,30 +61,6 @@ export interface Salvaged {
 /** The purpose a carry-over is matched by: a fix is a build Run of the same Ticket. */
 export const carryPurpose = (purpose: string) => (purpose === "fix" ? "build" : purpose);
 
-/** Move `from` to `to` as it is: a rename, else (another file system) a whole copy, then the original goes. */
-export function moveFolder(from: string, to: string): void {
-  try {
-    renameSync(from, to);
-    return;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "EXDEV") throw e;
-  }
-  cpSync(from, to, {
-    recursive: true,
-    errorOnExist: true,
-    force: false,
-    preserveTimestamps: true,
-    verbatimSymlinks: true,
-  });
-  rmSync(from, { recursive: true, force: true });
-}
-
-const stamp = (d: Date) =>
-  d
-    .toISOString()
-    .replace(/[-:]/g, "")
-    .replace(/\.\d+Z$/, "Z");
-
 export interface SalvageInput {
   run_id: string;
   purpose: string;
@@ -90,64 +71,72 @@ export interface SalvageInput {
   at?: Date;
 }
 
-/** Move Run folder `folder` untouched into the salvage folder `root`, with its note; the entry. */
-export function salvage(root: string, folder: string, input: SalvageInput): Salvaged {
-  const at = input.at ?? new Date();
-  files.createDir(root);
-  let dir = join(root, `${stamp(at)}-${input.run_id.toLowerCase()}`);
-  for (let n = 2; existsSync(dir); n++)
-    dir = join(root, `${stamp(at)}-${input.run_id.toLowerCase()}-${n}`);
-  files.createDir(dir);
-  const note: SalvageNote = {
+export function noteFor(input: SalvageInput): SalvageNote {
+  return {
     run_id: input.run_id,
     purpose: input.purpose,
     subject: input.subject,
     start_commit: input.start_commit,
     reason: input.reason,
-    at: at.toISOString(),
+    at: (input.at ?? new Date()).toISOString(),
     previous_run: input.previous_run ?? null,
     used_by: null,
     used_at: null,
     superseded_by: null,
     notes: [],
   };
-  // The note first: a folder in the salvage folder always says whose it is.
-  saveNote(dir, note);
-  moveFolder(folder, join(dir, FOLDER));
-  return { dir, note };
 }
 
 export function saveNote(dir: string, note: SalvageNote): void {
   files.save(dir, NOTE_FILE, JSON.stringify(note, null, 2));
 }
 
+export function readEntry(dir: string): Salvaged {
+  try {
+    if (!lstatSync(join(dir, FOLDER)).isDirectory()) throw new Error("missing saved folder");
+    const note = SalvageNote.parse(files.loadJson(dir, NOTE_FILE));
+    return { dir, note };
+  } catch (e) {
+    return { dir, why: (e as Error).message };
+  }
+}
+
 /** Every entry of the salvage folder `root`, oldest first. */
-export function listSalvaged(root: string): Salvaged[] {
+export function listSalvaged(root: SalvageRoots): Salvaged[] {
+  if (typeof root !== "string")
+    return root
+      .flatMap(listSalvaged)
+      .sort((a, b) => (a.note?.at ?? a.dir).localeCompare(b.note?.at ?? b.dir));
   let names: string[];
   try {
     names = readdirSync(root, { withFileTypes: true })
-      .filter((e) => e.isDirectory())
+      .filter((e) => e.isDirectory() && !e.name.startsWith("."))
       .map((e) => e.name)
       .sort();
   } catch {
     return [];
   }
-  return names.map((name) => {
-    const dir = join(root, name);
-    try {
-      return { dir, note: SalvageNote.parse(files.loadJson(dir, NOTE_FILE)) };
-    } catch (e) {
-      return { dir, why: (e as Error).message };
-    }
-  });
+  return names
+    .map((name) => readEntry(join(root, name)))
+    .sort((a, b) => (a.note?.at ?? a.dir).localeCompare(b.note?.at ?? b.dir));
 }
+
+export const salvageLock = (root: string) => lockSync(join(root, ".lock"));
+export const entryId = () => randomUUID();
 
 /** Whether entry `s` still waits for a Run to take it. */
 export const isCarryOver = (s: Salvaged) =>
-  s.note !== undefined && s.note.used_by === null && s.note.superseded_by === null;
+  s.note !== undefined &&
+  s.note.used_by === null &&
+  s.note.superseded_by === null &&
+  s.note.source_pending !== true;
 
 /** The oldest carry-over of `purpose` and `subject` in `root` not yet taken. */
-export function carryOverFor(root: string, purpose: string, subject: string): Salvaged | undefined {
+export function carryOverFor(
+  root: SalvageRoots,
+  purpose: string,
+  subject: string,
+): Salvaged | undefined {
   if (subject === "") return undefined;
   return listSalvaged(root).find(
     (s) =>
@@ -163,7 +152,7 @@ export function carryOverFor(root: string, purpose: string, subject: string): Sa
  * saved folder was never moved out.
  */
 export function takenBy(
-  root: string,
+  root: SalvageRoots,
   purpose: string,
   subject: string,
   runId: string,
@@ -184,7 +173,16 @@ export function markUsed(s: Salvaged, runId: string, at = new Date()): void {
   if (s.note === undefined) throw new Error(`${s.dir}: the salvage note cannot be read`);
   s.note.used_by = runId;
   s.note.used_at = at.toISOString();
+  s.note.active = true;
   saveNote(s.dir, s.note);
+}
+
+export function finishCarry(s: Salvaged, runId: string): void {
+  using _guard = salvageLock(dirname(s.dir));
+  const { note } = readEntry(s.dir);
+  if (note?.used_by !== runId || note.active !== true) return;
+  note.active = false;
+  saveNote(s.dir, note);
 }
 
 /**
@@ -194,10 +192,9 @@ export function markUsed(s: Salvaged, runId: string, at = new Date()): void {
  */
 export function release(s: Salvaged, runId: string, why: string, at = new Date()): void {
   if (s.note === undefined || s.note.used_by !== runId) return;
-  s.note.notes.push({
-    at: at.toISOString(),
-    text: `Run ${runId}, which took it, is gone (${why}): it stays used, the saved work stays here`,
-  });
+  const text = `Run ${runId}, which took it, is gone (${why}): it stays used, the saved work stays here`;
+  if (s.note.notes.some((n) => n.text === text)) return;
+  s.note.notes.push({ at: at.toISOString(), text });
   saveNote(s.dir, s.note);
 }
 
@@ -218,11 +215,11 @@ export function salvagedView(s: Salvaged): Record<string, unknown> {
 }
 
 /** What `hmu worker status` shows of the salvage folder: the carry-overs not yet taken, and every salvaged folder. */
-export function salvageStatus(config: string): {
+export function salvageStatus(env: Pick<Env, "configDir" | "var">): {
   carry_overs: Record<string, unknown>[];
   salvaged: Record<string, unknown>[];
 } {
-  const all = listSalvaged(salvageRoot(config));
+  const all = listSalvaged(salvageRoots(env)).filter((s) => s.note?.source_pending !== true);
   return {
     carry_overs: all.filter(isCarryOver).map(salvagedView),
     salvaged: all.map(salvagedView),
@@ -230,8 +227,8 @@ export function salvageStatus(config: string): {
 }
 
 /** The text lines of the salvage folder in `hmu worker status --text`. */
-export function salvageLines(config: string): string[] {
-  const all = listSalvaged(salvageRoot(config));
+export function salvageLines(env: Pick<Env, "configDir" | "var">): string[] {
+  const all = listSalvaged(salvageRoots(env)).filter((s) => s.note?.source_pending !== true);
   const out: string[] = [];
   const carry = all.filter(isCarryOver);
   out.push(carry.length === 0 ? "carry-overs: none" : `carry-overs: ${carry.length}`);

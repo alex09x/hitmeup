@@ -34,15 +34,15 @@ import {
   preservedLine,
   savedOf,
 } from "./runner-preserve.ts";
-import { carryLost, keepAsCarry, stopAdopted } from "./runner-recover.ts";
+import { carryLost, keepAsCarry, queueRunSalvage, stopAdopted } from "./runner-recover.ts";
 import { goneAfterRelease, renewReleased } from "./runner-release-gone.ts";
 import { repeatOff } from "./runner-repeat.ts";
 import { missingNote } from "./runner-rules.ts";
 import { resolveRulesFor } from "./runner-rules-source.ts";
-import { endOptions, forget, keepEnd, renew, settle } from "./runner-settle.ts";
+import { endOptions, forget, keepEnd, renew, settle, settleGone } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import type { Watch } from "./runner-watch.ts";
-import { salvageRoot } from "./salvage.ts";
+import { salvageRoots } from "./salvage-location.ts";
 import { noteDrained } from "./worker-lanes.ts";
 
 /**
@@ -153,7 +153,8 @@ export async function doRun(
       ...(adopted?.billing ? { billing: adopted.billing } : billingOf(chosen)),
       // The scopes the Run discards while it runs end the way its folder does at its end.
       end: endOptions(r),
-      salvage: salvageRoot(r.env.configDir),
+      salvage: salvageRoots(r.env),
+      saveForRecovery: (folder, start, why) => queueRunSalvage(r, k, folder, start, why),
       ...(resumed ? { resumed: true } : {}),
       ...(adopted !== undefined ? { adopted } : {}),
     });
@@ -324,7 +325,8 @@ export async function doRun(
       r.say(
         `run ${id} of ${name}: stopped (the ${item} was moved or taken, or this device may not run); nothing is sent`,
       );
-      await forget(r, k);
+      if (inPlace) await settleGone(r, k);
+      else await forget(r, k);
       return "ran";
     }
     if (out.kind === "unconfirmed") {

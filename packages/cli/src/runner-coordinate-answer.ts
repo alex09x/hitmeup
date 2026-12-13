@@ -37,11 +37,12 @@ import {
   keyOf,
   messageOf,
   renewJob,
+  settleJobSalvage,
 } from "./runner-coordinate-keep.ts";
 import { heldBeforeStart, holdOver } from "./runner-hold.ts";
 import { Job } from "./runner-job.ts";
 import { runLimitMs } from "./runner-limit.ts";
-import { discard, indexPath } from "./runner-place.ts";
+import { discard, indexPath, runDir } from "./runner-place.ts";
 import { type PlanLayout, planLayout, questionOf, REPLY } from "./runner-plan-layout.ts";
 import { planWork } from "./runner-plan-work.ts";
 import {
@@ -54,9 +55,10 @@ import {
 } from "./runner-preserve.ts";
 import { missingNote } from "./runner-rules.ts";
 import { resolveRulesFor } from "./runner-rules-source.ts";
+import { pendingSalvage, queueSalvage } from "./runner-salvage.ts";
 import { endOptions } from "./runner-settle.ts";
 import { withPrompt } from "./runner-start.ts";
-import { salvageRoot } from "./salvage.ts";
+import { salvageRoots } from "./salvage-location.ts";
 import { noteDrained } from "./worker-lanes.ts";
 
 /** How often a claim is renewed when the server did not say (ms). */
@@ -92,6 +94,10 @@ export async function answerJob(
   how: Kept = {},
 ): Promise<boolean> {
   const message = messageOf(h);
+  if (pendingSalvage(r.env.configDir, runDir(r.state, "ask", message)) !== undefined) {
+    await settleJobSalvage(r, h, runDir(r.state, "ask", message));
+    return false;
+  }
   const key = keyOf(h);
   let preserving = false;
   let gone = false;
@@ -139,7 +145,6 @@ export async function answerJob(
   const lostAtEnd = async (complete: boolean) => {
     r.say(`coordinator job ${message}: gone at its end; its folder is kept for the question`);
     await carryJob(r, h, JOB_GONE, { complete });
-    forgetJob(r.state, message);
   };
   let chosen: Awaited<ReturnType<typeof choose>>;
   try {
@@ -155,7 +160,7 @@ export async function answerJob(
     r.say(`coordinator job ${message}: ${e.refused.said}`);
     // The work an earlier worker kept is not lost with the claim: the next claim takes it.
     if (how.resumed === true) await carryJob(r, h, e.refused.said);
-    forgetJob(r.state, message);
+    else forgetJob(r, h);
     return false;
   }
   try {
@@ -179,7 +184,8 @@ export async function answerJob(
       // the job is preserved with its claim kept for the next worker (runner-hold.ts).
       preserving: (): boolean =>
         preserving || heldBeforeStart(r, how.adopted !== undefined, job.launched),
-      salvage: salvageRoot(r.env.configDir),
+      salvage: salvageRoots(r.env),
+      saveForRecovery: (folder, start, why) => queueSalvage(r, folder, start, why, true),
       ...(how.resumed === true ? { resumed: true } : {}),
       ...(how.adopted !== undefined ? { adopted: how.adopted } : {}),
       ...chosenOptions(chosen),
@@ -233,7 +239,6 @@ export async function answerJob(
       await carryJob(r, h, JOB_GONE, {
         complete: typeof outcome === "object" && "reply" in outcome,
       });
-      forgetJob(r.state, message);
       return true;
     }
     if (outcome === "handed-over") {
@@ -278,11 +283,12 @@ export async function answerJob(
     }
     if ("failed" in outcome) {
       r.say(`coordinator job ${message}: ${outcome.failed}`);
+      if (await settleJobSalvage(r, h, job.folder)) return true;
       // A failed job's copy is ended and removed at once; nothing in it is sent again.
       if ((await end(jobEnd(handoff, outcome))) === "gone") await lostAtEnd(false);
       else {
         await endJob(job, r.state);
-        forgetJob(r.state, message);
+        forgetJob(r, h);
       }
       return true;
     }
@@ -293,7 +299,7 @@ export async function answerJob(
     if (taken === "gone") await lostAtEnd(true);
     else {
       if (taken) await endJob(job, r.state);
-      forgetJob(r.state, message);
+      forgetJob(r, h);
     }
     return true;
   } finally {

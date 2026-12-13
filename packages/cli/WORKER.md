@@ -234,7 +234,7 @@ The worker runs plan, build and review Runs side by side, in one project and acr
 - Chat answers and the Queue are outside these numbers: an answer never waits behind a build, and the Queue lands one candidate at a time per branch.
 - Before claiming a Run, the worker checks free space on the system filesystem (`/`), on its state filesystem and where it makes worktrees. Each must meet `free_space_floor_gb` (default 10). The Team shows the reason when a volume is below the floor. Running jobs continue, and claims resume once the required volumes have space.
 - A disk or build node interruption, or an agent startup failure, leaves a reason on the Ticket. After 30 seconds an eligible worker can take it again. A review retries the same candidate. Interrupted Runs do not count against the Ticket's build or review limits.
-- The worker removes each Run's folder after each invocation and after settlement.
+- The worker normally removes each Run's folder after each invocation and after settlement. See [salvage recovery](#saved-work-carry-overs-and-the-salvage-folder) for folders retained after a failed transfer.
 - Each Run of a role works in a lane of its own (`<role state>/lanes/<n>`, lane 0 being the role's own folder) with its own claim and session. Unsettled work of any lane is settled before new work is claimed.
 - `"worktrees": "/Volumes/disk/hitmeup"` puts every repository's one clone and every Run's checkouts on that folder's disk: `<folder>/<project>/<repo>/clone` and `<folder>/<project>/<repo>/runs/<run-id>`. The clone is shared by all roles, lanes and the Queue. A Run's checkouts (the agent's, each check's, a review's) are git worktrees of it, made with `git worktree add` and removed with `git worktree remove` when the Run is settled; so all a Run builds is on that disk. A plan's copy stays a plain folder with no repository. When the folder is not there (its disk is not mounted), the worker claims nothing and says why; the free-space floor reads that folder's volume. Without the parameter the clone and the Runs stay under the worker's state, one clone for each role.
 - Once a day the worker sweeps that folder: a Run folder not changed for `worktrees_keep_days` (default 7; a Run that never settled, a worker stopped in the middle) goes with its worktrees, and each clone drops leftover fetch refs, prunes worktree records and runs `git gc` for objects older than those days.
@@ -619,9 +619,30 @@ When the server answers that a Run is gone (its lease ran out, for example durin
 
 ### Saved work, carry-overs and the salvage folder
 
-A Run whose work cannot go on in its own folder keeps that work. Its folder is moved, untouched, to the salvage folder of the worker state (`<config>/worker/salvage/`, one entry per folder): `folder/` is the Run's folder as it was, and `note.json` names the Run id, the purpose, the subject (the Ticket for a build Run), the start commit, the reason and the time. Nothing in the salvage folder is ever deleted by the worker.
+A Run whose saved work cannot continue is copied to `salvage/` beside the configured `worktrees` directory. For example, `/Volumes/disk/hitmeup` puts salvage in `/Volumes/disk/salvage`. Configure an existing directory within the mounted volume so its parent and the salvage sibling are on the same filesystem. An unset, missing, unmounted or inaccessible destination counts as a failed attempt. Existing entries in `<config>/worker/salvage/` stay available for carry-over and status, without migration or automatic removal.
 
-A Run's folder becomes such a carry-over in every case in which the Run cannot go on in it: the server says the Run is gone; the folder does not match the manifest of its resume record; the resume record or the handover record's envelope cannot be read, or is of an unknown format that cannot be converted. In the last two cases the folder is moved untouched, nothing is signalled, and the Run ends failed with a text naming the salvage folder. The key of a carry-over is the Run's purpose and its subject (see the end of this section).
+The worker remembers the mount for the configured path in `<config>/worker/salvage-volume.json`. After a planned change to the mount location, stop the worker, verify that `worktrees` and its parent are on the intended volume, remove that file, and restart the worker. The next salvage operation records the new mount. Paths under `/Volumes`, `/mnt`, `/media` or `/run/media` must be on a mounted volume. Choose a path outside those directories to use the system volume intentionally.
+
+Each entry contains `folder/` and a `note.json` with the Run ID, purpose, subject, start commit, reason and time. The worker skips sockets, FIFOs and devices. It copies ordinary files and preserves symbolic links without reading their targets. One file error still lets the worker try the other files. File copying runs asynchronously so other lanes can keep renewing their leases. The worker publishes the entry only after the complete copy and removes the original after publication. A failed copy removes its staging directory. The next pass on the volume can clear staging directories left by an interrupted process. Incomplete copies are unavailable to carry-over and status.
+
+The worker uses this recovery path when a saved Run is gone, its folder no longer matches the resume manifest, or its resume or handover record cannot be used. A Run that cannot continue ends failed and names the salvage entry when one was saved. Carry-overs are keyed by Run purpose and subject.
+
+The machine owner's `<config>/worker/routing.json` controls salvage.
+
+| Setting | Default | Effect |
+| --- | ---: | --- |
+| `salvage_retry_minutes` | 5 | Minimum time between failed attempts and the next attempt |
+| `salvage_max_attempts` | 5 | Total attempts per transfer, including the first |
+| `salvage_keep_days` | 30 | Maximum age for eligible entries |
+| `salvage_max_gib` | 10 | Maximum total size of saved payloads in GiB |
+| `salvage_warn_entries` | 3 | Alert when a Run crosses this many successful entries in a rolling hour |
+| `free_space_floor_gb` | 10 | Free space to leave on the destination volume, in GiB |
+
+The worker persists attempt counts, retry times and alert state across restarts. When attempts run out, it retains the original folder in place, clears the local Run record, and gives the reason and folder path in the worker log and on the board. The exhausted transfer's `<config>/worker/salvage-run-<hash>.json` record tells the worktrees sweep to skip the retained original. The owner can recover or remove the folder manually. Its transfer record may remain afterward. If a coordinator claims the same question again, the worker renames any retained folder beside the question's usual folder with a `.retained-<transfer-id>` suffix, keeps it protected from the sweep, and logs the new path.
+
+If the volume becomes unavailable after publication was recorded, the Run waits for the volume before finishing recovery. This wait uses no additional copy attempts. The worker queues board messages during an outage and retries delivery with the same message key.
+
+Retention runs before copies and during the worktrees sweep. It removes the oldest eligible entries first and can remove an unused carry-over. It protects a copy being published and a carry-over held by a running or restarting Run. The worker checks whether the payload fits the ceiling and whether the destination has enough space above its free-space floor. If it still cannot fit after pruning, the original remains in place.
 
 A saved Run folder has a resume record, `resume.json`: its format number, the reason, the time, the purpose and subject, the start commit, the HEAD commit of its checkout, and a manifest of the saved work, which lists the changed and untracked files with SHA-256 hashes plus the report file. For a purpose without a checkout, the manifest lists the files the Run wrote. Before saved work is used, the folder is checked against this manifest. A record of an unknown format or one that cannot be read is left as it is.
 

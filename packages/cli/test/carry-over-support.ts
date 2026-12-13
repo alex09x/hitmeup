@@ -115,7 +115,12 @@ export async function savedRun(d: string, url: string, o: SavedOptions): Promise
 }
 
 /** Move saved folder `folder` into salvage folder `root` as the carry-over of Ticket `subject`. */
-export function carryOver(root: string, folder: string, start: string, subject = "T1"): Salvaged {
+export async function carryOver(
+  root: string,
+  folder: string,
+  start: string,
+  subject = "T1",
+): Promise<Salvaged> {
   return salvage(root, folder, {
     run_id: "R-OLD",
     purpose: "build",

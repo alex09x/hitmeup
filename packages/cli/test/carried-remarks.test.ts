@@ -40,7 +40,7 @@ function saved(d: string, purpose: string, scope: string, files: Record<string, 
   const folder = join(d, "saved");
   const start = repoOf(join(folder, scope, "tree"), files);
   writeBaseline(folder, `${scope}/tree`);
-  const entry = (): Salvaged =>
+  const entry = (): Promise<Salvaged> =>
     salvage(join(d, "salvage"), folder, {
       run_id: "R-OLD",
       purpose,
@@ -69,7 +69,7 @@ test("the whole list of files the earlier agent deleted is a file of the carried
     report: "shape/shape.json",
     baselines: ["shape/tree"],
   });
-  const entry = s.entry();
+  const entry = await s.entry();
   const dir = join(d, "carried");
   const prompt = await carried(dir, { mode: "carried", entry, why: "the base moved" });
   const all = readFileSync(join(dir, "deleted.txt"), "utf8").trim().split("\n");
@@ -89,7 +89,7 @@ test("with a resume record that cannot be read the saved review checkout and its
   rmSync(join(tree, "README.md"));
   writeFileSync(join(tree, "new.txt"), "new\n");
   writeFileSync(join(s.folder, RESUME_FILE), "{ not json");
-  const entry = s.entry();
+  const entry = await s.entry();
   const dir = join(d, "carried");
   const listed = await fillCarried(dir, { mode: "carried", entry, why: "unreadable" });
   const patch = readFileSync(join(dir, "saved.patch"), "utf8");
@@ -112,7 +112,7 @@ test("a checkout that is a link out of the saved folder gets no patch, and the n
   rmSync(tree, { recursive: true });
   symlinkSync(outside, tree);
   writeFileSync(join(s.folder, RESUME_FILE), "{ not json");
-  const entry = s.entry();
+  const entry = await s.entry();
   const dir = join(d, "carried");
   await fillCarried(dir, { mode: "carried", entry, why: "unreadable" });
   expect(readFileSync(join(dir, "saved.patch"), "utf8")).toBe("");

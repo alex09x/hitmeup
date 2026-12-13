@@ -41,7 +41,7 @@ import {
   resumePass,
   said as saidFile,
 } from "./runner-resume-support.ts";
-import { pass, point, ticket } from "./runner-support.ts";
+import { configureSalvage, pass, point, ticket } from "./runner-support.ts";
 import { sniffer } from "./sniffer-support.ts";
 
 setDefaultTimeout(120_000);
@@ -223,6 +223,7 @@ test("a run_gone at the end call of an agent that finished first sends no second
 test("a run_gone at the end call whose folder could not be kept is remembered: the next pass keeps the folder and never sends that end again", async () => {
   const h = await Harness.start();
   const p = await handOver(h, finishing(h));
+  configureSalvage(h.configDir(), { salvage_retry_minutes: 1 });
   await until(() => existsSync(p.rec.files.exit));
   const root = salvageRoot(h.configDir());
   // The salvage folder cannot be made: a file stands in its place.
@@ -248,6 +249,7 @@ test("a run_gone at the end call whose folder could not be kept is remembered: t
   expect(listSalvaged(root)).toEqual([]);
   // The way is cleared: the next pass keeps the folder, without a second end for the Run.
   rmSync(root, { force: true });
+  h.clock.advance(60_000);
   const again = sniffer(h.srv.url);
   const back = point(h, again.url);
   try {
@@ -354,6 +356,7 @@ test("a server that cannot be reached for longer than the lease keeps the adopte
 test("a salvage that fails keeps the Run's folder and record: nothing is deleted, and a later pass keeps the work once the failure is gone", async () => {
   const h = await Harness.start();
   const p = await handOver(h, finishing(h));
+  configureSalvage(h.configDir(), { salvage_retry_minutes: 1 });
   await until(() => existsSync(p.rec.files.exit));
   // The salvage folder cannot be made: a plain file is in its place.
   const root = salvageRoot(h.configDir());
@@ -373,7 +376,7 @@ test("a salvage that fails keeps the Run's folder and record: nothing is deleted
     point(h, server);
     s.stop();
   }
-  expect(said).toContain("its folder was not kept");
+  expect(said).toContain("salvage attempt 1 of 5 failed");
   // The folder, its files and the record are as they were.
   const tree = join(p.folder, "agent", "tree");
   expect(existsSync(p.folder)).toBe(true);
@@ -382,6 +385,7 @@ test("a salvage that fails keeps the Run's folder and record: nothing is deleted
   expect(keptRecord(h)).toBeDefined();
   // The failure gone, a later pass asks again and keeps the work as a carry-over.
   rmSync(root);
+  h.clock.advance(60_000);
   const later = await resumePass(h, finishing(h));
   expect(later.code).toBe(EXIT_OK);
   expect(listSalvaged(root).map((e) => e.note?.run_id)).toContain(p.id);

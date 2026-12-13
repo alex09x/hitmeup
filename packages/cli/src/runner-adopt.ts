@@ -37,7 +37,7 @@ import { type Handover, RECORD_FILE, readRecord } from "./runner-handover.ts";
 import { isPlanKept, planLayout, scopesOf } from "./runner-plan-layout.ts";
 import { carryLost, folderOfKept, keepAsCarry, startOf, stopAdopted } from "./runner-recover.ts";
 import { GONE, isBuild } from "./runner-resume.ts";
-import { forget, renew } from "./runner-settle.ts";
+import { renew, settleGone } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
 import { readResume } from "./saved-work.ts";
@@ -96,7 +96,7 @@ export async function adoptKept(r: Runner, k: kept.Kept): Promise<Pass | "kept" 
     // written first, so the next Run of the subject on the same base continues in them.
     if (isPlanKept(k)) await carryLost(r, k, GONE);
     else keepAsCarry(r, k, GONE);
-    await forget(r, k);
+    await settleGone(r, k);
     return "ran";
   }
   // A planning Run's start is read again when its folder notes none: its copy is only read.

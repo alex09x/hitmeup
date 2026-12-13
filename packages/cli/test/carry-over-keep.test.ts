@@ -78,7 +78,7 @@ describe("the saved folder survives the Run that continued it", () => {
     const [url] = origin(d);
     const saved = await savedRun(d, url, { files: { "earlier.txt": "written before\n" } });
     const root = join(d, "salvage");
-    const entry = carryOver(root, saved, head(url));
+    const entry = await carryOver(root, saved, head(url));
     const first = await runWith(d, url, "R2", root, ["echo 'lost' >> earlier.txt", "exit 1"]);
     expect(first.end.failed).toBeDefined();
     // Nothing of the earlier agent's work went with the failed Run's folder.
@@ -106,7 +106,7 @@ describe("the saved folder survives the Run that continued it", () => {
     mkdirSync(old, { recursive: true });
     writeFileSync(join(old, "exit"), "1\n");
     const root = join(d, "salvage");
-    carryOver(root, saved, head(url));
+    await carryOver(root, saved, head(url));
     const r = await runWith(d, url, "R2", root, done);
     expect(r.end.failed).toBeUndefined();
     expect(r.at("earlier")).toBe("written before\n");
@@ -158,7 +158,7 @@ describe("a fix whose candidate conflicts with the base now", () => {
         report: "agent/report.md",
       });
       const root = join(d, "salvage");
-      salvage(root, join(d, "saved-fix"), {
+      await salvage(root, join(d, "saved-fix"), {
         run_id: "R-OLD",
         purpose: "fix",
         subject: "T1",
@@ -205,7 +205,7 @@ describe("the carried folder", () => {
       links: { "dir-link": ".", dangling: "no/such/place" },
     });
     const root = join(d, "salvage");
-    carryOver(root, saved, old);
+    await carryOver(root, saved, old);
     moveBase(seed);
     const probe = tmp();
     const r = await runWith(d, url, "R2", root, [
@@ -231,7 +231,7 @@ describe("the carried folder", () => {
     const text = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]);
     const saved = await savedRun(d, url, { files: { "cafe.txt": text } });
     const root = join(d, "salvage");
-    carryOver(root, saved, old);
+    await carryOver(root, saved, old);
     moveBase(seed);
     const r = await runWith(d, url, "R2", root, ["echo 'x' >> earlier.txt"]);
     const patchPath = join(r.seen, "patch");
@@ -259,7 +259,7 @@ describe("the carried folder", () => {
     const rec = JSON.parse(readFileSync(path, "utf8"));
     writeFileSync(path, JSON.stringify({ ...rec, start_commit: rec.head_commit }));
     const root = join(d, "salvage");
-    carryOver(root, saved, old);
+    await carryOver(root, saved, old);
     moveBase(seed);
     const r = await runWith(d, url, "R2", root, ["echo 'x' >> other.txt"]);
     expect(r.at("patch")).toContain("+committed before");
@@ -277,7 +277,7 @@ describe("the carried folder", () => {
     const rec = JSON.parse(readFileSync(path, "utf8"));
     writeFileSync(path, JSON.stringify({ ...rec, start_commit: "0".repeat(40) }));
     const root = join(d, "salvage");
-    carryOver(root, saved, "1".repeat(40));
+    await carryOver(root, saved, "1".repeat(40));
     moveBase(seed);
     const r = await runWith(d, url, "R2", root, ["echo 'x' >> other.txt"]);
     const prompt = r.at("prompt") ?? "";
@@ -306,7 +306,7 @@ describe("the carried folder and links on a path", () => {
     rmSync(join(tree, "docs"), { recursive: true });
     symlinkSync(outside, join(tree, "docs"));
     const root = join(d, "salvage");
-    carryOver(root, saved, old);
+    await carryOver(root, saved, old);
     moveBase(seed);
     const probe = tmp();
     const r = await runWith(d, url, "R2", root, [
@@ -337,7 +337,7 @@ describe("the carried folder and links on a path", () => {
     const rec = JSON.parse(readFileSync(path, "utf8"));
     writeFileSync(path, JSON.stringify({ ...rec, start_commit: rec.head_commit }));
     const root = join(d, "salvage");
-    carryOver(root, saved, "1".repeat(40));
+    await carryOver(root, saved, "1".repeat(40));
     moveBase(seed);
     const r = await runWith(d, url, "R2", root, ["echo 'x' >> other.txt"]);
     const prompt = r.at("prompt") ?? "";
@@ -353,7 +353,7 @@ describe("a Run that took a carry-over and is gone", () => {
     const [url] = origin(d);
     const saved = await savedRun(d, url, { files: { "earlier.txt": "written before\n" } });
     const root = join(d, "salvage");
-    carryOver(root, saved, head(url));
+    await carryOver(root, saved, head(url));
     const job = buildJob(d, url, "R2", "true", root);
     const taken = await takeCarry(root, job.j.handoff, "R2", head(url));
     expect(taken?.mode).toBe("reuse");
@@ -382,13 +382,13 @@ describe("a Run that asks again for its carry-over", () => {
     const [url] = origin(d);
     const root = join(d, "salvage");
     const first = await savedRun(d, url, { files: { "earlier.txt": "the first\n" } });
-    const mine = carryOver(root, first, head(url));
+    const mine = await carryOver(root, first, head(url));
     const job = buildJob(d, url, "R2", "true", root);
     const taken = await takeCarry(root, job.j.handoff, "R2", head(url));
     expect(taken?.entry.dir).toBe(mine.dir);
     // A second carry-over of the same Ticket arrives while R2 is interrupted.
     const second = await savedRun(d, url, { files: { "earlier.txt": "the second\n" } });
-    const other = carryOver(root, second, head(url));
+    const other = await carryOver(root, second, head(url));
     const again = await takeCarry(root, job.j.handoff, "R2", head(url));
     expect(again?.mode).toBe("reuse");
     expect(again?.entry.dir).toBe(mine.dir);

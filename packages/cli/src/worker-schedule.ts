@@ -27,6 +27,7 @@ import { type Limits, limitsBlocked, loadLimits, loadRouting } from "./route-con
 import { addLimits } from "./route-limits.ts";
 import { onSaved } from "./route-quota.ts";
 import { limitWait } from "./route-wait.ts";
+import { maintainSalvage, pendingSalvage } from "./runner-salvage.ts";
 import { local, login, machine } from "./worker-auth.ts";
 import { active, type Cached, cap, eligible, refresh } from "./worker-catalog.ts";
 import { serveChecks } from "./worker-chat.ts";
@@ -353,11 +354,17 @@ export async function pass(
     lanes.swept = Date.now();
     const [root, days] = [limits.worktrees, limits.keepDays];
     lanes.spawn("sweep\0", undefined, async () => {
+      try {
+        maintainSalvage(env);
+      } catch (e) {
+        env.out(`salvage retention: ${(e as Error).message}\n`);
+      }
       const gone = await sweep(
         root,
         days,
         undefined,
         sweepEnd(config, jobs, (l) => env.out(l)),
+        (run) => pendingSalvage(config, run) !== undefined,
       );
       if (gone.length > 0) env.out(`swept ${gone.length} Run folders older than ${days} days\n`);
     });

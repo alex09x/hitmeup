@@ -40,6 +40,7 @@ export async function endSweptRun(
   root: string,
   end: SweepEnd,
   prepare: () => void,
+  canRemove?: () => boolean,
 ): Promise<boolean> {
   const id = basename(run);
   const ledger = end.ledgerFor(id);
@@ -55,7 +56,16 @@ export async function endSweptRun(
       // Nor is this one.
     }
   };
-  const ended = await endAndRemove(run, root, ledger, { setting: end.setting, log }, { prepare });
+  const ended = await endAndRemove(
+    run,
+    root,
+    ledger,
+    { setting: end.setting, log },
+    {
+      prepare,
+      ...(canRemove === undefined ? {} : { canRemove }),
+    },
+  );
   if (ended.kept) return false;
   discard(ledger);
   return true;
