@@ -237,6 +237,20 @@ export const Draining = z.strictObject({
   holds: z.array(DrainHold).max(32),
 });
 
+/** Both activity displays use the interval (now - one hour, now]. */
+export const LANE_HOUR_MS = 3_600_000;
+
+const LaneActivity = z.strictObject({
+  project_id: line(80),
+  repo: line(160),
+  role: line(40),
+  lane: upTo(0, 1024),
+  why: line(200).optional(),
+  idle: z.array(z.number().int().nonnegative()).max(36_000),
+  taken: z.array(z.number().int().nonnegative()).max(36_000),
+});
+export type LaneActivity = z.infer<typeof LaneActivity>;
+
 /** Bounded metadata a machine publishes. */
 export const WorkerReport = z.strictObject({
   recipes: z.array(Recipe).max(64),
@@ -261,6 +275,7 @@ export const WorkerReport = z.strictObject({
   missing: z.array(Missing).max(8).optional(),
   /** Set while the worker drains for a deploy; absent otherwise. */
   draining: Draining.optional(),
+  lane_activity: z.array(LaneActivity).max(2048).optional(),
   /**
    * The order of the drain reports of one worker: the server keeps a report
    * only when its `seq` is above the stored one's, so a delayed older report

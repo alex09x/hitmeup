@@ -42,6 +42,7 @@ import { type AppState, now as stNow } from "../state.ts";
 import { chainView } from "../work/ask-view.ts";
 import { baseCiView } from "../work/base-ci.ts";
 import * as work from "../work/core.ts";
+import { laneActivity } from "../work/lane-activity.ts";
 import { limitWaits } from "../work/limit-wait.ts";
 import { unavailableRoles } from "../work/role-unavailable.ts";
 import { routeView } from "../work/runs-view.ts";
@@ -127,6 +128,7 @@ export function board(c: Context, st: AppState): Response {
   b.held = held(st.db, ip, now);
   // A role its machine cannot install: work stands, and the board says why.
   b.blockers = [...unavailableRoles(st.db, ip), ...workersDraining(st.db, ip, now)];
+  b.lane_activity = laneActivity(st.db, ip, now);
   // The CI state of each base branch the watcher reported: green, or red since a commit with the run.
   b.base_ci = baseCiView(ip);
   // The groups of Requests: only the Requests the caller may see, and no group left empty by that.

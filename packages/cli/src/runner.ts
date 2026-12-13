@@ -26,7 +26,7 @@ import { delegation as delegationProto, maskRegistered } from "@hitmeup/proto";
 import { agentApi, type OwnSession } from "./agent.ts";
 import type { Env } from "./env.ts";
 import { type Failure, fail } from "./failure.ts";
-import { failed, openHost, signedIn } from "./host-lease.ts";
+import { failed, openHost, runnerEnrollment, signedIn } from "./host-lease.ts";
 import { nextWait } from "./host-reply.ts";
 import { Stop } from "./host-stop.ts";
 import { at, list, str } from "./json.ts";
@@ -55,7 +55,14 @@ import { resumeKept } from "./runner-resume.ts";
 import { forget, runGone, settle } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
-import { currentLane, laneDir, noteEmpty, noteWork } from "./worker-lanes.ts";
+import {
+  currentLane,
+  laneDir,
+  laneRuntime,
+  noteEmpty,
+  noteTaken,
+  noteWork,
+} from "./worker-lanes.ts";
 import { current, policyPath } from "./worker-scope.ts";
 
 /** How often an idle Runner asks for work (ms). */
@@ -218,7 +225,9 @@ export class Runner {
       // A drain asked for while blocked() was pending must still stop the claim.
       if (drained()) return "quit";
       if (why !== undefined) {
-        if (this.why !== why) this.say(`nothing taken: ${why}`);
+        const runtime = laneRuntime();
+        if (runtime !== undefined) runtime.refusal(why);
+        else if (this.why !== why) this.say(`nothing taken: ${why}`);
         this.why = why;
         return "idle";
       }
@@ -281,6 +290,7 @@ export class Runner {
       // The key's Run is over: the key is spent.
       if (runGone(e)) {
         next();
+        if (!replayOnly) noteEmpty(undefined);
         return "idle";
       }
       throw agentApi(e);
@@ -289,7 +299,7 @@ export class Runner {
       next();
       const why = typeof h.why === "string" ? h.why : undefined;
       // A worker lane hands the reason to the scheduler, which says it once for the whole role.
-      const taken = noteEmpty(why);
+      const taken = !replayOnly && noteEmpty(why);
       if (!taken && why !== undefined && why !== this.why) this.say(`nothing taken: ${why}`);
       this.why = why;
       return "idle";
@@ -300,6 +310,7 @@ export class Runner {
 
   /** Keep the Run of claim answer `h` (asked at `claimAsked`), renew it once, and do it; `next` spends the claim key. */
   async take(h: Record<string, unknown>, claimAsked: number, next: () => void): Promise<Pass> {
+    noteTaken(str(h.run, "id"));
     const lease = this.lease(h);
     const remaining = at(h.run, "lease_remaining_ms");
     const renewBy = claimAsked + (typeof remaining === "number" ? remaining : 0);
@@ -371,12 +382,7 @@ export async function serveRunner(
   }
   using _lock = lock;
   // Only a live enrollment of this device authorizes work.
-  let listed: unknown;
-  try {
-    listed = await own.client.call("GET", `/v1/projects/${segment(k.project_id)}/runners`);
-  } catch (e) {
-    throw agentApi(e);
-  }
+  const listed = await runnerEnrollment(env, own, `/v1/projects/${segment(k.project_id)}/runners`);
   const mine = list(listed, "items").some(
     (x) => str(x, "agent_id") === k.agent_id && str(x, "device_id") === k.device_id,
   );
@@ -387,6 +393,6 @@ export async function serveRunner(
     );
   }
   const r = new Runner(env, own, stop, addr, cfg, state, shape, lock, reviews);
-  r.say(`running ${addr} as session ${own.id}: ${r.tool()}`);
+  if (laneRuntime() === undefined) r.say(`running ${addr} as session ${own.id}: ${r.tool()}`);
   await r.run(once);
 }

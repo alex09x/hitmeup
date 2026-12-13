@@ -267,6 +267,7 @@ export async function drive(
   named?: (id: string | undefined) => void,
   empty?: (why: string | undefined) => boolean,
   drained?: (outcome: Drained, id: string) => void,
+  runtime?: import("./worker-lane-runtime.ts").LaneRuntime,
 ): Promise<void> {
   const addr = address(s);
   const { lenv, slot } = laneOf(env, s, recovery);
@@ -289,6 +290,7 @@ export async function drive(
     inLane(
       {
         lane,
+        ...(runtime === undefined ? {} : { runtime }),
         ...(root === undefined ? {} : { root }),
         ...(named === undefined ? {} : { named }),
         ...(empty === undefined ? {} : { empty }),
@@ -305,11 +307,17 @@ export async function drivePrune(
   s: InstallSlot,
   root: string | undefined,
   stop: Stop,
+  runtime?: import("./worker-lane-runtime.ts").LaneRuntime,
 ): Promise<void> {
   const { lenv, slot } = laneOf(env, s, false);
   await within(slot, () =>
-    inLane({ lane: 0, ...(root === undefined ? {} : { root }) }, () =>
-      serveQueue(lenv, address(s), true, stop, true),
+    inLane(
+      {
+        lane: 0,
+        ...(runtime === undefined ? {} : { runtime }),
+        ...(root === undefined ? {} : { root }),
+      },
+      () => serveQueue(lenv, address(s), true, stop, true),
     ),
   );
 }

@@ -226,6 +226,16 @@ export function drawBoard(ctx, data, groups) {
   // Work that stands because a role of the team is unavailable, with the reason.
   const blockers=el("div","stack blockers");blockers.dataset.key="blockers";
   for(const b of data.blockers||[])blockers.append(el("p","note blocker",b.text));
+  const activity=el("div","stack lane-activity");activity.dataset.key="lane-activity";
+  if(data.lane_activity){
+    const a=data.lane_activity;
+    const counts=(v)=>v.idle_passes+" idle passes, "+v.runs_taken+" Runs taken";
+    activity.append(el("p","note","Past hour: "+counts(a)));
+    for(const lane of a.lanes||[]){
+      const label=lane.worker+" · "+lane.repo+" · "+lane.role+" lane "+(lane.lane+1);
+      activity.append(el("p","note",label+" · "+counts(lane)+(lane.why?" · "+lane.why:"")));
+    }
+  }
   // The project pause: a banner with its time and actor while it lasts.
   const paused=el("div","stack pause-host");paused.dataset.key="pause-host";
   paused.append(...[pauseBanner(data.pause)].filter(Boolean));
@@ -236,7 +246,7 @@ export function drawBoard(ctx, data, groups) {
   box.type="checkbox";box.checked=shownCancelled;
   box.setAttribute("aria-label","Show cancelled");
   toggle.append(box," Show cancelled");
-  const section = el("section","board-view",el("div","spread",el("div","stack",el("div","h3",ctx.project),el("h1","h1","Work board")),waits),paused,ci,held,blockers,composer(ctx,groups,data.planner_places,data.work_group_hints),toggle);
+  const section = el("section","board-view",el("div","spread",el("div","stack",el("div","h3",ctx.project),el("h1","h1","Work board")),waits),paused,ci,held,blockers,activity,composer(ctx,groups,data.planner_places,data.work_group_hints),toggle);
   box.addEventListener("change",()=>{
     setShowCancelled(ctx.project,box.checked);
     const now=snapshots.get(section);
@@ -314,6 +324,7 @@ export function updateBoard(root,fresh,oldData,data,ctx){
   const pauseHost=root.querySelector(".pause-host"),pauseFresh=fresh.querySelector(".pause-host");
   if(pauseHost&&pauseFresh)sync(pauseHost,pauseFresh);
   const blockHost=root.querySelector(".blockers"),blockFresh=fresh.querySelector(".blockers");
+  sync(root.querySelector(".lane-activity"),fresh.querySelector(".lane-activity"));
   if(blockHost&&blockFresh)sync(blockHost,blockFresh);
   const ciHost=root.querySelector(".ci-base"),ciFresh=fresh.querySelector(".ci-base");
   if(ciHost&&ciFresh)sync(ciHost,ciFresh);

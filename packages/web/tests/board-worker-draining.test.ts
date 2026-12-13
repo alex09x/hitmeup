@@ -50,14 +50,22 @@ test("the board shows the blocker text of a draining worker among the others", (
     api: async () => ({}),
     go: () => {},
   };
-  const first = dataOf([
+  const first = { ...dataOf([
     { kind: "role_unavailable", role: "build", repo: "main", why: "x", text: ROLE },
     { kind: "worker_draining", worker: "mac1", text: TEXT },
-  ]);
+  ]), lane_activity: {
+    idle_passes: 3,
+    runs_taken: 2,
+    lanes: [{worker: "mac1", repo: "main", role: "build", lane: 0,
+      idle_passes: 3, runs_taken: 2, why: "waiting for CI"}],
+  }};
   const root = drawBoard(ctx, first, ["dev"]);
   dom.body.append(root);
   expect(notes(root)).toEqual([ROLE, TEXT]);
-  const next = dataOf([]);
+  expect(root.querySelector(".lane-activity").textContent).toContain("Past hour: 3 idle passes, 2 Runs taken");
+  expect(root.querySelector(".lane-activity").textContent).toContain("build lane 1 · 3 idle passes, 2 Runs taken · waiting for CI");
+  const next = { ...dataOf([]), lane_activity: {idle_passes: 0, runs_taken: 0, lanes: []}};
   updateBoard(root, drawBoard(ctx, next, ["dev"]), first, next, ctx);
   expect(notes(root)).toEqual([]);
+  expect(root.querySelector(".lane-activity").textContent).toBe("Past hour: 0 idle passes, 0 Runs taken");
 });

@@ -21,6 +21,7 @@ import { ApiError, reportToWire, signingString, WorkerReport } from "@hitmeup/pr
 import { workerReportChanged, workerServes } from "@hitmeup/store/src/project/worker-team.ts";
 import { serverId } from "@hitmeup/store/src/server/index.ts";
 import { listProjects } from "@hitmeup/store/src/server/projects.ts";
+import { workerReportState } from "@hitmeup/store/src/server/worker-stamps.ts";
 import {
   enrollWorker,
   openWorkerSession,
@@ -161,7 +162,7 @@ export async function session(c: Context, st: AppState): Promise<Response> {
 /** `PUT /v1/worker/report`. */
 export async function report(c: Context, st: AppState): Promise<Response> {
   const who = workerCaller(c.req.raw.headers, st);
-  const raw = await jsonBody(c, z.unknown(), BODY_MAX);
+  const raw = await jsonBody(c, z.unknown(), 2 * 1024 * 1024);
   const parsed = WorkerReport.safeParse(raw);
   if (!parsed.success) {
     throw invalid(
@@ -176,7 +177,7 @@ export async function report(c: Context, st: AppState): Promise<Response> {
   // A drain report older than the stored one: answered normally, changes nothing.
   if (kept === "stale") return c.body(null, 204);
   // What the machine does changed: each project it serves is told, so an open Team page reads it again.
-  if (JSON.stringify(before) !== JSON.stringify(req)) {
+  if (workerReportState(before) !== workerReportState(req)) {
     for (const p of listProjects(st.db)) {
       let pdb: ReturnType<typeof getProjectDb>;
       try {

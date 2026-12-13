@@ -269,6 +269,18 @@ export function agentSession(db: ProjectDb, id: string): AgentSession | null {
   return s === null ? null : row(s);
 }
 
+/** End the session only if the caller still holds its current token. */
+export function endSessionByToken(db: ProjectDb, token: Hash, now: number): boolean {
+  return write(db, (c) =>
+    immediate(c, (tx) => {
+      const s = byToken(tx, token, now);
+      if (s === null) return false;
+      tx.query("UPDATE sessions SET ended_at=?2 WHERE id=?1").run(s.id, now);
+      return true;
+    }),
+  );
+}
+
 /** End a session (sign out). */
 export function endSession(db: ProjectDb, id: string, now: number): void {
   write(db, (c) =>

@@ -16,7 +16,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { basename, dirname, join } from "node:path";
 
+import type { LaneRuntime } from "./worker-lane-runtime.ts";
+
 interface Lane {
+  runtime?: LaneRuntime;
   lane: number;
   /** `<worktrees>/<project>` of the machine owner's routing file, when set. */
   root?: string;
@@ -36,6 +39,10 @@ const lanes = new AsyncLocalStorage<Lane>();
 /** Run `f` in lane `l`. */
 export const inLane = <T>(l: Lane, f: () => Promise<T>): Promise<T> => lanes.run(l, f);
 
+export const laneRuntime = () => lanes.getStore()?.runtime;
+
+export const noteTaken = (run?: string): void => laneRuntime()?.taken(run);
+
 /** The lane of this task; 0 outside the worker. */
 export const currentLane = () => lanes.getStore()?.lane ?? 0;
 
@@ -47,11 +54,13 @@ export const noteDrained = (outcome: Drained, id: string): void =>
   lanes.getStore()?.drained?.(outcome, id);
 
 /**
- * Tell the worker this lane's claim found no work (the server's why, if any). True when the worker
- * took it and says the reason itself, once for all lanes of the role; false outside such a lane.
+ * Record a completed empty poll. The lane reports any changed reason.
  */
-export const noteEmpty = (why: string | undefined): boolean =>
-  lanes.getStore()?.empty?.(why) ?? false;
+export function noteEmpty(why: string | undefined): boolean {
+  const lane = lanes.getStore();
+  lane?.runtime?.idle(why);
+  return (lane?.empty?.(why) ?? false) || lane?.runtime !== undefined;
+}
 
 /**
  * Where this task's project keeps its Run folders (`<root>/<repo>/runs/<id>`); undefined: under the

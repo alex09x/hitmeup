@@ -40,7 +40,7 @@ import type { RunnerConfig } from "./runner-config.ts";
 import { runGone } from "./runner-settle.ts";
 import * as kept from "./runner-state.ts";
 import { Watch } from "./runner-watch.ts";
-import { noteEmpty, noteWork } from "./worker-lanes.ts";
+import { noteEmpty, noteTaken, noteWork } from "./worker-lanes.ts";
 import { current, policyPath } from "./worker-scope.ts";
 
 type Obj = Record<string, unknown>;
@@ -225,6 +225,7 @@ class QueueWorker {
     } catch (e) {
       if (runGone(e)) {
         kept.nextClaim(this.state);
+        if (!recoveryOnly && !this.stop.isDraining) noteEmpty(undefined);
         return true;
       }
       throw agentApi(e);
@@ -234,12 +235,12 @@ class QueueWorker {
     if (q === null || q === undefined) {
       kept.nextClaim(this.state);
       const why = typeof reply.why === "string" ? reply.why : undefined;
-      // A worker lane hands the reason to the scheduler, which says it once for the whole role.
-      if (!noteEmpty(why) && why !== undefined) this.say(`The Queue took nothing. ${why}`);
+      const handled = !recoveryOnly && !this.stop.isDraining && noteEmpty(why);
+      if (!handled && why !== undefined) this.say(`The Queue took nothing. ${why}`);
       return false;
     }
+    noteTaken();
     checkBinding(this.cfg, q);
-    // An entry of a batch takes the batch path whatever is left of it (its phases decide there).
     if (inBatch(q)) return batchPass(this, [q, ...((reply.batch as Obj[] | undefined) ?? [])]);
     const mode = landingMode(q);
     const begun = performance.now();

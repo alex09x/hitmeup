@@ -91,8 +91,7 @@ test("a role whose claims find no work gets no new lane until its position chang
   // Later passes: the hint holds, so no new lane for the role, however many passes.
   for (let i = 0; i < 6; i++) await once();
   expect(claims).toBe(first);
-  expect(taken()).toHaveLength(1);
-  expect(taken()[0]).toContain("the last claim found no work");
+  expect(taken()).toHaveLength(0);
 
   // A changed ready position (a new Request wakes the planner) starts lanes again.
   await ok(h, ["-p", "shop", "request", "new", "#dev", "Deliver another file", "--code", "two"]);
@@ -117,7 +116,7 @@ test("a role whose claims find no work gets no new lane until its position chang
   // the only role held back here: the planner's draft of "two" waits for its plan review, so
   // the reviewer's lanes find no work as well, and each role says its reason once.
   const lines = (text: string) => taken().filter((l) => l.includes(text)).length;
-  const reasons = ["held by group g1", "the last claim found no work"];
+  const reasons = ["held by group g1"];
   const said1 = reasons.map(lines);
   for (const n of said1) {
     expect(n).toBeGreaterThanOrEqual(1);

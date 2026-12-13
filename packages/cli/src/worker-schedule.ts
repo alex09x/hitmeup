@@ -45,6 +45,7 @@ import { address, InstallSlot, journals, pendingLanes } from "./worker-install.t
 import { serveIntakes } from "./worker-intake.ts";
 import { ISSUES_CHECK_MS, issueRepos, pollIssues } from "./worker-issues.ts";
 import { shortRole, spawnRoleLane } from "./worker-lane-drain.ts";
+import { LaneRuntime } from "./worker-lane-runtime.ts";
 import { Lanes } from "./worker-lane-set.ts";
 import { Managed, runningOf, SWEEP_EVERY_MS, seated, sweep, Wake } from "./worker-lanes-util.ts";
 import { addWaits, limitWaits } from "./worker-limit-wait.ts";
@@ -95,6 +96,16 @@ function catalogRoom(
   return Math.max(n - seated(config), 0) < free;
 }
 
+function activityOf(lanes: Lanes) {
+  return [...lanes.runtime.values(), ...lanes.retired].flatMap((lane) => {
+    const report = lane.report();
+    if (report.why !== undefined || report.idle.length > 0 || report.taken.length > 0)
+      return [report];
+    lanes.retired.delete(lane);
+    return [];
+  });
+}
+
 /** The machine's report: recipes, agents at work, limits, providers' weeks, the guard. */
 function machineReport(
   config: string,
@@ -108,6 +119,8 @@ function machineReport(
   missing: Missing[] = [],
 ) {
   const r = policyReport(p);
+  const activity = activityOf(lanes);
+  if (activity.length > 0) r.lane_activity = activity;
   if (missing.length > 0) r.missing = missing;
   if (refused.length > 0) r.refused = refused;
   if (unavailable.length > 0) r.unavailable = unavailable;
@@ -381,6 +394,32 @@ export async function pass(
     if (blocked !== undefined) env.out(`nothing taken: ${blocked}\n`);
     lanes.said = blocked;
   }
+  const devices = new Map(jobs.map((s) => [address(s), s.role.device_id]));
+  for (const [key, runtime] of lanes.runtime) {
+    if (devices.get(key.split("\0")[0] ?? "") === runtime.device || lanes.busy.has(key)) continue;
+    lanes.runtime.delete(key);
+    lanes.retired.add(runtime);
+    await runtime.close();
+  }
+  const runtimeOf = (s: InstallSlot, lane: number): LaneRuntime => {
+    const key = `${address(s)}\0${lane}`;
+    let runtime = lanes.runtime.get(key);
+    if (runtime === undefined) {
+      runtime = new LaneRuntime(
+        s.role.device_id,
+        { project_id: s.grant.project_id, repo: s.grant.repo.name, role: s.role.role, lane },
+        () => env.now(),
+        (why) => {
+          for (const [other, active] of lanes.runtime) {
+            if (other !== key && other.startsWith(`${address(s)}\0`) && active.why === why) return;
+          }
+          env.out(`nothing taken: ${why}\n`);
+        },
+      );
+      lanes.runtime.set(key, runtime);
+    }
+    return runtime;
+  };
   // A role whose every agent is under its weekly limit takes no claim: no Run is made to be refused.
   const waits = limitWaits(
     config,
@@ -411,7 +450,6 @@ export async function pass(
           address(s),
           positionOf(s.role.device_id, stamps.get(s.role.device_id)),
           env.now(),
-          () => {},
         ),
       room: () => managed !== undefined && catalogRoom(config, managed, p, limits, lanes, 1),
     });
@@ -430,14 +468,14 @@ export async function pass(
     const empty =
       position === undefined
         ? undefined
-        : (why: string | undefined) => {
-            noteDry(lanes, address(s), position, env.now(), why);
+        : () => {
+            noteDry(lanes, address(s), position, env.now());
             return true;
           };
     // The lane's own Stop: the worker's drain hands over its Run (worker-lane-drain.ts).
     const named = (id: string | undefined) => lanes.name(key, id);
     spawnRoleLane(env, lanes, stop, key, s.role.role, tool, (own, drained) =>
-      drive(env, s, lane, root, mode, delegated, own, named, empty, drained),
+      drive(env, s, lane, root, mode, delegated, own, named, empty, drained, runtimeOf(s, lane)),
     );
     started += 1;
   };
@@ -450,7 +488,7 @@ export async function pass(
     const root = lanes.worktrees === undefined ? undefined : join(lanes.worktrees, s.grant.project);
     spawnRoleLane(env, lanes, stop, `${address(s)}\0${0}`, "queue", undefined, async (own) => {
       try {
-        await drivePrune(env, s, root, own);
+        await drivePrune(env, s, root, own, runtimeOf(s, 0));
       } catch (e) {
         env.out(`${address(s)}: Run branch cleaning waits. ${(e as Error).message}\n`);
       }
@@ -465,7 +503,6 @@ export async function pass(
   // A lane with unsettled work starts in recovery mode (HMU_WORKER_RECOVER_ONLY, `replay_only`);
   // during that wait a short role's lane claims plain only where a new line would be admitted
   // (`admits`), chosen at its claim (worker-claim-mode.ts), else it still only replays.
-  const say = (l: string) => env.out(`${l}\n`);
   const room = () =>
     !draining && managed !== undefined && catalogRoom(config, managed, p, limits, lanes);
   // Recovery first, for every role: unsettled work takes no new claim and is not limited by
@@ -507,7 +544,7 @@ export async function pass(
     if (s.role.role === "queue") {
       // A Queue with no work (or held back) still prunes, below.
       // A queue line takes a place like any other (tool "*"), so room() counts it.
-      if (ready && open(s) && !heldBack(lanes, address(s), position, env.now(), say))
+      if (ready && open(s) && !heldBack(lanes, address(s), position, env.now()))
         candidates.push({ next: one, start: (k) => start(s, k, false, "*", position) });
       continue;
     }
@@ -523,7 +560,7 @@ export async function pass(
     if (wait !== undefined) continue;
     // A role whose last new lane found no work (a paused project's refusal too) takes none
     // while its ready position holds and under 60 s have passed.
-    if (heldBack(lanes, address(s), position, env.now(), say)) continue;
+    if (heldBack(lanes, address(s), position, env.now())) continue;
     const next = () => {
       let k = 0;
       while (!idle(k) || pending.includes(k)) k++;
@@ -547,7 +584,7 @@ export async function pass(
           blocked,
           managed,
           locks.refusals(),
-          [],
+          locks.unavailables(),
           missing,
         ),
       })
@@ -579,10 +616,11 @@ export async function runWorker(
   once: boolean,
   delegated: boolean,
   given?: Stop,
-  lanes: Lanes = new Lanes(),
+  supplied?: Lanes,
   since: Date = new Date(),
   reporting: Partial<DrainReportOptions> = {},
 ): Promise<void> {
+  const lanes = supplied ?? new Lanes();
   if (!supported(env)) throw local("This worker is supported on macOS.");
   const stop = given ?? new Stop();
   using _ = given === undefined ? stop : undefined;
@@ -661,6 +699,7 @@ export async function runWorker(
   };
   const timer = setInterval(noticed, 1000);
   timer.unref();
+  let reportClient: Client | undefined;
   try {
     while (!stop.isSet) {
       if (await drained()) return;
@@ -678,6 +717,7 @@ export async function runWorker(
         throw e;
       }
       const [c, token] = session;
+      reportClient = c;
       if (down) env.out("the server answers again; the worker goes on\n");
       down = false;
       const events = new Wake();
@@ -734,6 +774,16 @@ export async function runWorker(
     offDrain();
     off();
     lanes.changed = () => {};
+    await lanes.settleAll();
+    const hadActivity = activityOf(lanes).length > 0;
+    if (!once || supplied === undefined)
+      await Promise.all([...lanes.runtime.values()].map((lane) => lane.close()));
+    if (hadActivity && lanes.lastReport !== undefined) {
+      const body = { ...lanes.lastReport, lane_activity: activityOf(lanes) };
+      await reportClient
+        ?.call("PUT", "/v1/worker/report", { body, timeoutMs: 1500 })
+        .catch(() => {});
+    }
     clearLeftovers(env.configDir);
   }
 }

@@ -178,6 +178,7 @@ function v1Routes(on: (method: Method, path: string, h: Handler) => void): void 
   on("POST", "/agent-auth/challenge", agentSessions.challenge);
   on("POST", "/agent-auth/session", agentSessions.session);
   on("POST", "/agent-auth/renew", agentSessions.renew);
+  on("DELETE", "/agent-auth/session", agentSessions.close);
   workRoutes(on);
   workerRoutes(on);
 }

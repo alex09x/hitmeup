@@ -305,7 +305,7 @@ function start(){
   });
   const tick=setInterval(()=>{
     if(document.visibilityState!=="visible"||mustDiscover||reading||!root)return;
-    if(place.view==="agent"||(place.view==="settings"&&place.tab==="team"))void show("live");
+    if(place.view==="board"||place.view==="agent"||(place.view==="settings"&&place.tab==="team"))void show("live");
     // A week whose reset time passed is said so without a new report.
     else if(place.view==="settings"&&!place.project&&place.tab==="machines")void show("machines");
   },15000);

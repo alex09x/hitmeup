@@ -28,6 +28,7 @@ import {
   type AgentSession,
   agentChallenge,
   challengeDevice,
+  endSessionByToken,
   openSession,
   renewSession,
   sessionByToken,
@@ -221,4 +222,18 @@ export async function renew(c: Context, st: AppState): Promise<Response> {
     session: sessionView(renewed),
     expires_at: rfc3339(renewed.token_expires_at),
   });
+}
+
+/** End only the session authenticated by this request. */
+export function close(c: Context, st: AppState): Response {
+  const raw = c.req.header("authorization");
+  if (raw === undefined || !raw.startsWith("Bearer ")) throw ApiError.authRequired();
+  const bearer = raw.slice("Bearer ".length).trim();
+  const parsed = parseToken(bearer);
+  if (parsed === undefined || parsed.kind !== "session") throw ApiError.authInvalid();
+  const p = project(st.db, parsed.projectId);
+  if (p === null) throw ApiError.authInvalid();
+  const db = getProjectDb(st.projects, p.id);
+  if (endSessionByToken(db, hash(bearer), stNow(st))) credentialsChanged(st.hub);
+  return c.body(null, 204);
 }

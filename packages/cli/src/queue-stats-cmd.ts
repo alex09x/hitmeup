@@ -35,7 +35,12 @@ export function statsText(v: Json): string {
     const when = new Date(num(at(h, "hour"))).toISOString().slice(0, 16);
     return `${when}Z ${num(at(h, "landed"))}\n`;
   });
-  return head + rows.join("");
+  const activity = o("lane_activity");
+  const lanes =
+    activity === undefined
+      ? ""
+      : `Past hour: ${num(at(activity, "idle_passes"))} idle passes, ${num(at(activity, "runs_taken"))} Runs taken\n`;
+  return head + lanes + rows.join("");
 }
 
 export async function queueStats(env: Env, s: Scope, hours: number | undefined, repo?: string) {

@@ -42,7 +42,7 @@ import { settle } from "./host-settle.ts";
 import { Stop } from "./host-stop.ts";
 import { str } from "./json.ts";
 import { replyChat, taskAnswer } from "./messages.ts";
-import { noteDrained } from "./worker-lanes.ts";
+import { laneRuntime, noteDrained, noteEmpty, noteTaken } from "./worker-lanes.ts";
 import { current } from "./worker-scope.ts";
 
 const POLL_MS = 2_000;
@@ -196,9 +196,11 @@ export class Host {
       if (this.stop.isSet) return this.stopped();
       if (this.stop.isDraining) return this.drained();
       this.rep.beat(c, runs);
+      noteEmpty(undefined);
       return "idle";
     }
     const [item, takenAt] = taken;
+    noteTaken();
     // A take that returned while the worker drained or held its long lanes (`--full` wait) starts
     // no chat agent: the stop's own way ends it, and the delivery's lease lapses unanswered.
     if (this.stop.noNewWork) {
@@ -402,12 +404,16 @@ export async function serveHost(
   };
   const renew = ms("HMU_HOST_RENEW_MS") ?? RENEW_MS;
   const beat = ms("HMU_HOST_BEAT_MS") ?? HEARTBEAT_MS;
-  const rep = new Reporter(k.project_id, k.agent_id, cfg, machine(env.var, env.hostname), beat);
+  const lane = laneRuntime();
+  const rep =
+    lane?.reporter ??
+    new Reporter(k.project_id, k.agent_id, cfg, machine(env.var, env.hostname), beat);
   const h = new Host(env, own, rep, stop, once, addr, cfg, renew);
   const what =
     cfg.provider?.tool ??
     (cfg.command.length === 0 ? "the machine's agent catalog" : program(cfg.command));
-  h.say(`hosting ${addr} as session ${own.id}: ${what}`);
+  if (lane === undefined) h.say(`hosting ${addr} as session ${own.id}: ${what}`);
+  else lane.reporter = rep;
   // Parked answers wait for the operator: said at each start.
   let parked: number | undefined;
   try {
@@ -421,6 +427,7 @@ export async function serveHost(
     await h.run();
   } finally {
     // Every way out says "stopped" last, by the session's current client.
-    await rep.finish(own.client);
+    if (lane === undefined) await rep.finish(own.client);
+    else rep.laneIdle(own.client);
   }
 }

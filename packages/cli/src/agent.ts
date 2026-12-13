@@ -193,6 +193,11 @@ export class OwnSession {
     return this.s.session_id;
   }
 
+  /** End this lane's session after its final pass. */
+  async close(): Promise<void> {
+    await this.client.call("DELETE", "/v1/agent-auth/session", { timeoutMs: 1500 });
+  }
+
   /** Renew when less than RENEW_BEFORE_MS is left; a no-op before. */
   async fresh(env: Env): Promise<void> {
     if (this.s.expires_at - env.now() > RENEW_BEFORE_MS) return;

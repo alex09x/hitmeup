@@ -21,6 +21,7 @@ import type { Item } from "./hook-scan.ts";
 import { nextWait, passing, transient } from "./host-reply.ts";
 import type { Stop } from "./host-stop.ts";
 import { str } from "./json.ts";
+import { laneRuntime } from "./worker-lanes.ts";
 
 /** How a run stopped for a lost lease begins. */
 export const LOST = "the lease was lost";
@@ -40,10 +41,14 @@ export async function openHost(
   once: boolean,
   stop: Stop,
 ): Promise<OwnSession | undefined> {
+  const runtime = laneRuntime();
   let wait: number | undefined;
   for (;;) {
     try {
-      return await OwnSession.open(env, addr, "host");
+      if (runtime?.session !== undefined) return runtime.session;
+      const own = await OwnSession.open(env, addr, "host");
+      if (runtime !== undefined) runtime.session = own;
+      return own;
     } catch (e) {
       const f = e as Failure;
       if (!(f.code !== undefined && passing(f)) || once) throw e;
@@ -64,6 +69,21 @@ export async function signedIn(env: Env, own: OwnSession): Promise<void> {
   } catch (e) {
     if ((e as Failure).code !== EXIT_AUTH) throw e;
     await own.recover("host");
+  }
+}
+
+/** The enrollment check precedes Runner.run's usual session recovery. */
+export async function runnerEnrollment(env: Env, own: OwnSession, path: string): Promise<unknown> {
+  const lane = laneRuntime();
+  if (lane !== undefined) await signedIn(env, own);
+  try {
+    return await own.client.call("GET", path);
+  } catch (e) {
+    if (lane === undefined || agentApi(e).code !== EXIT_AUTH) throw agentApi(e);
+    await own.recover("host");
+    return own.client.call("GET", path).catch((error: unknown) => {
+      throw agentApi(error);
+    });
   }
 }
 

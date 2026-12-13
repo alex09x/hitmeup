@@ -13,8 +13,20 @@
 // stream compares the stamps to tell a changed report.
 
 import { createHash } from "node:crypto";
+import type { WorkerReport } from "@hitmeup/proto";
 import { read } from "../conn.ts";
 import type { ServerDb } from "./index.ts";
+
+/** Counts are read on a timer. Refusal changes are delivered immediately. */
+export function workerReportState(report: WorkerReport | null): string {
+  if (report === null) return "\0";
+  const { lane_activity, seq: _seq, ...state } = report;
+  const refusals = new Set<string>();
+  for (const { project_id, repo, role, why } of lane_activity ?? []) {
+    if (why !== undefined) refusals.add(JSON.stringify([project_id, repo, role, why]));
+  }
+  return JSON.stringify({ ...state, refusals: [...refusals].sort() });
+}
 
 /** Machine id → a stamp of its report, for the account's live machines. */
 export function workerReportStamps(db: ServerDb, account: string): Map<string, string> {
@@ -28,7 +40,7 @@ export function workerReportStamps(db: ServerDb, account: string): Map<string, s
       rows.map((r) => [
         r.id,
         createHash("sha256")
-          .update(r.report ?? "\0")
+          .update(workerReportState(r.report === null ? null : JSON.parse(r.report)))
           .digest("base64url"),
       ]),
     );

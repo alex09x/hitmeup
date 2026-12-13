@@ -137,6 +137,11 @@ export class Reporter {
     this.#lastSent = undefined;
   }
 
+  /** A worker lane has finished its pass; a waiting lane keeps its reason and heartbeat. */
+  laneIdle(c: Client): void {
+    if (this.#lastState === "running") this.say(c, "idle", undefined, this.#lastRuns);
+  }
+
   /** On exit: "stopped", waited for long enough to drain a report on its way and send this one. */
   async finish(c: Client): Promise<void> {
     this.say(c, "stopped", undefined, this.#lastRuns);

@@ -69,7 +69,8 @@ test("c3: prints the figures and the hourly counts; --json prints the raw object
   const text = await ok(h, ["-p", "shop", "--as", "shop/lander", "queue", "stats", "--hours", "6"]);
   expect(text).toContain("5 Tickets landed in 6 h, 0.83 per hour");
   expect(text).toContain("4 by batch, 1 single; 2 batches, mean batch size 2");
-  expect(text.trim().split("\n")).toHaveLength(1 + 6);
+  expect(text).toContain("Past hour: 0 idle passes, 0 Runs taken");
+  expect(text.trim().split("\n")).toHaveLength(2 + 6);
 
   const json = JSON.parse(
     await ok(h, ["-p", "shop", "--as", "shop/lander", "--json", "queue", "stats", "--hours", "6"]),

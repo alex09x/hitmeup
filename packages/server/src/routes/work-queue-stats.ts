@@ -20,7 +20,8 @@ import { queueStats } from "@hitmeup/store/src/project/queue-stats.ts";
 import { workRepos } from "@hitmeup/store/src/project/work-setup.ts";
 import type { Context } from "hono";
 import { invalid } from "../errors.ts";
-import type { AppState } from "../state.ts";
+import { type AppState, now } from "../state.ts";
+import { laneActivity } from "../work/lane-activity.ts";
 import { inProjectAs, intParam } from "./reading.ts";
 import { mine } from "./work-queue-groups.ts";
 
@@ -37,12 +38,15 @@ export function statsRoute(c: Context, st: AppState): Response {
   if (repo === "") throw invalid("`repo` is a repository name.");
   if (repo !== undefined) {
     const { ip, r } = mine(c, st, repo);
-    return c.json(queueStats(ip.db, hours, r.name));
+    return c.json({
+      ...queueStats(ip.db, hours, r.name),
+      lane_activity: laneActivity(st.db, ip, now(st), r.name),
+    });
   }
   const ip = inProjectAs(c, st);
   if (ip.me.kind !== "agent" || ip.session_id === null) throw ApiError.scopeForbidden();
   const who = { agent: ip.me.id, session: ip.session_id };
   if (!workRepos(ip.db).some((r) => queueEnrolled(ip.db, who, r.name)))
     throw ApiError.scopeForbidden();
-  return c.json(queueStats(ip.db, hours));
+  return c.json({ ...queueStats(ip.db, hours), lane_activity: laneActivity(st.db, ip, now(st)) });
 }

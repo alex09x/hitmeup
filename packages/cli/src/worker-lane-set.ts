@@ -80,8 +80,8 @@ export class Lanes {
   worktrees: string | undefined;
   /** Per role address: its last new lane ended without work (worker-dry.ts). */
   readonly dry = new Map<string, Dry>();
-  /** Per role address: the hold-back reason already said. */
-  readonly drySaid = new Map<string, Set<string>>();
+  readonly runtime = new Map<string, import("./worker-lane-runtime.ts").LaneRuntime>();
+  readonly retired = new Set<import("./worker-lane-runtime.ts").LaneRuntime>();
   /** The last full machine report a pass built, which a drain resends with `draining` (worker-drain-report.ts). */
   lastReport: Record<string, unknown> | undefined;
   /** The failures of ended lanes, said by the loop. */
@@ -92,8 +92,16 @@ export class Lanes {
     this.busy.set(key, tool);
     this.changed();
     const p = task()
+      .then(() => {
+        const runtime = this.runtime.get(key);
+        if (runtime !== undefined) runtime.error = undefined;
+      })
       .catch((e) => {
-        this.failures.push(`${key.split("\0")[0]}: ${(e as Failure).message ?? String(e)}`);
+        const message = (e as Failure).message ?? String(e);
+        const runtime = this.runtime.get(key);
+        if (runtime?.error === message) return;
+        if (runtime !== undefined) runtime.error = message;
+        this.failures.push(`${key.split("\0")[0]}: ${message}`);
       })
       .finally(() => {
         this.busy.delete(key);
