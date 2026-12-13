@@ -21,6 +21,11 @@
 //   the failed release of a group (the steps already recorded are kept);
 // - `POST …/requests/{r}/group/move` `{to, reason?, if_rev?}` and
 //   `POST …/requests/{r}/group/take-out` `{reason?, if_rev?}`.
+// - `GET …/release-train` (status), `POST …/release-train/now` (start the
+//   train at once; refused when nothing waits or a train is open) and
+//   `POST …/request-groups/{g}/urgent` `{urgent, if_rev?}` (the hotfix mark; a
+//   marked group makes the train due at once): a person who owns or
+//   administers the project or the lead agent.
 // Only a person who owns or administers the project changes groups (the
 // store checks it again in its transaction). A group in work refuses changes
 // of its Requests (`work.move_refused`); a group over the project's maximum
@@ -34,6 +39,9 @@ import {
 } from "@hitmeup/store/src/project/request-groups-combine.ts";
 import { moveToGroup, takeOutOfGroup } from "@hitmeup/store/src/project/request-groups-move.ts";
 import { retryRelease as retryGroupRelease } from "@hitmeup/store/src/project/request-groups-release.ts";
+import { setGroupUrgent } from "@hitmeup/store/src/project/request-groups-train.ts";
+import { startTrainNow } from "@hitmeup/store/src/project/request-groups-train-start.ts";
+import { trainStatus as trainStatusOf } from "@hitmeup/store/src/project/request-groups-train-status.ts";
 import { approveGroup, createGroups } from "@hitmeup/store/src/project/request-groups-write.ts";
 import type { Context } from "hono";
 import { jsonBody } from "../body.ts";
@@ -82,6 +90,28 @@ export async function retryRelease(c: Context, st: AppState): Promise<Response> 
   const req = await jsonBody(c, groups.RetryBody);
   const ip = inProjectAs(c, st);
   const g = retryGroupRelease(ip.db, c.req.param("g") ?? "", req.if_rev ?? null, ip.me.id);
+  notify(st.hub, ip.project.id);
+  return c.json(g);
+}
+
+/** `GET /v1/projects/{p}/release-train`: the waiting groups, the due time, the open train (any member reads). */
+export function trainStatus(c: Context, st: AppState): Response {
+  return c.json(trainStatusOf(inProjectAs(c, st).db));
+}
+
+/** `POST /v1/projects/{p}/release-train/now`: a person who administers the project or the lead agent starts the train. */
+export function releaseNow(c: Context, st: AppState): Response {
+  const ip = inProjectAs(c, st);
+  const train = startTrainNow(ip.db, ip.me.id);
+  notify(st.hub, ip.project.id);
+  return c.json(train, 201);
+}
+
+/** `POST /v1/projects/{p}/request-groups/{g}/urgent` `{urgent, if_rev?}`: set or clear the hotfix mark. */
+export async function urgent(c: Context, st: AppState): Promise<Response> {
+  const req = await jsonBody(c, groups.UrgentBody);
+  const ip = inProjectAs(c, st);
+  const g = setGroupUrgent(ip.db, c.req.param("g") ?? "", req.urgent, req.if_rev ?? null, ip.me.id);
   notify(st.hub, ip.project.id);
   return c.json(g);
 }

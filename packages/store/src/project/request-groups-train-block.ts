@@ -42,16 +42,22 @@ export function legacyRepoTx(c: Database, id: string): string | null {
   return g.repo ?? releaseRepoTx(c, g.branch);
 }
 
-/** The repositories of the open legacy releases (null: one that cannot be told). */
-function openLegacyReposTx(c: Database): (string | null)[] {
+/** The ids of the groups whose own (legacy) release is open, oldest first. */
+export function openLegacyIdsTx(c: Database): string[] {
   return c
     .query<{ id: string }, []>(
       `SELECT id FROM request_groups
         WHERE for_train=0 AND train_id IS NULL
-          AND (state='releasing' OR (state='waiting_for_person' AND release_failed_at IS NOT NULL))`,
+          AND (state='releasing' OR (state='waiting_for_person' AND release_failed_at IS NOT NULL))
+        ORDER BY seq`,
     )
     .all()
-    .map((g) => legacyRepoTx(c, g.id));
+    .map((g) => g.id);
+}
+
+/** The repositories of the open legacy releases (null: one that cannot be told). */
+function openLegacyReposTx(c: Database): (string | null)[] {
+  return openLegacyIdsTx(c).map((id) => legacyRepoTx(c, id));
 }
 
 /** Whether an open legacy release blocks the trains of repository `repo`. */

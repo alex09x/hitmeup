@@ -23,11 +23,11 @@ import { read, write } from "../conn.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
 import { groupTx, type RequestGroup } from "./request-groups.ts";
+import { authorizedTx } from "./request-groups-combine.ts";
 import { touchTx } from "./request-groups-write.ts";
 import { effectiveTx } from "./settings.ts";
 import { atRev } from "./work.ts";
 import { rule } from "./work-sender.ts";
-import { adminTx } from "./work-setup.ts";
 
 const HOUR_MS = 3_600_000;
 
@@ -124,7 +124,7 @@ export function setGroupUrgent(
 ): RequestGroup {
   return write(db, (c) =>
     immediate(c, (tx) => {
-      adminTx(tx, by);
+      authorizedTx(tx, by);
       const g = groupTx(tx, key);
       if (g === null) throw rule(`There is no group ${key}.`);
       if (ifRev !== null) atRev(g.rev, ifRev);

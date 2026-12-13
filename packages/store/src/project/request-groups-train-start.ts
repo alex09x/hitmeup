@@ -23,13 +23,13 @@ import { type groups, ulid } from "@hitmeup/proto";
 import { write } from "../conn.ts";
 import { immediate } from "../tx.ts";
 import { now, type ProjectDb } from "./index.ts";
+import { authorizedTx } from "./request-groups-combine.ts";
 import { releaseOnTx } from "./request-groups-release.ts";
 import { releaseRepoTx } from "./request-groups-release-tag.ts";
 import { trainDueTx } from "./request-groups-train.ts";
 import { legacyBlocksTx, sameRepo, trainCode } from "./request-groups-train-block.ts";
 import { type TrainView, trainRowTx, viewTx } from "./request-groups-train-view.ts";
 import { rule } from "./work-sender.ts";
-import { adminTx } from "./work-setup.ts";
 
 /** The open train (`releasing` or `waiting_for_person`), or null. */
 export function openTrainTx(c: Database): { id: string; seq: number } | null {
@@ -100,7 +100,7 @@ export function startDueTrain(db: ProjectDb): string | null {
 export function startTrainNow(db: ProjectDb, by: string): TrainView {
   return write(db, (c) =>
     immediate(c, (tx) => {
-      adminTx(tx, by);
+      authorizedTx(tx, by);
       const at = now(db);
       if (trainDueTx(tx, at) === null) throw rule("No merged group waits for a release.");
       const open = openTrainTx(tx);

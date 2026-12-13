@@ -27,7 +27,8 @@ import { withinMaxTx } from "./request-groups-write.ts";
 import { rule } from "./work-sender.ts";
 import { ROLE } from "./work-shape.ts";
 
-function authorizedTx(c: Database, by: string): void {
+/** `by` is, now, a person who owns or administers the project, or the lead agent. */
+export function authorizedTx(c: Database, by: string): void {
   const allowed = c
     .query(
       `SELECT 1 FROM principals p WHERE p.id=?1 AND p.removed_at IS NULL AND p.paused_at IS NULL
