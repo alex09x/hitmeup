@@ -29,6 +29,7 @@ import {
 import type { Command } from "commander";
 import { type Env, EXIT_ERROR } from "./env.ts";
 import { Failure } from "./failure.ts";
+import { writeWorkerLog } from "./worker-log-writer.ts";
 
 export const WORKER_LABEL = "sh.hitmeup.worker";
 export const WORKER_UNIT = "hmu-worker.service";
@@ -76,6 +77,13 @@ export function workerServiceCommands(
   const service = worker
     .command("service")
     .description("run the worker as a service of this user: starts at login, restarts on a crash");
+  service
+    .command("write-log <path> <command> [args...]")
+    .description("append command output to a log; SIGUSR1 reopens it")
+    .allowUnknownOption()
+    .action(async (path: string, command: string, args: string[]) => {
+      process.exitCode = await writeWorkerLog(path, [command, ...(args ?? [])]);
+    });
   service
     .command("install")
     .description("install the service and start it; running it again rewrites and restarts it")
