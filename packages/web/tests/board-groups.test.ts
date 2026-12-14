@@ -79,10 +79,12 @@ const two = () => [
   group("g2", "approved", [item("site-3", null)], 7),
 ];
 const labels = (root: any, sel = "button") => root.querySelectorAll(sel).map((b: any) => b.textContent);
+const headings = (root: any) => root.querySelectorAll("h2").map((h: any) => h.textContent);
 
 test("the next release lists waiting groups and offers authorised actions", async () => {
   const train = { waiting: [{ code: "g1", urgent: false }], due: { at: 1700000000000, label: "in 3h" }, train: null };
-  const groups = [group("g1", "done", []), group("g2", "done", [])];
+  // A waiting group is active here: a done group has no card (its merge waits only in this block).
+  const groups = [group("g1", "approved", []), group("g2", "done", [])];
   const m = mount(dataOf(groups, { release_train: train }));
   const block = m.root.querySelector(".next-release");
   expect(block.textContent).toContain("g1");
@@ -97,11 +99,14 @@ test("the next release lists waiting groups and offers authorised actions", asyn
   expect(hidden.root.querySelector(".next-release button")).toBeNull();
 });
 
-test("urgent toggle sends the new flag and revision", async () => {
-  const m = mount(dataOf(two(), { release_train: { waiting: [], due: null, train: null } }));
-  m.root.querySelector("[data-group='g1'] [data-act='urgent']").click();
-  await tick();
-  expect(m.calls[0]).toMatchObject({ path: "/projects/site/request-groups/g1/urgent", method: "POST", body: { urgent: true, if_rev: 4 } });
+test("no urgent control or urgency text is drawn, also for an urgent group", () => {
+  const urgent = { ...two()[0], urgent: true };
+  const m = mount(dataOf([urgent, two()[1]], { release_train: { waiting: [{ code: "g1", urgent: true }], due: null, train: null } }));
+  expect(m.root.querySelectorAll("[data-act='urgent']")).toHaveLength(0);
+  expect(labels(m.root)).not.toContain("Mark urgent");
+  expect(labels(m.root)).not.toContain("Clear urgent");
+  expect(m.root.textContent).not.toContain("Urgent");
+  expect(m.root.querySelector(".next-release").textContent).toContain("g1");
 });
 
 test("a group card lists its Requests with issue numbers, the reasons and the state", () => {
@@ -266,4 +271,79 @@ test("a repaint updates the cards in place and keeps their handlers", async () =
   row.querySelectorAll("button").find((b: any) => b.textContent === "Move").click();
   await tick();
   expect(m.calls[0]).toMatchObject({ path: "/projects/site/requests/site-3/group/move", body: { to: "g1", if_rev: 5 } });
+});
+
+test("a mixed board draws only the active groups and the Groups heading", () => {
+  const { root } = mount(dataOf([group("g1", "approved", [item("site-1", 11)]), group("g2", "done", [item("site-2", 12)])]));
+  expect(root.querySelectorAll(".group")).toHaveLength(1);
+  expect(root.querySelector("[data-group='g1']")).not.toBeNull();
+  expect(root.querySelector("[data-group='g2']")).toBeNull();
+  expect(root.querySelectorAll("details")).toHaveLength(0);
+  expect(root.textContent).not.toContain("reason of g2");
+  expect(headings(root)).toContain("Groups");
+});
+
+test("an all-done board has no Groups heading and no group card; the Done lanes still show", () => {
+  const request = { id: "r1", code: "site", title: "Site", state: "done", tickets: [] };
+  const { root } = mount(dataOf([group("g1", "done", [item("site-1", 11)]), group("g2", "done", [item("site-2", 12)])], { requests: [request] }));
+  expect(root.querySelectorAll(".group")).toHaveLength(0);
+  expect(headings(root)).not.toContain("Groups");
+  expect(headings(root)).toContain("Requests");
+  expect(root.querySelectorAll(".lane[data-state='done']").some((lane: any) => lane.textContent.includes("Site"))).toBe(true);
+});
+
+test("a group that becomes done on a repaint leaves the board; the others keep their handlers", async () => {
+  const first = dataOf([group("g1", "approved", [item("site-1", 11)], 4), group("g2", "approved", [item("site-2", 12), item("site-3", null)], 7)]);
+  const m = mount(first);
+  const second = dataOf([group("g1", "done", [item("site-1", 11)], 5), group("g2", "approved", [item("site-2", 12), item("site-3", null)], 8)]);
+  updateBoard(m.root, drawBoard(m.ctx, second, ["dev"]), first, second, m.ctx);
+  expect(m.root.querySelector("[data-group='g1']")).toBeNull();
+  expect(headings(m.root)).toContain("Groups");
+  m.root.querySelector("[data-request='site-2']").querySelectorAll("button").find((b: any) => b.textContent === "Take out").click();
+  await tick();
+  expect(m.calls[0]).toMatchObject({ path: "/projects/site/requests/site-2/group/take-out", method: "POST", body: { if_rev: 8 } });
+  const third = dataOf([group("g1", "done", [item("site-1", 11)], 5), group("g2", "done", [item("site-2", 12), item("site-3", null)], 8)]);
+  updateBoard(m.root, drawBoard(m.ctx, third, ["dev"]), second, third, m.ctx);
+  expect(m.root.querySelectorAll(".group")).toHaveLength(0);
+  expect(headings(m.root)).not.toContain("Groups");
+});
+
+test("the Next release block is drawn only with waiting groups or an active train", () => {
+  const due = { at: 1700000000000, label: "in 3h" };
+  const board = (waiting: any[], train: any) => dataOf([group("g1", "approved", [item("site-1", 1)])], { release_train: { waiting, due, train } });
+  const none = mount(board([], null));
+  expect(none.root.querySelector(".next-release")).toBeNull();
+  dom.body.replaceChildren();
+  const waitingOnly = mount(board([{ code: "g2", urgent: false }], null));
+  expect(waitingOnly.root.querySelector(".next-release")?.textContent).toContain("g2");
+  dom.body.replaceChildren();
+  const activeOnly = mount(board([], { state: "running", label: "train 7", steps: [{ name: "merge", state: "running" }] }));
+  const block = activeOnly.root.querySelector(".next-release");
+  expect(block?.textContent).toContain("Train: running · train 7");
+  expect(block?.textContent).toContain("merge: running");
+});
+
+test("Release now is offered only with waiting groups, no active train and a person who may manage groups", () => {
+  const due = null;
+  const board = (waiting: any[], train: any, manage = true) =>
+    dataOf([group("g1", "approved", [item("site-1", 1)])], { release_train: { waiting, due, train }, may_manage_groups: manage });
+  const releaseNow = (root: any) => root.querySelector(".next-release [data-act='release-now']");
+  const waiting = [{ code: "g2", urgent: false }];
+  const train = { state: "running", label: "train 7", steps: [] };
+  const offered = mount(board(waiting, null));
+  expect(releaseNow(offered.root)).not.toBeNull();
+  dom.body.replaceChildren();
+  expect(releaseNow(mount(board(waiting, train)).root)).toBeNull();
+  dom.body.replaceChildren();
+  expect(releaseNow(mount(board([], train)).root)).toBeNull();
+  dom.body.replaceChildren();
+  expect(releaseNow(mount(board(waiting, null, false)).root)).toBeNull();
+});
+
+test("a Request with no issue number shows no issue text and no null", () => {
+  const { root } = mount(dataOf([group("g1", "approved", [item("site-9", null)])]));
+  const row = root.querySelector("[data-request='site-9']");
+  expect(row.textContent).not.toContain("null");
+  expect(row.textContent).not.toContain("#");
+  expect(row.childNodes.some((n: any) => n.textContent === "null")).toBe(false);
 });

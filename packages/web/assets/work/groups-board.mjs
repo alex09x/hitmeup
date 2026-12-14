@@ -15,7 +15,8 @@ import {chainLines} from "./chain-lines.mjs";
 // or administers the project moves a Request to another group (the Move
 // button, or drag the Request onto the group) or takes it out into a group of
 // its own; both only for a group that is not in work. A proposed group is
-// approved here when the project requires approval.
+// approved here when the project requires approval. A done group (merged or
+// released) is not drawn: the board shows only the active groups.
 
 const OPEN=["proposed","approved"];
 const STATES={proposed:"Proposed",approved:"Approved",working:"In work",group_review:"Group review",
@@ -45,9 +46,10 @@ const tone=g=>g.state==="done"?"done":g.state==="waiting_for_person"||(g.state==
 function row(g,r,ctx,data,manage){
   const li=el("li","group__req");
   li.dataset.key="req:"+r.code;li.dataset.request=r.code;
-  const issue=r.issue_number?el("span","mono note","#"+r.issue_number):null;
+  // A Request with no issue number has no issue text (a null would be written as "null").
+  const issue=r.issue_number?[el("span","mono note","#"+r.issue_number)]:[];
   li.append(anchor(r.code,ctx.link({project:ctx.project,request:r.code}),"tag "+hue(r.code)),
-    issue," ",el("span","",r.title),
+    ...issue," ",el("span","",r.title),
     el("small","note"," · "+r.request_state));
   if(r.reason)li.append(el("small","note group__why","Why here: "+r.reason));
   if(manage&&movable(g)){
@@ -79,11 +81,6 @@ function card(g,ctx,data,manage){
     el("span","state state--"+tone(g),el("span","state__dot"),el("span","state__text",groupStateText(g,data.groups_need_approval===true))));
   node.append(head,el("p","note group__reason","Why these together: "+g.reason));
   if(data.release_train?.waiting?.some(w=>w.code===g.code))node.append(el("p","note","Waits for release"));
-  if(g.urgent)node.append(el("p","note","Urgent"));
-  if(manage&&data.release_train){
-    const urgent=el("button","btn btn--line",g.urgent?"Clear urgent":"Mark urgent");
-    urgent.type="button";urgent.dataset.act="urgent";urgent.dataset.urgent=String(!g.urgent);node.append(urgent);
-  }
   const list=el("ul","stack group__reqs");
   for(const r of g.requests)list.append(row(g,r,ctx,data,manage));
   node.append(list);
@@ -145,19 +142,21 @@ function card(g,ctx,data,manage){
 
 /** The groups of the board data: `.groups` (what a repaint syncs) and a note for the last action's error. */
 export function groupsSection(ctx,data){
-  const items=data.request_groups||[];
+  const items=(data.request_groups||[]).filter(g=>g.state!=="done");
   const manage=data.may_manage_groups===true;
   const host=el("div","stack groups");host.dataset.key="groups";
   const train=data.release_train;
-  if(train){
+  const waiting=train?.waiting||[];
+  // The Next release block shows only with waiting groups or an active train.
+  if(train&&(waiting.length||train.train)){
     const block=el("section","stack next-release",el("h2","h2","Next release"));
-    for(const g of train.waiting)block.append(el("p","note",g.code+(g.urgent?" · Urgent":"")));
+    for(const g of waiting)block.append(el("p","note",g.code));
     if(train.due)block.append(el("p","note","Due: "+new Date(train.due.at).toLocaleString()+" · "+train.due.label));
     if(train.train){
       block.append(el("p","note","Train: "+train.train.state+" · "+train.train.label));
       for(const step of train.train.steps||[])block.append(el("p","note",step.name+": "+step.state));
     }
-    if(manage){const button=el("button","btn btn--primary","Release now");button.type="button";button.dataset.act="release-now";block.append(button);}
+    if(manage&&waiting.length&&!train.train){const button=el("button","btn btn--primary","Release now");button.type="button";button.dataset.act="release-now";block.append(button);}
     host.append(block);
   }
   if(items.length){
@@ -195,9 +194,6 @@ export function groupsSection(ctx,data){
     const kind=button.dataset.act;
     if(kind==="release-now")
       void act(button,()=>ctx.api(ctx.scope+"/release-train/now",{method:"POST",signal:ctx.signal}),"Release requested.");
-    else if(kind==="urgent")
-      void act(button,()=>ctx.api(ctx.scope+"/request-groups/"+encodeURIComponent(cardNode.dataset.group)+"/urgent",
-        {method:"POST",signal:ctx.signal,body:{urgent:button.dataset.urgent==="true",...rev(cardNode)}}),"Urgent flag updated.");
     else if(kind==="approve")
       void act(button,()=>ctx.api(ctx.scope+"/request-groups/"+encodeURIComponent(cardNode.dataset.group)+"/approve",
         {method:"POST",signal:ctx.signal,body:rev(cardNode)}),"Approved "+cardNode.dataset.group+".");
