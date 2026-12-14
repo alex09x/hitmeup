@@ -36,14 +36,26 @@ test("pace fields: rate, signed forecast and Run shares show when present, nothi
   const pace = {...week, spend_rate: 0.012, forecast: 0.2, run_share: 0.35, build_fix_share: 0.5};
   const text = limitLine(pace, now).text;
   expect(text).toContain("rate 1.2 % of the week per hour");
-  expect(text).toContain("burns 0.2 of the week at the reset");
+  expect(text).toContain("20 % projected remaining at reset");
   expect(text).toContain("35 % of Runs in 24 h");
   expect(text).toContain("50 % of build/fix Runs in 24 h");
-  const out = limitLine({...week, forecast: -1.8}, now).text;
-  expect(out).toContain("runs out before the reset (forecast -1.8 of the week)");
-  expect(limitLine({...week, forecast: -0.0001}, now).text).toContain("(forecast -0.0001 of the week)");
+  expect(limitLine({...week, forecast: -1.8}, now).text).toContain("180 % short · runs out before the reset");
+  expect(limitLine({...week, forecast: -0.0001}, now).text).toContain("0 % short · runs out before the reset");
   expect(limitLine(week, now).text).not.toContain("rate");
   expect(limitLine(week, now).text).not.toContain("Runs in");
+});
+
+test("the weekly forecast reads as a percent: remaining at the reset, zero, or a shortfall that runs out before it", () => {
+  expect(limitLine({...week, forecast: 0.125}, now).text).toContain("12.5 % projected remaining at reset");
+  expect(limitLine({...week, forecast: 0}, now).text).toContain("0 % projected remaining at reset");
+  expect(limitLine({...week, forecast: -0.125}, now).text).toContain("12.5 % short · runs out before the reset");
+  expect(limitLine({...week, forecast: -0.125}, now).text).not.toContain("projected remaining");
+  // Rounded to one decimal place, never clamped: 0.6666 is 66.7 %, -1.5 is 150 % short.
+  expect(limitLine({...week, forecast: 0.6666}, now).text).toContain("66.7 % projected remaining at reset");
+  expect(limitLine({...week, forecast: -1.5}, now).text).toContain("150 % short");
+  // The forecast is an extra part of a known week only; unknown and reset weeks keep their wording.
+  expect(limitLine({tool: "codex", forecast: 0.125}, now).text).not.toContain("projected");
+  expect(limitLine({...week, resets_at: 1_799_999_500, forecast: 0.125}, now).text).not.toContain("projected");
 });
 
 test("a budget shows left of budget, the rate, the estimate share, the expiry and the off reason", async () => {
